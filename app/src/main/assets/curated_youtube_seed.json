@@ -232,5 +232,43 @@
     "biome": "DESERT",
     "timeOfDay": "DAYLIGHT",
     "audioMood": "CALMING_AMBIENT"
+  },
+  {
+    "videoId": "6hn-pu3TqNQ",
+    "title": "Bolivia Altiplano & Salar de Uyuni  [Amazing Places 4K]",
+    "uploaderName": "Verified Apple Screensaver Creator",
+    "durationSeconds": 864,
+    "categoryKey": "nature",
+    "videoPageUrl": "https://www.youtube.com/watch?v=6hn-pu3TqNQ",
+    "streamQualityScore": 60,
+    "resolution": "3840x2160",
+    "visualDescription": "The video features breathtaking, cinematic aerial and tripod shots of the Bolivian Altiplano, salt flats, geysers, and rock formations. The camera movements are smooth, slow, and meditative. However, it contains an intro title card with burn-in risk/watermark text (trimmed off via startTime: 7) and an outro subscribe screen (trimmed off via endTime: 1408). Some shots contain distant tourists and vehicles, but the sweeping natural landscapes are well-suited for a living room screensaver aesthetic.",
+    "verifiedBy": "Gemini Flash Native Multimodal (DESERT)",
+    "verifiedAt": "2026-09-27T09:39:42.379625+00:00",
+    "startTime": 7,
+    "endTime": 1408,
+    "biome": "DESERT",
+    "timeOfDay": "DAYLIGHT",
+    "audioMood": "CALMING_AMBIENT",
+    "oledBurnInSafety": "SAFE"
+  },
+  {
+    "videoId": "MV2NAsjrIEk",
+    "title": "Highlands Of Scotland 4K - Relaxation Video With Calming Music",
+    "uploaderName": "Verified Apple Screensaver Creator",
+    "durationSeconds": 581,
+    "categoryKey": "nature",
+    "videoPageUrl": "https://www.youtube.com/watch?v=MV2NAsjrIEk",
+    "streamQualityScore": 100,
+    "resolution": "3840x2160",
+    "visualDescription": "Exquisite 4K aerial footage of Scottish landscapes, lochs, and coastlines with ultra-smooth cinematic movement, long meditative takes, zero watermarks, no humans, and perfect framing suitable for premium Apple TV screensaver standards.",
+    "verifiedBy": "Gemini Flash Native Multimodal (COASTAL)",
+    "verifiedAt": "2026-09-27T09:39:42.379625+00:00",
+    "startTime": 0,
+    "endTime": 940,
+    "biome": "COASTAL",
+    "timeOfDay": "DAYLIGHT",
+    "audioMood": "CALMING_AMBIENT",
+    "oledBurnInSafety": "SAFE"
   }
 ]
