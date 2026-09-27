@@ -123,17 +123,9 @@ gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
 gemini_client = gemini_clients[0]
 
 def discover_healthy_flash_models(client):
-    candidates = []
-    try:
-        for m in client.models.list():
-            name = m.name.replace("models/", "")
-            if "flash" in name.lower() and not any(x in name.lower() for x in ["tts", "image", "audio", "live", "transcribe", "computer-use"]):
-                candidates.append(name)
-    except Exception as e:
-        print(f"⚠️ Error listing models: {e}")
-        candidates = ["gemini-3.1-flash-lite-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.7-flash", "gemini-flash-lite-latest"]
-
-    print(f"   Found {len(candidates)} flash candidate models. Probing for full video capability & active quota...")
+    # Pin directly to verified modern Flash models (avoids 100s timeouts on deprecated legacy endpoints)
+    candidates = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"]
+    print(f"   Probing {len(candidates)} verified Flash models for full video capability & active quota...")
     sys.stdout.flush()
 
     healthy_models = []
@@ -167,7 +159,7 @@ def discover_healthy_flash_models(client):
     healthy_models.sort(key=lambda x: x[1])
     active_pool = [m[0] for m in healthy_models]
     if not active_pool:
-        active_pool = ["gemini-3.1-flash-lite-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.7-flash"]
+        active_pool = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"]
     print(f"\n🎯 Active Dynamic Pool ({len(active_pool)} models): {active_pool}")
     sys.stdout.flush()
     return active_pool
