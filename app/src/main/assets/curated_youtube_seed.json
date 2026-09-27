@@ -214,5 +214,23 @@
     "biome": "COASTAL",
     "timeOfDay": "DAYLIGHT",
     "audioMood": "CALMING_AMBIENT"
+  },
+  {
+    "videoId": "JHKiJ5rxnmE",
+    "title": "DRONE explores lava fontains and spillovers across the lavafield! Relaxing music \ud83c\udf0b ICELAND 31.07.23",
+    "uploaderName": "Verified Apple Screensaver Creator",
+    "durationSeconds": 483,
+    "categoryKey": "nature",
+    "videoPageUrl": "https://www.youtube.com/watch?v=JHKiJ5rxnmE",
+    "streamQualityScore": 60,
+    "resolution": "3840x2160",
+    "visualDescription": "Initial footage shows tourists along the ridge. Trimming the start removes human presence, leaving smooth aerial views of the volcanic eruption suitable for ambient playback.",
+    "verifiedBy": "Gemini Flash Native Multimodal (DESERT)",
+    "verifiedAt": "2026-09-27T06:20:25.079725+00:00",
+    "startTime": 77,
+    "endTime": 482,
+    "biome": "DESERT",
+    "timeOfDay": "DAYLIGHT",
+    "audioMood": "CALMING_AMBIENT"
   }
 ]
