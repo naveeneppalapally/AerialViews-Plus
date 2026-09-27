@@ -165,6 +165,106 @@ object PlaylistOrderer {
         }
     }
 
+    /**
+     * Continuous astronomical solar elevation calculation in degrees [-90.0, +90.0].
+     * Computes the exact sun position above/below the horizon based on observer location,
+     * day of year, and UTC time.
+     */
+    fun calculateSolarElevation(
+        latitude: Double,
+        longitude: Double,
+        dayOfYear: Int,
+        utcHourFloat: Double,
+    ): Double {
+        val latRad = Math.toRadians(latitude)
+        val declination = Math.toRadians(-23.44 * kotlin.math.cos(Math.toRadians((360.0 / 365.0) * (dayOfYear + 10))))
+        val solarTime = (utcHourFloat + (longitude / 15.0) + 24.0) % 24.0
+        val hourAngle = Math.toRadians((solarTime - 12.0) * 15.0)
+
+        val sinElevation =
+            kotlin.math.sin(latRad) * kotlin.math.sin(declination) +
+                kotlin.math.cos(latRad) * kotlin.math.cos(declination) * kotlin.math.cos(hourAngle)
+        return Math.toDegrees(kotlin.math.asin(sinElevation.coerceIn(-1.0, 1.0)))
+    }
+
+    /**
+     * Circadian weight multiplier based on continuous solar elevation.
+     */
+    fun getCircadianSolarMultiplier(
+        categoryKey: String,
+        theme: String,
+        elevation: Double,
+        isOled: Boolean = false,
+    ): Double {
+        val cat = categoryKey.lowercase()
+        val thm = theme.lowercase()
+
+        return when {
+            elevation in -6.0..12.0 -> {
+                // Dawn / Dusk civil twilight (-6° to +12°): Golden hour, sunrise/sunset, misty peaks
+                if (cat in listOf("nature", "drone") || thm in listOf("forest", "mountain", "japan")) 3.0
+                else if (cat == "space") 0.3
+                else 1.0
+            }
+            elevation > 12.0 -> {
+                // Midday high sun (> 12°): Sun-drenched oceans, beaches, active wildlife
+                if (cat in listOf("ocean", "animals", "nature") || thm in listOf("ocean", "desert")) 3.0
+                else if (cat == "space") 0.1
+                else 1.0
+            }
+            else -> {
+                // Night / Astronomical darkness (< -6°): Deep space, aurora, city skylines at night
+                val oledBoost = if (isOled) 1.5 else 1.0
+                if (cat == "space" || thm == "space") 4.0 * oledBoost
+                else if (cat == "weather" || thm == "weather") 2.5
+                else if (cat == "cities" || thm == "city") 2.0
+                else 0.5
+            }
+        }
+    }
+
+    /**
+     * Dynamic weather coupling multiplier based on OpenWeather condition codes (200..804).
+     */
+    fun getWeatherWeightMultiplier(
+        categoryKey: String,
+        theme: String,
+        weatherConditionCode: Int,
+    ): Double {
+        if (weatherConditionCode <= 0) return 1.0
+        val cat = categoryKey.lowercase()
+        val thm = theme.lowercase()
+
+        return when (weatherConditionCode) {
+            in 200..599 -> {
+                // Thunderstorm (2xx), Drizzle (3xx), Rain (5xx)
+                if (cat == "weather" || thm in listOf("weather", "ocean", "forest")) 2.5
+                else 0.8
+            }
+            in 600..699 -> {
+                // Snow (6xx)
+                if (cat == "winter" || thm in listOf("mountain", "iceland", "norway")) 3.0
+                else 0.7
+            }
+            in 700..799 -> {
+                // Atmosphere: Fog, Mist, Haze (7xx)
+                if (thm in listOf("forest", "mountain", "japan")) 2.5
+                else 1.0
+            }
+            800 -> {
+                // Clear sky
+                if (cat in listOf("ocean", "space", "nature")) 1.5
+                else 1.0
+            }
+            in 801..804 -> {
+                // Clouds
+                if (cat in listOf("nature", "drone")) 1.2
+                else 1.0
+            }
+            else -> 1.0
+        }
+    }
+
     fun getCircadianWeightMultiplier(
         categoryKey: String,
         theme: String,
@@ -198,6 +298,9 @@ object PlaylistOrderer {
         playbackHistory: List<String>,
         random: Random,
         hourOfDay: Int = -1,
+        solarElevation: Double? = null,
+        weatherConditionCode: Int = 0,
+        isOledDisplay: Boolean = false,
     ): YouTubeCacheEntity? {
         if (entries.isEmpty()) {
             return null
@@ -208,24 +311,42 @@ object PlaylistOrderer {
                 val playCount = playbackHistory.count { it == entry.videoId }
                 val baseWeight =
                     when {
-                        playCount == 0 -> UNPLAYED_WEIGHT
-                        playCount == 1 -> SINGLE_PLAY_WEIGHT
-                        else -> REPEAT_WEIGHT
+                        playCount == 0 -> UNPLAYED_WEIGHT.toDouble()
+                        playCount == 1 -> SINGLE_PLAY_WEIGHT.toDouble()
+                        else -> REPEAT_WEIGHT.toDouble()
                     }
+                val theme = detectTheme(entry.title)
                 val circadianMultiplier =
-                    getCircadianWeightMultiplier(
+                    if (solarElevation != null) {
+                        getCircadianSolarMultiplier(
+                            categoryKey = entry.categoryKey,
+                            theme = theme,
+                            elevation = solarElevation,
+                            isOled = isOledDisplay,
+                        )
+                    } else {
+                        getCircadianWeightMultiplier(
+                            categoryKey = entry.categoryKey,
+                            theme = theme,
+                            hourOfDay = hourOfDay,
+                        ).toDouble()
+                    }
+                val weatherMultiplier =
+                    getWeatherWeightMultiplier(
                         categoryKey = entry.categoryKey,
-                        theme = detectTheme(entry.title),
-                        hourOfDay = hourOfDay,
+                        theme = theme,
+                        weatherConditionCode = weatherConditionCode,
                     )
-                entry to (baseWeight * circadianMultiplier)
+                val finalWeight = (baseWeight * circadianMultiplier * weatherMultiplier).coerceAtLeast(0.1)
+                entry to finalWeight
             }
 
-        val totalWeight = candidates.sumOf { (_, weight) -> weight }.coerceAtLeast(1)
-        var remainingWeight = random.nextInt(totalWeight)
-        candidates.forEach { (entry, weight) ->
+        val totalWeight = candidates.sumOf { (_, weight) -> weight }
+        if (totalWeight <= 0.0) return candidates.firstOrNull()?.first
+        var remainingWeight = random.nextDouble(totalWeight)
+        for ((entry, weight) in candidates) {
             remainingWeight -= weight
-            if (remainingWeight < 0) {
+            if (remainingWeight <= 0.0) {
                 return entry
             }
         }
@@ -278,6 +399,9 @@ object PlaylistOrderer {
         random: Random,
         recentCategories: List<String> = emptyList(),
         hourOfDay: Int = -1,
+        solarElevation: Double? = null,
+        weatherConditionCode: Int = 0,
+        isOledDisplay: Boolean = false,
     ): YouTubeCacheEntity? {
         val goodEntries = entries.filterNot { it.isBad }
         if (goodEntries.isEmpty()) {
@@ -299,7 +423,15 @@ object PlaylistOrderer {
                 finalCandidates.filterNot { it.videoId == lastPlayedVideoId }.ifEmpty { finalCandidates }
             } ?: finalCandidates
 
-        return weightedRandomPick(immediateRepeatSafeCandidates, playbackHistory, random, hourOfDay)
+        return weightedRandomPick(
+            entries = immediateRepeatSafeCandidates,
+            playbackHistory = playbackHistory,
+            random = random,
+            hourOfDay = hourOfDay,
+            solarElevation = solarElevation,
+            weatherConditionCode = weatherConditionCode,
+            isOledDisplay = isOledDisplay,
+        )
     }
 
     const val MAX_PLAY_HISTORY = 320

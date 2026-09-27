@@ -1161,6 +1161,7 @@ class YouTubeSourceRepository(
                     count = if (isColdStart) COLD_START_QUERY_POOL_SIZE else QUERY_POOL_SIZE,
                     prefs = categoryPreferences,
                     sharedPreferences = sharedPreferences,
+                    deviceSeed = DeviceEntropyEngine.getDeviceSeed(context),
                 ),
             preferredQuality = preferredQuality(),
             cachedAt = cachedAt,
@@ -2099,6 +2100,21 @@ class YouTubeSourceRepository(
         return playbackOrder
     }
 
+    private fun getCurrentSolarElevation(): Double {
+        val cal = Calendar.getInstance()
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        val utcHour = cal.get(Calendar.HOUR_OF_DAY) + (cal.get(Calendar.MINUTE) / 60.0)
+        val tzOffsetHours = cal.timeZone.rawOffset / (1000.0 * 3600.0)
+        val approxLongitude = tzOffsetHours * 15.0
+        val approxLatitude = 40.0
+        return PlaylistOrderer.calculateSolarElevation(
+            latitude = approxLatitude,
+            longitude = approxLongitude,
+            dayOfYear = dayOfYear,
+            utcHourFloat = (utcHour - tzOffsetHours + 24.0) % 24.0,
+        )
+    }
+
     // Simulation stays DB-free: pure pick plus an in-list random fallback.
     private fun selectSimulatedEntry(
         entries: List<YouTubeCacheEntity>,
@@ -2115,6 +2131,8 @@ class YouTubeSourceRepository(
             random = simulation.random,
             recentCategories = simulation.categoryHistory.toList(),
             hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            solarElevation = getCurrentSolarElevation(),
+            weatherConditionCode = currentWeatherConditionCode,
         ) ?: entries.random(simulation.random)
 
     private suspend fun selectEntryForPlayback(entries: List<YouTubeCacheEntity>): YouTubeCacheEntity? {
@@ -2149,6 +2167,8 @@ class YouTubeSourceRepository(
             random = random,
             recentCategories = categoryHistory().toList(),
             hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            solarElevation = getCurrentSolarElevation(),
+            weatherConditionCode = currentWeatherConditionCode,
         ) ?: cacheDao.getUnwatchedEntry(recentPlaybackCutoff())
             ?: cacheDao.getLeastRecentlyPlayed()
 
@@ -3316,6 +3336,14 @@ class YouTubeSourceRepository(
 
     companion object {
         private const val TAG = "YouTubeSource"
+        @Volatile
+        var currentWeatherConditionCode: Int = 0
+            private set
+
+        fun updateWeatherCondition(conditionCode: Int) {
+            currentWeatherConditionCode = conditionCode
+        }
+
         const val KEY_QUERY = "yt_query"
         const val KEY_QUALITY = "yt_quality"
         const val KEY_MIX_WEIGHT = "yt_mix_weight"

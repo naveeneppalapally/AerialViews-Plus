@@ -455,6 +455,7 @@ class WeatherService(
             city = city,
             wind = "$wind km/h",
             humidity = "${response.main.humidity}%",
+            conditionCode = weatherInfo.id,
         )
     }
 
@@ -533,6 +534,7 @@ data class WeatherEvent(
     val city: String = "",
     val wind: String = "",
     val humidity: String = "",
+    val conditionCode: Int = 0,
 )
 
 data class ForecastDay(

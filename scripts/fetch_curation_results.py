@@ -131,7 +131,8 @@ def monitor_and_fetch():
                 "endTime": item.get('endTime', item.get('duration', 0)),
                 "biome": biome,
                 "timeOfDay": item.get('timeOfDay', 'DAYLIGHT'),
-                "audioMood": item.get('audioMood', 'CALMING_AMBIENT')
+                "audioMood": item.get('audioMood', 'CALMING_AMBIENT'),
+                "oledBurnInSafety": item.get('oledBurnInSafety', 'SAFE')
             }
             existing_seeds.append(seed_entry)
             seen_seed_ids.add(vid)

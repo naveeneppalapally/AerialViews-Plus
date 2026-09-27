@@ -206,4 +206,47 @@ internal class QueryFormulaEngineTest {
         assertEquals(QueryFormulaEngine.ContentCategory.DRONE, QueryFormulaEngine.categoryForQuery(droneWithNeg))
         assertEquals(QueryFormulaEngine.ContentCategory.DRONE, QueryFormulaEngine.categoryForQuery(droneWithoutNeg))
     }
+
+    @Test
+    @DisplayName("Euclidean GCD should compute greatest common divisor accurately")
+    fun testEuclideanGcd() {
+        assertEquals(6, QueryFormulaEngine.gcd(12, 18))
+        assertEquals(1, QueryFormulaEngine.gcd(13, 480))
+        assertEquals(15, QueryFormulaEngine.gcd(15, 480))
+        assertEquals(1, QueryFormulaEngine.gcd(7, 480))
+        assertEquals(48, QueryFormulaEngine.gcd(480, 144))
+    }
+
+    @Test
+    @DisplayName("getCoprimeStride should guarantee coprimality across all category matrix sizes")
+    fun testCoprimeStrideGuaranteesCoprimality() {
+        val matrixSizes = listOf(72, 80, 144, 192, 416, 480)
+        val seeds = listOf(1L, 42L, 9999L, 0x5EED_CAFE_BABE_0001L, 123456789L)
+
+        for (size in matrixSizes) {
+            for (seed in seeds) {
+                val stride = QueryFormulaEngine.getCoprimeStride(size, seed)
+                assertTrue(stride in 1 until size, "Stride $stride should be in [1, ${size - 1}]")
+                assertEquals(1, QueryFormulaEngine.gcd(stride, size), "Stride $stride must be coprime to matrix size $size")
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Coprime stride should guarantee 100% full-cycle coverage without cycle collapse")
+    fun testFullCycleCoverageProof() {
+        val matrixSizes = listOf(72, 80, 144, 192, 416, 480)
+        for (size in matrixSizes) {
+            val stride = QueryFormulaEngine.getCoprimeStride(size, 0x12345678L xor size.toLong())
+            val visited = BooleanArray(size)
+            var cursor = 0
+            for (i in 0 until size) {
+                visited[cursor] = true
+                cursor = (cursor + stride) % size
+            }
+            // Proves that all elements from 0 to size-1 are visited with zero omissions
+            assertTrue(visited.all { it }, "All $size elements must be visited in a single cycle for matrix size $size")
+            assertEquals(0, cursor, "Cursor must return to start after exactly $size steps")
+        }
+    }
 }

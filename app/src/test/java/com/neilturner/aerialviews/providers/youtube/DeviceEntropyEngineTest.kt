@@ -63,8 +63,30 @@ class DeviceEntropyEngineTest {
 
         DeviceEntropyEngine.resetCacheForTesting()
         val seed2 = DeviceEntropyEngine.getDeviceSeed(context2)
-
         assertNotEquals(seed1, seed2)
         tempDir2.deleteRecursively()
+    }
+
+    @Test
+    @DisplayName("partitionCatalog should be deterministic and produce low pairwise overlap across seeds")
+    fun testPartitionCatalogDeterminismAndDiversity() {
+        val masterCatalog = (1..100).map { "video_$it" }
+        val targetSize = 25
+
+        // Determinism with same seed
+        val part1 = DeviceEntropyEngine.partitionCatalog(masterCatalog, targetSize, seed = 42L)
+        val part2 = DeviceEntropyEngine.partitionCatalog(masterCatalog, targetSize, seed = 42L)
+        assertEquals(part1, part2)
+        assertEquals(targetSize, part1.size)
+
+        // Diversity across different device seeds
+        val partA = DeviceEntropyEngine.partitionCatalog(masterCatalog, targetSize, seed = 1001L)
+        val partB = DeviceEntropyEngine.partitionCatalog(masterCatalog, targetSize, seed = 9999L)
+        val intersection = partA.intersect(partB.toSet())
+        val union = partA.union(partB.toSet())
+        val jaccard = intersection.size.toDouble() / union.size.toDouble()
+
+        // Jaccard overlap should be low (expected hypergeometric overlap around ~14%, well under 25%)
+        assertTrue(jaccard <= 0.25, "Pairwise Jaccard overlap $jaccard should be <= 25%")
     }
 }

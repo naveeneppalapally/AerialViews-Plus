@@ -229,6 +229,84 @@ internal class PlaylistOrdererTest {
         assertTrue(simulation.categoryHistory.contains("drone"))
     }
 
+    @Test
+    @DisplayName("calculateSolarElevation should compute accurate astronomical elevation angle")
+    fun testContinuousSolarElevationCalculation() {
+        // Equator at solar noon on Spring Equinox (approx day 80): sun is directly overhead (~90°)
+        val noonElevation = PlaylistOrderer.calculateSolarElevation(
+            latitude = 0.0,
+            longitude = 0.0,
+            dayOfYear = 81,
+            utcHourFloat = 12.0
+        )
+        assertTrue(noonElevation > 85.0, "Equator solar noon elevation should be near 90°, got $noonElevation")
+
+        // Equator at midnight: sun is directly opposite (~ -90°)
+        val midnightElevation = PlaylistOrderer.calculateSolarElevation(
+            latitude = 0.0,
+            longitude = 0.0,
+            dayOfYear = 81,
+            utcHourFloat = 0.0
+        )
+        assertTrue(midnightElevation < -85.0, "Equator midnight elevation should be near -90°, got $midnightElevation")
+
+        // Twilight elevation around sunrise (06:00 UTC at 0° longitude)
+        val twilightElevation = PlaylistOrderer.calculateSolarElevation(
+            latitude = 0.0,
+            longitude = 0.0,
+            dayOfYear = 81,
+            utcHourFloat = 6.0
+        )
+        assertTrue(twilightElevation in -6.0..6.0, "Sunrise should be near 0°, got $twilightElevation")
+    }
+
+    @Test
+    @DisplayName("getCircadianSolarMultiplier should weight biomes according to solar elevation and OLED display")
+    fun testCircadianSolarMultiplier() {
+        // Dawn/Dusk twilight (elevation 5.0°) should boost nature/drone
+        val twilightNature = PlaylistOrderer.getCircadianSolarMultiplier("nature", "mountain", elevation = 5.0)
+        assertEquals(3.0, twilightNature)
+
+        // Midday (elevation 45.0°) should boost ocean
+        val middayOcean = PlaylistOrderer.getCircadianSolarMultiplier("ocean", "ocean", elevation = 45.0)
+        assertEquals(3.0, middayOcean)
+
+        // Midday should downweight space
+        val middaySpace = PlaylistOrderer.getCircadianSolarMultiplier("space", "space", elevation = 45.0)
+        assertEquals(0.1, middaySpace)
+
+        // Night (elevation -25.0°) should boost space
+        val nightSpace = PlaylistOrderer.getCircadianSolarMultiplier("space", "space", elevation = -25.0, isOled = false)
+        assertEquals(4.0, nightSpace)
+
+        // Night on OLED display should apply extra 1.5x boost
+        val nightSpaceOled = PlaylistOrderer.getCircadianSolarMultiplier("space", "space", elevation = -25.0, isOled = true)
+        assertEquals(6.0, nightSpaceOled)
+    }
+
+    @Test
+    @DisplayName("getWeatherWeightMultiplier should couple OpenWeather condition codes to themes")
+    fun testWeatherWeightMultiplier() {
+        // Rain / Storm (Code 500)
+        assertEquals(2.5, PlaylistOrderer.getWeatherWeightMultiplier("weather", "weather", weatherConditionCode = 500))
+        assertEquals(2.5, PlaylistOrderer.getWeatherWeightMultiplier("ocean", "ocean", weatherConditionCode = 502))
+        assertEquals(0.8, PlaylistOrderer.getWeatherWeightMultiplier("cities", "city", weatherConditionCode = 500))
+
+        // Snow (Code 601)
+        assertEquals(3.0, PlaylistOrderer.getWeatherWeightMultiplier("winter", "snow", weatherConditionCode = 601))
+        assertEquals(0.7, PlaylistOrderer.getWeatherWeightMultiplier("nature", "forest", weatherConditionCode = 601))
+
+        // Fog / Mist (Code 741)
+        assertEquals(2.5, PlaylistOrderer.getWeatherWeightMultiplier("nature", "mountain", weatherConditionCode = 741))
+
+        // Clear sky (Code 800)
+        assertEquals(1.5, PlaylistOrderer.getWeatherWeightMultiplier("ocean", "beach", weatherConditionCode = 800))
+        assertEquals(1.5, PlaylistOrderer.getWeatherWeightMultiplier("space", "space", weatherConditionCode = 800))
+
+        // Disabled or unknown (0)
+        assertEquals(1.0, PlaylistOrderer.getWeatherWeightMultiplier("nature", "forest", weatherConditionCode = 0))
+    }
+
     private fun entry(
         videoId: String,
         title: String,

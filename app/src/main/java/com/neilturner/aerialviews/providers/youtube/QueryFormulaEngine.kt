@@ -821,18 +821,48 @@ object QueryFormulaEngine {
     }
 
     /**
+     * Euclidean algorithm to compute Greatest Common Divisor.
+     */
+    fun gcd(a: Int, b: Int): Int {
+        var x = kotlin.math.abs(a)
+        var y = kotlin.math.abs(b)
+        while (y != 0) {
+            val t = y
+            y = x % y
+            x = t
+        }
+        return x
+    }
+
+    /**
+     * Computes a coprime stride in [1, matrixSize - 1] such that gcd(stride, matrixSize) == 1.
+     * Guarantees 100% full-cycle permutation coverage without premature cycle collapse.
+     */
+    fun getCoprimeStride(matrixSize: Int, seed: Long): Int {
+        if (matrixSize <= 1) return 1
+        val rng = kotlin.random.Random(seed)
+        var stride = rng.nextInt(1, matrixSize).coerceIn(1, matrixSize - 1)
+        while (gcd(stride, matrixSize) != 1) {
+            stride = (stride % (matrixSize - 1)) + 1
+        }
+        return stride
+    }
+
+    /**
      * Main-pool query selection with persistent per-category ring cursors.
      * Random shuffles re-dealt overlapping hands every refresh (small pools,
      * ~3 draws each: ~46% per-category collision); sequential ring slices
      * guarantee zero query repetition until a category's pool wraps. Cursors
      * survive process death and category toggles (modulo pool size).
-     * Fallback/delta pools keep random selection — only the main pool needs
-     * the strict guarantee.
+     *
+     * When [deviceSeed] is non-zero, strides are coprime to each category matrix size,
+     * ensuring diverse, device-unique trajectories with zero cycle collapse across Android TVs.
      */
     fun generateRingQueryPool(
         count: Int,
         prefs: CategoryPreferences,
         sharedPreferences: SharedPreferences,
+        deviceSeed: Long = 0L,
     ): List<String> {
         val enabledPools =
             categoryConfigs
@@ -845,6 +875,16 @@ object QueryFormulaEngine {
                 readQueryCursor(sharedPreferences, category.key, config.queries.size)
             }.toMutableMap()
 
+        val strides =
+            enabledPools.mapValues { (category, config) ->
+                if (deviceSeed != 0L) {
+                    val catSeed = deviceSeed xor category.key.hashCode().toLong()
+                    getCoprimeStride(config.queries.size, catSeed)
+                } else {
+                    1
+                }
+            }
+
         while (selected.size < count) {
             var advanced = false
             for (category in ContentCategory.entries) {
@@ -854,7 +894,8 @@ object QueryFormulaEngine {
                 }
                 val cursor = cursors.getValue(category) % config.queries.size
                 selected += config.queries[cursor]
-                cursors[category] = (cursor + 1) % config.queries.size
+                val stride = strides.getValue(category)
+                cursors[category] = (cursor + stride) % config.queries.size
                 advanced = true
             }
             if (!advanced) {
