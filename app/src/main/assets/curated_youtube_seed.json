@@ -178,5 +178,41 @@
     "biome": "ALPS",
     "timeOfDay": "DAYLIGHT",
     "audioMood": "CALMING_AMBIENT"
+  },
+  {
+    "videoId": "WsCCYv2adkM",
+    "title": "Volcano & Lava 4K - Scenic Relaxation Film With Calming Music",
+    "uploaderName": "Verified Apple Screensaver Creator",
+    "durationSeconds": 3640,
+    "categoryKey": "nature",
+    "videoPageUrl": "https://www.youtube.com/watch?v=WsCCYv2adkM",
+    "streamQualityScore": 90,
+    "resolution": "3840x2160",
+    "visualDescription": "The video features breathtaking 4K aerial footage of volcanic lava flows and eruptions in Iceland. Camera movements are slow, fluid, and cinematic. The title card and watermark 'Scenic Relaxation' are present in the opening seconds, so we trim to start at 10s and end before the outro text. No permanent fixed bright luminance or humans detected, making it well-suited as a high-end OLED screensaver.",
+    "verifiedBy": "Gemini Flash Native Multimodal (ALPS)",
+    "verifiedAt": "2026-09-27T06:00:28.608041+00:00",
+    "startTime": 10,
+    "endTime": 60,
+    "biome": "ALPS",
+    "timeOfDay": "GOLDEN_HOUR",
+    "audioMood": "CALMING_AMBIENT"
+  },
+  {
+    "videoId": "rgpzEtWreeU",
+    "title": "Kleifarvatn Lake and the Eruption Site \ud83c\udf0b Relaxing Drone 4K Most beautiful lake in Iceland! \ud83c\uddee\ud83c\uddf8",
+    "uploaderName": "Verified Apple Screensaver Creator",
+    "durationSeconds": 659,
+    "categoryKey": "nature",
+    "videoPageUrl": "https://www.youtube.com/watch?v=rgpzEtWreeU",
+    "streamQualityScore": 70,
+    "resolution": "3840x2160",
+    "visualDescription": "Smooth, high-altitude aerial flight over volcanic lake terrain and coastline. Includes brief human presence near a cave, but maintains steady movement and cinematic appeal throughout.",
+    "verifiedBy": "Gemini Flash Native Multimodal (COASTAL)",
+    "verifiedAt": "2026-09-27T06:00:28.608041+00:00",
+    "startTime": 0,
+    "endTime": 658,
+    "biome": "COASTAL",
+    "timeOfDay": "DAYLIGHT",
+    "audioMood": "CALMING_AMBIENT"
   }
 ]

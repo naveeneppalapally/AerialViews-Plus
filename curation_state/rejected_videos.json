@@ -4998,5 +4998,2305 @@
     "watermark": "none",
     "reason": "The video is a fast-paced timelapse montage with rapid jump-cuts averaging 3 to 8 seconds per shot, violating screensaver long-take standards.",
     "rejectedAt": "2026-09-27T05:27:55.842417+00:00"
+  },
+  {
+    "videoId": "gOT0QiB8KDQ",
+    "url": "https://www.youtube.com/watch?v=gOT0QiB8KDQ",
+    "title": "Norway - Best place 2018",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 139s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.059345+00:00"
+  },
+  {
+    "videoId": "rTpNaYe2VaE",
+    "url": "https://www.youtube.com/watch?v=rTpNaYe2VaE",
+    "title": "Norway HD \u2022 Beautiful Scenery & Piano Music , Relaxing Music \u2022 Relaxation video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 175s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.059406+00:00"
+  },
+  {
+    "videoId": "0KqTxmHx1Bg",
+    "url": "https://www.youtube.com/watch?v=0KqTxmHx1Bg",
+    "title": "Timelapse of waves, Lofoten Islands, Norway, November 2019.",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 10s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.059415+00:00"
+  },
+  {
+    "videoId": "DQYdxuFdF8E",
+    "url": "https://www.youtube.com/watch?v=DQYdxuFdF8E",
+    "title": "Drone Flying Over Top Of Desert Mountain Peak 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 16s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.060013+00:00"
+  },
+  {
+    "videoId": "nDspkEvEqj0",
+    "url": "https://www.youtube.com/watch?v=nDspkEvEqj0",
+    "title": "One Hour Cinematic FPV Drone Film | Relaxing Drone film with Calming Music | Long Range FPV",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bfpv\\b",
+    "rejectedAt": "2026-09-27T05:48:08.060372+00:00"
+  },
+  {
+    "videoId": "loYXVgVEDyM",
+    "url": "https://www.youtube.com/watch?v=loYXVgVEDyM",
+    "title": "SNOW | DJI MINI 2 | 4K DRONE FILM",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 75s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.060381+00:00"
+  },
+  {
+    "videoId": "dIP7wWY4Znw",
+    "url": "https://www.youtube.com/watch?v=dIP7wWY4Znw",
+    "title": "Cinematic FPV Drone Compilation - THREE HOURS 4k Movie",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bfpv\\b",
+    "rejectedAt": "2026-09-27T05:48:08.060401+00:00"
+  },
+  {
+    "videoId": "Hq_HLzd49i0",
+    "url": "https://www.youtube.com/watch?v=Hq_HLzd49i0",
+    "title": "Reelsteady 2.0 in a Nutshell",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 82s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.060407+00:00"
+  },
+  {
+    "videoId": "hXD8itTKdY0",
+    "url": "https://www.youtube.com/watch?v=hXD8itTKdY0",
+    "title": "Cinematic Drone Compilation - One Hour of Amazing FPV Drone Flying - 4K",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bfpv\\b",
+    "rejectedAt": "2026-09-27T05:48:08.060428+00:00"
+  },
+  {
+    "videoId": "DQx96G4yHd8",
+    "url": "https://www.youtube.com/watch?v=DQx96G4yHd8",
+    "title": "STUNNING Drone Video of ICELAND VOLCANO Eruption | 4K DJI FPV",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bfpv\\b",
+    "rejectedAt": "2026-09-27T05:48:08.060541+00:00"
+  },
+  {
+    "videoId": "QBhJBZN4-TE",
+    "url": "https://www.youtube.com/watch?v=QBhJBZN4-TE",
+    "title": "Stock footage - drone footage flight in the forest (free download) (4K)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 32s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.061094+00:00"
+  },
+  {
+    "videoId": "i3GPFjDRcTI",
+    "url": "https://www.youtube.com/watch?v=i3GPFjDRcTI",
+    "title": "Amazing Old Lava Flood Coastline in South Iceland",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 151s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.061158+00:00"
+  },
+  {
+    "videoId": "2va8X0P6fJ0",
+    "url": "https://www.youtube.com/watch?v=2va8X0P6fJ0",
+    "title": "Forest BackGround Video : Drone Footage Of Trees In A Forest | 4K Video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 22s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.061352+00:00"
+  },
+  {
+    "videoId": "oAzKoAzaqXE",
+    "url": "https://www.youtube.com/watch?v=oAzKoAzaqXE",
+    "title": "MINI-MEDITATION - Amalfi Coast, Italy",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 83s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.062393+00:00"
+  },
+  {
+    "videoId": "7Z43royqxEI",
+    "url": "https://www.youtube.com/watch?v=7Z43royqxEI",
+    "title": "Amalfi Coast & White Walls Calm Music",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 154s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.062455+00:00"
+  },
+  {
+    "videoId": "birYSCLUnZY",
+    "url": "https://www.youtube.com/watch?v=birYSCLUnZY",
+    "title": "Views of Italy  \ud83c\uddee\ud83c\uddf9 Flying Over Italy Drone 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 141s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.062653+00:00"
+  },
+  {
+    "videoId": "zMh50fCgG8I",
+    "url": "https://www.youtube.com/watch?v=zMh50fCgG8I",
+    "title": "Italian Castle Aerial Orbit | Stock Drone Video of Old Italian Castle in a City | 4k 25fps",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 69s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.062658+00:00"
+  },
+  {
+    "videoId": "5coY93l_fJY",
+    "url": "https://www.youtube.com/watch?v=5coY93l_fJY",
+    "title": "Free stock 4k video clip | nature | 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 22s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.062771+00:00"
+  },
+  {
+    "videoId": "XjDeZizHikY",
+    "url": "https://www.youtube.com/watch?v=XjDeZizHikY",
+    "title": "Banff National Park - Nature Travelogue and Tour Guide Video - Katelyn Dawn",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 17s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.062868+00:00"
+  },
+  {
+    "videoId": "XgL0bbAzr4M",
+    "url": "https://www.youtube.com/watch?v=XgL0bbAzr4M",
+    "title": "Better than Lake Louise? Moraine Lake - Banff Nation Park - Alberta Canada - Most Beautiful View",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 160s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.062975+00:00"
+  },
+  {
+    "videoId": "0OZjmJydUCg",
+    "url": "https://www.youtube.com/watch?v=0OZjmJydUCg",
+    "title": "Swap Your Sound \u2014 Banff Dogsledding",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 43s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.063283+00:00"
+  },
+  {
+    "videoId": "gx_CepN5bhk",
+    "url": "https://www.youtube.com/watch?v=gx_CepN5bhk",
+    "title": "Slow Panning Showing A Little Hill Of Red Rocks In Desert Landscape In 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 15s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.063569+00:00"
+  },
+  {
+    "videoId": "IoDG86SlMsQ",
+    "url": "https://www.youtube.com/watch?v=IoDG86SlMsQ",
+    "title": "Spiral jetty, drone eye view 4K relaxing video mavic pro in Utah",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 35s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.063688+00:00"
+  },
+  {
+    "videoId": "b0OSqlDNSxM",
+    "url": "https://www.youtube.com/watch?v=b0OSqlDNSxM",
+    "title": "Wonderful Utah 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 126s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.063694+00:00"
+  },
+  {
+    "videoId": "WDtzkEI6ykg",
+    "url": "https://www.youtube.com/watch?v=WDtzkEI6ykg",
+    "title": "Go For a Walk in the Desert of #Utah #nature #meditation #walking #virtual #hiking",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bwalk\\b",
+    "rejectedAt": "2026-09-27T05:48:08.063704+00:00"
+  },
+  {
+    "videoId": "XRlxRA0Xmow",
+    "url": "https://www.youtube.com/watch?v=XRlxRA0Xmow",
+    "title": "Stock Video - Aerial view flying high above the desert landscape",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 14s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.063835+00:00"
+  },
+  {
+    "videoId": "cAveA0Yv-mU",
+    "url": "https://www.youtube.com/watch?v=cAveA0Yv-mU",
+    "title": "FPV-Drone enjoying Sunset over Red Rock Canyon ~ Las Vegas",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bfpv\\b",
+    "rejectedAt": "2026-09-27T05:48:08.063855+00:00"
+  },
+  {
+    "videoId": "e1I-Lij2mNg",
+    "url": "https://www.youtube.com/watch?v=e1I-Lij2mNg",
+    "title": "Relaxing Rain Walk at Lake Crescent, Olympic National Park, Binaural Rain Sounds for Relaxing ASMR",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bwalk\\b",
+    "rejectedAt": "2026-09-27T05:48:08.063996+00:00"
+  },
+  {
+    "videoId": "SXXt88CbAkI",
+    "url": "https://www.youtube.com/watch?v=SXXt88CbAkI",
+    "title": "Rising Above the Fog",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 48s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064036+00:00"
+  },
+  {
+    "videoId": "EaQOfLJEAVk",
+    "url": "https://www.youtube.com/watch?v=EaQOfLJEAVk",
+    "title": "Beautiful Pacific Northwest Forest",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 17s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064183+00:00"
+  },
+  {
+    "videoId": "oBl-NqnVJVY",
+    "url": "https://www.youtube.com/watch?v=oBl-NqnVJVY",
+    "title": "Rain Forests of the Pacific Northwest",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 65s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064227+00:00"
+  },
+  {
+    "videoId": "8QRdmcKdOGk",
+    "url": "https://www.youtube.com/watch?v=8QRdmcKdOGk",
+    "title": "pacific northwest rain forrest",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 114s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064232+00:00"
+  },
+  {
+    "videoId": "0w9lhN1ZLlI",
+    "url": "https://www.youtube.com/watch?v=0w9lhN1ZLlI",
+    "title": "More Pacific Northwest Drone video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 164s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064237+00:00"
+  },
+  {
+    "videoId": "4nYiNe7Tt6Q",
+    "url": "https://www.youtube.com/watch?v=4nYiNe7Tt6Q",
+    "title": "Jungle Mist",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 19s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064313+00:00"
+  },
+  {
+    "videoId": "TNH7iAODk40",
+    "url": "https://www.youtube.com/watch?v=TNH7iAODk40",
+    "title": "Aerial View Of A Foggy Landscape (4K UHD)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 54s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064382+00:00"
+  },
+  {
+    "videoId": "2oeSNGJMmnE",
+    "url": "https://www.youtube.com/watch?v=2oeSNGJMmnE",
+    "title": "THE FOG!! When Pacific NW clouds ATTACK!!",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 37s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064387+00:00"
+  },
+  {
+    "videoId": "0hELnks9eoU",
+    "url": "https://www.youtube.com/watch?v=0hELnks9eoU",
+    "title": "KAUAI | 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 174s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.064574+00:00"
+  },
+  {
+    "videoId": "-P-wROJHXNA",
+    "url": "https://www.youtube.com/watch?v=-P-wROJHXNA",
+    "title": "[4K] Anini Beach, Kauai Hawaii | Virtual Walking Tour | Relaxing Travel Simulator",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bwalking\\b",
+    "rejectedAt": "2026-09-27T05:48:08.064660+00:00"
+  },
+  {
+    "videoId": "cWhsoVfVaw0",
+    "url": "https://www.youtube.com/watch?v=cWhsoVfVaw0",
+    "title": "RELAXING #1. KAUAI HD - MEDITATION w/ Nature Techniques / How to MEDITATE Naturally aloha",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bhow to\\b",
+    "rejectedAt": "2026-09-27T05:48:08.064769+00:00"
+  },
+  {
+    "videoId": "TAgg3QptRtQ",
+    "url": "https://www.youtube.com/watch?v=TAgg3QptRtQ",
+    "title": "El Calafate, Perito Moreno Glacier, Patagonia Argentina in 4K HDR",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 142s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065125+00:00"
+  },
+  {
+    "videoId": "WR5zSuAiB7w",
+    "url": "https://www.youtube.com/watch?v=WR5zSuAiB7w",
+    "title": "A visit to the Perito Moreno Glacier in Patagonia, Argentina (Episode 55)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 140s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065170+00:00"
+  },
+  {
+    "videoId": "f9nflmNr2pk",
+    "url": "https://www.youtube.com/watch?v=f9nflmNr2pk",
+    "title": "Perito Moreno Glacier (Boardwalk) - Virtual Walking Tour in 4K - El Calafate, Patagonia",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bwalking\\b",
+    "rejectedAt": "2026-09-27T05:48:08.065182+00:00"
+  },
+  {
+    "videoId": "HRPqBUdaj58",
+    "url": "https://www.youtube.com/watch?v=HRPqBUdaj58",
+    "title": "Drone // Patagonia // South America",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 147s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065462+00:00"
+  },
+  {
+    "videoId": "MLJyU7KIFYg",
+    "url": "https://www.youtube.com/watch?v=MLJyU7KIFYg",
+    "title": "Perito Moreno Glacier in Argentina Patagonia 4K UHD - Ice collapse (\uc544\ub974\ud5e8\ud2f0\ub098 \ud30c\ud0c0\uace0\ub2c8\uc544 \ud398\ub9ac\ud1a0 \ubaa8\ub808\ub178 \ube59\ud558 \uce7c\ube59)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 76s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065467+00:00"
+  },
+  {
+    "videoId": "eOUXXzj19X0",
+    "url": "https://www.youtube.com/watch?v=eOUXXzj19X0",
+    "title": "Travel Patagonia by Drone in 4k (Best of the Patagonia Expedition)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 168s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065518+00:00"
+  },
+  {
+    "videoId": "o30qJ-ujotE",
+    "url": "https://www.youtube.com/watch?v=o30qJ-ujotE",
+    "title": "Perito Moreno",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 11s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065523+00:00"
+  },
+  {
+    "videoId": "JLQyvzeGbZE",
+    "url": "https://www.youtube.com/watch?v=JLQyvzeGbZE",
+    "title": "Perito Moreno Glacier aerial view M4728",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 47s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065528+00:00"
+  },
+  {
+    "videoId": "288tCpfoA5o",
+    "url": "https://www.youtube.com/watch?v=288tCpfoA5o",
+    "title": "(4K) A Beautiful Woman on Mountain Cliff | Natural Wonders",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 47s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065764+00:00"
+  },
+  {
+    "videoId": "nyztN0hIqVA",
+    "url": "https://www.youtube.com/watch?v=nyztN0hIqVA",
+    "title": "Reflective Day to Drone, Cinematic Dronie",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 125s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.065974+00:00"
+  },
+  {
+    "videoId": "hHIV1PuZ0jE",
+    "url": "https://www.youtube.com/watch?v=hHIV1PuZ0jE",
+    "title": "Sunset at Flamingo Lake in Chile (Mavic Pro II)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 44s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.066036+00:00"
+  },
+  {
+    "videoId": "TS9U3f-085Q",
+    "url": "https://www.youtube.com/watch?v=TS9U3f-085Q",
+    "title": "[4K] Okinawa by DRONE: Cape Zanpa at Sunset",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 167s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.066041+00:00"
+  },
+  {
+    "videoId": "Hp_YIDpmmnE",
+    "url": "https://www.youtube.com/watch?v=Hp_YIDpmmnE",
+    "title": "Explore Machu Picchu Peru By Drone",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 145s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.066046+00:00"
+  },
+  {
+    "videoId": "wcF5kBaC-38",
+    "url": "https://www.youtube.com/watch?v=wcF5kBaC-38",
+    "title": "CAMINOS DE GUANAJUATO 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 150s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.066050+00:00"
+  },
+  {
+    "videoId": "U_kV1V_OoTQ",
+    "url": "https://www.youtube.com/watch?v=U_kV1V_OoTQ",
+    "title": "Better Days Will Come (Rook1e - Breathe Slow)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 139s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.066077+00:00"
+  },
+  {
+    "videoId": "ZgaxWi-6sBI",
+    "url": "https://www.youtube.com/watch?v=ZgaxWi-6sBI",
+    "title": "Panoramic view of the great DeSeRt",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 11s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.066081+00:00"
+  },
+  {
+    "videoId": "c4JvwaPAjbc",
+    "url": "https://www.youtube.com/watch?v=c4JvwaPAjbc",
+    "title": "Experience the breathtaking beauty of Halong Bay with our scenic helicopter tour.",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 46s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.066963+00:00"
+  },
+  {
+    "videoId": "MmHQ0W5Fzc8",
+    "url": "https://www.youtube.com/watch?v=MmHQ0W5Fzc8",
+    "title": "Ha Long Bay by Air 06 HD - No Copyright Video - Royalty Free Stock Videos",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 12s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067010+00:00"
+  },
+  {
+    "videoId": "TFaZ_D4ezaE",
+    "url": "https://www.youtube.com/watch?v=TFaZ_D4ezaE",
+    "title": "Vietnam Halong Bay Aerial Photography 03 / \u8d8a\u5357\u4e0b\u9f8d\u7063\u822a\u62cd\u7247\u6bb5 03",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 37s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067015+00:00"
+  },
+  {
+    "videoId": "KYYzlTUZKj4",
+    "url": "https://www.youtube.com/watch?v=KYYzlTUZKj4",
+    "title": "Dragon Legend Cruise | Best drone shots of Halong bay: View from sky (in 4K)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 71s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067020+00:00"
+  },
+  {
+    "videoId": "H-OcQUP_3yw",
+    "url": "https://www.youtube.com/watch?v=H-OcQUP_3yw",
+    "title": "Budget Halong Bay Video Website FTV",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 91s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067215+00:00"
+  },
+  {
+    "videoId": "yo6UZh_ETSY",
+    "url": "https://www.youtube.com/watch?v=yo6UZh_ETSY",
+    "title": "Copyright Free Video No Copyright Video - Aerial view Sea Water Boat HD Nature ShreeFree",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 23s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067251+00:00"
+  },
+  {
+    "videoId": "BacE5VBlnBI",
+    "url": "https://www.youtube.com/watch?v=BacE5VBlnBI",
+    "title": "Entry Stairs Sung Sot Surprise Cave HaLong Bay Vietnam",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 31s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067282+00:00"
+  },
+  {
+    "videoId": "OEdH6zUxVVk",
+    "url": "https://www.youtube.com/watch?v=OEdH6zUxVVk",
+    "title": "HALONG BAY Vietnam | Cat Ba Island | 4K Boat Ride Tour NON-STOP",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\btour\\b",
+    "rejectedAt": "2026-09-27T05:48:08.067459+00:00"
+  },
+  {
+    "videoId": "vjWivNT4YZg",
+    "url": "https://www.youtube.com/watch?v=vjWivNT4YZg",
+    "title": "Chill out in Guilin, China (HD 1080p)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 138s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067706+00:00"
+  },
+  {
+    "videoId": "I-hcXfrRsco",
+    "url": "https://www.youtube.com/watch?v=I-hcXfrRsco",
+    "title": "Slow Motion Video Of Train- 4K Stock Videos | Free stock footage - No Copyright | All Video Free",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 17s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067730+00:00"
+  },
+  {
+    "videoId": "xMrxsiOmTI4",
+    "url": "https://www.youtube.com/watch?v=xMrxsiOmTI4",
+    "title": "MSIA | John-Roger  A Visit to Mystical, Magical Guilin, China",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 142s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067735+00:00"
+  },
+  {
+    "videoId": "t3Qjp-qMyWs",
+    "url": "https://www.youtube.com/watch?v=t3Qjp-qMyWs",
+    "title": "Sunset Cloudy Sky Spring Lake Landscape Nature Background video 4K | No copyright footage",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 53s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067740+00:00"
+  },
+  {
+    "videoId": "m8iVymneIb4",
+    "url": "https://www.youtube.com/watch?v=m8iVymneIb4",
+    "title": "Beautiful China #1",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 121s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067745+00:00"
+  },
+  {
+    "videoId": "cpT6oTdecKw",
+    "url": "https://www.youtube.com/watch?v=cpT6oTdecKw",
+    "title": "Travel around splendid China's landscapes in 2 minutes online",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 139s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067801+00:00"
+  },
+  {
+    "videoId": "GnRfGaw5Qm4",
+    "url": "https://www.youtube.com/watch?v=GnRfGaw5Qm4",
+    "title": "Rizi\u00e8res en terrasse  de Yuanyang, Yunnan | Drone",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 60s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067899+00:00"
+  },
+  {
+    "videoId": "QaDo5Mucs50",
+    "url": "https://www.youtube.com/watch?v=QaDo5Mucs50",
+    "title": "Forest scenery 4k footage",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 115s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067904+00:00"
+  },
+  {
+    "videoId": "f6sO_DgoTc8",
+    "url": "https://www.youtube.com/watch?v=f6sO_DgoTc8",
+    "title": "Panorama of China 20 Days",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 46s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067909+00:00"
+  },
+  {
+    "videoId": "s5u4K5R8zRE",
+    "url": "https://www.youtube.com/watch?v=s5u4K5R8zRE",
+    "title": "Relaxing Sleep Music, Deep Sleep Music, Calm Music, Relaxing Music, Soothing Deep Sleep Music",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 130s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067950+00:00"
+  },
+  {
+    "videoId": "9DSpbhItGHQ",
+    "url": "https://www.youtube.com/watch?v=9DSpbhItGHQ",
+    "title": "Mount Huang, \u9ec4\u5c71, 3D SBS VR video, Stereogram Magic eye video, Tour with Google Earth",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 167s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.067955+00:00"
+  },
+  {
+    "videoId": "aUOTQtR9U6w",
+    "url": "https://www.youtube.com/watch?v=aUOTQtR9U6w",
+    "title": "how to make video in nature",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 52s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068003+00:00"
+  },
+  {
+    "videoId": "V-70Awyey38",
+    "url": "https://www.youtube.com/watch?v=V-70Awyey38",
+    "title": "Snorkeling in the remote Moluccas islands, East Indonesia",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 29s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068102+00:00"
+  },
+  {
+    "videoId": "DTZ3smRSHUs",
+    "url": "https://www.youtube.com/watch?v=DTZ3smRSHUs",
+    "title": "Waste dump with turquoise water now an Instagram destination",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 54s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068154+00:00"
+  },
+  {
+    "videoId": "6Za-vG4StRs",
+    "url": "https://www.youtube.com/watch?v=6Za-vG4StRs",
+    "title": "Palm Trees Against Blue Sky And Sun On Tropical Beach | Stock Footage - Videohive",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 12s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068159+00:00"
+  },
+  {
+    "videoId": "iwPkvjfW2kA",
+    "url": "https://www.youtube.com/watch?v=iwPkvjfW2kA",
+    "title": "BLAUSEE 4K Switzerland \ud83c\udde8\ud83c\udded Ep#2 - 11 mins Summer Virtual Walking Tour in Blausee Nature Park BERN",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\bwalking\\b",
+    "rejectedAt": "2026-09-27T05:48:08.068293+00:00"
+  },
+  {
+    "videoId": "P232z-uL4Js",
+    "url": "https://www.youtube.com/watch?v=P232z-uL4Js",
+    "title": "New Zealand From Above, Drone Landscape Footage, Travel New Zealand By Drone, Tour Of New Zealand",
+    "stage": "TITLE_BLACKLIST",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Title contains non-ambient keyword: \\btour\\b",
+    "rejectedAt": "2026-09-27T05:48:08.068431+00:00"
+  },
+  {
+    "videoId": "swyEQdoluuI",
+    "url": "https://www.youtube.com/watch?v=swyEQdoluuI",
+    "title": "Milford Sound Highway New Zealand Hyperlapse Timelapse",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 15s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068579+00:00"
+  },
+  {
+    "videoId": "Dl4EQDRKt7k",
+    "url": "https://www.youtube.com/watch?v=Dl4EQDRKt7k",
+    "title": "New Zealand by Drone 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 106s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068669+00:00"
+  },
+  {
+    "videoId": "9r36Bh0O9b0",
+    "url": "https://www.youtube.com/watch?v=9r36Bh0O9b0",
+    "title": "Great Barrier Reef Coral - Beautiful & Vibrant",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 17s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068824+00:00"
+  },
+  {
+    "videoId": "tdmpKEbavv4",
+    "url": "https://www.youtube.com/watch?v=tdmpKEbavv4",
+    "title": "Great Barrier Reef beauty",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 7s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.068898+00:00"
+  },
+  {
+    "videoId": "nFbQCH6mz3U",
+    "url": "https://www.youtube.com/watch?v=nFbQCH6mz3U",
+    "title": "giant blue ocean wave breaking in slow motion",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 17s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069079+00:00"
+  },
+  {
+    "videoId": "krVmeoCtn6k",
+    "url": "https://www.youtube.com/watch?v=krVmeoCtn6k",
+    "title": "Aerial top view of turquoise clear sea water with coral reef in Praia do Forte 4k | Free Stock Video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 18s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069167+00:00"
+  },
+  {
+    "videoId": "gSXuLtcL6A8",
+    "url": "https://www.youtube.com/watch?v=gSXuLtcL6A8",
+    "title": "Underwater relaxing \ud83d\udc2c - Marine Monday \ud83e\udddc\u200d\u2640\ufe0f\ud83e\udddc\u200d\u2642\ufe0f [4K] part 9",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 179s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069387+00:00"
+  },
+  {
+    "videoId": "3v_qRddEXEM",
+    "url": "https://www.youtube.com/watch?v=3v_qRddEXEM",
+    "title": "Aerial Footage Shows Great Barrier Reef Coral Bleaching",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 85s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069434+00:00"
+  },
+  {
+    "videoId": "tmKYYq_hl_M",
+    "url": "https://www.youtube.com/watch?v=tmKYYq_hl_M",
+    "title": "PICK UP DESCENDING SLOWLY A SAND DUNE GRADE IN THE NAMIB DESERT, AERIAL VIEW BY DRONE",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 25s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069495+00:00"
+  },
+  {
+    "videoId": "mwL2NxqdkM4",
+    "url": "https://www.youtube.com/watch?v=mwL2NxqdkM4",
+    "title": "Sunset Over the Sand Dunes in the Desert | Stock Footage - Videohive",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 13s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069519+00:00"
+  },
+  {
+    "videoId": "4p64OsPT-14",
+    "url": "https://www.youtube.com/watch?v=4p64OsPT-14",
+    "title": "Desert Flight 4k",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 60s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069617+00:00"
+  },
+  {
+    "videoId": "6_9TP3zhJSw",
+    "url": "https://www.youtube.com/watch?v=6_9TP3zhJSw",
+    "title": "Sunset In The Desert, United Arab Emirates. Camels And Cars Among Sand Dunes, 4K Drone Video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 166s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069622+00:00"
+  },
+  {
+    "videoId": "i926QhiGMvM",
+    "url": "https://www.youtube.com/watch?v=i926QhiGMvM",
+    "title": "Dune 45 Namibia Africa | Watch my Travel Shorts about Namibia @RobsTravelChannel1 - Playlists",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 30s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069626+00:00"
+  },
+  {
+    "videoId": "KCFmUOUtnXE",
+    "url": "https://www.youtube.com/watch?v=KCFmUOUtnXE",
+    "title": "The Great Sand Dune - Raw Aerial Footage",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 94s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069703+00:00"
+  },
+  {
+    "videoId": "LvOJpBpj9pM",
+    "url": "https://www.youtube.com/watch?v=LvOJpBpj9pM",
+    "title": "Sunset in Namibia",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 20s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069708+00:00"
+  },
+  {
+    "videoId": "gv8F4l0NC6w",
+    "url": "https://www.youtube.com/watch?v=gv8F4l0NC6w",
+    "title": "Namib Race 2022:  Dune Heaven in the Great Namib Desert",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 58s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069712+00:00"
+  },
+  {
+    "videoId": "FRX7akHgCAQ",
+    "url": "https://www.youtube.com/watch?v=FRX7akHgCAQ",
+    "title": "Hot Air Balloons At Sunrise | Phantom 3 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 108s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.069925+00:00"
+  },
+  {
+    "videoId": "BaVzEtTRGps",
+    "url": "https://www.youtube.com/watch?v=BaVzEtTRGps",
+    "title": "Hundreds of hot air balloons in spectacular video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 33s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070011+00:00"
+  },
+  {
+    "videoId": "UFJiAk3AxVQ",
+    "url": "https://www.youtube.com/watch?v=UFJiAk3AxVQ",
+    "title": "Hot Air Balloons At Sunrise - Cinematic Drone Free Stock Footage",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 147s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070046+00:00"
+  },
+  {
+    "videoId": "QmUuF8LREjU",
+    "url": "https://www.youtube.com/watch?v=QmUuF8LREjU",
+    "title": "ASMR The sounds of Cappadocia.Turkey",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 49s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070081+00:00"
+  },
+  {
+    "videoId": "HDzyjsKF47M",
+    "url": "https://www.youtube.com/watch?v=HDzyjsKF47M",
+    "title": "SUNRISE INSTANBUL TURKEY (time lapse)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 23s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070086+00:00"
+  },
+  {
+    "videoId": "Mp2cMFci4l0",
+    "url": "https://www.youtube.com/watch?v=Mp2cMFci4l0",
+    "title": "Fabulous sunset on Lake Ontario Pickering  with beautiful and relax guitar music, Adagio in G minor",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 161s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070173+00:00"
+  },
+  {
+    "videoId": "z-nMeoXlHpk",
+    "url": "https://www.youtube.com/watch?v=z-nMeoXlHpk",
+    "title": "sunset drone shot",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 23s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070207+00:00"
+  },
+  {
+    "videoId": "6U7J3yguMG0",
+    "url": "https://www.youtube.com/watch?v=6U7J3yguMG0",
+    "title": "San Diego Sunset, Surf, and DJI Mavic Pro",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 59s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070212+00:00"
+  },
+  {
+    "videoId": "bg7rmAyBxJI",
+    "url": "https://www.youtube.com/watch?v=bg7rmAyBxJI",
+    "title": "hot air balloon ride in cappadocia turkey",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 15s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070217+00:00"
+  },
+  {
+    "videoId": "ZHL_QjB2DFY",
+    "url": "https://www.youtube.com/watch?v=ZHL_QjB2DFY",
+    "title": "Beautiful Ocean and Mountains View- 4K Drone Shot Highlights",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 42s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070221+00:00"
+  },
+  {
+    "videoId": "Vi5N-bBHBLE",
+    "url": "https://www.youtube.com/watch?v=Vi5N-bBHBLE",
+    "title": "Perpetual Sun",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 53s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070343+00:00"
+  },
+  {
+    "videoId": "Xdez_MvoO84",
+    "url": "https://www.youtube.com/watch?v=Xdez_MvoO84",
+    "title": "AERIAL: Birds eye view of Downtown Los Angeles, California intersection traffic with palm trees and",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 14s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070507+00:00"
+  },
+  {
+    "videoId": "kWcQWCJWulA",
+    "url": "https://www.youtube.com/watch?v=kWcQWCJWulA",
+    "title": "Beautiful San Francisco Morning - video of Condo with SoMa skyline.",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 98s too short (< 180s)",
+    "rejectedAt": "2026-09-27T05:48:08.070527+00:00"
+  },
+  {
+    "videoId": "eW-iG7vMGg4",
+    "url": "https://www.youtube.com/watch?v=eW-iG7vMGg4",
+    "title": "4k Video - Glacier Hill Side With Cover - Nature Of Earth - Relaxing hill music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:20.103922+00:00"
+  },
+  {
+    "videoId": "qzGyTtn9ycY",
+    "url": "https://www.youtube.com/watch?v=qzGyTtn9ycY",
+    "title": "SEA ICELAND OCEAN | CALM | RELAXATION | MUSIC | BLACK LISTEN | Full HD 1080p",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1072 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:20.194329+00:00"
+  },
+  {
+    "videoId": "H1g27ZU2sj8",
+    "url": "https://www.youtube.com/watch?v=H1g27ZU2sj8",
+    "title": "Slow TV - FERNIE 2020",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:20.323911+00:00"
+  },
+  {
+    "videoId": "7oaD5xuvUgA",
+    "url": "https://www.youtube.com/watch?v=7oaD5xuvUgA",
+    "title": "Golden hour Sogn og Fjordane, Norway",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:20.632516+00:00"
+  },
+  {
+    "videoId": "TexizxLx6kk",
+    "url": "https://www.youtube.com/watch?v=TexizxLx6kk",
+    "title": "Sunrise DJ Set in Santorini",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 2560x1440 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:22.061543+00:00"
+  },
+  {
+    "videoId": "yL_DSNzNdRc",
+    "url": "https://www.youtube.com/watch?v=yL_DSNzNdRc",
+    "title": "Switzerland 4K - Scenic Relaxation Film With Calming Music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:22.336028+00:00"
+  },
+  {
+    "videoId": "I3-Z-qFKCjA",
+    "url": "https://www.youtube.com/watch?v=I3-Z-qFKCjA",
+    "title": "\u632a\u5a01\u5c71\u6d77 4K\uff5cLofoten, Norway \u00b7 Peaceful Fjords & Mountain Lakes",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (5.1%)",
+    "rejectedAt": "2026-09-27T05:48:22.632897+00:00"
+  },
+  {
+    "videoId": "550Vmhe1yAE",
+    "url": "https://www.youtube.com/watch?v=550Vmhe1yAE",
+    "title": "Glaciers 4K HD Video & Soothing Music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:23.591414+00:00"
+  },
+  {
+    "videoId": "2lfENSZdWG4",
+    "url": "https://www.youtube.com/watch?v=2lfENSZdWG4",
+    "title": "4K Indian ChillOut & Norway Lake | smoothing background music for coffee break",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.15, Waste: 0.17)",
+    "rejectedAt": "2026-09-27T05:48:31.560867+00:00"
+  },
+  {
+    "videoId": "HbLDPBcnaac",
+    "url": "https://www.youtube.com/watch?v=HbLDPBcnaac",
+    "title": "Relaxing Ocean Drone Meditation | 4k Nature Background Music",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.19)",
+    "rejectedAt": "2026-09-27T05:48:31.810146+00:00"
+  },
+  {
+    "videoId": "g8zB-y0DGFk",
+    "url": "https://www.youtube.com/watch?v=g8zB-y0DGFk",
+    "title": "4K video ultra HD | 8K video ultra Relaxing music with Beautiful Nature | 4K Service",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:32.443696+00:00"
+  },
+  {
+    "videoId": "p1_MGCkgYrM",
+    "url": "https://www.youtube.com/watch?v=p1_MGCkgYrM",
+    "title": "Take The Stress Out Of - Winter Season Relax nature Video 4K",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.9%)",
+    "rejectedAt": "2026-09-27T05:48:38.660722+00:00"
+  },
+  {
+    "videoId": "2OEL4P1Rz04",
+    "url": "https://www.youtube.com/watch?v=2OEL4P1Rz04",
+    "title": "The Hidden Valley: Ambient Relaxing Music for Stress Relief, Sleep & Meditation",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:48:39.633149+00:00"
+  },
+  {
+    "videoId": "NBZ5yrM0PP0",
+    "url": "https://www.youtube.com/watch?v=NBZ5yrM0PP0",
+    "title": "1 Hour 4k Mountain Waterfall || Relaxation Video #2",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (78.1%)",
+    "rejectedAt": "2026-09-27T05:48:47.574095+00:00"
+  },
+  {
+    "videoId": "F-1weFCiYBA",
+    "url": "https://www.youtube.com/watch?v=F-1weFCiYBA",
+    "title": "ELEMENTS OF ICELAND - 4K",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.0%)",
+    "rejectedAt": "2026-09-27T05:49:00.414670+00:00"
+  },
+  {
+    "videoId": "vuZTjRwKPuE",
+    "url": "https://www.youtube.com/watch?v=vuZTjRwKPuE",
+    "title": "Amazing Scene of  ALBATROSS BIRD  4K - Scenic Relaxation Film",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.12, Waste: 0.15)",
+    "rejectedAt": "2026-09-27T05:49:08.579167+00:00"
+  },
+  {
+    "videoId": "_fRTJ-LYlW8",
+    "url": "https://www.youtube.com/watch?v=_fRTJ-LYlW8",
+    "title": "Legendary Volcano Trail A for 2023, 2022 and 2021 Volcanoes,  Lava Berms \ud83c\udf0b P1 Parking 24.07.23",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:49:29.007333+00:00"
+  },
+  {
+    "videoId": "3srxdKBYKIg",
+    "url": "https://www.youtube.com/watch?v=3srxdKBYKIg",
+    "title": "Beauty of Waterfalls  4k | Relaxing Waterfall sounds| Niagara Waterfall",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.0%)",
+    "rejectedAt": "2026-09-27T05:49:29.858544+00:00"
+  },
+  {
+    "videoId": "6niFo1LnV64",
+    "url": "https://www.youtube.com/watch?v=6niFo1LnV64",
+    "title": "I smashed the \"lava hut\":) Super sharp, cutty and messy lavafield of 2023. Exploring new lavafield",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.19)",
+    "rejectedAt": "2026-09-27T05:49:31.399203+00:00"
+  },
+  {
+    "videoId": "hLA9Cx7W4Ms",
+    "url": "https://www.youtube.com/watch?v=hLA9Cx7W4Ms",
+    "title": "The Way to the Volcano at Polar Sunrise\ud83c\udf0b Litlihrutur Volcano, Iceland 12.07.23",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (8.3%)",
+    "rejectedAt": "2026-09-27T05:49:32.144012+00:00"
+  },
+  {
+    "videoId": "8mSt_IXOwp0",
+    "url": "https://www.youtube.com/watch?v=8mSt_IXOwp0",
+    "title": "FAROE ISLANDS 2K - Peaceful Music With Beautiful Scenery For Stress Relief",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 2560x1440 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:49:33.080485+00:00"
+  },
+  {
+    "videoId": "Kau59Fhqq78",
+    "url": "https://www.youtube.com/watch?v=Kau59Fhqq78",
+    "title": "Faroe Islands 4K - Scenic Relaxation Film With Calming Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.4%)",
+    "rejectedAt": "2026-09-27T05:49:43.147905+00:00"
+  },
+  {
+    "videoId": "PIkZuGYy2EQ",
+    "url": "https://www.youtube.com/watch?v=PIkZuGYy2EQ",
+    "title": "Scandinavia 4K- Scenic Relaxation Film With Calming Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (3.6%)",
+    "rejectedAt": "2026-09-27T05:49:57.463931+00:00"
+  },
+  {
+    "videoId": "A3lFTphEh6k",
+    "url": "https://www.youtube.com/watch?v=A3lFTphEh6k",
+    "title": "FLYING OVER AMALFI COAST, ITALY in 4K | With Beautiful Relaxing Piano Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.2%)",
+    "rejectedAt": "2026-09-27T05:50:08.336326+00:00"
+  },
+  {
+    "videoId": "JE_TFvAKxGA",
+    "url": "https://www.youtube.com/watch?v=JE_TFvAKxGA",
+    "title": "Amalfi Coast Italy Relaxing 4k Video With Calming Gentle Music No Words | Amalfi ItalyDrone Footage",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:50:10.268329+00:00"
+  },
+  {
+    "videoId": "zGAuQ1AOCgQ",
+    "url": "https://www.youtube.com/watch?v=zGAuQ1AOCgQ",
+    "title": "The Amalfi Coast - CINEMATIC VIDEO",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.14, Waste: 0.17)",
+    "rejectedAt": "2026-09-27T05:50:10.920832+00:00"
+  },
+  {
+    "videoId": "ukE1ND0nhO4",
+    "url": "https://www.youtube.com/watch?v=ukE1ND0nhO4",
+    "title": "Stress Relief Music - Faroe Islands Coastal Waterfall | 3 Hours 4K",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (69.5%)",
+    "rejectedAt": "2026-09-27T05:50:12.929190+00:00"
+  },
+  {
+    "videoId": "HiqJ3TNjRQ0",
+    "url": "https://www.youtube.com/watch?v=HiqJ3TNjRQ0",
+    "title": "Italy 4K - Scenery Relaxation Film - Scenic Drone Film With Calming Music Part-1",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.15)",
+    "rejectedAt": "2026-09-27T05:50:15.516840+00:00"
+  },
+  {
+    "videoId": "zsHAsiVrVnM",
+    "url": "https://www.youtube.com/watch?v=zsHAsiVrVnM",
+    "title": "Italy from above 4k (Ultra HD)\u239cRelaxing Music\u239cEarth from Above\u23a2Tuscany, Venezia, Cinque Terre, Milan",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.18)",
+    "rejectedAt": "2026-09-27T05:50:21.326898+00:00"
+  },
+  {
+    "videoId": "guEgHsiaqs0",
+    "url": "https://www.youtube.com/watch?v=guEgHsiaqs0",
+    "title": "Italy Drone Footage For Relaxing and Study 1 HOUR [4K] | Stress Relief",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.20)",
+    "rejectedAt": "2026-09-27T05:50:27.390840+00:00"
+  },
+  {
+    "videoId": "4bKg4bvkJmU",
+    "url": "https://www.youtube.com/watch?v=4bKg4bvkJmU",
+    "title": "BEAUTIFUL LAKES AT CANADA ROCKIES (BANFF & JASPER)",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:50:32.962432+00:00"
+  },
+  {
+    "videoId": "deEmyFaCFJk",
+    "url": "https://www.youtube.com/watch?v=deEmyFaCFJk",
+    "title": "Day 6: Kootenay and Banff National Parks",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:50:36.225970+00:00"
+  },
+  {
+    "videoId": "z0pksxSQOkc",
+    "url": "https://www.youtube.com/watch?v=z0pksxSQOkc",
+    "title": "\u3010\u4e16\u754c\u907a\u7523-World Heritage Site\u3011\u30ab\u30ca\u30c7\u30a3\u30a2\u30f3\u30fb\u30ed\u30c3\u30ad\u30fc-Canadian Rockies \u266a\u5bdd\u3066\u3082\u9192\u3081\u3066\u3082-flex life",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:50:36.529198+00:00"
+  },
+  {
+    "videoId": "8j0RzuJlWQM",
+    "url": "https://www.youtube.com/watch?v=8j0RzuJlWQM",
+    "title": "French Riviera 4K Flying Over - Scenic Relaxation with Calm Music",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.15, Waste: 0.20)",
+    "rejectedAt": "2026-09-27T05:50:37.918489+00:00"
+  },
+  {
+    "videoId": "LJ1IHlPkC3s",
+    "url": "https://www.youtube.com/watch?v=LJ1IHlPkC3s",
+    "title": "Relaxing Music with Amazing Forest View for Stress Relief , 4k Video",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:50:41.035222+00:00"
+  },
+  {
+    "videoId": "ZRpwW0PwJUw",
+    "url": "https://www.youtube.com/watch?v=ZRpwW0PwJUw",
+    "title": "A Relaxing 4K Drive: Rocky Mountain National Park Loop",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T05:50:50.340988+00:00"
+  },
+  {
+    "videoId": "lu-AtV7f_Gw",
+    "url": "https://www.youtube.com/watch?v=lu-AtV7f_Gw",
+    "title": "Arizona - Scenic Relaxation Film With Calming Music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:51:01.347146+00:00"
+  },
+  {
+    "videoId": "SAjhe-rglag",
+    "url": "https://www.youtube.com/watch?v=SAjhe-rglag",
+    "title": "Desert Dreamscape: Aerial 4K | Kodachrome Basin, Utah | Red Rock Canyons, Geological Wonder",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (3.6%)",
+    "rejectedAt": "2026-09-27T05:51:02.156487+00:00"
+  },
+  {
+    "videoId": "eI-cp4sKb2k",
+    "url": "https://www.youtube.com/watch?v=eI-cp4sKb2k",
+    "title": "Utah 4k - Rich Landscape and Relaxing Music for Stress Relief (4K UHD)",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T05:51:06.014545+00:00"
+  },
+  {
+    "videoId": "yWbR6N5tYaQ",
+    "url": "https://www.youtube.com/watch?v=yWbR6N5tYaQ",
+    "title": "Amazing Bryce Canyon Virtual Hike - 4K Footage for Fitness Equipment/Training Simulators - 1.5 HRS",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (3.6%)",
+    "rejectedAt": "2026-09-27T05:51:21.678851+00:00"
+  },
+  {
+    "videoId": "xW2F6QPFVWw",
+    "url": "https://www.youtube.com/watch?v=xW2F6QPFVWw",
+    "title": "Pacific Northwest Fog",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:51:29.567982+00:00"
+  },
+  {
+    "videoId": "usmqF3YKoRM",
+    "url": "https://www.youtube.com/watch?v=usmqF3YKoRM",
+    "title": "Pacific Northwest Trees & Fog Timelapse | Relaxation Wind Sounds | Nature",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:51:31.753491+00:00"
+  },
+  {
+    "videoId": "H_jiAGmaE9I",
+    "url": "https://www.youtube.com/watch?v=H_jiAGmaE9I",
+    "title": "The Real Pacific Northwest",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (12.0%)",
+    "rejectedAt": "2026-09-27T05:51:31.900097+00:00"
+  },
+  {
+    "videoId": "1LWXoyD52S4",
+    "url": "https://www.youtube.com/watch?v=1LWXoyD52S4",
+    "title": "Drone Forest Flyover  - Pacific Northwest",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 2560x1440 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:51:32.652839+00:00"
+  },
+  {
+    "videoId": "l8Qzyvflv-U",
+    "url": "https://www.youtube.com/watch?v=l8Qzyvflv-U",
+    "title": "Peaceful Beach Waves 2 - Pacific Northwest Coast - Relaxing Nature Sounds, 4K",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (94.1%)",
+    "rejectedAt": "2026-09-27T05:51:34.929830+00:00"
+  },
+  {
+    "videoId": "e997ES3V9Jc",
+    "url": "https://www.youtube.com/watch?v=e997ES3V9Jc",
+    "title": "Healing Hawaii I: The Kauai Experience (1 HR) Nature Relaxation 1080p HD",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:51:35.750041+00:00"
+  },
+  {
+    "videoId": "4OcH2LDzt4E",
+    "url": "https://www.youtube.com/watch?v=4OcH2LDzt4E",
+    "title": "4K Virtual Hike: Hiking Through Pacific Northwest Rainforest Trail (Natural Ambient Sounds)",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.09, Waste: 0.17)",
+    "rejectedAt": "2026-09-27T05:51:45.836788+00:00"
+  },
+  {
+    "videoId": "VHM6bOvHZD4",
+    "url": "https://www.youtube.com/watch?v=VHM6bOvHZD4",
+    "title": "[HD] \"A Day on the Napali Coast\" Kauai Nature Part 1: The Day Begins",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:51:48.958261+00:00"
+  },
+  {
+    "videoId": "3wg51ARDLWE",
+    "url": "https://www.youtube.com/watch?v=3wg51ARDLWE",
+    "title": "Hawaii - Flying over Kauai with Hawaiian Relaxing Music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:51:51.828302+00:00"
+  },
+  {
+    "videoId": "pD9lQIXrraQ",
+    "url": "https://www.youtube.com/watch?v=pD9lQIXrraQ",
+    "title": "Incredible Nature of a Tropical Island in 4K UHD - Kauai Island - Hawaii Relaxation Film",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (5.2%)",
+    "rejectedAt": "2026-09-27T05:52:01.796928+00:00"
+  },
+  {
+    "videoId": "BckzqgWbugc",
+    "url": "https://www.youtube.com/watch?v=BckzqgWbugc",
+    "title": "\"Healing Hawaii II: Oahu\" 4k 1 HR Nature Relaxation\u2122 Experience  (Just Nature Sounds)",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (6.5%)",
+    "rejectedAt": "2026-09-27T05:52:03.025587+00:00"
+  },
+  {
+    "videoId": "TMYnryLpr0M",
+    "url": "https://www.youtube.com/watch?v=TMYnryLpr0M",
+    "title": "Hawaii (Kauai) with Sooting and Relaxing Meditation Music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 640x360 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:52:05.845280+00:00"
+  },
+  {
+    "videoId": "HOqEg51zvNw",
+    "url": "https://www.youtube.com/watch?v=HOqEg51zvNw",
+    "title": "FLYING OVER HAWAII (4K UHD) - Relaxing Music Along With Beautiful Nature (4K Video Ultra HD)",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (6.3%)",
+    "rejectedAt": "2026-09-27T05:52:05.927584+00:00"
+  },
+  {
+    "videoId": "6z0J2snadq4",
+    "url": "https://www.youtube.com/watch?v=6z0J2snadq4",
+    "title": "Hawaii 4K Relaxing Film Calm Music piano",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:52:06.789149+00:00"
+  },
+  {
+    "videoId": "WwsrX93XzWI",
+    "url": "https://www.youtube.com/watch?v=WwsrX93XzWI",
+    "title": "\"Healing Hawaii I: Kauai\" w LIQUID MIND Music 1 HR Nature Relaxation Video 1080p HD",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:52:07.677251+00:00"
+  },
+  {
+    "videoId": "H50MvyIAJnw",
+    "url": "https://www.youtube.com/watch?v=H50MvyIAJnw",
+    "title": "Hawaii 4K UHD \u2013 Discover Paradise Islands, Crystal Waters & Nature Scenes with Calming Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (6.9%)",
+    "rejectedAt": "2026-09-27T05:52:09.617441+00:00"
+  },
+  {
+    "videoId": "EOhDkAFrl-c",
+    "url": "https://www.youtube.com/watch?v=EOhDkAFrl-c",
+    "title": "\"Glacial Relaxation\" 4K Nature + Sound Therapy: Argentina's Perito Moreno + Sacred Ratio Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (37.1%)",
+    "rejectedAt": "2026-09-27T05:52:18.326976+00:00"
+  },
+  {
+    "videoId": "PJ0qehOkjms",
+    "url": "https://www.youtube.com/watch?v=PJ0qehOkjms",
+    "title": "Patagonia in 4K ULTRA HD | Scenic Relaxation with Calming Music",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T05:52:20.794793+00:00"
+  },
+  {
+    "videoId": "GbnMtdRs6xg",
+    "url": "https://www.youtube.com/watch?v=GbnMtdRs6xg",
+    "title": "Patagonia 4K Video",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:52:21.823859+00:00"
+  },
+  {
+    "videoId": "uzIGZzM2GrM",
+    "url": "https://www.youtube.com/watch?v=uzIGZzM2GrM",
+    "title": "Patagonia\u2019s Untamed Beauty 4K: Untouched Wilderness & Incredible Wildlife",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.07, Waste: 0.17)",
+    "rejectedAt": "2026-09-27T05:52:22.707788+00:00"
+  },
+  {
+    "videoId": "OhE4KaeunO4",
+    "url": "https://www.youtube.com/watch?v=OhE4KaeunO4",
+    "title": "Kauai Island, Hawaii, USA in 4K Ultra HD - Part One - \ud83c\udfb5Relaxing Piano Music \ud83c\udfb5Relaxing Sleep Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (10.5%)",
+    "rejectedAt": "2026-09-27T05:52:23.786910+00:00"
+  },
+  {
+    "videoId": "QW0rD5QOrGM",
+    "url": "https://www.youtube.com/watch?v=QW0rD5QOrGM",
+    "title": "Argentina 4K UHD \u2013 Perito Moreno Glacier, Turquoise Lakes & Patagonia Paradise \u00a6 Deep House Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.2%)",
+    "rejectedAt": "2026-09-27T05:52:29.261614+00:00"
+  },
+  {
+    "videoId": "hezFKhfUGLc",
+    "url": "https://www.youtube.com/watch?v=hezFKhfUGLc",
+    "title": "4k Tree grass",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:52:34.262229+00:00"
+  },
+  {
+    "videoId": "rv0y1O9oqjY",
+    "url": "https://www.youtube.com/watch?v=rv0y1O9oqjY",
+    "title": "Patagonia in 4K UHD \ud83c\udf04| Epic Scenic Views with Cinematic Music for Relaxation",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T05:52:34.413012+00:00"
+  },
+  {
+    "videoId": "j4GW3qucE7s",
+    "url": "https://www.youtube.com/watch?v=j4GW3qucE7s",
+    "title": "PERFECT  Scene Patagonia Mountain River  Fitz Roy Argentina Nature Relaxation UHD",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1012 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:52:35.302674+00:00"
+  },
+  {
+    "videoId": "DuSEKPZFy7Q",
+    "url": "https://www.youtube.com/watch?v=DuSEKPZFy7Q",
+    "title": "O INCR\u00cdVEL DESERTO DE SAL DE UYUNI NA BOL\u00cdVIA",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:52:35.488387+00:00"
+  },
+  {
+    "videoId": "N8-Xt9hrrmY",
+    "url": "https://www.youtube.com/watch?v=N8-Xt9hrrmY",
+    "title": "Andean Mountain Wildlife in 4K: Vicu\u00f1a Baby | Nature Relaxation Instrumental Documentary",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (5.7%)",
+    "rejectedAt": "2026-09-27T05:52:38.160836+00:00"
+  },
+  {
+    "videoId": "V52zg2jJDJQ",
+    "url": "https://www.youtube.com/watch?v=V52zg2jJDJQ",
+    "title": "Bolivia 4K drone view \u2022 Stunning footage aerial view of Bolivia | Relaxation film with calming music",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.14, Waste: 0.17)",
+    "rejectedAt": "2026-09-27T05:52:43.363902+00:00"
+  },
+  {
+    "videoId": "2uxyP0IKpZs",
+    "url": "https://www.youtube.com/watch?v=2uxyP0IKpZs",
+    "title": "Japan 4K  Unreal Beauty of Mount Fuji, Timeless Temples & Peaceful Villages",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.2%)",
+    "rejectedAt": "2026-09-27T05:52:56.014860+00:00"
+  },
+  {
+    "videoId": "Jq20ljO-Jjw",
+    "url": "https://www.youtube.com/watch?v=Jq20ljO-Jjw",
+    "title": "\ud83c\uddef\ud83c\uddf5 Japan \u2013 A Calm Geography Journey | Relaxing World Discovery",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:13.203045+00:00"
+  },
+  {
+    "videoId": "BPNSkUbtq4g",
+    "url": "https://www.youtube.com/watch?v=BPNSkUbtq4g",
+    "title": "Vietnam\u2600\ufe0fHalong Bay :  Luxury Athena Cruise ( video 4k )",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:30.616508+00:00"
+  },
+  {
+    "videoId": "RvtFCIJ9d7s",
+    "url": "https://www.youtube.com/watch?v=RvtFCIJ9d7s",
+    "title": "Mount Fuji | 1 Hours of Beautiful View | To Colorful Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (86.5%)",
+    "rejectedAt": "2026-09-27T05:53:30.799252+00:00"
+  },
+  {
+    "videoId": "z5CQ3fszrNM",
+    "url": "https://www.youtube.com/watch?v=z5CQ3fszrNM",
+    "title": "Japan 4K | Discover Timeless Beauty \u2013 Cherry Blossoms, Temples & Serene Landscapes",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.15)",
+    "rejectedAt": "2026-09-27T05:53:32.448409+00:00"
+  },
+  {
+    "videoId": "eAd0q0b2a0U",
+    "url": "https://www.youtube.com/watch?v=eAd0q0b2a0U",
+    "title": "\u2705 Vietnam's Real Nature! Fascinating Halong Bay & More!",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:33.414060+00:00"
+  },
+  {
+    "videoId": "X6xqMy3L_nU",
+    "url": "https://www.youtube.com/watch?v=X6xqMy3L_nU",
+    "title": "BEST UHD DRONE FOOTAGE OF NATURE WITH SOOTHING AND CALM MUSIC 2020",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:34.139117+00:00"
+  },
+  {
+    "videoId": "KXtxwl2jK4Y",
+    "url": "https://www.youtube.com/watch?v=KXtxwl2jK4Y",
+    "title": "Ha Long Bay in the mist, Vietnam to music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 960x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:34.904508+00:00"
+  },
+  {
+    "videoId": "KgI5kx3-f38",
+    "url": "https://www.youtube.com/watch?v=KgI5kx3-f38",
+    "title": "\u0647\u0627 \u0644\u0648\u0646\u062c \u0628\u0627\u064a(\u062c\u0645\u0627\u0644 \u0627\u0644\u0637\u0628\u064a\u0639\u0647 \u0641\u064a \u0641\u064a\u062a\u0646\u0627\u0645)",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:39.758607+00:00"
+  },
+  {
+    "videoId": "wgWjn9PjiMU",
+    "url": "https://www.youtube.com/watch?v=wgWjn9PjiMU",
+    "title": "China 4K \u2014 The Dreamlike Landscapes the World Still Doesn\u2019t Know | Cinematic Travel Film",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.7%)",
+    "rejectedAt": "2026-09-27T05:53:41.878050+00:00"
+  },
+  {
+    "videoId": "CU2iHyLiiv0",
+    "url": "https://www.youtube.com/watch?v=CU2iHyLiiv0",
+    "title": "China amazing places relax Music  in 4K video UHD -",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:49.049590+00:00"
+  },
+  {
+    "videoId": "9DLYa55tVoQ",
+    "url": "https://www.youtube.com/watch?v=9DLYa55tVoQ",
+    "title": "Cities Of China in 4k",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.15, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T05:53:51.297581+00:00"
+  },
+  {
+    "videoId": "h_egx750R9M",
+    "url": "https://www.youtube.com/watch?v=h_egx750R9M",
+    "title": "Landscapes in china",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 640x480 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:56.026833+00:00"
+  },
+  {
+    "videoId": "3qR_l25v9Eo",
+    "url": "https://www.youtube.com/watch?v=3qR_l25v9Eo",
+    "title": "Bhojpur Arun River leguwa Drone Video || River That Flows From China To Nepal ||",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:57.052085+00:00"
+  },
+  {
+    "videoId": "2odSeiHzZ3M",
+    "url": "https://www.youtube.com/watch?v=2odSeiHzZ3M",
+    "title": "Beautiful Chinese Scenery Video & Instrumental Music 2 Hours RELAXING MUSIC HD 1080P Screensaver",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:53:57.783766+00:00"
+  },
+  {
+    "videoId": "0AKaF1WbGJU",
+    "url": "https://www.youtube.com/watch?v=0AKaF1WbGJU",
+    "title": "Wonders of China 4K UHD | Across Dragon Mountains, Crystal Lakes & Sacred Valleys",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.14)",
+    "rejectedAt": "2026-09-27T05:54:00.727205+00:00"
+  },
+  {
+    "videoId": "ZZxC5w51LLI",
+    "url": "https://www.youtube.com/watch?v=ZZxC5w51LLI",
+    "title": "Music perceptions / only fish video/ calming video/ mind relax/relaxdaily.",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:54:12.649584+00:00"
+  },
+  {
+    "videoId": "2UrejqjRp9k",
+    "url": "https://www.youtube.com/watch?v=2UrejqjRp9k",
+    "title": "Unseen China | A Land of Secrets, Ancient Wonders & Unreal Views | Travel 8K",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (6.3%)",
+    "rejectedAt": "2026-09-27T05:54:12.896142+00:00"
+  },
+  {
+    "videoId": "xnzkDohICRU",
+    "url": "https://www.youtube.com/watch?v=xnzkDohICRU",
+    "title": "Relaxation Music 4K | River Stream Sound | For Sleep, Study and Meditation | Avoid Insomnia | Calm",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.15, Waste: 0.17)",
+    "rejectedAt": "2026-09-27T05:54:15.772297+00:00"
+  },
+  {
+    "videoId": "a4tYuLwYsTM",
+    "url": "https://www.youtube.com/watch?v=a4tYuLwYsTM",
+    "title": "Calming \ud83c\udf34 Ocean Waves & Nature Sounds for Study & Focus 12H 4K \ud83c\udf0a",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (40.6%)",
+    "rejectedAt": "2026-09-27T05:54:22.547596+00:00"
+  },
+  {
+    "videoId": "Hbp_IsXv82o",
+    "url": "https://www.youtube.com/watch?v=Hbp_IsXv82o",
+    "title": "4K UHD - Daily Mindfulness #1 - Alpine Lakes Pukaki and Tekapo - Ambient Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (23.2%)",
+    "rejectedAt": "2026-09-27T05:54:22.604322+00:00"
+  },
+  {
+    "videoId": "GQ8hv4PSr5g",
+    "url": "https://www.youtube.com/watch?v=GQ8hv4PSr5g",
+    "title": "CARIBBEAN PARADISE REVEALED IN STUNNING 4K DRONE FOOTAGE | Paradise Blue Waters & Tropical Island",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.3%)",
+    "rejectedAt": "2026-09-27T05:54:30.074764+00:00"
+  },
+  {
+    "videoId": "zxhnVliirLM",
+    "url": "https://www.youtube.com/watch?v=zxhnVliirLM",
+    "title": "New Zealand 4K Drone Shots",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.0%)",
+    "rejectedAt": "2026-09-27T05:54:35.051420+00:00"
+  },
+  {
+    "videoId": "9RggwHo81qE",
+    "url": "https://www.youtube.com/watch?v=9RggwHo81qE",
+    "title": "Stunning Coral Reefs of the Great Barrier Reef: A Marine Life Journey",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:54:36.169975+00:00"
+  },
+  {
+    "videoId": "kbVhfs6OF8Y",
+    "url": "https://www.youtube.com/watch?v=kbVhfs6OF8Y",
+    "title": "4K Great Barrier Reef Virtual Dive | Deep Ocean ASMR & Marine Life (No Talking) | ASMR Nature Clips",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.10, Waste: 0.15)",
+    "rejectedAt": "2026-09-27T05:54:38.381137+00:00"
+  },
+  {
+    "videoId": "LstDTX3MDw0",
+    "url": "https://www.youtube.com/watch?v=LstDTX3MDw0",
+    "title": "Great Barrier Reef 4K: Dive into the World's Most Beautiful Reef",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.15)",
+    "rejectedAt": "2026-09-27T05:54:49.168659+00:00"
+  },
+  {
+    "videoId": "RPM2PDgNA-I",
+    "url": "https://www.youtube.com/watch?v=RPM2PDgNA-I",
+    "title": "Coral Reef B-Roll",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Extraction failed: ERROR: [youtube] RPM2PDgNA-I: This video is not available",
+    "rejectedAt": "2026-09-27T05:54:49.712356+00:00"
+  },
+  {
+    "videoId": "jCsjjof4zU4",
+    "url": "https://www.youtube.com/watch?v=jCsjjof4zU4",
+    "title": "beautiful Underwater Footage 4K video download.",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:54:50.743989+00:00"
+  },
+  {
+    "videoId": "pqTB5TJcsb0",
+    "url": "https://www.youtube.com/watch?v=pqTB5TJcsb0",
+    "title": "Australia 4K: Nature Relaxation & Meditation Through Coastal Wonders | Scenic 4K by John",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (5.1%)",
+    "rejectedAt": "2026-09-27T05:54:50.815384+00:00"
+  },
+  {
+    "videoId": "zQ8caaUxIvY",
+    "url": "https://www.youtube.com/watch?v=zQ8caaUxIvY",
+    "title": "\ud83d\udc1f Coral Reef Aquarium Fish Tank with Water Sound - Tropical Fish, Screensaver 10 Hours",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:54:52.128303+00:00"
+  },
+  {
+    "videoId": "GVKwp05ybLY",
+    "url": "https://www.youtube.com/watch?v=GVKwp05ybLY",
+    "title": "BIOPIXEL 4K GREAT BARRIER REEF SHOWREEL",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (5.6%)",
+    "rejectedAt": "2026-09-27T05:54:53.012742+00:00"
+  },
+  {
+    "videoId": "4MdlGicHKUo",
+    "url": "https://www.youtube.com/watch?v=4MdlGicHKUo",
+    "title": "Stunning 4K Underwater Footage with Relaxing Music for Stress Relief - Colorful Sea Life in 4K Video",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:54:55.101850+00:00"
+  },
+  {
+    "videoId": "5auUlL9P2QI",
+    "url": "https://www.youtube.com/watch?v=5auUlL9P2QI",
+    "title": "Ocean 4K Sea Creatures vs Chill Out Music Relaxing 021 TCD Nature",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (10.7%)",
+    "rejectedAt": "2026-09-27T05:55:02.307084+00:00"
+  },
+  {
+    "videoId": "mTKKsJ3kYvo",
+    "url": "https://www.youtube.com/watch?v=mTKKsJ3kYvo",
+    "title": "Amazing Ocean Underwater Documentary, 4K 60fps Ultra HD",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.08, Waste: 0.13)",
+    "rejectedAt": "2026-09-27T05:55:03.399119+00:00"
+  },
+  {
+    "videoId": "xDsjw0rBZK0",
+    "url": "https://www.youtube.com/watch?v=xDsjw0rBZK0",
+    "title": "Desert Drone Ariel Footage | no copyright video | royalty free footage",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:03.573024+00:00"
+  },
+  {
+    "videoId": "iblhJjC9-FA",
+    "url": "https://www.youtube.com/watch?v=iblhJjC9-FA",
+    "title": "The Deserts 4K Relax Video Enjoy the music",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:04.514349+00:00"
+  },
+  {
+    "videoId": "pIRl0vFdO2s",
+    "url": "https://www.youtube.com/watch?v=pIRl0vFdO2s",
+    "title": "Sahara Desert & Dubai Desert,  Drone footage\ud83c\udfdc\ufe0f( no copyright)",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Extraction failed: ERROR: [youtube] pIRl0vFdO2s: This video is not available",
+    "rejectedAt": "2026-09-27T05:55:04.968779+00:00"
+  },
+  {
+    "videoId": "tN2nA_yr0qc",
+    "url": "https://www.youtube.com/watch?v=tN2nA_yr0qc",
+    "title": "Relaxing Ambient Music \u25c6 Beautiful Cappadocia Scenes",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:08.950857+00:00"
+  },
+  {
+    "videoId": "w_7Ph-4ABnU",
+    "url": "https://www.youtube.com/watch?v=w_7Ph-4ABnU",
+    "title": "\u25b6\ufe0f FALLING IN LOVE WITH CAPPADOCIA | Relaxing Piano Music [ Feel Good + Nature ]",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:09.852688+00:00"
+  },
+  {
+    "videoId": "KEQFROIGcmo",
+    "url": "https://www.youtube.com/watch?v=KEQFROIGcmo",
+    "title": "Stunning Ocean Water Slow Motion 4K \u2014 Beaches/Waterfalls Nature Stress Relief Screensaver (No Sound)",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.1%)",
+    "rejectedAt": "2026-09-27T05:55:11.850854+00:00"
+  },
+  {
+    "videoId": "eayUl5TK8Q8",
+    "url": "https://www.youtube.com/watch?v=eayUl5TK8Q8",
+    "title": "Beautiful Hot Air Balloons, Amazing Hot Balloons 4k Ultra HD, FV Creative TV Hafiz Taha Shahid Khan",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:12.610067+00:00"
+  },
+  {
+    "videoId": "UtA6SQoq5Y4",
+    "url": "https://www.youtube.com/watch?v=UtA6SQoq5Y4",
+    "title": "Festival of Hot Air Balloons - Drone View in 4K UHD | Cinematography Pro",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.0%)",
+    "rejectedAt": "2026-09-27T05:55:13.465052+00:00"
+  },
+  {
+    "videoId": "0P4zBY0wIwY",
+    "url": "https://www.youtube.com/watch?v=0P4zBY0wIwY",
+    "title": "Beautiful views of hot air balloon flights in Cappadocia in Turkey.",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:14.454466+00:00"
+  },
+  {
+    "videoId": "O_Te-g-l37g",
+    "url": "https://www.youtube.com/watch?v=O_Te-g-l37g",
+    "title": "Turkey 4K - Calming & Scenic Relaxation with soothing piano music | Turkey scenic relaxation",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (7.0%)",
+    "rejectedAt": "2026-09-27T05:55:14.998982+00:00"
+  },
+  {
+    "videoId": "59kjecmXo0s",
+    "url": "https://www.youtube.com/watch?v=59kjecmXo0s",
+    "title": "AQUARIUM coral reef with water sound 1 Hours for Meditation Relaxation Sleeping #RELAXTIME",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1920x1080 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:15.903921+00:00"
+  },
+  {
+    "videoId": "AxGJjr7xoPE",
+    "url": "https://www.youtube.com/watch?v=AxGJjr7xoPE",
+    "title": "A Giant Among Earth Satellites - International Space Station - Science at NASA",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:21.205282+00:00"
+  },
+  {
+    "videoId": "lzLQoYuDEmc",
+    "url": "https://www.youtube.com/watch?v=lzLQoYuDEmc",
+    "title": "10 More Years International Space Station - ISS - Science at NASA",
+    "stage": "SUB_4K_RESOLUTION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream 1280x720 < 3840x2160 (True 4K required)",
+    "rejectedAt": "2026-09-27T05:55:22.361425+00:00"
+  },
+  {
+    "videoId": "Jlc0Sbt5FWg",
+    "url": "https://www.youtube.com/watch?v=Jlc0Sbt5FWg",
+    "title": "Turkey In 8K Ultra HD | Flying in a Hot Air Balloon in Cappadocia",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.10, Waste: 0.12)",
+    "rejectedAt": "2026-09-27T05:55:25.319710+00:00"
+  },
+  {
+    "videoId": "HRKvGQgJLW8",
+    "url": "https://www.youtube.com/watch?v=HRKvGQgJLW8",
+    "title": "test 4k",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (59.2%)",
+    "rejectedAt": "2026-09-27T05:55:30.223576+00:00"
+  },
+  {
+    "videoId": "wcqzzy8_efU",
+    "url": "https://www.youtube.com/watch?v=wcqzzy8_efU",
+    "title": "GREENLAND \ud83c\uddec\ud83c\uddf1 Gr\u00f8nland Drone Aerial 4K | Denmark Danmark",
+    "stage": "GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "POLYCHRONIS",
+    "reason": "Persistent corner text watermark throughout the video and relatively frequent jump-cuts fail visual purity guidelines.",
+    "rejectedAt": "2026-09-27T05:56:00.352015+00:00"
+  },
+  {
+    "videoId": "iNDrNlvoTMQ",
+    "url": "https://www.youtube.com/watch?v=iNDrNlvoTMQ",
+    "title": "Aerials: Melbu, Northern Norway",
+    "stage": "GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "imagesofnorway.com",
+    "reason": "The video features smooth aerial views of Melbu, but contains a persistent corner watermark and static graphic elements that disqualify it from screensaver use.",
+    "rejectedAt": "2026-09-27T05:56:11.011853+00:00"
+  },
+  {
+    "videoId": "1gacLMrKCOQ",
+    "url": "https://www.youtube.com/watch?v=1gacLMrKCOQ",
+    "title": "ICELAND Experience majestic landscapes itinerary | Rocks and Plains | 4K drone",
+    "stage": "GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "TRAVELOHLIX",
+    "reason": "The video contains prominent and persistent stationary watermarks/logos (TRAVELOHLIX) throughout, features visible humans and cars in multiple aerial shots, uses fast and amateur drone pans/cuts violating Apple TV screensaver standards, and has rapid jump cuts.",
+    "rejectedAt": "2026-09-27T05:56:22.148229+00:00"
+  },
+  {
+    "videoId": "mKY84Ac9YKw",
+    "url": "https://www.youtube.com/watch?v=mKY84Ac9YKw",
+    "title": "4K Continuous 1 hour relaxation music with Snow Scenery Videos",
+    "stage": "GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "The video fails on several criteria. It uses extremely rapid, jerky, and jarring jump cuts between shots rather than the slow, fluid, and meditative pacing required for an Apple TV-style screensaver. Furthermore, it features human presence (skiers) in several shots and the overall camera movement is too active and unrefined, lacking the professional, stabilized quality associated with high-end aerial cinematography.",
+    "rejectedAt": "2026-09-27T05:56:44.606994+00:00"
   }
 ]
