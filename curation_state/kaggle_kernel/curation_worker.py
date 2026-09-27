@@ -519,9 +519,10 @@ for item in raw_candidates:
     title = item.get('title', '')
     vid = item['videoId']
     
-    # Only filter out clips that are too short for screensavers (< 3 min)
-    if duration and duration < 180:
-        record_rejection(vid, title, "METADATA_DURATION", f"Duration {duration}s too short (< 180s)")
+    # Optimal screensaver duration: 3 to 15 minutes (180s to 900s)
+    # Prevents Google Gemini TPM token exhaustion from 1-hour / 7-hour video token payloads
+    if duration and (duration < 180 or duration > 900):
+        record_rejection(vid, title, "METADATA_DURATION", f"Duration {duration}s outside optimal screensaver window (180s–900s)")
         continue
         
     title_lower = title.lower()
@@ -859,6 +860,7 @@ def audit_single_candidate(item, idx, total_count):
     data = None
     combos = quota_scheduler.get_candidate_combos(idx)
     timeout_count = 0
+    token_limit_count = 0
 
     for attempt in range(4):
         for c_idx, model_name in combos:
@@ -901,8 +903,13 @@ def audit_single_candidate(item, idx, total_count):
                     quota_scheduler.mark_key_disabled(c_idx)
                     print(f"   🚫 [{vid}] Key #{c_idx+1} disabled/unauthenticated. Permanently excluded.")
                 elif "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                    token_limit_count += 1
                     quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
-                    print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s). Rotating...")
+                    print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s, 429 count {token_limit_count}/2). Rotating...")
+                    if token_limit_count >= 2:
+                        print(f"   ⚠️ [{vid}] Video token payload exceeds Gemini limits (2x 429). Skipping candidate.")
+                        record_rejection(vid, title, "TOKEN_LIMIT_EXCEEDED", "Exceeds Google Gemini TPM token budget")
+                        break
                 elif "503" in err_msg or "UNAVAILABLE" in err_msg:
                     quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
                     print(f"   ⚠️ [{vid}] {model_name} busy on Key #{c_idx+1}. Rotating...")
@@ -932,7 +939,7 @@ def audit_single_candidate(item, idx, total_count):
                 sys.stdout.flush()
                 time.sleep(0.2)
 
-        if data or timeout_count >= 2:
+        if data or timeout_count >= 2 or token_limit_count >= 2:
             break
         if attempt < 3:
             print(f"   ⏳ [{vid}] All keys/models on temporary cooldown. Pausing 6s for cooldown window to clear (attempt {attempt+1}/3)...")
