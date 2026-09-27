@@ -380,6 +380,16 @@ object VideoPlayerHelper {
             return Pair(0, duration)
         }
 
+        // For curated YouTube media with AI trims, respect startTime and endTime
+        val isCurated = media.source == AerialMediaSource.YOUTUBE &&
+            (media.metadata.startTimeSeconds > 0 || media.metadata.endTimeSeconds > 0)
+        val curatedStartMs = (media.metadata.startTimeSeconds * 1000L).coerceAtLeast(0L)
+        val curatedEndMs = if (media.metadata.endTimeSeconds > 0) {
+            (media.metadata.endTimeSeconds * 1000L).coerceAtMost(effectiveDuration)
+        } else {
+            effectiveDuration
+        }
+
         if (!isLengthLimited && playbackPolicy.randomStartEnabled) {
             Timber.i("Calculating random start position...")
             val range = GeneralPrefs.randomStartPositionRange.toInt()
@@ -395,32 +405,40 @@ object VideoPlayerHelper {
             when (playbackPolicy.limitMode) {
                 LimitLongerVideos.LIMIT -> {
                     Timber.i("Calculating long video type... obey limit, play until time limit")
+                    val start = if (isCurated) curatedStartMs else 0L
+                    val allowedSpan = if (isCurated) (curatedEndMs - curatedStartMs).coerceAtLeast(0L) else effectiveDuration
                     val duration =
-                        if (maxVideoLength >= effectiveDuration) {
+                        if (maxVideoLength >= allowedSpan) {
                             Timber.i("Using video duration as limit (shorter than max!)")
-                            effectiveDuration
+                            curatedEndMs
                         } else {
                             Timber.i("Using user limit")
-                            maxVideoLength
+                            start + maxVideoLength
                         }
-                    return Pair(0, duration)
+                    return Pair(start, duration)
                 }
 
                 LimitLongerVideos.SEGMENT -> {
                     Timber.i("Calculating long video type... play random segment")
-                    return calculateRandomSegment(effectiveDuration, maxVideoLength)
+                    val mask = media.metadata.consumedSegmentsMask
+                    return calculateRandomSegment(
+                        duration = if (isCurated) curatedEndMs else effectiveDuration,
+                        maxLength = maxVideoLength,
+                        consumedMask = mask,
+                        introSkipMs = if (isCurated) curatedStartMs else INTRO_SKIP_MS,
+                    )
                 }
 
                 else -> {
                     Timber.i("Calculating long video type... ignore limit, play full video")
-                    return Pair(0, effectiveDuration)
+                    return Pair(if (isCurated) curatedStartMs else 0L, if (isCurated) curatedEndMs else effectiveDuration)
                 }
             }
         }
 
         // Use normal start + end/duration
         Timber.i("Calculating normal video type...")
-        return Pair(0, effectiveDuration)
+        return Pair(if (isCurated) curatedStartMs else 0L, if (isCurated) curatedEndMs else effectiveDuration)
     }
 
     private fun resolvePlaybackPolicy(
@@ -487,6 +505,7 @@ object VideoPlayerHelper {
         maxLength: Long,
         consumedMask: Long = 0L,
         random: Random = Random.Default,
+        introSkipMs: Long = INTRO_SKIP_MS,
     ): Pair<Long, Long> {
         if (duration <= 0 || maxLength < TEN_SECONDS) {
             Timber.e("Invalid duration or max length: duration=$duration, maxLength=$maxLength")
@@ -499,7 +518,7 @@ object VideoPlayerHelper {
                 segmentDurationMs = maxLength,
                 currentMask = consumedMask,
                 random = random,
-                introSkipMs = INTRO_SKIP_MS,
+                introSkipMs = introSkipMs,
                 outroGuardMs = OUTRO_GUARD_MS,
             )
         Timber.i("64-bit segment: [${res.segmentIndex}] ${res.startMs.milliseconds} - ${res.endMs.milliseconds} (mask=0x${res.updatedMask.toString(16)}, rollover=${res.isRollover})")

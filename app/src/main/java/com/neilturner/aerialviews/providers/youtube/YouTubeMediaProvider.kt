@@ -186,6 +186,10 @@ class YouTubeMediaProvider(
             metadata =
                 AerialMediaMetadata(
                     shortDescription = entry.title,
+                    startTimeSeconds = entry.startTime,
+                    endTimeSeconds = entry.endTime,
+                    consumedSegmentsMask = entry.consumedSegmentsMask,
+                    oledBurnInSafe = entry.oledBurnInSafety == "SAFE",
                     exif =
                         AerialExifMetadata(
                             description = entry.videoId,

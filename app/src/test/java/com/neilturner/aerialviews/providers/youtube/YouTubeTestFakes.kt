@@ -99,6 +99,25 @@ internal class FakeYouTubeCacheDao(
         return count
     }
 
+    override suspend fun updateCuratedMetadata(
+        videoId: String,
+        startTime: Int,
+        endTime: Int,
+        biome: String,
+        oledBurnInSafety: String,
+    ): Int {
+        val before = entries.firstOrNull { it.videoId == videoId } ?: return 0
+        updateEntry(videoId) {
+            it.copy(
+                startTime = startTime,
+                endTime = endTime,
+                biome = biome,
+                oledBurnInSafety = oledBurnInSafety,
+            )
+        }
+        return 1
+    }
+
     override suspend fun deleteByNotInCategories(allowedCategoryKeys: List<String>): Int {
         val before = entries.size
         entries.removeAll { !it.isBad && it.categoryKey.isNotBlank() && it.categoryKey !in allowedCategoryKeys }

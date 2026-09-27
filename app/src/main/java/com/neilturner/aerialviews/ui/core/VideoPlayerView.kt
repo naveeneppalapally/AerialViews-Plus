@@ -181,8 +181,16 @@ class VideoPlayerView
                         state.startPosition = playbackParams.first
                         state.endPosition = playbackParams.second
                     }
+                    val isCuratedYouTube = playableMedia.source == AerialMediaSource.YOUTUBE &&
+                        (playableMedia.metadata.startTimeSeconds > 0 || playableMedia.metadata.endTimeSeconds > 0)
                     val initialStartPositionMs =
-                        if (state.startPosition > 0L) state.startPosition else computeInitialYouTubeStartPosition(playableMedia)
+                        if (isCuratedYouTube) {
+                            state.startPosition
+                        } else if (state.startPosition > 0L) {
+                            state.startPosition
+                        } else {
+                            computeInitialYouTubeStartPosition(playableMedia)
+                        }
                     if (initialStartPositionMs > 0L) {
                         Log.i("VideoPlayerView", "Applying initial YouTube start during prepare: ${initialStartPositionMs.milliseconds}")
                     }
@@ -819,6 +827,9 @@ class VideoPlayerView
         private fun computeInitialYouTubeStartPosition(media: AerialMedia): Long {
             if (media.source != AerialMediaSource.YOUTUBE) {
                 return 0L
+            }
+            if (media.metadata.startTimeSeconds > 0 || media.metadata.endTimeSeconds > 0) {
+                return (media.metadata.startTimeSeconds * 1000L).coerceAtLeast(0L)
             }
 
             val knownDurationMs = (media.metadata.exif.durationSeconds ?: 0).toLong() * 1000L

@@ -249,12 +249,14 @@ class YouTubeSourceRepository(
     suspend fun seedCacheIfEmpty() {
         withContext(Dispatchers.IO) {
             try {
-                if (cacheDao.countGoodEntries() > 0) {
-                    return@withContext
-                }
                 val assetManager = runCatching { context.assets }.getOrNull() ?: return@withContext
                 val jsonString = runCatching {
-                    assetManager.open("curated_youtube_seed.json").bufferedReader().use { it.readText() }
+                    val gzStream = runCatching { assetManager.open("curated_youtube_seed.json.gz") }.getOrNull()
+                    if (gzStream != null) {
+                        java.util.zip.GZIPInputStream(gzStream).bufferedReader().use { it.readText() }
+                    } else {
+                        assetManager.open("curated_youtube_seed.json").bufferedReader().use { it.readText() }
+                    }
                 }.getOrNull() ?: return@withContext
 
                 val jsonArray = org.json.JSONArray(jsonString)
@@ -268,6 +270,10 @@ class YouTubeSourceRepository(
                     val durationSeconds = obj.optInt("durationSeconds", 0)
                     val categoryKey = obj.optString("categoryKey", "")
                     val videoPageUrl = obj.optString("videoPageUrl", "https://www.youtube.com/watch?v=$videoId")
+                    val startTime = obj.optInt("startTime", 0)
+                    val endTime = obj.optInt("endTime", durationSeconds)
+                    val biome = obj.optString("biome", "")
+                    val oledBurnInSafety = obj.optString("oledBurnInSafety", "SAFE")
                     seedEntries.add(
                         YouTubeCacheEntity(
                             videoId = videoId,
@@ -281,12 +287,27 @@ class YouTubeSourceRepository(
                             streamUrlExpiresAt = 0L,
                             searchCachedAt = now,
                             searchQuery = "seed:$categoryKey",
-                        )
+                            startTime = startTime,
+                            endTime = endTime,
+                            biome = biome,
+                            oledBurnInSafety = oledBurnInSafety,
+                        ),
                     )
                 }
                 if (seedEntries.isNotEmpty()) {
                     cacheDao.insertIgnore(seedEntries)
-                    Timber.tag(TAG).i("Seeded YouTube cache with %s pristine curated entries", seedEntries.size)
+                    for (entry in seedEntries) {
+                        if (entry.startTime > 0 || entry.endTime > 0 || entry.biome.isNotBlank()) {
+                            cacheDao.updateCuratedMetadata(
+                                videoId = entry.videoId,
+                                startTime = entry.startTime,
+                                endTime = entry.endTime,
+                                biome = entry.biome,
+                                oledBurnInSafety = entry.oledBurnInSafety,
+                            )
+                        }
+                    }
+                    Timber.tag(TAG).i("Seeded/updated YouTube cache with %s pristine curated entries", seedEntries.size)
                 }
             } catch (e: Exception) {
                 Timber.tag(TAG).w(e, "Failed to seed YouTube cache from assets")

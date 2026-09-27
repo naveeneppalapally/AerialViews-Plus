@@ -20,4 +20,8 @@ data class YouTubeCacheEntity(
     val isBad: Boolean = false,
     val lastPlayedAt: Long = 0L,
     val consumedSegmentsMask: Long = 0L,
+    val startTime: Int = 0,
+    val endTime: Int = 0,
+    val biome: String = "",
+    val oledBurnInSafety: String = "SAFE",
 )

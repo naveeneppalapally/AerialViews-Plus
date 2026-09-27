@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [YouTubeCacheEntity::class, YouTubeWatchHistoryEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = false,
 )
 abstract class YouTubeCacheDatabase : RoomDatabase() {
@@ -92,6 +92,23 @@ abstract class YouTubeCacheDatabase : RoomDatabase() {
                     )
                 }
             }
+        private val MIGRATION_8_9 =
+            object : Migration(8, 9) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "ALTER TABLE youtube_cache ADD COLUMN startTime INTEGER NOT NULL DEFAULT 0",
+                    )
+                    db.execSQL(
+                        "ALTER TABLE youtube_cache ADD COLUMN endTime INTEGER NOT NULL DEFAULT 0",
+                    )
+                    db.execSQL(
+                        "ALTER TABLE youtube_cache ADD COLUMN biome TEXT NOT NULL DEFAULT ''",
+                    )
+                    db.execSQL(
+                        "ALTER TABLE youtube_cache ADD COLUMN oledBurnInSafety TEXT NOT NULL DEFAULT 'SAFE'",
+                    )
+                }
+            }
 
         @Volatile
         private var instance: YouTubeCacheDatabase? = null
@@ -105,7 +122,16 @@ abstract class YouTubeCacheDatabase : RoomDatabase() {
                                 context.applicationContext,
                                 YouTubeCacheDatabase::class.java,
                                 DATABASE_NAME,
-                            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                            ).addMigrations(
+                                MIGRATION_1_2,
+                                MIGRATION_2_3,
+                                MIGRATION_3_4,
+                                MIGRATION_4_5,
+                                MIGRATION_5_6,
+                                MIGRATION_6_7,
+                                MIGRATION_7_8,
+                                MIGRATION_8_9,
+                            )
                             // All upgrade paths have explicit migrations; only wipe on
                             // downgrade (e.g. beta back to stable), never on upgrade.
                             // A full destructive fallback here silently discarded the

@@ -23,6 +23,10 @@ data class AerialMediaMetadata(
     var exif: AerialExifMetadata = AerialExifMetadata(),
     var albumName: String = "",
     var title: String = "",
+    var startTimeSeconds: Int = 0,
+    var endTimeSeconds: Int = 0,
+    var consumedSegmentsMask: Long = 0L,
+    var oledBurnInSafe: Boolean = true,
 )
 
 data class AerialExifMetadata(

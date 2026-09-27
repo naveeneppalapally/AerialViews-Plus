@@ -92,6 +92,18 @@ interface YouTubeCacheDao {
     suspend fun resetAllConsumedSegments(): Int
 
     @Query(
+        "UPDATE youtube_cache SET startTime = :startTime, endTime = :endTime, biome = :biome, oledBurnInSafety = :oledBurnInSafety " +
+            "WHERE videoId = :videoId",
+    )
+    suspend fun updateCuratedMetadata(
+        videoId: String,
+        startTime: Int,
+        endTime: Int,
+        biome: String,
+        oledBurnInSafety: String,
+    ): Int
+
+    @Query(
         "DELETE FROM youtube_cache " +
             "WHERE isBad = 0 AND categoryKey IS NOT NULL AND categoryKey != '' AND categoryKey NOT IN (:allowedCategoryKeys)",
     )
