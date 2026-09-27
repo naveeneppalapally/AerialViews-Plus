@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 from datetime import datetime, timezone
+import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 
@@ -123,14 +124,20 @@ gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
 gemini_client = gemini_clients[0]
 
 ORDERED_FLASH_MODELS = [
+    "gemini-flash-lite-latest",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-3.7-flash",
-    "gemini-flash-latest",
-    "gemini-flash-lite-latest",
-    "gemini-3.8-flash"
+    "gemini-2.5-flash-lite"
 ]
+
+def safe_gemini_call(client, model_name, contents, config=None, timeout_sec=30):
+    """Guaranteed bounded call to Gemini API with strict thread timeout."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        kwargs = {"model": model_name, "contents": contents}
+        if config is not None:
+            kwargs["config"] = config
+        fut = pool.submit(client.models.generate_content, **kwargs)
+        return fut.result(timeout=timeout_sec)
 
 def discover_healthy_flash_models(client):
     print(f"   Probing {len(ORDERED_FLASH_MODELS)} verified Flash models for full video capability & active quota...")
@@ -141,12 +148,14 @@ def discover_healthy_flash_models(client):
     for mod in ORDERED_FLASH_MODELS:
         t0 = time.time()
         try:
-            res = client.models.generate_content(
-                model=mod,
+            res = safe_gemini_call(
+                client,
+                model_name=mod,
                 contents=[
                     types.Part.from_uri(file_uri=test_video_url, mime_type="video/*"),
                     "Respond with one word: PONG"
-                ]
+                ],
+                timeout_sec=20
             )
             elapsed = time.time() - t0
             print(f"   ✅ {mod:30} Full Video Active ({elapsed:.2f}s)")
@@ -166,10 +175,8 @@ def discover_healthy_flash_models(client):
 
     healthy_models.sort(key=lambda x: x[1])
     active_pool = [m[0] for m in healthy_models]
-    # Keep all available Flash models in the pool so any can be used dynamically
-    for m in ORDERED_FLASH_MODELS:
-        if m not in active_pool:
-            active_pool.append(m)
+    if not active_pool:
+        active_pool = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite"]
     print(f"\n🎯 Active Dynamic Pool ({len(active_pool)} models): {active_pool}")
     sys.stdout.flush()
     return active_pool
@@ -761,7 +768,7 @@ with ThreadPoolExecutor(max_workers=8) as s4_executor:
         pass
 
 high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
-top_finalists = high_probability_finalists[:85]
+top_finalists = high_probability_finalists[:25]
 
 print(f"\n✅ Stage 4 Complete: {len(high_probability_finalists)} candidates passed GPU filters.")
 print(f"   Selected top {len(top_finalists)} finalists for Parallel Gemini Full-Video Multimodal Audit.")
@@ -834,13 +841,15 @@ def audit_single_candidate(item, idx, total_count):
 
             client = quota_scheduler.clients[c_idx]
             try:
-                res = client.models.generate_content(
-                    model=model_name,
+                res = safe_gemini_call(
+                    client,
+                    model_name=model_name,
                     contents=[
                         types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
                         MASTER_AUDIT_PROMPT
                     ],
-                    config=types.GenerateContentConfig(response_mime_type="application/json")
+                    config=types.GenerateContentConfig(response_mime_type="application/json"),
+                    timeout_sec=30
                 )
                 elapsed = time.time() - t_start
                 raw_text = res.text.strip()
@@ -854,7 +863,10 @@ def audit_single_candidate(item, idx, total_count):
                 break
             except Exception as e:
                 err_msg = str(e)
-                if "401" in err_msg or "UNAUTHENTICATED" in err_msg or "disabled" in err_msg or "deleted" in err_msg or "PERMISSION_DENIED" in err_msg:
+                if isinstance(e, concurrent.futures.TimeoutError):
+                    quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
+                    print(f"   ⏱️ [{vid}] Full-video audit timed out (>30s) on {model_name} (Key #{c_idx+1}). Rotating...")
+                elif "401" in err_msg or "UNAUTHENTICATED" in err_msg or "disabled" in err_msg or "deleted" in err_msg or "PERMISSION_DENIED" in err_msg:
                     quota_scheduler.mark_key_disabled(c_idx)
                     print(f"   🚫 [{vid}] Key #{c_idx+1} disabled/unauthenticated. Permanently excluded.")
                 elif "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
@@ -868,10 +880,12 @@ def audit_single_candidate(item, idx, total_count):
                     frames_pil = item.get('frames_pil', [])
                     if frames_pil and len(frames_pil) >= 3:
                         try:
-                            res = client.models.generate_content(
-                                model=model_name,
+                            res = safe_gemini_call(
+                                client,
+                                model_name=model_name,
                                 contents=frames_pil + [MASTER_AUDIT_PROMPT],
-                                config=types.GenerateContentConfig(response_mime_type="application/json")
+                                config=types.GenerateContentConfig(response_mime_type="application/json"),
+                                timeout_sec=20
                             )
                             elapsed = time.time() - t_start
                             data = json.loads(res.text.strip())
