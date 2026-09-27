@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 from datetime import datetime, timezone
+import urllib.request
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
@@ -825,6 +826,20 @@ audit_lock = threading.Lock()
 approved_catalog = []
 audit_log = []
 
+def check_video_embeddable(vid):
+    """50ms zero-quota check using YouTube oEmbed to ensure video is public and embed-allowed."""
+    url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={vid}&format=json"
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            return True, "OK"
+    except urllib.error.HTTPError as e:
+        if e.code in [401, 403, 404]:
+            return False, f"HTTP {e.code} (Restricted/Private/No-Embed)"
+        return True, f"HTTP {e.code}"
+    except Exception:
+        return True, "Timeout/Bypass"
+
 def audit_single_candidate(item, idx, total_count):
     vid = item['videoId']
     title = item['title']
@@ -833,10 +848,17 @@ def audit_single_candidate(item, idx, total_count):
 
     print(f"[{idx}/{total_count}] 🎬 Dispatching Full-Video Audit: {title[:40]}... ({vid})")
     sys.stdout.flush()
-    t_start = time.time()
 
+    embeddable, err_reason = check_video_embeddable(vid)
+    if not embeddable:
+        print(f"   🚫 [{vid}] Skipped by Embed Guard: {err_reason}")
+        record_rejection(vid, title, "RESTRICTED_OR_PRIVATE", err_reason)
+        return None
+
+    t_start = time.time()
     data = None
     combos = quota_scheduler.get_candidate_combos(idx)
+    timeout_count = 0
 
     for attempt in range(4):
         for c_idx, model_name in combos:
@@ -868,8 +890,13 @@ def audit_single_candidate(item, idx, total_count):
             except Exception as e:
                 err_msg = str(e)
                 if isinstance(e, concurrent.futures.TimeoutError):
+                    timeout_count += 1
                     quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
-                    print(f"   ⏱️ [{vid}] Full-video audit timed out (>30s) on {model_name} (Key #{c_idx+1}). Rotating...")
+                    print(f"   ⏱️ [{vid}] Audit timed out (>30s) on {model_name} (Key #{c_idx+1}, timeout {timeout_count}/2). Rotating...")
+                    if timeout_count >= 2:
+                        print(f"   ⚠️ [{vid}] Video ingestion unparseable by backend (2 timeouts). Skipping candidate.")
+                        record_rejection(vid, title, "UNPARSEABLE_URI", "Google Video Ingestion Timeout > 30s")
+                        break
                 elif "401" in err_msg or "UNAUTHENTICATED" in err_msg or "disabled" in err_msg or "deleted" in err_msg or "PERMISSION_DENIED" in err_msg:
                     quota_scheduler.mark_key_disabled(c_idx)
                     print(f"   🚫 [{vid}] Key #{c_idx+1} disabled/unauthenticated. Permanently excluded.")
@@ -905,7 +932,7 @@ def audit_single_candidate(item, idx, total_count):
                 sys.stdout.flush()
                 time.sleep(0.2)
 
-        if data:
+        if data or timeout_count >= 2:
             break
         if attempt < 3:
             print(f"   ⏳ [{vid}] All keys/models on temporary cooldown. Pausing 6s for cooldown window to clear (attempt {attempt+1}/3)...")
