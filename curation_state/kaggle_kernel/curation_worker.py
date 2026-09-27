@@ -649,61 +649,69 @@ def audit_single_candidate(item, idx, total_count):
     data = None
     combos = quota_scheduler.get_candidate_combos(idx)
 
-    for c_idx, model_name in combos:
-        if quota_scheduler.is_on_cooldown(c_idx, model_name):
-            continue
+    for attempt in range(4):
+        for c_idx, model_name in combos:
+            if quota_scheduler.is_on_cooldown(c_idx, model_name):
+                continue
 
-        client = quota_scheduler.clients[c_idx]
-        try:
-            res = client.models.generate_content(
-                model=model_name,
-                contents=[
-                    types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
-                    MASTER_AUDIT_PROMPT
-                ],
-                config=types.GenerateContentConfig(response_mime_type="application/json")
-            )
-            elapsed = time.time() - t_start
-            raw_text = res.text.strip()
-            data = json.loads(raw_text)
-            data['videoId'] = vid
-            data['title'] = title
-            data['duration'] = duration
-            data['time_taken'] = round(elapsed, 2)
-            data['model_used'] = model_name
-            data['key_used'] = c_idx + 1
+            client = quota_scheduler.clients[c_idx]
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=[
+                        types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
+                        MASTER_AUDIT_PROMPT
+                    ],
+                    config=types.GenerateContentConfig(response_mime_type="application/json")
+                )
+                elapsed = time.time() - t_start
+                raw_text = res.text.strip()
+                data = json.loads(raw_text)
+                data['videoId'] = vid
+                data['title'] = title
+                data['duration'] = duration
+                data['time_taken'] = round(elapsed, 2)
+                data['model_used'] = model_name
+                data['key_used'] = c_idx + 1
+                break
+            except Exception as e:
+                err_msg = str(e)
+                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                    quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
+                    print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s). Rotating...")
+                elif "503" in err_msg or "UNAVAILABLE" in err_msg:
+                    quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
+                    print(f"   ⚠️ [{vid}] {model_name} busy on Key #{c_idx+1}. Rotating...")
+                else:
+                    # Video URL extraction error on Google backend fallback to direct frames
+                    frames_pil = item.get('frames_pil', [])
+                    if frames_pil and len(frames_pil) >= 3:
+                        try:
+                            res = client.models.generate_content(
+                                model=model_name,
+                                contents=frames_pil + [MASTER_AUDIT_PROMPT],
+                                config=types.GenerateContentConfig(response_mime_type="application/json")
+                            )
+                            elapsed = time.time() - t_start
+                            data = json.loads(res.text.strip())
+                            data['videoId'] = vid
+                            data['title'] = title
+                            data['duration'] = duration
+                            data['time_taken'] = round(elapsed, 2)
+                            data['model_used'] = f"{model_name}-frames"
+                            data['key_used'] = c_idx + 1
+                            break
+                        except Exception:
+                            pass
+                sys.stdout.flush()
+                time.sleep(0.2)
+
+        if data:
             break
-        except Exception as e:
-            err_msg = str(e)
-            if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
-                quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
-                print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s). Rotating...")
-            elif "503" in err_msg or "UNAVAILABLE" in err_msg:
-                quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
-                print(f"   ⚠️ [{vid}] {model_name} busy on Key #{c_idx+1}. Rotating...")
-            else:
-                # Video URL extraction error on Google backend fallback to direct frames
-                frames_pil = item.get('frames_pil', [])
-                if frames_pil and len(frames_pil) >= 3:
-                    try:
-                        res = client.models.generate_content(
-                            model=model_name,
-                            contents=frames_pil + [MASTER_AUDIT_PROMPT],
-                            config=types.GenerateContentConfig(response_mime_type="application/json")
-                        )
-                        elapsed = time.time() - t_start
-                        data = json.loads(res.text.strip())
-                        data['videoId'] = vid
-                        data['title'] = title
-                        data['duration'] = duration
-                        data['time_taken'] = round(elapsed, 2)
-                        data['model_used'] = f"{model_name}-frames"
-                        data['key_used'] = c_idx + 1
-                        break
-                    except Exception:
-                        pass
+        if attempt < 3:
+            print(f"   ⏳ [{vid}] All keys/models on temporary cooldown. Pausing 6s for cooldown window to clear (attempt {attempt+1}/3)...")
             sys.stdout.flush()
-            time.sleep(0.2)
+            time.sleep(6.0)
 
     if not data:
         print(f"   ❌ Failed to audit [{vid}] across all active dynamic models.")
