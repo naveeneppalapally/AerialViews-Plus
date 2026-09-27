@@ -27,9 +27,14 @@ print(f"🕒 Timestamp: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}")
 print("="*75)
 sys.stdout.flush()
 
-# Multi-Key Pool support (loads gemini_keys.json or environment variables)
+# Multi-Key Pool support (loads embedded keys, gemini_keys.json, or environment variables)
+EMBEDDED_GEMINI_KEYS = []
+EMBEDDED_REJECTED_RECORDS = []
+
 keys_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gemini_keys.json")
-if os.path.exists(keys_file):
+if EMBEDDED_GEMINI_KEYS:
+    GEMINI_KEYS = EMBEDDED_GEMINI_KEYS
+elif os.path.exists(keys_file):
     with open(keys_file) as f:
         GEMINI_KEYS = json.load(f)
 elif os.environ.get("GEMINI_API_KEYS"):
@@ -76,23 +81,33 @@ blacklisted_ids = set()
 rejected_registry = {}
 registry_lock = threading.Lock()
 
-for candidate_path in ["rejected_videos.json", os.path.join(os.path.dirname(__file__), "rejected_videos.json")]:
-    if os.path.exists(candidate_path):
-        try:
-            with open(candidate_path, "r") as f:
-                records = json.load(f)
-                for item in records:
-                    vid = item.get("videoId")
-                    if vid:
-                        blacklisted_ids.add(vid)
-                        rejected_registry[vid] = item
-            print(f"🛡️ Loaded {len(blacklisted_ids)} previously rejected video IDs from {candidate_path}.")
-            break
-        except Exception as e:
-            print(f"⚠️ Error reading {candidate_path}: {e}")
+if EMBEDDED_REJECTED_RECORDS:
+    for item in EMBEDDED_REJECTED_RECORDS:
+        vid = item.get("videoId")
+        if vid:
+            blacklisted_ids.add(vid)
+            rejected_registry[vid] = item
+    print(f"🛡️ Loaded {len(blacklisted_ids)} previously rejected video IDs from embedded registry.")
+else:
+    for candidate_path in ["rejected_videos.json", os.path.join(os.path.dirname(__file__), "rejected_videos.json")]:
+        if os.path.exists(candidate_path):
+            try:
+                with open(candidate_path, "r") as f:
+                    records = json.load(f)
+                    for item in records:
+                        vid = item.get("videoId")
+                        if vid:
+                            blacklisted_ids.add(vid)
+                            rejected_registry[vid] = item
+                print(f"🛡️ Loaded {len(blacklisted_ids)} previously rejected video IDs from {candidate_path}.")
+                break
+            except Exception as e:
+                print(f"⚠️ Error reading {candidate_path}: {e}")
 
 KNOWN_APPROVED_IDS = {
-    "GF4MCEqu1zI", "5MtaQzFseho", "GAI8cTuY00o", "oTibM1lHlsA", "rI9x6DvOaao", "hIwyUDzpYfo"
+    "5MtaQzFseho", "GAI8cTuY00o", "rI9x6DvOaao", "hIwyUDzpYfo",
+    "VaLgmb5aGjo", "fog4RrEBOXI", "NYZB2JPQN9A", "oDYLtcHW5TA",
+    "x_TvqPif7X4", "0MPaHKq99XM"
 }
 blacklisted_ids.update(KNOWN_APPROVED_IDS)
 print(f"🛡️ Total excluded video IDs (rejected + approved): {len(blacklisted_ids)}")
@@ -160,16 +175,31 @@ def discover_healthy_flash_models(client):
 ACTIVE_FLASH_POOL = discover_healthy_flash_models(gemini_client)
 
 SEARCH_TAXONOMY = [
-    ("Nordic & Alpine Landscapes", "Norwegian fjords drone 4K scenery relaxed -vlog"),
-    ("Swiss Alps & Mountain Panoramas", "Swiss alps aerial drone 4K landscape continuous -vlog"),
-    ("Helicopter City Panoramas (Cineflex)", "New York City 4K aerial helicopter Cineflex continuous"),
-    ("Tokyo & Asian Skylines (Night)", "Tokyo skyline aerial night 4K slow flight Cineflex"),
-    ("Space & Earth Orbit (NASA ISS)", "NASA ISS 4K Earth flyover ultra HD continuous"),
-    ("Marine & Coral Reefs (BBC Earth)", "coral reef 4K slow drift underwater ambient BBC -vlog"),
-    ("Icelandic Waterfalls & Basalt Canyons", "Iceland aerial drone 4K cinematic green landscape -vlog"),
-    ("Patagonia & Glacial Fjords", "Patagonia drone 4K aerial mountains landscape -vlog"),
-    ("Hawaii & Tropical Coastlines", "Hawaii drone 4K aerial coastline waves slow flight -vlog"),
-    ("Desert Dunes & Red Rock Canyons", "desert dunes 4K aerial drone slow cinematic sunrise -vlog")
+    ("Nordic Fjords & Glaciers", "Norway fjords aerial drone 4K scenery relaxed slow -vlog"),
+    ("Swiss & Austrian Alps", "Swiss alps aerial drone 4K landscape continuous slow -vlog"),
+    ("Dolomites & Italian Lakes", "Dolomites aerial drone 4K cinematic mountain slow flight -vlog"),
+    ("Icelandic Canyons & Waterfalls", "Iceland aerial drone 4K cinematic landscape moss canyon -vlog"),
+    ("Faroe Islands & Scottish Highlands", "Faroe Islands aerial drone 4K cinematic landscape slow -vlog"),
+    ("Mediterranean Cliffs & Islands", "Amalfi Coast Greece aerial drone 4K slow flight coast -vlog"),
+    ("Canadian Rockies & Glacial Lakes", "Banff Canadian Rockies aerial drone 4K landscape continuous -vlog"),
+    ("American Red Rocks & Canyons", "Utah red rock desert canyons aerial 4K drone slow cinematic -vlog"),
+    ("Pacific Northwest & Cascades", "Pacific Northwest rainforest aerial drone 4K cinematic mist -vlog"),
+    ("Hawaii & Polynesian Coasts", "Hawaii Kauai aerial drone 4K coastline ocean waves slow flight -vlog"),
+    ("Patagonia & Andes Glaciers", "Patagonia drone 4K aerial mountains landscape Perito Moreno -vlog"),
+    ("Salar de Uyuni & Atacama", "Salar de Uyuni Atacama desert drone 4K aerial cinematic -vlog"),
+    ("Japanese Alps & Mount Fuji", "Mount Fuji drone 4K aerial cinematic nature scenery slow -vlog"),
+    ("Vietnam Karsts & Ha Long Bay", "Ha Long Bay Ninh Binh drone 4K aerial landscape slow -vlog"),
+    ("Chinese Sacred Peaks & Zhangjiajie", "Zhangjiajie Guilin mountains drone 4K aerial cinematic -vlog"),
+    ("Indonesian Islands & Coral Atolls", "Raja Ampat Bali drone 4K aerial turquoise water slow -vlog"),
+    ("New Zealand Fjords & Southern Alps", "New Zealand Milford Sound drone 4K aerial cinematic slow -vlog"),
+    ("Australian Coast & Outback", "Great Barrier Reef Twelve Apostles drone 4K aerial slow -vlog"),
+    ("Namib Desert & African Savanna", "Namib desert dunes aerial drone 4K slow flight cinematic -vlog"),
+    ("Cappadocia & Mediterranean Turkey", "Cappadocia fairy chimneys aerial drone 4K slow sunrise -vlog"),
+    ("Marine Coral Reefs & Deep Blue", "coral reef 4K slow drift underwater ambient BBC -vlog"),
+    ("Space Orbit & NASA ISS Earth Flyover", "NASA ISS 4K Earth flyover ultra HD continuous orbit"),
+    ("Helicopter City Panoramas (Cineflex NYC)", "New York City 4K aerial helicopter Cineflex continuous"),
+    ("Tokyo & Asian Skylines (Night Cineflex)", "Tokyo skyline aerial night 4K slow flight Cineflex"),
+    ("European Historic Skylines (Paris, Rome)", "Rome Paris aerial 4K helicopter slow flight Cineflex")
 ]
 
 TITLE_BLACKLIST = [
@@ -195,9 +225,9 @@ def record_rejection(vid, title, stage, reason, decision="VETOED", watermark="no
         blacklisted_ids.add(vid)
 
 # ==============================================================================
-# STAGE 1: Cloud Discovery (100 Candidates with Blacklist Filter & Collision Tracking)
+# STAGE 1: Cloud Discovery (Candidates with Blacklist Filter & Collision Tracking)
 # ==============================================================================
-print(f"\n🔍 [Stage 1] Searching 100 Raw Candidates across 5 Apple-Grade Categories...")
+print(f"\n🔍 [Stage 1] Searching ~{len(SEARCH_TAXONOMY)*25} Raw Candidates across {len(SEARCH_TAXONOMY)} World-Class Categories...")
 print(f"   (Excluding {len(blacklisted_ids)} previously seen/rejected/approved URLs)")
 sys.stdout.flush()
 
@@ -392,26 +422,27 @@ def extract_stream_frames(video_id, duration):
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
-        'extractor_args': {'youtube': {'player_client': ['android']}}
+        'skip_download': True
     }
     stream_url = None
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         try:
             info = ydl.extract_info(url, download=False)
             formats = info.get('formats', [])
-            max_height = max([f.get('height') or 0 for f in formats])
-            max_width = max([f.get('width') or 0 for f in formats])
-            if max_height < 2000 and max_width < 3800:
-                return None, f"Max stream {max_width}x{max_height} < 3840x2160 (True 4K required)"
+            has_4k = any((f.get('height') or 0) >= 2160 or (f.get('width') or 0) >= 3840 for f in formats)
+            max_h = max([f.get('height') or 0 for f in formats]) if formats else 0
+            max_w = max([f.get('width') or 0 for f in formats]) if formats else 0
+            if not has_4k:
+                return None, f"Max stream {max_w}x{max_h} < 3840x2160 (True 4K required)"
             for f in formats:
                 if f.get('vcodec') != 'none' and f.get('url') and 'manifest' not in f.get('url'):
                     stream_url = f['url']
                     break
-        except Exception:
-            return None, None
+        except Exception as e:
+            return None, f"Extraction failed: {e}"
 
     if not stream_url:
-        return None, None
+        return None, "No playable video stream URL found"
 
     sample_timestamps = [
         6.0,
@@ -505,7 +536,7 @@ for idx, item in enumerate(quiet_nature_contenders, 1):
     high_probability_finalists.append(item)
 
 high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
-top_finalists = high_probability_finalists[:30]
+top_finalists = high_probability_finalists[:85]
 
 print(f"\n✅ Stage 4 Complete: {len(high_probability_finalists)} candidates passed GPU filters.")
 print(f"   Selected top {len(top_finalists)} finalists for Parallel Gemini Full-Video Multimodal Audit.")
@@ -515,7 +546,7 @@ sys.stdout.flush()
 # STAGE 5: Parallel Gemini Multimodal Final Auditor (WATCHES FULL VIDEO CONCURRENTLY)
 # ==============================================================================
 print(f"\n💎 [Stage 5] Auditing {len(top_finalists)} Finalists with Dynamic Gemini Flash Pool ({len(GEMINI_KEYS)} keys)...")
-print(f"   ⚡ Concurrency: 6 Parallel Threads | Active Models: {ACTIVE_FLASH_POOL}")
+print(f"   ⚡ Concurrency: 8 Parallel Threads | Active Models: {ACTIVE_FLASH_POOL}")
 sys.stdout.flush()
 
 MASTER_AUDIT_PROMPT = """You are the master art director for AerialViews+, a pristine 4K living-room screensaver for OLED TVs matching Apple TV's original screensaver standards.
@@ -573,7 +604,11 @@ def audit_single_candidate(item, idx, total_count):
 
     for model_name in list(ACTIVE_FLASH_POOL):
         audited_successfully = False
-        for client_idx, client in enumerate(gemini_clients):
+        num_clients = len(gemini_clients)
+        start_client = (idx - 1) % num_clients
+        for offset in range(num_clients):
+            client_idx = (start_client + offset) % num_clients
+            client = gemini_clients[client_idx]
             try:
                 res = client.models.generate_content(
                     model=model_name,
@@ -596,8 +631,8 @@ def audit_single_candidate(item, idx, total_count):
             except Exception as e:
                 err_msg = str(e)
                 if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
-                    print(f"   🚫 [{vid}] Key #{client_idx+1} quota exhausted on {model_name}. Rotating key...")
-                time.sleep(1.0)
+                    print(f"   🚫 [{vid}] Key #{client_idx+1} quota exhausted on {model_name}. Rotating to Key #{(client_idx+1)%num_clients+1}...")
+                time.sleep(0.5)
 
         if audited_successfully:
             break
@@ -650,11 +685,11 @@ def audit_single_candidate(item, idx, total_count):
 
     return data
 
-# Run all finalists concurrently with 5 worker threads!
-print(f"🚀 Dispatching {len(top_finalists)} full-video audits across 6 parallel workers with {len(GEMINI_KEYS)} keys...")
+# Run all finalists concurrently with 8 worker threads!
+print(f"🚀 Dispatching {len(top_finalists)} full-video audits across 8 parallel workers with {len(GEMINI_KEYS)} keys...")
 sys.stdout.flush()
 
-with ThreadPoolExecutor(max_workers=6) as executor:
+with ThreadPoolExecutor(max_workers=8) as executor:
     futures = [
         executor.submit(audit_single_candidate, item, i + 1, len(top_finalists))
         for i, item in enumerate(top_finalists)
