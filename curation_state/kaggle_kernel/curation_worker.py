@@ -656,11 +656,12 @@ def extract_stream_frames(video_id, duration):
                 if f.get('vcodec') != 'none' and f.get('url') and 'manifest' not in f.get('url'):
                     stream_url = f['url']
                     break
-        except Exception as e:
-            return None, f"Extraction failed: {e}"
+        except Exception:
+            # Datacenter IP bot check / probe failure - do NOT falsely veto as sub-4k
+            return None, None
 
     if not stream_url:
-        return None, "No playable video stream URL found"
+        return None, None
 
     sample_timestamps = [
         6.0,
@@ -767,6 +768,9 @@ with ThreadPoolExecutor(max_workers=8) as s4_executor:
     for f in as_completed(futures):
         pass
 
+import random
+random.seed(int(time.time()))
+random.shuffle(high_probability_finalists)
 high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
 top_finalists = high_probability_finalists[:25]
 
