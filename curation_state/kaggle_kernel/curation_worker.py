@@ -122,15 +122,23 @@ sys.stdout.flush()
 gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
 gemini_client = gemini_clients[0]
 
+ORDERED_FLASH_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+    "gemini-3.8-flash"
+]
+
 def discover_healthy_flash_models(client):
-    # Pin directly to verified modern Flash models (avoids 100s timeouts on deprecated legacy endpoints)
-    candidates = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"]
-    print(f"   Probing {len(candidates)} verified Flash models for full video capability & active quota...")
+    print(f"   Probing {len(ORDERED_FLASH_MODELS)} verified Flash models for full video capability & active quota...")
     sys.stdout.flush()
 
     healthy_models = []
     test_video_url = "https://www.youtube.com/watch?v=0bCGA6GQvCs"
-    for mod in candidates:
+    for mod in ORDERED_FLASH_MODELS:
         t0 = time.time()
         try:
             res = client.models.generate_content(
@@ -154,42 +162,73 @@ def discover_healthy_flash_models(client):
             else:
                 print(f"   ⚠️ {mod:30} Skipped ({err[:40]}...)")
         sys.stdout.flush()
-        time.sleep(1.0)
+        time.sleep(0.5)
 
     healthy_models.sort(key=lambda x: x[1])
     active_pool = [m[0] for m in healthy_models]
-    if not active_pool:
-        active_pool = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"]
+    # Keep all available Flash models in the pool so any can be used dynamically
+    for m in ORDERED_FLASH_MODELS:
+        if m not in active_pool:
+            active_pool.append(m)
     print(f"\n🎯 Active Dynamic Pool ({len(active_pool)} models): {active_pool}")
     sys.stdout.flush()
     return active_pool
 
 ACTIVE_FLASH_POOL = discover_healthy_flash_models(gemini_client)
 
+class FlexibleQuotaScheduler:
+    """Dynamically balances requests across all keys and models with automatic temporary cooldowns."""
+    def __init__(self, clients, models):
+        self.clients = clients
+        self.models = models
+        self.lock = threading.Lock()
+        self.cooldowns = {}  # (client_idx, model_name) -> timestamp
+
+    def get_candidate_combos(self, seed_idx):
+        combos = []
+        num_c = len(self.clients)
+        num_m = len(self.models)
+        for m_offset in range(num_m):
+            mod = self.models[(seed_idx + m_offset) % num_m]
+            for c_offset in range(num_c):
+                c_idx = (seed_idx + c_offset) % num_c
+                combos.append((c_idx, mod))
+        return combos
+
+    def mark_cooldown(self, c_idx, model, seconds=20.0):
+        with self.lock:
+            self.cooldowns[(c_idx, model)] = time.time() + seconds
+
+    def is_on_cooldown(self, c_idx, model):
+        with self.lock:
+            return time.time() < self.cooldowns.get((c_idx, model), 0)
+
+quota_scheduler = FlexibleQuotaScheduler(gemini_clients, ACTIVE_FLASH_POOL)
+
 SEARCH_TAXONOMY = [
-    ("Nordic Fjords & Glaciers", "Norway fjords aerial drone 4K scenery relaxed slow -vlog"),
-    ("Swiss & Austrian Alps", "Swiss alps aerial drone 4K landscape continuous slow -vlog"),
-    ("Dolomites & Italian Lakes", "Dolomites aerial drone 4K cinematic mountain slow flight -vlog"),
-    ("Icelandic Canyons & Waterfalls", "Iceland aerial drone 4K cinematic landscape moss canyon -vlog"),
-    ("Faroe Islands & Scottish Highlands", "Faroe Islands aerial drone 4K cinematic landscape slow -vlog"),
-    ("Mediterranean Cliffs & Islands", "Amalfi Coast Greece aerial drone 4K slow flight coast -vlog"),
-    ("Canadian Rockies & Glacial Lakes", "Banff Canadian Rockies aerial drone 4K landscape continuous -vlog"),
-    ("American Red Rocks & Canyons", "Utah red rock desert canyons aerial 4K drone slow cinematic -vlog"),
-    ("Pacific Northwest & Cascades", "Pacific Northwest rainforest aerial drone 4K cinematic mist -vlog"),
-    ("Hawaii & Polynesian Coasts", "Hawaii Kauai aerial drone 4K coastline ocean waves slow flight -vlog"),
-    ("Patagonia & Andes Glaciers", "Patagonia drone 4K aerial mountains landscape Perito Moreno -vlog"),
-    ("Salar de Uyuni & Atacama", "Salar de Uyuni Atacama desert drone 4K aerial cinematic -vlog"),
-    ("Japanese Alps & Mount Fuji", "Mount Fuji drone 4K aerial cinematic nature scenery slow -vlog"),
-    ("Vietnam Karsts & Ha Long Bay", "Ha Long Bay Ninh Binh drone 4K aerial landscape slow -vlog"),
-    ("Chinese Sacred Peaks & Zhangjiajie", "Zhangjiajie Guilin mountains drone 4K aerial cinematic -vlog"),
-    ("Indonesian Islands & Coral Atolls", "Raja Ampat Bali drone 4K aerial turquoise water slow -vlog"),
-    ("New Zealand Fjords & Southern Alps", "New Zealand Milford Sound drone 4K aerial cinematic slow -vlog"),
-    ("Australian Coast & Outback", "Great Barrier Reef Twelve Apostles drone 4K aerial slow -vlog"),
-    ("Namib Desert & African Savanna", "Namib desert dunes aerial drone 4K slow flight cinematic -vlog"),
-    ("Cappadocia & Mediterranean Turkey", "Cappadocia fairy chimneys aerial drone 4K slow sunrise -vlog"),
+    ("Nordic Fjords & Glaciers", "Norway fjords 4K Scenic Relaxation drone slow flight continuous -vlog"),
+    ("Swiss & Austrian Alps", "Swiss alps 4K Nature Relaxation drone slow continuous -vlog"),
+    ("Dolomites & Italian Lakes", "Dolomites 4K Scenic Relaxation drone continuous slow glide -vlog"),
+    ("Icelandic Canyons & Waterfalls", "Iceland aerial 4K Nature Relaxation drone continuous moss -vlog"),
+    ("Faroe Islands & Scottish Highlands", "Faroe Islands 4K Scenic Relaxation drone landscape slow -vlog"),
+    ("Mediterranean Cliffs & Islands", "Amalfi Coast 4K Nature Relaxation aerial drone slow flight -vlog"),
+    ("Canadian Rockies & Glacial Lakes", "Banff Canadian Rockies 4K Scenic Relaxation drone continuous -vlog"),
+    ("American Red Rocks & Canyons", "Utah red rock desert 4K Nature Relaxation drone slow -vlog"),
+    ("Pacific Northwest & Cascades", "Pacific Northwest 4K Scenic Relaxation rainforest drone mist -vlog"),
+    ("Hawaii & Polynesian Coasts", "Hawaii Kauai 4K Nature Relaxation aerial coastline slow -vlog"),
+    ("Patagonia & Andes Glaciers", "Patagonia 4K Scenic Relaxation drone mountains Perito Moreno -vlog"),
+    ("Salar de Uyuni & Atacama", "Salar de Uyuni Atacama 4K Scenic Relaxation drone slow -vlog"),
+    ("Japanese Alps & Mount Fuji", "Mount Fuji 4K Nature Relaxation aerial nature scenery slow -vlog"),
+    ("Vietnam Karsts & Ha Long Bay", "Ha Long Bay 4K Scenic Relaxation drone landscape slow -vlog"),
+    ("Chinese Sacred Peaks & Zhangjiajie", "Zhangjiajie Guilin 4K Nature Relaxation drone mountains slow -vlog"),
+    ("Indonesian Islands & Coral Atolls", "Raja Ampat 4K Scenic Relaxation drone turquoise water slow -vlog"),
+    ("New Zealand Fjords & Southern Alps", "New Zealand Milford Sound 4K Nature Relaxation drone slow -vlog"),
+    ("Australian Coast & Outback", "Great Barrier Reef 4K Scenic Relaxation aerial ocean slow -vlog"),
+    ("Namib Desert & African Savanna", "Namib desert dunes 4K Scenic Relaxation aerial drone slow -vlog"),
+    ("Cappadocia & Mediterranean Turkey", "Cappadocia 4K Nature Relaxation aerial drone slow sunrise -vlog"),
     ("Marine Coral Reefs & Deep Blue", "coral reef 4K slow drift underwater ambient BBC -vlog"),
     ("Space Orbit & NASA ISS Earth Flyover", "NASA ISS 4K Earth flyover ultra HD continuous orbit"),
-    ("Helicopter City Panoramas (Cineflex NYC)", "New York City 4K aerial helicopter Cineflex continuous"),
+    ("Helicopter City Panoramas (Cineflex NYC)", "New York City 4K aerial helicopter Cineflex continuous slow"),
     ("Tokyo & Asian Skylines (Night Cineflex)", "Tokyo skyline aerial night 4K slow flight Cineflex"),
     ("European Historic Skylines (Paris, Rome)", "Rome Paris aerial 4K helicopter slow flight Cineflex")
 ]
@@ -198,7 +237,9 @@ TITLE_BLACKLIST = [
     r"\bvlog\b", r"\bwalk\b", r"\bwalking\b", r"\breview\b",
     r"\bgear\b", r"\btutorial\b", r"\bhow to\b", r"\bcrash\b",
     r"\brace\b", r"\bfpv\b", r"\btips\b", r"\bguide\b", r"\btour\b",
-    r"\bunboxing\b", r"\breaction\b", r"\bsetup\b"
+    r"\bunboxing\b", r"\breaction\b", r"\bsetup\b", r"\btravel vlog\b",
+    r"\btrip\b", r"\bmontage\b", r"\btrailer\b", r"\bhighlights\b",
+    r"\btop 10\b", r"\bcinematic reel\b", r"\bparty\b"
 ]
 
 def record_rejection(vid, title, stage, reason, decision="VETOED", watermark="none"):
@@ -463,26 +504,26 @@ def extract_stream_frames(video_id, duration):
 
     return (frames_bytes if len(frames_bytes) >= 3 else None), None
 
+stage4_lock = threading.Lock()
+gpu_inference_lock = threading.Lock()
 high_probability_finalists = []
 
-for idx, item in enumerate(quiet_nature_contenders, 1):
+def process_stage4_candidate(item, idx, total_count):
     vid = item['videoId']
     title = item['title']
     duration = item.get('duration', 600)
-
-    print(f"[{idx}/{len(quiet_nature_contenders)}] Pre-screening: {title[:40]}... ({vid})")
-    sys.stdout.flush()
 
     extracted, res_err = extract_stream_frames(vid, duration)
     if res_err:
         print(f"   🚫 Vetoed [{vid}] by Resolution Guard: {res_err}")
         record_rejection(vid, title, "SUB_4K_RESOLUTION", res_err)
-        sys.stdout.flush()
-        continue
+        return None
     if not extracted:
         item['openclip_score'] = 0.75
-        high_probability_finalists.append(item)
-        continue
+        item['frames_pil'] = []
+        with stage4_lock:
+            high_probability_finalists.append(item)
+        return item
 
     pil_frames = []
     import io
@@ -493,8 +534,10 @@ for idx, item in enumerate(quiet_nature_contenders, 1):
             pass
 
     if len(pil_frames) < 3:
-        high_probability_finalists.append(item)
-        continue
+        item['frames_pil'] = pil_frames
+        with stage4_lock:
+            high_probability_finalists.append(item)
+        return item
 
     # DGC Watermark Edge Check
     dgc_score = compute_dgc(pil_frames)
@@ -502,30 +545,42 @@ for idx, item in enumerate(quiet_nature_contenders, 1):
         reason_msg = f"Stationary Watermark Detected ({dgc_score*100:.1f}%)"
         print(f"   🚫 Vetoed [{vid}] by DGC: {reason_msg}")
         record_rejection(vid, title, "DGC_WATERMARK", reason_msg)
-        sys.stdout.flush()
-        continue
+        return None
 
     # OpenCLIP Scene Check
     mid_pil = pil_frames[1:-1]
-    tensors = torch.stack([clip_preprocess(im) for im in mid_pil]).to(device)
-    with torch.no_grad():
-        img_feats = clip_model.encode_image(tensors)
-        img_feats = F.normalize(img_feats, dim=-1)
-        sim_ambient = (img_feats @ ambient_feats.T).mean()
-        sim_waste = (img_feats @ waste_feats.T).mean()
+    with gpu_inference_lock:
+        tensors = torch.stack([clip_preprocess(im) for im in mid_pil]).to(device)
+        with torch.no_grad():
+            img_feats = clip_model.encode_image(tensors)
+            img_feats = F.normalize(img_feats, dim=-1)
+            sim_ambient = (img_feats @ ambient_feats.T).mean()
+            sim_waste = (img_feats @ waste_feats.T).mean()
 
     if sim_waste > sim_ambient:
         reason_msg = f"OpenCLIP Waste Content (Ambient: {sim_ambient:.2f}, Waste: {sim_waste:.2f})"
         print(f"   🚫 Vetoed [{vid}] by OpenCLIP: {reason_msg}")
         record_rejection(vid, title, "OPENCLIP_WASTE", reason_msg)
-        sys.stdout.flush()
-        continue
+        return None
 
     print(f"   🌟 Passed GPU Pre-Screen [{vid}]: DGC={dgc_score*100:.2f}%, OpenCLIP Ambient={sim_ambient:.2f}")
     sys.stdout.flush()
     item['openclip_score'] = round(float(sim_ambient), 4)
     item['dgc_score'] = round(dgc_score, 4)
-    high_probability_finalists.append(item)
+    item['frames_pil'] = pil_frames
+    with stage4_lock:
+        high_probability_finalists.append(item)
+    return item
+
+print(f"🚀 Running Stage 4 GPU pre-screening across 8 parallel worker threads...")
+sys.stdout.flush()
+with ThreadPoolExecutor(max_workers=8) as s4_executor:
+    futures = [
+        s4_executor.submit(process_stage4_candidate, item, i + 1, len(quiet_nature_contenders))
+        for i, item in enumerate(quiet_nature_contenders)
+    ]
+    for f in as_completed(futures):
+        pass
 
 high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
 top_finalists = high_probability_finalists[:85]
@@ -592,46 +647,63 @@ def audit_single_candidate(item, idx, total_count):
     t_start = time.time()
 
     data = None
-    exhausted = []
+    combos = quota_scheduler.get_candidate_combos(idx)
 
-    for model_name in list(ACTIVE_FLASH_POOL):
-        audited_successfully = False
-        num_clients = len(gemini_clients)
-        start_client = (idx - 1) % num_clients
-        for offset in range(num_clients):
-            client_idx = (start_client + offset) % num_clients
-            client = gemini_clients[client_idx]
-            try:
-                res = client.models.generate_content(
-                    model=model_name,
-                    contents=[
-                        types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
-                        MASTER_AUDIT_PROMPT
-                    ],
-                    config=types.GenerateContentConfig(response_mime_type="application/json")
-                )
-                elapsed = time.time() - t_start
-                raw_text = res.text.strip()
-                data = json.loads(raw_text)
-                data['videoId'] = vid
-                data['title'] = title
-                data['duration'] = duration
-                data['time_taken'] = round(elapsed, 2)
-                data['model_used'] = model_name
-                audited_successfully = True
-                break
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
-                    print(f"   🚫 [{vid}] Key #{client_idx+1} quota exhausted on {model_name}. Rotating to Key #{(client_idx+1)%num_clients+1}...")
-                time.sleep(0.5)
+    for c_idx, model_name in combos:
+        if quota_scheduler.is_on_cooldown(c_idx, model_name):
+            continue
 
-        if audited_successfully:
+        client = quota_scheduler.clients[c_idx]
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=[
+                    types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
+                    MASTER_AUDIT_PROMPT
+                ],
+                config=types.GenerateContentConfig(response_mime_type="application/json")
+            )
+            elapsed = time.time() - t_start
+            raw_text = res.text.strip()
+            data = json.loads(raw_text)
+            data['videoId'] = vid
+            data['title'] = title
+            data['duration'] = duration
+            data['time_taken'] = round(elapsed, 2)
+            data['model_used'] = model_name
+            data['key_used'] = c_idx + 1
             break
-        else:
-            with audit_lock:
-                if model_name in ACTIVE_FLASH_POOL and len(ACTIVE_FLASH_POOL) > 1:
-                    ACTIVE_FLASH_POOL.remove(model_name)
+        except Exception as e:
+            err_msg = str(e)
+            if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
+                print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s). Rotating...")
+            elif "503" in err_msg or "UNAVAILABLE" in err_msg:
+                quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
+                print(f"   ⚠️ [{vid}] {model_name} busy on Key #{c_idx+1}. Rotating...")
+            else:
+                # Video URL extraction error on Google backend fallback to direct frames
+                frames_pil = item.get('frames_pil', [])
+                if frames_pil and len(frames_pil) >= 3:
+                    try:
+                        res = client.models.generate_content(
+                            model=model_name,
+                            contents=frames_pil + [MASTER_AUDIT_PROMPT],
+                            config=types.GenerateContentConfig(response_mime_type="application/json")
+                        )
+                        elapsed = time.time() - t_start
+                        data = json.loads(res.text.strip())
+                        data['videoId'] = vid
+                        data['title'] = title
+                        data['duration'] = duration
+                        data['time_taken'] = round(elapsed, 2)
+                        data['model_used'] = f"{model_name}-frames"
+                        data['key_used'] = c_idx + 1
+                        break
+                    except Exception:
+                        pass
+            sys.stdout.flush()
+            time.sleep(0.2)
 
     if not data:
         print(f"   ❌ Failed to audit [{vid}] across all active dynamic models.")
@@ -648,7 +720,7 @@ def audit_single_candidate(item, idx, total_count):
             score = data.get('cinematography_score', 9)
             biome = data.get('biome', 'NATURE')
             tod = data.get('time_of_day', 'DAYLIGHT')
-            print(f"   ✨ [{idx}/{total_count}] APPROVED Apple-Grade in {elapsed:.2f}s! Score: {score}/10 | Trim: {start_t}s -> {end_t}s")
+            print(f"   ✨ [{idx}/{total_count}] APPROVED Apple-Grade in {elapsed:.2f}s! Score: {score}/10 | Trim: {start_t}s -> {end_t}s (Model: {data.get('model_used')}, Key: #{data.get('key_used')})")
             print(f"      Reason: {data.get('reason')}")
             approved_catalog.append({
                 "videoId": vid,
@@ -661,7 +733,8 @@ def audit_single_candidate(item, idx, total_count):
                 "biome": biome,
                 "timeOfDay": tod,
                 "audioMood": data.get('audio_mood', 'CALMING_AMBIENT'),
-                "reason": data.get('reason')
+                "reason": data.get('reason'),
+                "modelUsed": data.get('model_used')
             })
         else:
             print(f"   🚫 [{idx}/{total_count}] VETOED in {elapsed:.2f}s: {data.get('reason')[:80]}...")
