@@ -774,7 +774,7 @@ import random
 random.seed(int(time.time()))
 random.shuffle(high_probability_finalists)
 high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
-top_finalists = high_probability_finalists[:25]
+top_finalists = high_probability_finalists[:35]
 
 print(f"\n✅ Stage 4 Complete: {len(high_probability_finalists)} candidates passed GPU filters.")
 print(f"   Selected top {len(top_finalists)} finalists for Parallel Gemini Full-Video Multimodal Audit.")
@@ -894,9 +894,9 @@ def audit_single_candidate(item, idx, total_count):
                 if isinstance(e, concurrent.futures.TimeoutError):
                     timeout_count += 1
                     quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
-                    print(f"   ⏱️ [{vid}] Audit timed out (>30s) on {model_name} (Key #{c_idx+1}, timeout {timeout_count}/2). Rotating...")
-                    if timeout_count >= 2:
-                        print(f"   ⚠️ [{vid}] Video ingestion unparseable by backend (2 timeouts). Skipping candidate.")
+                    print(f"   ⏱️ [{vid}] Audit timed out (>30s) on {model_name} (Key #{c_idx+1}, timeout {timeout_count}/3). Rotating...")
+                    if timeout_count >= 3:
+                        print(f"   ⚠️ [{vid}] Video ingestion unparseable by backend (3 timeouts). Skipping candidate.")
                         record_rejection(vid, title, "UNPARSEABLE_URI", "Google Video Ingestion Timeout > 30s")
                         break
                 elif "401" in err_msg or "UNAUTHENTICATED" in err_msg or "disabled" in err_msg or "deleted" in err_msg or "PERMISSION_DENIED" in err_msg:
@@ -905,14 +905,16 @@ def audit_single_candidate(item, idx, total_count):
                 elif "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
                     token_limit_count += 1
                     quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
-                    print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s, 429 count {token_limit_count}/2). Rotating...")
-                    if token_limit_count >= 2:
-                        print(f"   ⚠️ [{vid}] Video token payload exceeds Gemini limits (2x 429). Skipping candidate.")
+                    print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s, 429 count {token_limit_count}/8). Rotating...")
+                    if token_limit_count >= 8:
+                        print(f"   ⚠️ [{vid}] Video token payload exceeds Gemini limits (8x 429 across pool). Skipping candidate.")
                         record_rejection(vid, title, "TOKEN_LIMIT_EXCEEDED", "Exceeds Google Gemini TPM token budget")
                         break
+                    time.sleep(1.0)
                 elif "503" in err_msg or "UNAVAILABLE" in err_msg:
                     quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
                     print(f"   ⚠️ [{vid}] {model_name} busy on Key #{c_idx+1}. Rotating...")
+                    time.sleep(0.5)
                 else:
                     # Video URL extraction error on Google backend fallback to direct frames
                     frames_pil = item.get('frames_pil', [])
@@ -939,7 +941,7 @@ def audit_single_candidate(item, idx, total_count):
                 sys.stdout.flush()
                 time.sleep(0.2)
 
-        if data or timeout_count >= 2 or token_limit_count >= 2:
+        if data or timeout_count >= 3 or token_limit_count >= 8:
             break
         if attempt < 3:
             print(f"   ⏳ [{vid}] All keys/models on temporary cooldown. Pausing 6s for cooldown window to clear (attempt {attempt+1}/3)...")
