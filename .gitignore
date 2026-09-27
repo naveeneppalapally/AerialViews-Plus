@@ -113,3 +113,4 @@ frames_10k/
 curation_state/frame_batches/
 __pycache__/
 *.pyc
+*gemini_keys.json
