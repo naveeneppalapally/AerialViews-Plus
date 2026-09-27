@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""
+AerialViews+ Autonomous Cloud Curation Factory (Version 11)
+- Persistent Rejection Blacklist (Skips already rejected/approved URLs).
+- Dynamic Multi-Model Flash Engine (Auto-discovers, probes, and rotates across all healthy Gemini Flash models).
+- Parallel Concurrency (ThreadPoolExecutor 5 workers - audits 5 videos simultaneously).
+- No Upper Duration Cap (Supports authentic full-length relaxation films).
+- Enhanced False-Positive Handling (Explicitly rescues temporary place/location titles via startTime).
+- Kaggle T4 GPU Zero-Waste Funnel (Pre-filters speech, faces, CGI, and watermarks via DGC & OpenCLIP).
+- Exports master approved seed and updated persistent rejection registry.
+"""
+
+import os
+import sys
+import time
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
+
+print("="*75)
+print("🍎 AerialViews+ Autonomous Cloud Curation Factory (Version 11)")
+print("🚀 Parallel Multi-Threaded Audits + Uncapped Duration + Dynamic Flash Engine")
+print(f"🕒 Timestamp: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}")
+print("="*75)
+sys.stdout.flush()
+
+# Multi-Key Pool support (comma-separated keys or single key)
+raw_keys = os.environ.get("GEMINI_API_KEYS") or os.environ.get("GEMINI_API_KEY") or "REDACTED_USE_ENV_OR_SECRETS"
+GEMINI_KEYS = [k.strip() for k in raw_keys.split(",") if k.strip()]
+print(f"🔑 Gemini Key Pool initialized with {len(GEMINI_KEYS)} keys.")
+sys.stdout.flush()
+
+# Stage 0: Install dependencies
+print("\n📦 [Stage 0] Installing cloud dependencies...")
+sys.stdout.flush()
+subprocess.run([
+    sys.executable, "-m", "pip", "install", "-q",
+    "yt-dlp", "youtube-transcript-api", "open_clip_torch",
+    "google-genai", "torchvision", "pillow", "numpy"
+], check=False)
+print("✅ Cloud dependencies installed successfully.")
+sys.stdout.flush()
+
+import yt_dlp
+from youtube_transcript_api import YouTubeTranscriptApi
+import torch
+import torch.nn.functional as F
+import open_clip
+from PIL import Image
+import numpy as np
+from google import genai
+from google.genai import types
+
+OUTPUT_DIR = "/kaggle/working"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+APPROVED_FILE = os.path.join(OUTPUT_DIR, "approved_curated_seed.json")
+SUMMARY_FILE = os.path.join(OUTPUT_DIR, "audit_summary.json")
+REJECTED_OUT_FILE = os.path.join(OUTPUT_DIR, "rejected_videos.json")
+
+# ==============================================================================
+# Persistent Blacklist & Rejection Loading
+# ==============================================================================
+blacklisted_ids = set()
+rejected_registry = {}
+registry_lock = threading.Lock()
+
+for candidate_path in ["rejected_videos.json", os.path.join(os.path.dirname(__file__), "rejected_videos.json")]:
+    if os.path.exists(candidate_path):
+        try:
+            with open(candidate_path, "r") as f:
+                records = json.load(f)
+                for item in records:
+                    vid = item.get("videoId")
+                    if vid:
+                        blacklisted_ids.add(vid)
+                        rejected_registry[vid] = item
+            print(f"🛡️ Loaded {len(blacklisted_ids)} previously rejected video IDs from {candidate_path}.")
+            break
+        except Exception as e:
+            print(f"⚠️ Error reading {candidate_path}: {e}")
+
+KNOWN_APPROVED_IDS = {
+    "GF4MCEqu1zI", "5MtaQzFseho", "GAI8cTuY00o", "oTibM1lHlsA", "rI9x6DvOaao", "hIwyUDzpYfo"
+}
+blacklisted_ids.update(KNOWN_APPROVED_IDS)
+print(f"🛡️ Total excluded video IDs (rejected + approved): {len(blacklisted_ids)}")
+sys.stdout.flush()
+
+# ==============================================================================
+# Dynamic Gemini Flash Model Discovery & Probing
+# ==============================================================================
+print(f"\n🔍 [Dynamic Model Engine] Probing available Gemini Flash models...")
+sys.stdout.flush()
+
+gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
+gemini_client = gemini_clients[0]
+
+def discover_healthy_flash_models(client):
+    candidates = []
+    try:
+        for m in client.models.list():
+            name = m.name.replace("models/", "")
+            if "flash" in name.lower() and not any(x in name.lower() for x in ["tts", "image", "audio", "live", "transcribe", "computer-use"]):
+                candidates.append(name)
+    except Exception as e:
+        print(f"⚠️ Error listing models: {e}")
+        candidates = ["gemini-3.1-flash-lite-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.7-flash", "gemini-flash-lite-latest"]
+
+    print(f"   Found {len(candidates)} flash candidate models. Probing for full video capability & active quota...")
+    sys.stdout.flush()
+
+    healthy_models = []
+    test_video_url = "https://www.youtube.com/watch?v=0bCGA6GQvCs"
+    for mod in candidates:
+        t0 = time.time()
+        try:
+            res = client.models.generate_content(
+                model=mod,
+                contents=[
+                    types.Part.from_uri(file_uri=test_video_url, mime_type="video/*"),
+                    "Respond with one word: PONG"
+                ]
+            )
+            elapsed = time.time() - t0
+            print(f"   ✅ {mod:30} Full Video Active ({elapsed:.2f}s)")
+            healthy_models.append((mod, elapsed))
+        except Exception as e:
+            err = str(e)
+            if "429" in err:
+                print(f"   🚫 {mod:30} Quota Exhausted (429)")
+            elif "503" in err:
+                print(f"   ⚠️ {mod:30} High Demand (503)")
+            elif "404" in err:
+                print(f"   ⚠️ {mod:30} Deprecated (404)")
+            else:
+                print(f"   ⚠️ {mod:30} Skipped ({err[:40]}...)")
+        sys.stdout.flush()
+        time.sleep(1.0)
+
+    healthy_models.sort(key=lambda x: x[1])
+    active_pool = [m[0] for m in healthy_models]
+    if not active_pool:
+        active_pool = ["gemini-3.1-flash-lite-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.7-flash"]
+    print(f"\n🎯 Active Dynamic Pool ({len(active_pool)} models): {active_pool}")
+    sys.stdout.flush()
+    return active_pool
+
+ACTIVE_FLASH_POOL = discover_healthy_flash_models(gemini_client)
+
+SEARCH_TAXONOMY = [
+    ("Nordic & Alpine Landscapes", "Norwegian fjords drone 4K scenery relaxed -vlog"),
+    ("Swiss Alps & Mountain Panoramas", "Swiss alps aerial drone 4K landscape continuous -vlog"),
+    ("Helicopter City Panoramas (Cineflex)", "New York City 4K aerial helicopter Cineflex continuous"),
+    ("Space & Earth Orbit (NASA ISS)", "NASA ISS 4K Earth flyover ultra HD continuous"),
+    ("Marine & Coral Reefs (BBC Earth)", "coral reef 4K slow drift underwater ambient BBC -vlog")
+]
+
+TITLE_BLACKLIST = [
+    r"\bvlog\b", r"\bwalk\b", r"\bwalking\b", r"\breview\b",
+    r"\bgear\b", r"\btutorial\b", r"\bhow to\b", r"\bcrash\b",
+    r"\brace\b", r"\bfpv\b", r"\btips\b", r"\bguide\b", r"\btour\b",
+    r"\bunboxing\b", r"\breaction\b", r"\bsetup\b"
+]
+
+def record_rejection(vid, title, stage, reason, decision="VETOED", watermark="none"):
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with registry_lock:
+        rejected_registry[vid] = {
+            "videoId": vid,
+            "url": f"https://www.youtube.com/watch?v={vid}",
+            "title": title,
+            "stage": stage,
+            "decision": decision,
+            "watermark": watermark,
+            "reason": reason,
+            "rejectedAt": now_iso
+        }
+        blacklisted_ids.add(vid)
+
+# ==============================================================================
+# STAGE 1: Cloud Discovery (100 Candidates with Blacklist Filter & Collision Tracking)
+# ==============================================================================
+print(f"\n🔍 [Stage 1] Searching 100 Raw Candidates across 5 Apple-Grade Categories...")
+print(f"   (Excluding {len(blacklisted_ids)} previously seen/rejected/approved URLs)")
+sys.stdout.flush()
+
+raw_candidates = []
+seen_ids = set()
+
+ydl_search_opts = {
+    'quiet': True,
+    'extract_flat': True,
+    'skip_download': True,
+    'extractor_args': {'youtube': {'player_client': ['android', 'ios']}},
+}
+
+total_search_results = 0
+total_blacklist_collisions = 0
+
+with yt_dlp.YoutubeDL(ydl_search_opts) as ydl:
+    for cat_name, query in SEARCH_TAXONOMY:
+        print(f"   Searching Category: {cat_name} ('{query[:35]}...')...")
+        sys.stdout.flush()
+        cat_search_count = 0
+        cat_collision_count = 0
+        try:
+            res = ydl.extract_info(f"ytsearch25:{query}", download=False)
+            if 'entries' in res:
+                for entry in res['entries']:
+                    if not entry:
+                        continue
+                    vid = entry.get('id')
+                    title = entry.get('title', '')
+                    duration = entry.get('duration') or 0
+                    if not vid or vid in seen_ids:
+                        continue
+                    cat_search_count += 1
+                    total_search_results += 1
+                    if vid in blacklisted_ids:
+                        cat_collision_count += 1
+                        total_blacklist_collisions += 1
+                        print(f"      ⏭️ Skipping previously rejected/approved: [{vid}] {title[:35]}...")
+                        continue
+                    seen_ids.add(vid)
+                    raw_candidates.append({
+                        'videoId': vid,
+                        'title': title,
+                        'duration': duration,
+                        'category': cat_name,
+                        'query': query
+                    })
+        except Exception as e:
+            print(f"   ⚠️ Search error on '{cat_name}': {e}")
+        
+        cat_rate = (cat_collision_count / max(1, cat_search_count)) * 100.0
+        print(f"   📊 Category Collision Rate: {cat_collision_count}/{cat_search_count} ({cat_rate:.1f}% hit rejected/approved list)")
+        time.sleep(0.5)
+
+overall_rate = (total_blacklist_collisions / max(1, total_search_results)) * 100.0
+print(f"\n📊 [Rejection Analytics] Overall Search Collision Rate: {total_blacklist_collisions}/{total_search_results} ({overall_rate:.1f}%)")
+print(f"✅ Discovered {len(raw_candidates)} brand new, untouched candidates.")
+sys.stdout.flush()
+
+# ==============================================================================
+# STAGE 2: Metadata & Duration Pre-Filter (NO UPPER DURATION CAP)
+# ==============================================================================
+print(f"\n🛡️ [Stage 2] Running Metadata & Duration Pre-Filters (No Upper Duration Cap)...")
+sys.stdout.flush()
+
+stage2_survivors = []
+for item in raw_candidates:
+    duration = item.get('duration', 0)
+    title = item.get('title', '')
+    vid = item['videoId']
+    
+    # Only filter out clips that are too short for screensavers (< 3 min)
+    if duration and duration < 180:
+        record_rejection(vid, title, "METADATA_DURATION", f"Duration {duration}s too short (< 180s)")
+        continue
+        
+    title_lower = title.lower()
+    blacklisted_word = next((pat for pat in TITLE_BLACKLIST if re.search(pat, title_lower)), None)
+    if blacklisted_word:
+        record_rejection(vid, title, "TITLE_BLACKLIST", f"Title contains non-ambient keyword: {blacklisted_word}")
+        continue
+        
+    stage2_survivors.append(item)
+
+print(f"✅ Stage 2 Complete: {len(stage2_survivors)} / {len(raw_candidates)} passed duration & metadata checks.")
+sys.stdout.flush()
+
+# ==============================================================================
+# STAGE 3: Auto-Transcript Speech Filter (Drops talking vloggers in 0.2s)
+# ==============================================================================
+print(f"\n🎙️ [Stage 3] Checking YouTube Auto-Transcripts for Spoken Speech...")
+sys.stdout.flush()
+
+quiet_nature_contenders = []
+for idx, item in enumerate(stage2_survivors, 1):
+    vid = item['videoId']
+    title = item['title']
+    
+    has_speech = False
+    speech_reason = ""
+    try:
+        transcript = YouTubeTranscriptApi.get_transcript(vid)
+        clean_text = " ".join(entry.get('text', '') for entry in transcript).replace('[Music]', '').replace('[Applause]', '').strip()
+        word_count = len(clean_text.split())
+        if word_count > 15:
+            has_speech = True
+            speech_reason = f"Detected {word_count} spoken words (vlog/talking)"
+    except Exception:
+        has_speech = False
+        
+    if has_speech:
+        print(f"   🚫 Discarded vlog [{vid}]: {title[:40]}... ({speech_reason})")
+        record_rejection(vid, title, "TRANSCRIPT_SPEECH", speech_reason)
+        sys.stdout.flush()
+        continue
+        
+    print(f"   ✨ Passed transcript [{vid}]: {title[:45]}... (Pure Ambient)")
+    sys.stdout.flush()
+    quiet_nature_contenders.append(item)
+
+print(f"✅ Stage 3 Complete: {len(quiet_nature_contenders)} quiet ambient contenders identified.")
+sys.stdout.flush()
+
+# ==============================================================================
+# STAGE 4: Kaggle T4 GPU Pre-Filter (OpenCLIP ViT-B-32 + DGC Watermark Math)
+# ==============================================================================
+print(f"\n⚡ [Stage 4] Running GPU Frame Extraction, DGC Watermark Math & OpenCLIP on Tesla T4...")
+sys.stdout.flush()
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+print(f"   Accelerator: {device}")
+sys.stdout.flush()
+
+clip_model, _, clip_preprocess = open_clip.create_model_and_transforms('ViT-B-32', pretrained='laion2b_s34b_b79k')
+clip_model = clip_model.to(device)
+clip_model.eval()
+
+AMBIENT_PROMPTS = [
+    "a pristine scenic nature landscape screensaver, 4k cinematic aerial view",
+    "peaceful aerial drone flyover of mountains, fjords, ocean coast, coral reef, or city skyline",
+    "international space station orbit view of planet earth ultra high definition"
+]
+WASTE_PROMPTS = [
+    "a person talking, vlogger face, human crowd, selfie, interview, vlog",
+    "a cartoon, 3D animation, video game graphics, low quality CGI render",
+    "blurry footage, heavy camera shake, low resolution compression artifacts"
+]
+
+tokenizer = open_clip.get_tokenizer('ViT-B-32')
+ambient_tokens = tokenizer(AMBIENT_PROMPTS).to(device)
+waste_tokens = tokenizer(WASTE_PROMPTS).to(device)
+
+with torch.no_grad():
+    ambient_feats = clip_model.encode_text(ambient_tokens)
+    waste_feats = clip_model.encode_text(waste_tokens)
+    ambient_feats = F.normalize(ambient_feats, dim=-1)
+    waste_feats = F.normalize(waste_feats, dim=-1)
+
+def compute_dgc(frames_pil):
+    if len(frames_pil) < 3:
+        return 0.0
+    try:
+        imgs = [np.array(im.convert("L"), dtype=float) for im in frames_pil]
+        min_h = min(im.shape[0] for im in imgs)
+        min_w = min(im.shape[1] for im in imgs)
+        imgs = [im[:min_h, :min_w] for im in imgs]
+
+        gxs = [im[:-1, 1:] - im[:-1, :-1] for im in imgs]
+        gys = [im[1:, :-1] - im[:-1, :-1] for im in imgs]
+        mags = [np.sqrt(gx**2 + gy**2) for gx, gy in zip(gxs, gys)]
+
+        unit_xs = [gx / (m + 1e-5) for gx, m in zip(gxs, mags)]
+        unit_ys = [gy / (m + 1e-5) for gy, m in zip(gys, mags)]
+
+        mean_ux = np.mean(unit_xs, axis=0)
+        mean_uy = np.mean(unit_ys, axis=0)
+        dgc = np.sqrt(mean_ux**2 + mean_uy**2)
+
+        strong_edges = np.mean(mags, axis=0) > 20.0
+        coherent_edges = (dgc > 0.96) & strong_edges
+
+        total_strong = np.sum(strong_edges)
+        if total_strong == 0:
+            return 0.0
+        return float(np.sum(coherent_edges) / total_strong)
+    except Exception:
+        return 0.0
+
+def extract_stream_frames(video_id, duration):
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    ydl_opts = {
+        'quiet': True,
+        'no_warnings': True,
+        'extractor_args': {'youtube': {'player_client': ['android']}}
+    }
+    stream_url = None
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        try:
+            info = ydl.extract_info(url, download=False)
+            formats = info.get('formats', [])
+            max_height = max([f.get('height') or 0 for f in formats])
+            max_width = max([f.get('width') or 0 for f in formats])
+            if max_height < 2000 and max_width < 3800:
+                return None, f"Max stream {max_width}x{max_height} < 3840x2160 (True 4K required)"
+            for f in formats:
+                if f.get('vcodec') != 'none' and f.get('url') and 'manifest' not in f.get('url'):
+                    stream_url = f['url']
+                    break
+        except Exception:
+            return None, None
+
+    if not stream_url:
+        return None, None
+
+    sample_timestamps = [
+        6.0,
+        max(15.0, duration * 0.35),
+        max(30.0, duration * 0.70),
+        max(duration - 12.0, 45.0)
+    ]
+
+    frames_bytes = []
+    for ts in sample_timestamps:
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", f"{ts:.1f}",
+            "-i", stream_url,
+            "-vframes", "1",
+            "-f", "image2pipe",
+            "-vcodec", "mjpeg",
+            "pipe:1"
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=8)
+            if len(res.stdout) > 5000:
+                frames_bytes.append((ts, res.stdout))
+        except Exception:
+            pass
+
+    return (frames_bytes if len(frames_bytes) >= 3 else None), None
+
+high_probability_finalists = []
+
+for idx, item in enumerate(quiet_nature_contenders, 1):
+    vid = item['videoId']
+    title = item['title']
+    duration = item.get('duration', 600)
+
+    print(f"[{idx}/{len(quiet_nature_contenders)}] Pre-screening: {title[:40]}... ({vid})")
+    sys.stdout.flush()
+
+    extracted, res_err = extract_stream_frames(vid, duration)
+    if res_err:
+        print(f"   🚫 Vetoed [{vid}] by Resolution Guard: {res_err}")
+        record_rejection(vid, title, "SUB_4K_RESOLUTION", res_err)
+        sys.stdout.flush()
+        continue
+    if not extracted:
+        item['openclip_score'] = 0.75
+        high_probability_finalists.append(item)
+        continue
+
+    pil_frames = []
+    import io
+    for ts, b in extracted:
+        try:
+            pil_frames.append(Image.open(io.BytesIO(b)).convert('RGB'))
+        except Exception:
+            pass
+
+    if len(pil_frames) < 3:
+        high_probability_finalists.append(item)
+        continue
+
+    # DGC Watermark Edge Check
+    dgc_score = compute_dgc(pil_frames)
+    if dgc_score >= 0.035:
+        reason_msg = f"Stationary Watermark Detected ({dgc_score*100:.1f}%)"
+        print(f"   🚫 Vetoed [{vid}] by DGC: {reason_msg}")
+        record_rejection(vid, title, "DGC_WATERMARK", reason_msg)
+        sys.stdout.flush()
+        continue
+
+    # OpenCLIP Scene Check
+    mid_pil = pil_frames[1:-1]
+    tensors = torch.stack([clip_preprocess(im) for im in mid_pil]).to(device)
+    with torch.no_grad():
+        img_feats = clip_model.encode_image(tensors)
+        img_feats = F.normalize(img_feats, dim=-1)
+        sim_ambient = (img_feats @ ambient_feats.T).mean()
+        sim_waste = (img_feats @ waste_feats.T).mean()
+
+    if sim_waste > sim_ambient:
+        reason_msg = f"OpenCLIP Waste Content (Ambient: {sim_ambient:.2f}, Waste: {sim_waste:.2f})"
+        print(f"   🚫 Vetoed [{vid}] by OpenCLIP: {reason_msg}")
+        record_rejection(vid, title, "OPENCLIP_WASTE", reason_msg)
+        sys.stdout.flush()
+        continue
+
+    print(f"   🌟 Passed GPU Pre-Screen [{vid}]: DGC={dgc_score*100:.2f}%, OpenCLIP Ambient={sim_ambient:.2f}")
+    sys.stdout.flush()
+    item['openclip_score'] = round(float(sim_ambient), 4)
+    item['dgc_score'] = round(dgc_score, 4)
+    high_probability_finalists.append(item)
+
+high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
+top_finalists = high_probability_finalists[:15]
+
+print(f"\n✅ Stage 4 Complete: {len(high_probability_finalists)} candidates passed GPU filters.")
+print(f"   Selected top {len(top_finalists)} finalists for Parallel Gemini Full-Video Multimodal Audit.")
+sys.stdout.flush()
+
+# ==============================================================================
+# STAGE 5: Parallel Gemini Multimodal Final Auditor (WATCHES FULL VIDEO CONCURRENTLY)
+# ==============================================================================
+print(f"\n💎 [Stage 5] Auditing {len(top_finalists)} Finalists with Dynamic Gemini Flash Pool...")
+print(f"   ⚡ Concurrency: 5 Parallel Threads | Active Models: {ACTIVE_FLASH_POOL}")
+sys.stdout.flush()
+
+MASTER_AUDIT_PROMPT = """You are the master art director for AerialViews+, a pristine 4K living-room screensaver for OLED TVs matching Apple TV's original screensaver standards.
+
+Watch this ENTIRE video carefully and evaluate against Apple TV Screensaver criteria:
+1. MOTION & FLIGHT DYNAMICS: Is camera movement slow, fluid, weightless, and perfectly stabilized (like a Cineflex helicopter or tripod glide)?
+   - REJECT if fast, acrobatic, FPV rolls, diving, or jerky amateur movements.
+2. SHOT PACING & EDITING: Are shots long, hypnotic, and meditative?
+   - REJECT if edited like a music-video with rapid jump-cuts (<15 seconds per cut).
+3. VISUAL PURITY: Are there stationary corner logos, watermark text, channel bugs, or subtitles?
+   - REJECT if persistent watermarks or channel bugs exist.
+4. HUMAN PRESENCE: Does any human face, vlogger, tourist crowd, or drone operator appear?
+   - REJECT if human subjects or equipment are prominent.
+5. FULL 16:9 FORMAT: Must fill the entire 16:9 screen with zero pillarbox or letterbox black bars.
+6. TEMPORARY LOCATION TITLES: If a videographer briefly displays a location name (e.g. 'Geirangerfjord', 'Swiss Alps', 'Matterhorn') for 3-10s at the start or during transition to identify the scenic spot, this is FULLY ACCEPTABLE. Use "startTime" to trim past it if at the start. Do NOT veto for brief non-intrusive landmark titles if the footage is pristine Apple-grade! Only reject if the text is a permanent stationary watermark or channel bug burnt across the entire flight.
+7. SMART TIMING: If middle footage is 100% Apple-grade but there is an intro title card at the start or an outro subscribe screen at the end, provide clean start/end trim timestamps.
+8. OLED BURN-IN SAFETY: Scrutinize whether any stationary bright lights, fixed sun glares, unmoving reflections, or persistent HUD graphics sit in one place on the screen. Output "oled_burn_in_safety": "SAFE" or "AT_RISK", and "static_luminance_detected": false or true. Reject if fixed bright spots could cause OLED sub-pixel burn-in.
+9. CLASSIFICATION: Tag the biome, time_of_day, and audio_mood.
+
+Respond with ONLY a JSON object:
+{
+  "decision": "APPROVED" or "APPROVED_WITH_TRIM" or "VETOED",
+  "startTime": <integer seconds to start after intro, or 0>,
+  "endTime": <integer seconds to stop before outro, or total duration>,
+  "motion_fluidity": "HYPNOTIC_SLOW" or "JERKY_FPV_FAST",
+  "shot_pacing": "LONG_TAKES" or "RAPID_JUMP_CUTS",
+  "watermark_detected": "<name of watermark or 'none'>",
+  "human_presence": true or false,
+  "letterboxed": true or false,
+  "cinematography_score": <1 to 10>,
+  "oled_burn_in_safety": "SAFE" or "AT_RISK",
+  "static_luminance_detected": false or true,
+  "biome": "ALPS" or "FJORDS" or "COASTAL" or "CITY_SKYLINE" or "SPACE_ORBIT" or "DESERT" or "UNDERWATER",
+  "time_of_day": "DAYLIGHT" or "GOLDEN_HOUR" or "SUNSET" or "NIGHT_CITY" or "AURORA",
+  "audio_mood": "PURE_NATURE" or "CALMING_AMBIENT" or "SILENT" or "LOUD_MUSIC",
+  "reason": "<detailed justification of what was seen>"
+}"""
+
+audit_lock = threading.Lock()
+approved_catalog = []
+audit_log = []
+
+def audit_single_candidate(item, idx, total_count):
+    vid = item['videoId']
+    title = item['title']
+    duration = item.get('duration', 0)
+    video_url = f"https://www.youtube.com/watch?v={vid}"
+
+    print(f"[{idx}/{total_count}] 🎬 Dispatching Full-Video Audit: {title[:40]}... ({vid})")
+    sys.stdout.flush()
+    t_start = time.time()
+
+    data = None
+    exhausted = []
+
+    for model_name in list(ACTIVE_FLASH_POOL):
+        audited_successfully = False
+        for client_idx, client in enumerate(gemini_clients):
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=[
+                        types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
+                        MASTER_AUDIT_PROMPT
+                    ],
+                    config=types.GenerateContentConfig(response_mime_type="application/json")
+                )
+                elapsed = time.time() - t_start
+                raw_text = res.text.strip()
+                data = json.loads(raw_text)
+                data['videoId'] = vid
+                data['title'] = title
+                data['duration'] = duration
+                data['time_taken'] = round(elapsed, 2)
+                data['model_used'] = model_name
+                audited_successfully = True
+                break
+            except Exception as e:
+                err_msg = str(e)
+                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                    print(f"   🚫 [{vid}] Key #{client_idx+1} quota exhausted on {model_name}. Rotating key...")
+                time.sleep(1.0)
+
+        if audited_successfully:
+            break
+        else:
+            with audit_lock:
+                if model_name in ACTIVE_FLASH_POOL and len(ACTIVE_FLASH_POOL) > 1:
+                    ACTIVE_FLASH_POOL.remove(model_name)
+
+    if not data:
+        print(f"   ❌ Failed to audit [{vid}] across all active dynamic models.")
+        return None
+
+    elapsed = data.get('time_taken', 0)
+    decision = data.get('decision', 'VETOED')
+
+    with audit_lock:
+        audit_log.append(data)
+        if "APPROVED" in decision:
+            start_t = data.get('startTime', 0)
+            end_t = data.get('endTime', duration)
+            score = data.get('cinematography_score', 9)
+            biome = data.get('biome', 'NATURE')
+            tod = data.get('time_of_day', 'DAYLIGHT')
+            print(f"   ✨ [{idx}/{total_count}] APPROVED Apple-Grade in {elapsed:.2f}s! Score: {score}/10 | Trim: {start_t}s -> {end_t}s")
+            print(f"      Reason: {data.get('reason')}")
+            approved_catalog.append({
+                "videoId": vid,
+                "title": title,
+                "startTime": start_t,
+                "endTime": end_t,
+                "duration": duration,
+                "score": score,
+                "oledBurnInSafety": data.get('oled_burn_in_safety', 'SAFE'),
+                "biome": biome,
+                "timeOfDay": tod,
+                "audioMood": data.get('audio_mood', 'CALMING_AMBIENT'),
+                "reason": data.get('reason')
+            })
+        else:
+            print(f"   🚫 [{idx}/{total_count}] VETOED in {elapsed:.2f}s: {data.get('reason')[:80]}...")
+            record_rejection(
+                vid, title, "GEMINI_VETO",
+                data.get('reason', 'Failed Apple TV screensaver standards'),
+                decision=decision,
+                watermark=data.get('watermark_detected', 'none')
+            )
+            if data.get('watermark_detected') and data.get('watermark_detected') != 'none':
+                print(f"      Watermark: {data.get('watermark_detected')}")
+        sys.stdout.flush()
+
+    return data
+
+# Run all finalists concurrently with 5 worker threads!
+print(f"🚀 Dispatching {len(top_finalists)} full-video audits across 5 parallel workers...")
+sys.stdout.flush()
+
+with ThreadPoolExecutor(max_workers=5) as executor:
+    futures = [
+        executor.submit(audit_single_candidate, item, i + 1, len(top_finalists))
+        for i, item in enumerate(top_finalists)
+    ]
+    for f in as_completed(futures):
+        pass
+
+# ==============================================================================
+# STAGE 6: Export Master Catalog & Rejection Registry
+# ==============================================================================
+print("\n" + "="*75)
+print(f"🏁 Run Complete!")
+print(f"   Brand New Raw Candidates Discovered : {len(raw_candidates)}")
+print(f"   Stage 2 (Metadata & 16:9 Passed)    : {len(stage2_survivors)}")
+print(f"   Stage 3 (Transcript Speech Passed)  : {len(quiet_nature_contenders)}")
+print(f"   Stage 4 (GPU Pre-Filtered Passed)    : {len(high_probability_finalists)}")
+print(f"   Stage 5 (Gemini Full-Video Audited) : {len(audit_log)}")
+print(f"   Stage 5 (Gemini Apple-Approved)      : {len(approved_catalog)}")
+print(f"   Total Persistent Rejections Tracked  : {len(rejected_registry)}")
+print("="*75)
+
+with open(APPROVED_FILE, "w") as f:
+    json.dump(approved_catalog, f, indent=2)
+
+with open(SUMMARY_FILE, "w") as f:
+    json.dump({
+        "total_searched": total_search_results,
+        "blacklist_collisions": total_blacklist_collisions,
+        "collision_rate_percent": round(overall_rate, 2),
+        "total_discovered": len(raw_candidates),
+        "stage2_passed": len(stage2_survivors),
+        "stage3_passed": len(quiet_nature_contenders),
+        "stage4_passed": len(high_probability_finalists),
+        "top_finalists_evaluated": len(audit_log),
+        "approved_count": len(approved_catalog),
+        "results": audit_log
+    }, f, indent=2)
+
+with open(REJECTED_OUT_FILE, "w") as f:
+    json.dump(list(rejected_registry.values()), f, indent=2)
+
+print(f"📁 Master Approved Catalog saved to: {APPROVED_FILE}")
+print(f"📁 Full Audit Summary saved to: {SUMMARY_FILE}")
+print(f"📁 Updated Rejection Blacklist saved to: {REJECTED_OUT_FILE}")
+print("🎉 Cloud Worker Exiting Cleanly.")
+sys.stdout.flush()

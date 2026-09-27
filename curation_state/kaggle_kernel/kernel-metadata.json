@@ -1,0 +1,16 @@
+{
+  "id": "naveeneppalapally/aerialviews-curator-pilot",
+  "title": "AerialViews Curator Pilot",
+  "code_file": "curation_worker.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

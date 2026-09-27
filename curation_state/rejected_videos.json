@@ -1,0 +1,892 @@
+[
+  {
+    "videoId": "WuACzoRLxag",
+    "url": "https://www.youtube.com/watch?v=WuACzoRLxag",
+    "title": "Relaxing Music and drone footage | Nature 4K",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Vetoed due to shot pacing. The video is structured as a fast-paced compilation/montage with heavy cross-dissolve transitions and cuts occurring every 5 to 10 seconds, which is too rapid and distracting for a meditative Apple TV-style screensaver. Screensavers require long, uninterrupted, single-take glides.",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "nhT2YtFcoEM",
+    "url": "https://www.youtube.com/watch?v=nhT2YtFcoEM",
+    "title": "ISS Journey Through Time and Space",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "While the NASA ISS time-lapse footage is of incredible quality, the video is edited as a fast-paced montage with the majority of cuts occurring every 7 to 12 seconds, which violates the requirement for long, meditative takes. Additionally, there is significant human presence and credits at the end (3:48) showing reflections of people and equipment, and the overall pacing is more akin to a music video than a stabilized Apple-style screensaver.",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "A7LatuxmAoA",
+    "url": "https://www.youtube.com/watch?v=A7LatuxmAoA",
+    "title": "Beautiful Places in Norway \ud83c\uddf3\ud83c\uddf4 4K | 4 Min Relaxing Scenic Film",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "location labels",
+    "reason": "The video is vetoed due to persistent location text labels in the bottom-left corner of every segment. Additionally, the shots are too short for an Apple-style screensaver, with frequent jump-cuts between locations. Prominent human presence is also visible during the Atlantic Road segment (around 01:54).",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "fog4RrEBOXI",
+    "url": "https://www.youtube.com/watch?v=fog4RrEBOXI",
+    "title": "This Water Doesn\u2019t Look Real | Relaxing Swiss Alps",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "Location text overlays and Subscribe animations",
+    "reason": "The video fails several visual purity and pacing criteria. It contains persistent on-screen text overlays identifying landmarks (e.g., 'Lake Gibidum', 'Matterhorn') and animated 'Subscribe' buttons. Furthermore, the editing consists of rapid jump-cuts with most scenes lasting between 4 and 10 seconds, which contradicts the requirement for long, meditative takes.",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "ssT43p9vQBQ",
+    "url": "https://www.youtube.com/watch?v=ssT43p9vQBQ",
+    "title": "ISS Timelapse - Spherical World (08 Marzo 2015)",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "Location text overlays (e.g., 'Saudi Arabia', 'Spain Pyrenees')",
+    "reason": "The video fails the visual purity requirement due to persistent location labels and text overlays in the upper right corner throughout the majority of the footage. Additionally, the intro title cards are lengthy, and while the underlying orbital timelapse is high quality, the constant presence of educational text identifies it more as a documentary clip than a pristine, distraction-free screensaver.",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "Z-hiqef5DwQ",
+    "url": "https://www.youtube.com/watch?v=Z-hiqef5DwQ",
+    "title": "Switzerland 4K travel on this adventure Film",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "The video is edited as a montage of short scenic landscape clips, with camera shots changing rapidly every 4 to 8 seconds. This frequent jump-cutting style violates the core Apple TV screensaver criteria requiring long, meditative, and uninterrupted single-take footage.",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "Ut9R7HeJ1vo",
+    "url": "https://www.youtube.com/watch?v=Ut9R7HeJ1vo",
+    "title": "Norway 4K | Scenic Relaxation Film | Fjords, Mountains & Relaxing Nature Sounds",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "persistent location text overlays",
+    "reason": "The video fails the visual purity and shot pacing requirements. Almost every shot includes persistent text overlays at the bottom identifying the location, which acts as a watermark. Furthermore, the editing style consists of rapid jump-cuts with most scenes lasting less than 10 seconds, which is too fast for the meditative screensaver standard. Human subjects are also featured prominently in several shots (e.g., at Trolltunga and Geirangerfjord).",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "3df0pZrF5Wk",
+    "url": "https://www.youtube.com/watch?v=3df0pZrF5Wk",
+    "title": "Norway in 8K | Incredible Drone Views You\u2019ve Never Seen Before",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "intro text overlay",
+    "reason": "While the drone cinematography is high quality with stable, slow flight paths, the video is edited as a travel compilation with rapid jump-cuts strictly every 10 seconds. This violates the Art Director's criteria for meditative, long-take pacing (>15 seconds per shot). Additionally, the first 10 seconds contain a large persistent text overlay that is baked into the footage.",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "3Z6GeL9Cm5o",
+    "url": "https://www.youtube.com/watch?v=3Z6GeL9Cm5o",
+    "title": "BEAUTIFUL SWITZERLAND !!  AERIAL  DRONE VIEW !MOST BEAUTIFUL !",
+    "stage": "STAGE_5_GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "The video is a compilation of short, disjointed shots with frequent cuts and changes in time of day, location, and style. Additionally, it contains an amateur, shaky handheld ground-level shot of cows at 3:09, which does not match the premium, weightless aerial glide standard.",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "Y0V1O0Afldw",
+    "url": "https://www.youtube.com/watch?v=Y0V1O0Afldw",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (13.6%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "PSqYiMnLPx0",
+    "url": "https://www.youtube.com/watch?v=PSqYiMnLPx0",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (19.2%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "Aaarmf7k2UM",
+    "url": "https://www.youtube.com/watch?v=Aaarmf7k2UM",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (25.3%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "-6EM0WgKsnM",
+    "url": "https://www.youtube.com/watch?v=-6EM0WgKsnM",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (29.5%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "kGCJrejwqdw",
+    "url": "https://www.youtube.com/watch?v=kGCJrejwqdw",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (4.2%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "s96R57qEb_c",
+    "url": "https://www.youtube.com/watch?v=s96R57qEb_c",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (12.1%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "1Wg0_Ns37yY",
+    "url": "https://www.youtube.com/watch?v=1Wg0_Ns37yY",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (3.8%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "VLMUMzwTrZY",
+    "url": "https://www.youtube.com/watch?v=VLMUMzwTrZY",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (3.7%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "wIbHNPoRi-4",
+    "url": "https://www.youtube.com/watch?v=wIbHNPoRi-4",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (52.5%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "5PPuXvWfI3s",
+    "url": "https://www.youtube.com/watch?v=5PPuXvWfI3s",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "Stationary Watermark",
+    "reason": "Stationary Watermark Detected (4.8%)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "mwjNimTB-Xk",
+    "url": "https://www.youtube.com/watch?v=mwjNimTB-Xk",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Waste Content (Ambient: 0.17, Waste: 0.17)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "sXH0-kEUoUM",
+    "url": "https://www.youtube.com/watch?v=sXH0-kEUoUM",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Waste Content (Ambient: 0.13, Waste: 0.17)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "tjfVcVuvX0U",
+    "url": "https://www.youtube.com/watch?v=tjfVcVuvX0U",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Waste Content (Ambient: 0.15, Waste: 0.15)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "-xvHs-Mi4ME",
+    "url": "https://www.youtube.com/watch?v=-xvHs-Mi4ME",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Waste Content (Ambient: 0.11, Waste: 0.17)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "twjDIVIaJgM",
+    "url": "https://www.youtube.com/watch?v=twjDIVIaJgM",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Waste Content (Ambient: 0.18, Waste: 0.18)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "-O8mpIQ_n1k",
+    "url": "https://www.youtube.com/watch?v=-O8mpIQ_n1k",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Waste Content (Ambient: 0.12, Waste: 0.16)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "mT3Wq0ccyXM",
+    "url": "https://www.youtube.com/watch?v=mT3Wq0ccyXM",
+    "title": "YouTube Video",
+    "stage": "STAGE_4_OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Waste Content (Ambient: 0.13, Waste: 0.17)\\n\"}",
+    "rejectedAt": "2026-09-27T02:38:10.607933+00:00"
+  },
+  {
+    "videoId": "MXfpdNQwz00",
+    "url": "https://www.youtube.com/watch?v=MXfpdNQwz00",
+    "title": "Snow mountains in Pays-d'Enhaut (Switzerland) in 4K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 147s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889072+00:00"
+  },
+  {
+    "videoId": "NxT_E67abJA",
+    "url": "https://www.youtube.com/watch?v=NxT_E67abJA",
+    "title": "Day 2 Learning to Fly a Drone in Switzerland \ud83c\udde8\ud83c\udded | My Second Day Flying DJI Mini 4K in the Swiss ",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 48s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889100+00:00"
+  },
+  {
+    "videoId": "-W_nFlIAWFM",
+    "url": "https://www.youtube.com/watch?v=-W_nFlIAWFM",
+    "title": "Summiting the Matterhorn with an FPV Drone",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 169s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889157+00:00"
+  },
+  {
+    "videoId": "XhoQ7_a7FGA",
+    "url": "https://www.youtube.com/watch?v=XhoQ7_a7FGA",
+    "title": "AERIAL FOOTAGE SWITZERLAND HD 2K 4K 5K 6K",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 77s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889181+00:00"
+  },
+  {
+    "videoId": "Y2nBeuTh3NU",
+    "url": "https://www.youtube.com/watch?v=Y2nBeuTh3NU",
+    "title": "Drone Avigator - 4K Fusio Val Lavizzara, Valle Maggia Ticino Switzerland",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 50s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889240+00:00"
+  },
+  {
+    "videoId": "SLZoOY8W8PU",
+    "url": "https://www.youtube.com/watch?v=SLZoOY8W8PU",
+    "title": "Forest BackGround Video : Drone Dootage of a Valley Road in the Swiss alps | 4K Video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 31s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889246+00:00"
+  },
+  {
+    "videoId": "Ueo1nCk6pf8",
+    "url": "https://www.youtube.com/watch?v=Ueo1nCk6pf8",
+    "title": "Eternal Ice Drone Flight 4k - Rhone Glacier Switzerland",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 128s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889252+00:00"
+  },
+  {
+    "videoId": "EMmJXszvfxs",
+    "url": "https://www.youtube.com/watch?v=EMmJXszvfxs",
+    "title": "The Dangerous North Face of the Matterhorn | Epic Glacier Aerials in the Swiss Alps \ud83c\udfd4\ufe0f",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 80s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889257+00:00"
+  },
+  {
+    "videoId": "GBFQLBYaqaA",
+    "url": "https://www.youtube.com/watch?v=GBFQLBYaqaA",
+    "title": "New York Skyline Timelapse",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 10s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889540+00:00"
+  },
+  {
+    "videoId": "_NY3c-YHmoE",
+    "url": "https://www.youtube.com/watch?v=_NY3c-YHmoE",
+    "title": "Aerial view of New York and Manhattan, 1920's - Film 32717",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 149s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889573+00:00"
+  },
+  {
+    "videoId": "TTzXI6xstaM",
+    "url": "https://www.youtube.com/watch?v=TTzXI6xstaM",
+    "title": "DeluxeMusicHD - New York Night Flight 10",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 145s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889596+00:00"
+  },
+  {
+    "videoId": "vEKbwSZPxG8",
+    "url": "https://www.youtube.com/watch?v=vEKbwSZPxG8",
+    "title": "Manhattan from Above - Finical Districts",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 41s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889601+00:00"
+  },
+  {
+    "videoId": "SpyFVyoDuQs",
+    "url": "https://www.youtube.com/watch?v=SpyFVyoDuQs",
+    "title": "New York City 24/7 HD Screensaver Live - New York City Skyline at Night - NYC Drone Video",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 56s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889649+00:00"
+  },
+  {
+    "videoId": "RS4hl9ea1_c",
+    "url": "https://www.youtube.com/watch?v=RS4hl9ea1_c",
+    "title": "DeluxeMusicHD - New York Night Flight 03",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 131s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889653+00:00"
+  },
+  {
+    "videoId": "FEuHXw-WWJQ",
+    "url": "https://www.youtube.com/watch?v=FEuHXw-WWJQ",
+    "title": "Cineflex Aerial Stock Library 2051 07 12",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 19s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889690+00:00"
+  },
+  {
+    "videoId": "ZfAiMSzSoBI",
+    "url": "https://www.youtube.com/watch?v=ZfAiMSzSoBI",
+    "title": "Beautiful Sun Behind The International Space Station - ISS Orbiting Earth! 8K Video / 4K TV",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 20s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889800+00:00"
+  },
+  {
+    "videoId": "1O54mx1LN9Q",
+    "url": "https://www.youtube.com/watch?v=1O54mx1LN9Q",
+    "title": "Ultra High Definition (4K) View of Planet Earth",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 92s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889805+00:00"
+  },
+  {
+    "videoId": "_Sl8diqCAFw",
+    "url": "https://www.youtube.com/watch?v=_Sl8diqCAFw",
+    "title": "4K Planet Earth Spinning in Space | Free HD Videos - No Copyright",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 16s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889809+00:00"
+  },
+  {
+    "videoId": "wEjDP3ZnbaE",
+    "url": "https://www.youtube.com/watch?v=wEjDP3ZnbaE",
+    "title": "Stunning view of earth from International Space Station 2015",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 95s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889849+00:00"
+  },
+  {
+    "videoId": "6zeH5X-j7_k",
+    "url": "https://www.youtube.com/watch?v=6zeH5X-j7_k",
+    "title": "Earth from Above (4K)",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 170s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889932+00:00"
+  },
+  {
+    "videoId": "oGladWEjx7U",
+    "url": "https://www.youtube.com/watch?v=oGladWEjx7U",
+    "title": "Perpetual Sun seen from International Space Station",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 53s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889957+00:00"
+  },
+  {
+    "videoId": "Z5RkOdGrO7k",
+    "url": "https://www.youtube.com/watch?v=Z5RkOdGrO7k",
+    "title": "Google Street View Takes One Giant Leap To The International Space Station With Outer Space View",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 82s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889961+00:00"
+  },
+  {
+    "videoId": "rKHfNTJakAc",
+    "url": "https://www.youtube.com/watch?v=rKHfNTJakAc",
+    "title": "ISS Orbital Sunset- HD Earth Viewing experiment",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 74s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.889986+00:00"
+  },
+  {
+    "videoId": "tJ-gFmVRhPo",
+    "url": "https://www.youtube.com/watch?v=tJ-gFmVRhPo",
+    "title": "ISS Flight From Gulf Up The East Coast of US - \"REAL TIME\" HD",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 80s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.890025+00:00"
+  },
+  {
+    "videoId": "RTta1ef1V_Q",
+    "url": "https://www.youtube.com/watch?v=RTta1ef1V_Q",
+    "title": "Underwater 4K looped",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 21s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.890105+00:00"
+  },
+  {
+    "videoId": "eaOn4yIuckM",
+    "url": "https://www.youtube.com/watch?v=eaOn4yIuckM",
+    "title": "4K and HD Underwater Stock Footage reel",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 101s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.890110+00:00"
+  },
+  {
+    "videoId": "2ST2EqsCHtQ",
+    "url": "https://www.youtube.com/watch?v=2ST2EqsCHtQ",
+    "title": "Seafloor Reflections | Tropical Seabed | Ocean Waves | Bora Bora, French Polynesia \ud83c\uddf5\ud83c\uddeb | 4K Travel",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 67s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.890262+00:00"
+  },
+  {
+    "videoId": "TGhejScQcyk",
+    "url": "https://www.youtube.com/watch?v=TGhejScQcyk",
+    "title": "Cliffside Coral Garden In Proposed National Marine Sanctuary | Nautilus Live",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 149s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.890267+00:00"
+  },
+  {
+    "videoId": "1FP1LNJ4DDY",
+    "url": "https://www.youtube.com/watch?v=1FP1LNJ4DDY",
+    "title": "Relax with jellyfish",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 43s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.890530+00:00"
+  },
+  {
+    "videoId": "ulXBwwQZAZA",
+    "url": "https://www.youtube.com/watch?v=ulXBwwQZAZA",
+    "title": "The life of underwater macro creatures",
+    "stage": "METADATA_DURATION",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Duration 179s too short (< 180s)",
+    "rejectedAt": "2026-09-27T02:51:04.890536+00:00"
+  },
+  {
+    "videoId": "GeM1ffk2SkA",
+    "url": "https://www.youtube.com/watch?v=GeM1ffk2SkA",
+    "title": "The Fjords 4K Nature Relaxation Film - Calming Piano Music - Amazing Nature",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.14, Waste: 0.15)",
+    "rejectedAt": "2026-09-27T02:51:44.403051+00:00"
+  },
+  {
+    "videoId": "Tjsdoxovb2U",
+    "url": "https://www.youtube.com/watch?v=Tjsdoxovb2U",
+    "title": "Norway - Scenic Relaxation Film 4k",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (4.7%)",
+    "rejectedAt": "2026-09-27T02:52:43.542156+00:00"
+  },
+  {
+    "videoId": "7Pzhls-nuSI",
+    "url": "https://www.youtube.com/watch?v=7Pzhls-nuSI",
+    "title": "Norway - 4K UHD Drone Video with relaxation film music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (8.2%)",
+    "rejectedAt": "2026-09-27T02:53:21.530711+00:00"
+  },
+  {
+    "videoId": "s8HKJIh9AT8",
+    "url": "https://www.youtube.com/watch?v=s8HKJIh9AT8",
+    "title": "Norway 4K \ud83c\uddf3\ud83c\uddf4 \u2013 The Most Beautiful Places in Norway | Epic Fjords, Mountains & Northern Lights",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (5.5%)",
+    "rejectedAt": "2026-09-27T02:53:24.110436+00:00"
+  },
+  {
+    "videoId": "SdYNagkiXOY",
+    "url": "https://www.youtube.com/watch?v=SdYNagkiXOY",
+    "title": "Norway 4K - Scenic Relaxation film with relaxing music and spectacular drone videos",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.19)",
+    "rejectedAt": "2026-09-27T02:53:28.461880+00:00"
+  },
+  {
+    "videoId": "qS8eHV7b6zw",
+    "url": "https://www.youtube.com/watch?v=qS8eHV7b6zw",
+    "title": "The Alps 4K Amazing Winter Film - Meditation Relaxing Music - Beautiful Wonderland Winter",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (3.8%)",
+    "rejectedAt": "2026-09-27T02:54:01.652596+00:00"
+  },
+  {
+    "videoId": "2sNrnxGMn5s",
+    "url": "https://www.youtube.com/watch?v=2sNrnxGMn5s",
+    "title": "Switzerland 4K - Relaxing Music With Beautiful Swiss Nature Aerials - Stock Footage",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (7.5%)",
+    "rejectedAt": "2026-09-27T02:54:10.169535+00:00"
+  },
+  {
+    "videoId": "deUwcfZFh70",
+    "url": "https://www.youtube.com/watch?v=deUwcfZFh70",
+    "title": "SWITZERLAND 4K Ultra HD Video",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (32.4%)",
+    "rejectedAt": "2026-09-27T02:54:41.329532+00:00"
+  },
+  {
+    "videoId": "VYOh1bwkuKk",
+    "url": "https://www.youtube.com/watch?v=VYOh1bwkuKk",
+    "title": "New York City Skyline at Night Screensaver Manhattan Skyline HD Aerial Landscapes Live",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.15, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T02:55:18.408141+00:00"
+  },
+  {
+    "videoId": "6MvPBhYtvxo",
+    "url": "https://www.youtube.com/watch?v=6MvPBhYtvxo",
+    "title": "ROOSEVELT ISLAND TRAM VIEW @ NIGHT - NEW YORK CITY 2012",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.18, Waste: 0.19)",
+    "rejectedAt": "2026-09-27T02:56:47.851788+00:00"
+  },
+  {
+    "videoId": "AQDHQJjvksc",
+    "url": "https://www.youtube.com/watch?v=AQDHQJjvksc",
+    "title": "DeluxeMusicHD - New York Night Flight 07",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T02:56:51.701707+00:00"
+  },
+  {
+    "videoId": "5aH9ZDN6XHQ",
+    "url": "https://www.youtube.com/watch?v=5aH9ZDN6XHQ",
+    "title": "The International Space Station Orbiting Earth With Relaxing Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (19.4%)",
+    "rejectedAt": "2026-09-27T02:57:33.060762+00:00"
+  },
+  {
+    "videoId": "FbW5uWNNWfA",
+    "url": "https://www.youtube.com/watch?v=FbW5uWNNWfA",
+    "title": "The Bautiful Earth from Space | Timelapse by Alexander Gerst",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (40.0%)",
+    "rejectedAt": "2026-09-27T02:57:35.867805+00:00"
+  },
+  {
+    "videoId": "jKwCbq1O4DU",
+    "url": "https://www.youtube.com/watch?v=jKwCbq1O4DU",
+    "title": "ISS Timelapse - Flying with Dragon (8 Dicembre 2018)",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (6.5%)",
+    "rejectedAt": "2026-09-27T02:57:44.574183+00:00"
+  },
+  {
+    "videoId": "oTnbadCH1Ko",
+    "url": "https://www.youtube.com/watch?v=oTnbadCH1Ko",
+    "title": "Earth view from international space station | Foxwedding - swallow",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (15.5%)",
+    "rejectedAt": "2026-09-27T02:57:48.045389+00:00"
+  },
+  {
+    "videoId": "RCOH9SD5obw",
+    "url": "https://www.youtube.com/watch?v=RCOH9SD5obw",
+    "title": "2 HOURS of Stunning Clownfish, Coral Reefs & Colorful Sea Life \ud83d\udc20 Ocean Fish Relaxing Aquarium Music",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.15, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T02:57:59.475551+00:00"
+  },
+  {
+    "videoId": "dsOlEtCYSWw",
+    "url": "https://www.youtube.com/watch?v=dsOlEtCYSWw",
+    "title": "Grand Cayman Underwater Meditation with Ambient Music.",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.17, Waste: 0.18)",
+    "rejectedAt": "2026-09-27T02:58:08.396039+00:00"
+  },
+  {
+    "videoId": "54DmperuBMo",
+    "url": "https://www.youtube.com/watch?v=54DmperuBMo",
+    "title": "Beautiful coral reef fish Relaxing ocean sounds, Sleeping Music for deep sleeping,",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.18)",
+    "rejectedAt": "2026-09-27T02:58:25.761387+00:00"
+  },
+  {
+    "videoId": "coKcWI2ydlw",
+    "url": "https://www.youtube.com/watch?v=coKcWI2ydlw",
+    "title": "Perfect VIEW under the SEA\u00a0! (Loop Video) RELAXING music, MEDITATION music, SLEEP music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (98.5%)",
+    "rejectedAt": "2026-09-27T02:58:34.965759+00:00"
+  },
+  {
+    "videoId": "dNxlqZoWiaY",
+    "url": "https://www.youtube.com/watch?v=dNxlqZoWiaY",
+    "title": "ASMR: UNDERWATER Sounds - DIVING in the REEF - 2 Hours - Relaxation / Sleep / Meditation",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.09, Waste: 0.12)",
+    "rejectedAt": "2026-09-27T02:58:49.909579+00:00"
+  },
+  {
+    "videoId": "OkFaP3ud6cA",
+    "url": "https://www.youtube.com/watch?v=OkFaP3ud6cA",
+    "title": "4 HOURS  of Relaxing Coral Reef Fish,  Ocean Fish, Aquarium Fish Tank & Relax Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (3.8%)",
+    "rejectedAt": "2026-09-27T02:58:59.595412+00:00"
+  },
+  {
+    "videoId": "Mp5oHlMClJo",
+    "url": "https://www.youtube.com/watch?v=Mp5oHlMClJo",
+    "title": "1 HOUR of Relaxing Music with Amazing Marine Life, Coral Reef Fish,  Ocean Fish, Aquarium Fish Tank",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.13, Waste: 0.16)",
+    "rejectedAt": "2026-09-27T02:59:05.846576+00:00"
+  },
+  {
+    "videoId": "b7xTGSAA7eo",
+    "url": "https://www.youtube.com/watch?v=b7xTGSAA7eo",
+    "title": "Ocean Life | Ocean | Aquatic creatures | Beauty of Nature -- PART 1",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (3.6%)",
+    "rejectedAt": "2026-09-27T02:59:15.103135+00:00"
+  },
+  {
+    "videoId": "m0ZZmAxchOM",
+    "url": "https://www.youtube.com/watch?v=m0ZZmAxchOM",
+    "title": "4k relaxing stream and underwater sounds/ forest ambience/ 2 hours",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (27.7%)",
+    "rejectedAt": "2026-09-27T02:59:22.335612+00:00"
+  },
+  {
+    "videoId": "BrGTtKVEyEc",
+    "url": "https://www.youtube.com/watch?v=BrGTtKVEyEc",
+    "title": "Free Diving at Sail Rock 17 May 2021 Underwater video",
+    "stage": "OPENCLIP_WASTE",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "OpenCLIP Waste Content (Ambient: 0.16, Waste: 0.19)",
+    "rejectedAt": "2026-09-27T02:59:25.545070+00:00"
+  },
+  {
+    "videoId": "XXQIsdOfung",
+    "url": "https://www.youtube.com/watch?v=XXQIsdOfung",
+    "title": "1 Hour of Relaxing 4K Turtle Compilation for Ultimate Stress Relief and Sleep Aid ! Sleep Music",
+    "stage": "DGC_WATERMARK",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Stationary Watermark Detected (50.6%)",
+    "rejectedAt": "2026-09-27T02:59:35.895837+00:00"
+  },
+  {
+    "videoId": "ftlvreFtA2A",
+    "url": "https://www.youtube.com/watch?v=ftlvreFtA2A",
+    "title": "FLYING OVER NORWAY (4K UHD) 1HR Ambient Drone Film + Music by Nature Relaxation\u2122 for Stress Relief",
+    "stage": "GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "nature relaxation films",
+    "reason": "The video features a constant, permanent watermark 'nature relaxation films' in the lower-middle section of the screen throughout the entire duration. Additionally, people are visible in several shots (e.g., 01:14), which violates the criteria for a clean screensaver experience.",
+    "rejectedAt": "2026-09-27T03:00:49.320700+00:00"
+  },
+  {
+    "videoId": "NSHUiZp2aaY",
+    "url": "https://www.youtube.com/watch?v=NSHUiZp2aaY",
+    "title": "Norway 4K - Scenic Relaxation Film with Calming Music | Ambient Drone Film, DJI Mini 2",
+    "stage": "GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "The video fails on almost all Apple TV aerial screen saver criteria. It consists primarily of erratic, fast-paced FPV drone footage with aggressive maneuvers and rapid, jarring cuts between clips. It is the opposite of the slow, cinematic, and meditative pacing required. Furthermore, there are multiple instances of human presence, and the loud, intrusive music track disqualifies it from the 'pure nature' or 'calm ambient' aesthetic required for a screensaver.",
+    "rejectedAt": "2026-09-27T03:00:53.247013+00:00"
+  },
+  {
+    "videoId": "dIbtCiyoEck",
+    "url": "https://www.youtube.com/watch?v=dIbtCiyoEck",
+    "title": "Switzerland 4K Winter to Spring - Nature Relaxation Film - Meditation Relaxing Music",
+    "stage": "GEMINI_VETO",
+    "decision": "VETOED",
+    "watermark": "RELAXATION FILM",
+    "reason": "While the cinematography is visually stunning and the motion is fluid, the video is disqualified due to the constant presence of a 'RELAXATION FILM' watermark text located in the lower-left corner throughout the entire duration, which violates the standards for an immersive, clean, 'living-room' screensaver experience.",
+    "rejectedAt": "2026-09-27T03:01:54.619725+00:00"
+  },
+  {
+    "videoId": "4_I5ExPAcx0",
+    "title": "Real Footage of Earth From Space (4K UHD) \u2022 NASA ISS Space Station Flyover | Cosmic Journey",
+    "stage": "STAGE_2_RESOLUTION_FILTER",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream resolution is only 720p (1280x720) despite 4K title claim. Unacceptable on 4K living-room OLED displays.",
+    "url": "https://www.youtube.com/watch?v=4_I5ExPAcx0",
+    "rejectedAt": "2026-09-27T03:28:34.319252+00:00"
+  },
+  {
+    "videoId": "geGJ70rvrj8",
+    "title": "Norway in 4K \ud83c\uddf3\ud83c\uddf4 Stunning Fjords & Drone Views with Relaxing Music",
+    "stage": "STAGE_2_RESOLUTION_FILTER",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream resolution is only 1080p (1920x1080) despite 4K title claim. Fails True 4K (2160p) standard.",
+    "url": "https://www.youtube.com/watch?v=geGJ70rvrj8",
+    "rejectedAt": "2026-09-27T03:28:34.319252+00:00"
+  },
+  {
+    "videoId": "oTibM1lHlsA",
+    "title": "The Curvature Earth from Space in 4k UHD",
+    "stage": "STAGE_2_RESOLUTION_FILTER",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream resolution is only 720p (1280x720). Clickbait 4K title. Purged from catalog.",
+    "url": "https://www.youtube.com/watch?v=oTibM1lHlsA",
+    "rejectedAt": "2026-09-27T03:28:34.319252+00:00"
+  },
+  {
+    "videoId": "GF4MCEqu1zI",
+    "title": "Winter in Norway 4K UHD",
+    "stage": "STAGE_2_RESOLUTION_FILTER",
+    "decision": "VETOED",
+    "watermark": "none",
+    "reason": "Max stream resolution is 1080p (1920x1080). Purged from catalog to preserve 100% native 4K standard.",
+    "url": "https://www.youtube.com/watch?v=GF4MCEqu1zI",
+    "rejectedAt": "2026-09-27T03:28:34.319252+00:00"
+  }
+]
