@@ -519,10 +519,9 @@ for item in raw_candidates:
     title = item.get('title', '')
     vid = item['videoId']
     
-    # Optimal screensaver duration: 3 to 15 minutes (180s to 900s)
-    # Prevents Google Gemini TPM token exhaustion from 1-hour / 7-hour video token payloads
-    if duration and (duration < 180 or duration > 900):
-        record_rejection(vid, title, "METADATA_DURATION", f"Duration {duration}s outside optimal screensaver window (180s–900s)")
+    # Screensaver duration: minimum 60s (NO UPPER LIMIT: supports 1hr, 2hr, 4hr+ big relaxation videos)
+    if duration and duration < 60:
+        record_rejection(vid, title, "METADATA_DURATION", f"Duration {duration}s too short (<60s)")
         continue
         
     title_lower = title.lower()
@@ -667,9 +666,10 @@ def extract_stream_frames(video_id, duration):
 
     sample_timestamps = [
         6.0,
-        max(15.0, duration * 0.35),
-        max(30.0, duration * 0.70),
-        max(duration - 12.0, 45.0)
+        max(15.0, duration * 0.25),
+        max(30.0, duration * 0.50),
+        max(45.0, duration * 0.75),
+        max(duration - 12.0, 60.0)
     ]
 
     frames_bytes = []
@@ -861,6 +861,8 @@ def audit_single_candidate(item, idx, total_count):
     combos = quota_scheduler.get_candidate_combos(idx)
     timeout_count = 0
     token_limit_count = 0
+    frames_pil = item.get('frames_pil', [])
+    use_frames_first = (duration > 600 and frames_pil and len(frames_pil) >= 3)
 
     for attempt in range(4):
         for c_idx, model_name in combos:
@@ -869,13 +871,20 @@ def audit_single_candidate(item, idx, total_count):
 
             client = quota_scheduler.clients[c_idx]
             try:
+                if use_frames_first:
+                    audit_contents = frames_pil + [MASTER_AUDIT_PROMPT]
+                    used_model = f"{model_name}-frames"
+                else:
+                    audit_contents = [
+                        types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
+                        MASTER_AUDIT_PROMPT
+                    ]
+                    used_model = model_name
+
                 res = safe_gemini_call(
                     client,
                     model_name=model_name,
-                    contents=[
-                        types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
-                        MASTER_AUDIT_PROMPT
-                    ],
+                    contents=audit_contents,
                     config=types.GenerateContentConfig(response_mime_type="application/json"),
                     timeout_sec=30
                 )
@@ -886,11 +895,33 @@ def audit_single_candidate(item, idx, total_count):
                 data['title'] = title
                 data['duration'] = duration
                 data['time_taken'] = round(elapsed, 2)
-                data['model_used'] = model_name
+                data['model_used'] = used_model
                 data['key_used'] = c_idx + 1
                 break
             except Exception as e:
                 err_msg = str(e)
+                # If video_url failed or timed out, immediately try frames fallback if available
+                if not use_frames_first and frames_pil and len(frames_pil) >= 3:
+                    try:
+                        res = safe_gemini_call(
+                            client,
+                            model_name=model_name,
+                            contents=frames_pil + [MASTER_AUDIT_PROMPT],
+                            config=types.GenerateContentConfig(response_mime_type="application/json"),
+                            timeout_sec=20
+                        )
+                        elapsed = time.time() - t_start
+                        data = json.loads(res.text.strip())
+                        data['videoId'] = vid
+                        data['title'] = title
+                        data['duration'] = duration
+                        data['time_taken'] = round(elapsed, 2)
+                        data['model_used'] = f"{model_name}-frames"
+                        data['key_used'] = c_idx + 1
+                        break
+                    except Exception:
+                        pass
+
                 if isinstance(e, concurrent.futures.TimeoutError):
                     timeout_count += 1
                     quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
@@ -913,29 +944,6 @@ def audit_single_candidate(item, idx, total_count):
                     quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
                     print(f"   ⚠️ [{vid}] {model_name} busy on Key #{c_idx+1}. Rotating...")
                     time.sleep(0.5)
-                else:
-                    # Video URL extraction error on Google backend fallback to direct frames
-                    frames_pil = item.get('frames_pil', [])
-                    if frames_pil and len(frames_pil) >= 3:
-                        try:
-                            res = safe_gemini_call(
-                                client,
-                                model_name=model_name,
-                                contents=frames_pil + [MASTER_AUDIT_PROMPT],
-                                config=types.GenerateContentConfig(response_mime_type="application/json"),
-                                timeout_sec=20
-                            )
-                            elapsed = time.time() - t_start
-                            data = json.loads(res.text.strip())
-                            data['videoId'] = vid
-                            data['title'] = title
-                            data['duration'] = duration
-                            data['time_taken'] = round(elapsed, 2)
-                            data['model_used'] = f"{model_name}-frames"
-                            data['key_used'] = c_idx + 1
-                            break
-                        except Exception:
-                            pass
                 sys.stdout.flush()
                 time.sleep(0.2)
 
