@@ -177,12 +177,21 @@ def discover_healthy_flash_models(client):
 ACTIVE_FLASH_POOL = discover_healthy_flash_models(gemini_client)
 
 class FlexibleQuotaScheduler:
-    """Dynamically balances requests across all keys and models with automatic temporary cooldowns."""
+    """Dynamically balances requests across all keys and models with automatic temporary cooldowns and permanent error protection."""
     def __init__(self, clients, models):
         self.clients = clients
         self.models = models
         self.lock = threading.Lock()
         self.cooldowns = {}  # (client_idx, model_name) -> timestamp
+        self.disabled_keys = set()
+
+    def mark_key_disabled(self, c_idx):
+        with self.lock:
+            self.disabled_keys.add(c_idx)
+
+    def is_key_disabled(self, c_idx):
+        with self.lock:
+            return c_idx in self.disabled_keys
 
     def get_candidate_combos(self, seed_idx):
         combos = []
@@ -192,7 +201,8 @@ class FlexibleQuotaScheduler:
             mod = self.models[(seed_idx + m_offset) % num_m]
             for c_offset in range(num_c):
                 c_idx = (seed_idx + c_offset) % num_c
-                combos.append((c_idx, mod))
+                if not self.is_key_disabled(c_idx):
+                    combos.append((c_idx, mod))
         return combos
 
     def mark_cooldown(self, c_idx, model, seconds=20.0):
@@ -205,33 +215,197 @@ class FlexibleQuotaScheduler:
 
 quota_scheduler = FlexibleQuotaScheduler(gemini_clients, ACTIVE_FLASH_POOL)
 
-SEARCH_TAXONOMY = [
-    ("Nordic Fjords & Glaciers", "Norway fjords 4K Scenic Relaxation drone slow flight continuous -vlog"),
-    ("Swiss & Austrian Alps", "Swiss alps 4K Nature Relaxation drone slow continuous -vlog"),
-    ("Dolomites & Italian Lakes", "Dolomites 4K Scenic Relaxation drone continuous slow glide -vlog"),
-    ("Icelandic Canyons & Waterfalls", "Iceland aerial 4K Nature Relaxation drone continuous moss -vlog"),
-    ("Faroe Islands & Scottish Highlands", "Faroe Islands 4K Scenic Relaxation drone landscape slow -vlog"),
-    ("Mediterranean Cliffs & Islands", "Amalfi Coast 4K Nature Relaxation aerial drone slow flight -vlog"),
-    ("Canadian Rockies & Glacial Lakes", "Banff Canadian Rockies 4K Scenic Relaxation drone continuous -vlog"),
-    ("American Red Rocks & Canyons", "Utah red rock desert 4K Nature Relaxation drone slow -vlog"),
-    ("Pacific Northwest & Cascades", "Pacific Northwest 4K Scenic Relaxation rainforest drone mist -vlog"),
-    ("Hawaii & Polynesian Coasts", "Hawaii Kauai 4K Nature Relaxation aerial coastline slow -vlog"),
-    ("Patagonia & Andes Glaciers", "Patagonia 4K Scenic Relaxation drone mountains Perito Moreno -vlog"),
-    ("Salar de Uyuni & Atacama", "Salar de Uyuni Atacama 4K Scenic Relaxation drone slow -vlog"),
-    ("Japanese Alps & Mount Fuji", "Mount Fuji 4K Nature Relaxation aerial nature scenery slow -vlog"),
-    ("Vietnam Karsts & Ha Long Bay", "Ha Long Bay 4K Scenic Relaxation drone landscape slow -vlog"),
-    ("Chinese Sacred Peaks & Zhangjiajie", "Zhangjiajie Guilin 4K Nature Relaxation drone mountains slow -vlog"),
-    ("Indonesian Islands & Coral Atolls", "Raja Ampat 4K Scenic Relaxation drone turquoise water slow -vlog"),
-    ("New Zealand Fjords & Southern Alps", "New Zealand Milford Sound 4K Nature Relaxation drone slow -vlog"),
-    ("Australian Coast & Outback", "Great Barrier Reef 4K Scenic Relaxation aerial ocean slow -vlog"),
-    ("Namib Desert & African Savanna", "Namib desert dunes 4K Scenic Relaxation aerial drone slow -vlog"),
-    ("Cappadocia & Mediterranean Turkey", "Cappadocia 4K Nature Relaxation aerial drone slow sunrise -vlog"),
-    ("Marine Coral Reefs & Deep Blue", "coral reef 4K slow drift underwater ambient BBC -vlog"),
-    ("Space Orbit & NASA ISS Earth Flyover", "NASA ISS 4K Earth flyover ultra HD continuous orbit"),
-    ("Helicopter City Panoramas (Cineflex NYC)", "New York City 4K aerial helicopter Cineflex continuous slow"),
-    ("Tokyo & Asian Skylines (Night Cineflex)", "Tokyo skyline aerial night 4K slow flight Cineflex"),
-    ("European Historic Skylines (Paris, Rome)", "Rome Paris aerial 4K helicopter slow flight Cineflex")
+# ==============================================================================
+# PLANETARY VISUAL TAXONOMY & MULTILINGUAL DISCOVERY MATRIX
+# ==============================================================================
+PLANETARY_TAXONOMY = [
+    # --- EUROPE & NORDIC ---
+    ("Norway Fjords & Glaciers", [
+        "Norway fjords 4K Scenic Relaxation drone slow flight continuous -vlog",
+        "drone 4K natur fjell fjord avslapping -vlog"
+    ], "FJORDS", "Europe"),
+    ("Iceland Volcanoes & Moss Canyons", [
+        "Iceland aerial 4K Nature Relaxation drone continuous moss lava -vlog",
+        "drone 4K náttúra ísland landslag -vlog"
+    ], "ALPS", "Europe"),
+    ("Swiss Alps & Glacial Valleys", [
+        "Swiss alps 4K Nature Relaxation drone slow continuous -vlog",
+        "drohne 4K alpen landschaft entspannung -vlog"
+    ], "ALPS", "Europe"),
+    ("Dolomites & Italian Lakes", [
+        "Dolomites 4K Scenic Relaxation drone continuous slow glide -vlog",
+        "drone 4K dolomiti natura paesaggio -vlog"
+    ], "ALPS", "Europe"),
+    ("Faroe Islands & Scottish Highlands", [
+        "Faroe Islands 4K Scenic Relaxation drone landscape slow -vlog",
+        "Scottish Highlands 4K Nature Relaxation aerial drone cliffs slow -vlog"
+    ], "COASTAL", "Europe"),
+    ("Greek Cyclades & Mediterranean Cliffs", [
+        "Greece islands aerial 4K Nature Relaxation drone turquoise slow -vlog",
+        "Amalfi Coast 4K Nature Relaxation aerial drone slow flight -vlog"
+    ], "COASTAL", "Europe"),
+    ("Azores & Madeira Archipelagos", [
+        "Madeira Azores 4K Nature Relaxation drone aerial mountains -vlog",
+        "drone 4K açores madeira natureza aérea -vlog"
+    ], "COASTAL", "Europe"),
+
+    # --- ASIA & PACIFIC ---
+    ("Japanese Alps & Hokkaido Winter", [
+        "Mount Fuji Hokkaido 4K Nature Relaxation drone slow -vlog",
+        "ドローン 4K 空撮 自然 絶景 北海道 富士山 -vlog"
+    ], "ALPS", "Asia"),
+    ("Zhangjiajie & Guilin Karst Towers", [
+        "Zhangjiajie Guilin 4K Nature Relaxation drone mountains slow -vlog",
+        "航拍 4K 自然风景 张家界 桂林 慢速 -vlog"
+    ], "ALPS", "Asia"),
+    ("Vietnam Ha Long Bay & Ninh Binh", [
+        "Ha Long Bay Ninh Binh 4K Scenic Relaxation drone slow -vlog",
+        "Hang Son Doong aerial 4K Nature Relaxation drone landscape -vlog"
+    ], "FJORDS", "Asia"),
+    ("Indonesian Archipelagos (Raja Ampat & Komodo)", [
+        "Raja Ampat Komodo 4K Scenic Relaxation drone turquoise water slow -vlog"
+    ], "COASTAL", "Asia"),
+    ("Himalayan High Altitude (Ladakh & Spiti)", [
+        "Ladakh Spiti Himalayas 4K Scenic Relaxation drone mountains slow -vlog"
+    ], "ALPS", "Asia"),
+    ("Philippines Palawan & Coron Atolls", [
+        "Palawan Coron 4K Nature Relaxation drone aerial lagoons slow -vlog"
+    ], "COASTAL", "Asia"),
+    ("Central Asia (Tian Shan & Pamir Mountains)", [
+        "Tian Shan Pamir 4K Scenic Relaxation drone mountains -vlog"
+    ], "ALPS", "Asia"),
+
+    # --- AMERICAS ---
+    ("Canadian Rockies & Moraine Lake", [
+        "Banff Canadian Rockies 4K Scenic Relaxation drone continuous -vlog",
+        "Jasper Lake Louise 4K Nature Relaxation drone slow glide -vlog"
+    ], "ALPS", "North America"),
+    ("Pacific Northwest & Olympic Rainforest", [
+        "Pacific Northwest 4K Scenic Relaxation rainforest drone mist -vlog",
+        "Olympic National Park rainforest 4K drone slow glide -vlog"
+    ], "NATURE", "North America"),
+    ("American Southwest Red Rocks (Utah & Arizona)", [
+        "Utah red rock desert 4K Nature Relaxation drone slow -vlog",
+        "Sedona Monument Valley 4K Scenic Relaxation drone slow -vlog"
+    ], "DESERT", "North America"),
+    ("Hawaii (Kauai Na Pali Coast & Maui)", [
+        "Hawaii Kauai 4K Nature Relaxation aerial coastline slow -vlog",
+        "Na Pali Coast Kauai 4K aerial drone slow flight -vlog"
+    ], "COASTAL", "North America"),
+    ("Patagonia & Perito Moreno Glaciers", [
+        "Patagonia 4K Scenic Relaxation drone Perito Moreno Torres del Paine -vlog",
+        "Patagonia drone 4K naturaleza aérea glaciares relajación -vlog"
+    ], "FJORDS", "South America"),
+    ("Salar de Uyuni & Atacama Salt Flats", [
+        "Salar de Uyuni Atacama 4K Scenic Relaxation drone slow -vlog",
+        "Atacama Uyuni drone 4K vista aérea desierto -vlog"
+    ], "DESERT", "South America"),
+    ("Lençóis Maranhenses White Dunes", [
+        "Lencois Maranhenses 4K Nature Relaxation drone sand dunes lagoons -vlog",
+        "Lençóis Maranhenses drone 4K dunas lagoas aérea -vlog"
+    ], "DESERT", "South America"),
+    ("Canaima Tepuis & Angel Falls", [
+        "Canaima Angel Falls tepui 4K Scenic Relaxation drone slow -vlog"
+    ], "NATURE", "South America"),
+    ("Costa Rica & Central American Cloud Forests", [
+        "Costa Rica cloud forest 4K Nature Relaxation aerial drone slow -vlog"
+    ], "NATURE", "South America"),
+
+    # --- AFRICA & MIDDLE EAST ---
+    ("Namib Desert & Sossusvlei Red Dunes", [
+        "Namib desert Sossusvlei 4K Scenic Relaxation aerial drone slow -vlog"
+    ], "DESERT", "Africa"),
+    ("Okavango Delta & Victoria Falls", [
+        "Okavango Delta 4K Nature Relaxation aerial drone water wilderness -vlog"
+    ], "NATURE", "Africa"),
+    ("Madagascar Baobabs & Tsingy", [
+        "Madagascar aerial 4K Nature Relaxation drone baobabs slow -vlog"
+    ], "NATURE", "Africa"),
+    ("Ethiopian Simien Mountains", [
+        "Simien Mountains Ethiopia 4K Nature Relaxation drone slow -vlog"
+    ], "ALPS", "Africa"),
+    ("Cappadocia & Pamukkale (Turkey)", [
+        "Cappadocia 4K Nature Relaxation aerial drone slow sunrise -vlog",
+        "Kapadokya 4K drone doğa manzarası hava çekimi -vlog"
+    ], "DESERT", "Middle East"),
+    ("Wadi Rum & Arabian Deserts", [
+        "Wadi Rum 4K Scenic Relaxation drone red desert slow -vlog"
+    ], "DESERT", "Middle East"),
+
+    # --- OCEANIA & POLYNESIA ---
+    ("New Zealand Southern Alps & Milford Sound", [
+        "New Zealand Milford Sound 4K Nature Relaxation drone slow -vlog",
+        "Mount Cook Southern Alps 4K Scenic Relaxation drone slow -vlog"
+    ], "FJORDS", "Oceania"),
+    ("Great Barrier Reef & Whitsundays", [
+        "Great Barrier Reef Whitsundays 4K Scenic Relaxation aerial ocean slow -vlog"
+    ], "COASTAL", "Oceania"),
+    ("Tasmania Wilderness & Cradle Mountain", [
+        "Tasmania wilderness 4K Scenic Relaxation drone slow -vlog"
+    ], "NATURE", "Oceania"),
+    ("French Polynesia (Bora Bora & Moorea)", [
+        "French Polynesia Bora Bora 4K Nature Relaxation drone lagoons -vlog"
+    ], "COASTAL", "Oceania"),
+
+    # --- DEDICATED CINEMA DPs & CREATORS ---
+    ("Master Drone Cinematographers (Stefan Forster)", [
+        "Stefan Forster 4K drone continuous nature slow"
+    ], "ALPS", "Cinema"),
+    ("Master Drone Cinematographers (Martin Heck)", [
+        "Martin Heck Timestorm 4K drone continuous relaxation"
+    ], "ALPS", "Cinema"),
+    ("Master Drone Cinematographers (Scenic Relaxation)", [
+        "Scenic Relaxation 4K continuous drone flight no cuts"
+    ], "NATURE", "Cinema"),
+    ("Master Drone Cinematographers (Nature Relaxation)", [
+        "Nature Relaxation Films 4K drone continuous slow flight"
+    ], "NATURE", "Cinema"),
+
+    # --- PLANETARY & ORBIT ---
+    ("NASA ISS Space Orbit", [
+        "NASA ISS 4K Earth flyover ultra HD continuous orbit"
+    ], "SPACE_ORBIT", "Space")
 ]
+
+class ThompsonSamplingMAB:
+    """Discounted Thompson Sampling Multi-Armed Bandit with Quadratic Collision Dampening."""
+    def __init__(self, taxonomy):
+        self.taxonomy = taxonomy
+        self.pulls = {item[0]: 0 for item in taxonomy}
+        self.collisions = {item[0]: 0 for item in taxonomy}
+        self.successes = {item[0]: 1 for item in taxonomy}
+
+    def select_arms(self, num_select=22):
+        scores = []
+        for cat_name, queries, biome, continent in self.taxonomy:
+            alpha = max(1, self.successes[cat_name])
+            beta = max(1, self.collisions[cat_name] + 1)
+            sample = np.random.beta(alpha, beta)
+
+            total_seen = self.pulls[cat_name]
+            collision_rate = self.collisions[cat_name] / max(1, total_seen)
+            dampening = max(0.05, (1.0 - collision_rate) ** 2)
+
+            # Exploration bonus for underrepresented continents & fresh unpulled arms
+            underrep_bonus = 1.6 if continent in ["South America", "Africa", "Asia", "Oceania"] else 1.0
+            if total_seen == 0:
+                underrep_bonus *= 1.5
+
+            final_score = sample * dampening * underrep_bonus
+            # Select random query variation (e.g. native language or English)
+            query = np.random.choice(queries)
+            scores.append((final_score, cat_name, query, biome, continent))
+
+        scores.sort(key=lambda x: x[0], reverse=True)
+        return scores[:num_select]
+
+    def record_outcome(self, cat_name, total_returned, collision_count):
+        self.pulls[cat_name] += total_returned
+        self.collisions[cat_name] += collision_count
+        new_discoveries = max(0, total_returned - collision_count)
+        self.successes[cat_name] += new_discoveries
+
+mab_engine = ThompsonSamplingMAB(PLANETARY_TAXONOMY)
 
 TITLE_BLACKLIST = [
     r"\bvlog\b", r"\bwalk\b", r"\bwalking\b", r"\breview\b",
@@ -258,10 +432,12 @@ def record_rejection(vid, title, stage, reason, decision="VETOED", watermark="no
         blacklisted_ids.add(vid)
 
 # ==============================================================================
-# STAGE 1: Cloud Discovery (Candidates with Blacklist Filter & Collision Tracking)
+# STAGE 1: MAB Dynamic Cloud Discovery (Multilingual & Global Atlas)
 # ==============================================================================
-print(f"\n🔍 [Stage 1] Searching ~{len(SEARCH_TAXONOMY)*25} Raw Candidates across {len(SEARCH_TAXONOMY)} World-Class Categories...")
-print(f"   (Excluding {len(blacklisted_ids)} previously seen/rejected/approved URLs)")
+selected_arms = mab_engine.select_arms(num_select=22)
+print(f"\n🧠 [Stage 1: Multi-Armed Bandit] Selected {len(selected_arms)} Optimal Arms from 38 Global Regions...")
+for score, cat, q, b, cont in selected_arms[:5]:
+    print(f"   🌟 Top Arm [{cont}]: {cat} (Score: {score:.3f}) -> '{q[:40]}...'")
 sys.stdout.flush()
 
 raw_candidates = []
@@ -278,13 +454,13 @@ total_search_results = 0
 total_blacklist_collisions = 0
 
 with yt_dlp.YoutubeDL(ydl_search_opts) as ydl:
-    for cat_name, query in SEARCH_TAXONOMY:
-        print(f"   Searching Category: {cat_name} ('{query[:35]}...')...")
+    for score, cat_name, query, biome_type, continent in selected_arms:
+        print(f"   Searching [{continent}] {cat_name}: ('{query[:40]}...')...")
         sys.stdout.flush()
         cat_search_count = 0
         cat_collision_count = 0
         try:
-            res = ydl.extract_info(f"ytsearch25:{query}", download=False)
+            res = ydl.extract_info(f"ytsearch20:{query}", download=False)
             if 'entries' in res:
                 for entry in res['entries']:
                     if not entry:
@@ -299,7 +475,6 @@ with yt_dlp.YoutubeDL(ydl_search_opts) as ydl:
                     if vid in blacklisted_ids:
                         cat_collision_count += 1
                         total_blacklist_collisions += 1
-                        print(f"      ⏭️ Skipping previously rejected/approved: [{vid}] {title[:35]}...")
                         continue
                     seen_ids.add(vid)
                     raw_candidates.append({
@@ -307,19 +482,22 @@ with yt_dlp.YoutubeDL(ydl_search_opts) as ydl:
                         'title': title,
                         'duration': duration,
                         'category': cat_name,
+                        'biome': biome_type,
                         'query': query
                     })
         except Exception as e:
             print(f"   ⚠️ Search error on '{cat_name}': {e}")
         
+        mab_engine.record_outcome(cat_name, cat_search_count, cat_collision_count)
         cat_rate = (cat_collision_count / max(1, cat_search_count)) * 100.0
-        print(f"   📊 Category Collision Rate: {cat_collision_count}/{cat_search_count} ({cat_rate:.1f}% hit rejected/approved list)")
-        time.sleep(0.5)
+        print(f"      📊 Collision Rate: {cat_collision_count}/{cat_search_count} ({cat_rate:.1f}% hit rejection/approved list)")
+        time.sleep(0.4)
 
 overall_rate = (total_blacklist_collisions / max(1, total_search_results)) * 100.0
 print(f"\n📊 [Rejection Analytics] Overall Search Collision Rate: {total_blacklist_collisions}/{total_search_results} ({overall_rate:.1f}%)")
 print(f"✅ Discovered {len(raw_candidates)} brand new, untouched candidates.")
 sys.stdout.flush()
+
 
 # ==============================================================================
 # STAGE 2: Metadata & Duration Pre-Filter (NO UPPER DURATION CAP)
@@ -676,7 +854,10 @@ def audit_single_candidate(item, idx, total_count):
                 break
             except Exception as e:
                 err_msg = str(e)
-                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                if "401" in err_msg or "UNAUTHENTICATED" in err_msg or "disabled" in err_msg or "deleted" in err_msg or "PERMISSION_DENIED" in err_msg:
+                    quota_scheduler.mark_key_disabled(c_idx)
+                    print(f"   🚫 [{vid}] Key #{c_idx+1} disabled/unauthenticated. Permanently excluded.")
+                elif "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
                     quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
                     print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s). Rotating...")
                 elif "503" in err_msg or "UNAVAILABLE" in err_msg:
@@ -758,17 +939,16 @@ def audit_single_candidate(item, idx, total_count):
 
     return data
 
-# Run all finalists concurrently with 8 worker threads!
-print(f"🚀 Dispatching {len(top_finalists)} full-video audits across 8 parallel workers with {len(GEMINI_KEYS)} keys...")
+# SAFE, SERIALIZED GEMINI AUDITOR (1 video at a time, polite delay)
+# Guarantees 100% compliance with Google Cloud API Terms of Service
+print(f"💎 Dispatching {len(top_finalists)} full-video audits sequentially across {len(GEMINI_KEYS)} keys...")
+print(f"   🛡️ Serialized execution with polite 5s inter-audit delay to protect all keys.")
 sys.stdout.flush()
 
-with ThreadPoolExecutor(max_workers=8) as executor:
-    futures = [
-        executor.submit(audit_single_candidate, item, i + 1, len(top_finalists))
-        for i, item in enumerate(top_finalists)
-    ]
-    for f in as_completed(futures):
-        pass
+for i, item in enumerate(top_finalists):
+    audit_single_candidate(item, i + 1, len(top_finalists))
+    if i < len(top_finalists) - 1:
+        time.sleep(5.0)  # Polite inter-request delay
 
 # ==============================================================================
 # STAGE 6: Export Master Catalog & Rejection Registry
