@@ -27,9 +27,18 @@ print(f"🕒 Timestamp: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}")
 print("="*75)
 sys.stdout.flush()
 
-# Multi-Key Pool support (comma-separated keys or single key)
-raw_keys = os.environ.get("GEMINI_API_KEYS") or os.environ.get("GEMINI_API_KEY") or "REDACTED_USE_ENV_OR_SECRETS"
-GEMINI_KEYS = [k.strip() for k in raw_keys.split(",") if k.strip()]
+# Multi-Key Pool support (loads gemini_keys.json or environment variables)
+keys_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gemini_keys.json")
+if os.path.exists(keys_file):
+    with open(keys_file) as f:
+        GEMINI_KEYS = json.load(f)
+elif os.environ.get("GEMINI_API_KEYS"):
+    GEMINI_KEYS = [k.strip() for k in os.environ["GEMINI_API_KEYS"].split(",") if k.strip()]
+elif os.environ.get("GEMINI_API_KEY"):
+    GEMINI_KEYS = [os.environ["GEMINI_API_KEY"].strip()]
+else:
+    GEMINI_KEYS = ["REDACTED_USE_ENV_OR_SECRETS"]
+
 print(f"🔑 Gemini Key Pool initialized with {len(GEMINI_KEYS)} keys.")
 sys.stdout.flush()
 
@@ -154,8 +163,13 @@ SEARCH_TAXONOMY = [
     ("Nordic & Alpine Landscapes", "Norwegian fjords drone 4K scenery relaxed -vlog"),
     ("Swiss Alps & Mountain Panoramas", "Swiss alps aerial drone 4K landscape continuous -vlog"),
     ("Helicopter City Panoramas (Cineflex)", "New York City 4K aerial helicopter Cineflex continuous"),
+    ("Tokyo & Asian Skylines (Night)", "Tokyo skyline aerial night 4K slow flight Cineflex"),
     ("Space & Earth Orbit (NASA ISS)", "NASA ISS 4K Earth flyover ultra HD continuous"),
-    ("Marine & Coral Reefs (BBC Earth)", "coral reef 4K slow drift underwater ambient BBC -vlog")
+    ("Marine & Coral Reefs (BBC Earth)", "coral reef 4K slow drift underwater ambient BBC -vlog"),
+    ("Icelandic Waterfalls & Basalt Canyons", "Iceland aerial drone 4K cinematic green landscape -vlog"),
+    ("Patagonia & Glacial Fjords", "Patagonia drone 4K aerial mountains landscape -vlog"),
+    ("Hawaii & Tropical Coastlines", "Hawaii drone 4K aerial coastline waves slow flight -vlog"),
+    ("Desert Dunes & Red Rock Canyons", "desert dunes 4K aerial drone slow cinematic sunrise -vlog")
 ]
 
 TITLE_BLACKLIST = [
@@ -491,7 +505,7 @@ for idx, item in enumerate(quiet_nature_contenders, 1):
     high_probability_finalists.append(item)
 
 high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
-top_finalists = high_probability_finalists[:15]
+top_finalists = high_probability_finalists[:30]
 
 print(f"\n✅ Stage 4 Complete: {len(high_probability_finalists)} candidates passed GPU filters.")
 print(f"   Selected top {len(top_finalists)} finalists for Parallel Gemini Full-Video Multimodal Audit.")
@@ -500,8 +514,8 @@ sys.stdout.flush()
 # ==============================================================================
 # STAGE 5: Parallel Gemini Multimodal Final Auditor (WATCHES FULL VIDEO CONCURRENTLY)
 # ==============================================================================
-print(f"\n💎 [Stage 5] Auditing {len(top_finalists)} Finalists with Dynamic Gemini Flash Pool...")
-print(f"   ⚡ Concurrency: 5 Parallel Threads | Active Models: {ACTIVE_FLASH_POOL}")
+print(f"\n💎 [Stage 5] Auditing {len(top_finalists)} Finalists with Dynamic Gemini Flash Pool ({len(GEMINI_KEYS)} keys)...")
+print(f"   ⚡ Concurrency: 6 Parallel Threads | Active Models: {ACTIVE_FLASH_POOL}")
 sys.stdout.flush()
 
 MASTER_AUDIT_PROMPT = """You are the master art director for AerialViews+, a pristine 4K living-room screensaver for OLED TVs matching Apple TV's original screensaver standards.
@@ -637,10 +651,10 @@ def audit_single_candidate(item, idx, total_count):
     return data
 
 # Run all finalists concurrently with 5 worker threads!
-print(f"🚀 Dispatching {len(top_finalists)} full-video audits across 5 parallel workers...")
+print(f"🚀 Dispatching {len(top_finalists)} full-video audits across 6 parallel workers with {len(GEMINI_KEYS)} keys...")
 sys.stdout.flush()
 
-with ThreadPoolExecutor(max_workers=5) as executor:
+with ThreadPoolExecutor(max_workers=6) as executor:
     futures = [
         executor.submit(audit_single_candidate, item, i + 1, len(top_finalists))
         for i, item in enumerate(top_finalists)
