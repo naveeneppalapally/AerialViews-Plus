@@ -259,7 +259,19 @@ object QueryFormulaEngine {
                                     "Plitvice",
                                     "Sossusvlei Namib",
                                     "Atacama Valle de la Luna",
-                                    "Lençóis Maranhenses"
+                                    "Lençóis Maranhenses",
+                                    "Banff Lake Louise",
+                                    "Yosemite Valley",
+                                    "Himalayan Spiti Valley",
+                                    "Iguazu Falls",
+                                    "Victoria Falls",
+                                    "Ha Long Bay",
+                                    "Zhangjiajie Avatar Mountains",
+                                    "Leh Ladakh Pangong Tso",
+                                    "Faroe Islands Gasadalur",
+                                    "Cappadocia Valley",
+                                    "Salar de Uyuni",
+                                    "Mount Fuji Kawaguchiko"
                                 ),
                             constraints =
                                 listOf(
@@ -320,7 +332,13 @@ object QueryFormulaEngine {
                                     "Okavango Delta",
                                     "Svalbard",
                                     "Galapagos",
-                                    "Pantanal"
+                                    "Pantanal",
+                                    "Kruger National Park",
+                                    "Yellowstone Lamar Valley",
+                                    "Costa Rica Manuel Antonio",
+                                    "Antarctic Peninsula",
+                                    "Churchill Polar Bears",
+                                    "Chobe National Park"
                                 ),
                             constraints =
                                 listOf(
@@ -389,7 +407,19 @@ object QueryFormulaEngine {
                                     "Madeira",
                                     "Milford Sound",
                                     "Rub al Khali dunes",
-                                    "Namib-Naukluft aerial"
+                                    "Namib-Naukluft aerial",
+                                    "Isle of Skye Highlands",
+                                    "Amalfi Coast Italy",
+                                    "Lake Como Bellagio",
+                                    "Dolomites Tre Cime",
+                                    "Monument Valley Utah",
+                                    "Big Sur California",
+                                    "Sedona Red Rocks",
+                                    "Mount Cook New Zealand",
+                                    "Ha Long Bay Vietnam",
+                                    "Perito Moreno Glacier",
+                                    "Kauai Na Pali Coast",
+                                    "Grand Teton Snake River"
                                 ),
                             constraints =
                                 listOf(
@@ -446,7 +476,14 @@ object QueryFormulaEngine {
                                     "Fernando de Noronha",
                                     "Seychelles",
                                     "Whitsundays",
-                                    "Bonaire"
+                                    "Bonaire",
+                                    "Tahiti lagoon",
+                                    "Palawan El Nido",
+                                    "Maui Molokini",
+                                    "Turks and Caicos",
+                                    "Cook Islands Aitutaki",
+                                    "Fiji Mamanuca",
+                                    "Zanzibar coast"
                                 ),
                             constraints =
                                 listOf(
@@ -568,7 +605,16 @@ object QueryFormulaEngine {
                                     "seattle",
                                     "sydney",
                                     "san francisco",
-                                    "shanghai"
+                                    "shanghai",
+                                    "rome",
+                                    "barcelona",
+                                    "venice",
+                                    "seoul",
+                                    "los angeles",
+                                    "vancouver",
+                                    "melbourne",
+                                    "rio de janeiro",
+                                    "amsterdam"
                                 ),
                             constraints =
                                 listOf(
@@ -674,7 +720,13 @@ object QueryFormulaEngine {
                                     "Norway",
                                     "Iceland",
                                     "Lofoten",
-                                    "Lapland"
+                                    "Lapland",
+                                    "Banff winter snow",
+                                    "Hokkaido Niseko powder",
+                                    "Swiss Zermatt Matterhorn",
+                                    "Greenland Ilulissat icebergs",
+                                    "Tromsø Arctic Norway",
+                                    "Dolomites winter snow"
                                 ),
                             constraints =
                                 listOf(
