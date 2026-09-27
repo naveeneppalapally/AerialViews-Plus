@@ -78,14 +78,15 @@ def main():
     print("\n⏳ Polling kernel status...")
     for attempt in range(12):
         status = api.kernels_status(kernel_slug)
-        cur_status = status.get("status")
-        print(f"   [{attempt+1}/12] Status: {cur_status} (error: {status.get('failureMessage')})")
+        cur_status = str(status.status).split(".")[-1].upper()
+        fail_msg = getattr(status, "failure_message", None) or getattr(status, "failureMessage", None)
+        print(f"   [{attempt+1}/12] Status: {cur_status} (error: {fail_msg})")
         if cur_status in ["QUEUED", "RUNNING"]:
             print(f"\n🚀 Factory Successfully Launched on Kaggle GPU!")
             print(f"   Monitor at: https://www.kaggle.com/code/{kernel_slug}")
             break
-        elif cur_status == "ERROR":
-            print(f"❌ Kernel failed to start: {status.get('failureMessage')}")
+        elif cur_status in ["ERROR", "FAILED"]:
+            print(f"❌ Kernel failed to start: {fail_msg}")
             sys.exit(1)
         time.sleep(3)
 
