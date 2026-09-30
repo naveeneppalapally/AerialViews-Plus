@@ -260,12 +260,29 @@ class FullVideoAuditTest(unittest.TestCase):
         client = MockClient()
         res1 = calculate_context_window(client, "gemini-3.8-flash", None, "prompt", cache_key="test_cache_k1")
         self.assertEqual(res1["tokens_used"], 12345)
+        self.assertTrue(res1["is_measured"])
         self.assertFalse(res1["cached"])
 
-        # Second call with same cache_key should hit cache
+        # Second call with same cache_key should hit cache and retain is_measured=True
         res2 = calculate_context_window(None, "gemini-3.8-flash", None, "prompt", cache_key="test_cache_k1")
         self.assertEqual(res2["tokens_used"], 12345)
+        self.assertTrue(res2["is_measured"])
         self.assertTrue(res2["cached"])
+
+    def test_calculate_context_window_fallback_unmeasured(self):
+        from full_video_audit import calculate_context_window, TOKEN_CACHE
+        TOKEN_CACHE.clear()
+
+        # Failing client should trigger fallback and set is_measured=False
+        class FailingClient:
+            class FailingModels:
+                def count_tokens(self, model, contents):
+                    raise RuntimeError("API Timeout / 429")
+            models = FailingModels()
+
+        res = calculate_context_window(FailingClient(), "gemini-3.8-flash", None, "prompt", cache_key="test_fallback_k")
+        self.assertFalse(res["is_measured"])
+        self.assertGreater(res["tokens_used"], 0)
 
     def test_segment_audit_report_schema(self):
         from full_video_audit import SegmentAuditReport
@@ -312,6 +329,63 @@ class FullVideoAuditTest(unittest.TestCase):
 
         res = safe_gemini_stream(MockClient(), "gemini-3.8-flash", ["mock"])
         self.assertEqual(res.text, '{"decision": "APPROVED"}')
+
+    def test_plan_audit_intervals_tpm_limit(self):
+        from full_video_audit import plan_audit_intervals
+        # Normal 1M TPM budget: 3600s with 380k tokens unifies
+        ivs_unified = plan_audit_intervals(3600, estimated_tokens=380000, project_tpm_limit=1000000)
+        self.assertEqual(ivs_unified, [(0, 3600)])
+
+        # Constrained 200k TPM budget: allowance is 150k < 380k, splits into multiple chunks
+        ivs_split = plan_audit_intervals(3600, estimated_tokens=380000, project_tpm_limit=200000)
+        self.assertGreater(len(ivs_split), 1)
+
+    def test_make_token_cache_and_checkpoint_keys(self):
+        from full_video_audit import make_token_cache_key, make_checkpoint_key, AUDIT_POLICY_VERSION
+        # Token cache keys
+        k1 = make_token_cache_key("vid_1", "gemini-3.8-flash", 0, 3600, "prompt_a")
+        k2 = make_token_cache_key("vid_1", "gemini-3.8-flash", 0, 3600, "prompt_a")
+        k3 = make_token_cache_key("vid_1", "gemini-2.5-pro", 0, 3600, "prompt_a")
+        k4 = make_token_cache_key("vid_1", "gemini-3.8-flash", 0, 1800, "prompt_a")
+        self.assertEqual(k1, k2)
+        self.assertNotEqual(k1, k3)
+        self.assertNotEqual(k1, k4)
+
+        # Checkpoint keys
+        cp1 = make_checkpoint_key(0, 3600, "gemini-3.8-flash", "prompt_a", AUDIT_POLICY_VERSION)
+        cp2 = make_checkpoint_key(0, 3600, "gemini-3.8-flash", "prompt_a", AUDIT_POLICY_VERSION)
+        cp3 = make_checkpoint_key(0, 3600, "gemini-3.8-flash", "prompt_b", AUDIT_POLICY_VERSION)
+        self.assertEqual(cp1, cp2)
+        self.assertNotEqual(cp1, cp3)
+        self.assertTrue(cp1.startswith("0_3600_gemini-3.8-flash_"))
+
+    def test_safe_gemini_stream_cleanup_on_timeout(self):
+        import time
+        from full_video_audit import safe_gemini_stream
+        closed = []
+
+        class MockStream:
+            def __iter__(self):
+                return self
+            def __next__(self):
+                time.sleep(0.3)
+                class Chunk:
+                    text = "slow chunk"
+                return Chunk()
+            def close(self):
+                closed.append(True)
+
+        class MockModels:
+            def generate_content_stream(self, model, contents, config=None):
+                return MockStream()
+
+        class MockClient:
+            models = MockModels()
+
+        # Calling safe_gemini_stream with very small timeout (0.1s)
+        with self.assertRaises(Exception):
+            safe_gemini_stream(MockClient(), "gemini-3.8-flash", ["mock"], timeout_sec=0.1)
+        self.assertTrue(len(closed) > 0, "stream.close() should have been called upon timeout/generator exit")
 
     def test_exact_checkpoint_identity(self):
         from full_video_audit import AUDIT_POLICY_VERSION

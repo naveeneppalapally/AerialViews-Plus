@@ -71,6 +71,7 @@ from PIL import Image
 import numpy as np
 from google import genai
 from google.genai import types
+import hashlib
 from types import SimpleNamespace
 from typing import Literal
 from pydantic import BaseModel
@@ -80,6 +81,11 @@ AUDIT_POLICY_VERSION = "v3.0"
 MAX_INTERVAL_SECONDS = 1800  # 30 mins max per interval (~185k tokens, reliable low latency <35s)
 OVERLAP_SECONDS = 15         # 15 seconds overlap to ensure seamless flight dynamics
 CONTEXT_WINDOW_LIMIT = 1048576  # 1M token context window for Gemini Flash / Flash-Lite
+MAX_CHUNK_ATTEMPTS = 3
+
+DEFAULT_PROJECT_TPM_LIMIT = int(os.environ.get("GEMINI_PROJECT_TPM_LIMIT", 1000000))
+DEFAULT_TPM_HEADROOM_RATIO = float(os.environ.get("GEMINI_TPM_HEADROOM_RATIO", 0.75))
+MAX_SINGLE_WINDOW_TOKENS = int(DEFAULT_PROJECT_TPM_LIMIT * DEFAULT_TPM_HEADROOM_RATIO)  # 750k safe default
 
 class SegmentAuditReport(BaseModel):
     decision: Literal['APPROVED', 'APPROVED_WITH_TRIM', 'VETOED']
@@ -100,9 +106,30 @@ class SegmentAuditReport(BaseModel):
     audio_mood: Literal['PURE_NATURE', 'CALMING_AMBIENT', 'SILENT', 'NARRATION', 'LOUD_MUSIC']
     reason: str
 
+QUALITY_FLAGS = (
+    "ai_generated",
+    "pov_or_fpv",
+    "human_presence",
+    "watermark_detected"
+)
+
+TOKEN_CACHE = {}
+
+def make_token_cache_key(vid, model_name, start, end, prompt_text=""):
+    """Deterministic token cache key incorporating video ID, model, interval bounds, and prompt hash."""
+    p_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()[:8] if prompt_text else "std"
+    return f"{vid}_{model_name}_{int(start)}_{int(end)}_{p_hash}"
+
+def make_checkpoint_key(start, end, model_name, prompt_text="", policy_version=AUDIT_POLICY_VERSION, fps=None, resolution=None):
+    """Deterministic exact request identity key for checkpoints incorporating bounds, model, prompt, and policy."""
+    p_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()[:8] if prompt_text else "std"
+    fps_tag = f"_fps{fps}" if fps else ""
+    res_tag = f"_{resolution}" if resolution else ""
+    return f"{int(start)}_{int(end)}_{model_name}_{p_hash}_{policy_version}{fps_tag}{res_tag}"
+
 def safe_gemini_stream(client, model_name, contents, config=None, timeout_sec=120):
     """
-    Streams Gemini API response to prevent transport/gateway drops on long video processing.
+    Streams Gemini API response with active deadline monitoring and generator closure.
     Configures retry_options=HttpRetryOptions(attempts=1) to prevent SDK hidden retry cascades.
     Returns aggregated response object with .text property.
     """
@@ -135,12 +162,24 @@ def safe_gemini_stream(client, model_name, contents, config=None, timeout_sec=12
                 config.http_options.retry_options = types.HttpRetryOptions(attempts=1)
 
     def _fetch_stream():
+        deadline = time.time() + timeout_sec
         if hasattr(client, 'models') and hasattr(client.models, 'generate_content_stream'):
             stream = client.models.generate_content_stream(model=model_name, contents=contents, config=config)
             chunks = []
-            for chunk in stream:
-                if hasattr(chunk, 'text') and chunk.text:
-                    chunks.append(chunk.text)
+            try:
+                for chunk in stream:
+                    if time.time() > deadline:
+                        raise concurrent.futures.TimeoutError(
+                            f"Stream processing exceeded transport deadline ({timeout_sec}s)"
+                        )
+                    if hasattr(chunk, 'text') and chunk.text:
+                        chunks.append(chunk.text)
+            finally:
+                if hasattr(stream, 'close'):
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
             return "".join(chunks).strip()
         elif hasattr(client, 'models') and hasattr(client.models, 'generate_content'):
             res = client.models.generate_content(model=model_name, contents=contents, config=config)
@@ -150,17 +189,10 @@ def safe_gemini_stream(client, model_name, contents, config=None, timeout_sec=12
     pool = ThreadPoolExecutor(max_workers=1)
     try:
         fut = pool.submit(_fetch_stream)
-        full_text = fut.result(timeout=timeout_sec)
+        full_text = fut.result(timeout=timeout_sec + 2)
         return SimpleNamespace(text=full_text)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-
-QUALITY_FLAGS = (
-    "ai_generated",
-    "pov_or_fpv",
-    "human_presence",
-    "watermark_detected"
-)
 
 def audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=OVERLAP_SECONDS):
     """
@@ -175,22 +207,23 @@ def audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=
         for i in range(count)
     ]
 
-TOKEN_CACHE = {}
-MAX_SINGLE_WINDOW_TOKENS = 750000  # 750k tokens safe headroom within 1M context and TPM limit
-
-def plan_audit_intervals(duration_seconds, estimated_tokens=None, max_single_tokens=MAX_SINGLE_WINDOW_TOKENS):
+def plan_audit_intervals(duration_seconds, estimated_tokens=None, max_single_tokens=None, project_tpm_limit=None):
     """
-    Intelligently plans audit intervals for a video.
-    If the reviewed window fits comfortably within the model's context window and TPM budget,
-    returns a single unified interval [(0, duration_seconds)] to avoid unnecessary splitting.
-    Otherwise, falls back to context-safe overlapping intervals.
+    Intelligently plans audit intervals for a video evaluating both context window and project TPM allowance.
+    If the reviewed window fits comfortably within the token ceiling, returns a single unified interval [(0, duration_seconds)].
+    Otherwise, adaptively falls back to context/TPM-safe overlapping intervals.
     """
     if duration_seconds <= 0:
         raise ValueError("A positive duration is required")
         
+    tpm_limit = project_tpm_limit if project_tpm_limit is not None else DEFAULT_PROJECT_TPM_LIMIT
+    tpm_allowance = int(tpm_limit * DEFAULT_TPM_HEADROOM_RATIO)
+    token_ceiling = max_single_tokens if max_single_tokens is not None else tpm_allowance
+    token_ceiling = min(CONTEXT_WINDOW_LIMIT, token_ceiling)
+
     est_tok = estimated_tokens if estimated_tokens is not None else (int(duration_seconds * 105) + 2000)
     
-    if duration_seconds <= 3600 and est_tok <= max_single_tokens:
+    if duration_seconds <= 3600 and est_tok <= token_ceiling:
         return [(0, int(round(duration_seconds)))]
         
     return audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=OVERLAP_SECONDS)
@@ -199,10 +232,13 @@ def calculate_context_window(client, model, part, prompt, cache_key=None):
     """
     Dynamically calculates token consumption and context window utilization for a video interval.
     Uses in-memory cache to avoid duplicate count_tokens API calls on retries.
+    Differentiates between API-measured counts and heuristic fallback estimates.
     Bounded with strict 8s timeout and safe fallback estimation.
     """
     if cache_key and cache_key in TOKEN_CACHE:
-        tokens_used = TOKEN_CACHE[cache_key]
+        entry = TOKEN_CACHE[cache_key]
+        tokens_used = entry["tokens_used"] if isinstance(entry, dict) else entry
+        is_measured = entry.get("is_measured", True) if isinstance(entry, dict) else True
         utilization_pct = (tokens_used / CONTEXT_WINDOW_LIMIT) * 100.0
         headroom = CONTEXT_WINDOW_LIMIT - tokens_used
         return {
@@ -210,9 +246,11 @@ def calculate_context_window(client, model, part, prompt, cache_key=None):
             "context_limit": CONTEXT_WINDOW_LIMIT,
             "utilization_percent": round(utilization_pct, 2),
             "headroom_tokens": headroom,
+            "is_measured": is_measured,
             "cached": True
         }
 
+    is_measured = False
     tokens_used = None
     try:
         pool = ThreadPoolExecutor(max_workers=1)
@@ -220,13 +258,14 @@ def calculate_context_window(client, model, part, prompt, cache_key=None):
             fut = pool.submit(client.models.count_tokens, model=model, contents=[part, prompt])
             resp = fut.result(timeout=8.0)
             tokens_used = resp.total_tokens
+            is_measured = True
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
     except Exception:
         pass
 
     if tokens_used is None:
-        # Fallback estimation if count_tokens API times out or rate-limited: ~105 tokens/sec
+        is_measured = False
         tokens_used = 2000
         if hasattr(part, 'video_metadata') and part.video_metadata:
             try:
@@ -237,7 +276,7 @@ def calculate_context_window(client, model, part, prompt, cache_key=None):
                 tokens_used += 1800 * 105
 
     if cache_key and tokens_used:
-        TOKEN_CACHE[cache_key] = tokens_used
+        TOKEN_CACHE[cache_key] = {"tokens_used": tokens_used, "is_measured": is_measured}
 
     utilization_pct = (tokens_used / CONTEXT_WINDOW_LIMIT) * 100.0
     headroom = CONTEXT_WINDOW_LIMIT - tokens_used
@@ -246,6 +285,7 @@ def calculate_context_window(client, model, part, prompt, cache_key=None):
         "context_limit": CONTEXT_WINDOW_LIMIT,
         "utilization_percent": round(utilization_pct, 2),
         "headroom_tokens": headroom,
+        "is_measured": is_measured,
         "cached": False
     }
 
@@ -1403,20 +1443,28 @@ def audit_single_candidate(item, idx, total_count):
     effective_duration = min(duration, 3600)
 
     # Stage 5a: Measured Token & Project-Rate Admission Control before dispatch
+    probe_model = "gemini-3.8-flash"
     probe_prompt = build_chunk_audit_prompt(0, int(round(effective_duration)), duration, effective_duration)
     probe_part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
     probe_part.video_metadata = types.VideoMetadata(start_offset="0s", end_offset=f"{int(round(effective_duration))}s")
-    probe_cache_key = f"{vid}_probe_0_{int(round(effective_duration))}"
+    probe_cache_key = make_token_cache_key(vid, probe_model, 0, int(round(effective_duration)), probe_prompt)
 
     probe_client = quota_scheduler.clients[0]
-    probe_metrics = calculate_context_window(probe_client, "gemini-3.8-flash", probe_part, probe_prompt, cache_key=probe_cache_key)
+    probe_metrics = calculate_context_window(probe_client, probe_model, probe_part, probe_prompt, cache_key=probe_cache_key)
     measured_tokens = probe_metrics['tokens_used']
+    is_measured = probe_metrics.get('is_measured', False)
+    tok_label = "Measured tokens" if is_measured else "Estimated tokens"
 
-    # Plan intervals based on ACTUAL MEASURED TOKENS (admission control)
-    intervals = plan_audit_intervals(effective_duration, estimated_tokens=measured_tokens, max_single_tokens=MAX_SINGLE_WINDOW_TOKENS)
+    # Plan intervals based on measured/estimated tokens evaluating context & project TPM limits
+    intervals = plan_audit_intervals(
+        effective_duration,
+        estimated_tokens=measured_tokens,
+        max_single_tokens=MAX_SINGLE_WINDOW_TOKENS,
+        project_tpm_limit=DEFAULT_PROJECT_TPM_LIMIT
+    )
 
     print(f"[{idx}/{total_count}] 🎬 Dispatching Full-Timeline Audit: {title[:40]}... ({vid})")
-    print(f"   Duration: {duration}s (Auditing {effective_duration}s across {len(intervals)} interval{'s' if len(intervals) > 1 else ''}, Measured tokens: {measured_tokens:,}, 100% Gemini coverage)")
+    print(f"   Duration: {duration}s (Auditing {effective_duration}s across {len(intervals)} interval{'s' if len(intervals) > 1 else ''}, {tok_label}: {measured_tokens:,}, 100% Gemini coverage)")
     sys.stdout.flush()
 
     embeddable, err_reason = check_video_embeddable(vid)
@@ -1442,7 +1490,8 @@ def audit_single_candidate(item, idx, total_count):
         cached_match = None
         if vid in interval_checkpoints:
             for k, v in interval_checkpoints[vid].items():
-                if k.startswith(f"{start}_{end}_") and k.endswith(f"_{AUDIT_POLICY_VERSION}"):
+                m_used = v.get('model_used') or (k.split('_')[2] if len(k.split('_')) >= 5 else None)
+                if m_used and k == make_checkpoint_key(start, end, m_used, chunk_prompt, AUDIT_POLICY_VERSION):
                     cached_match = v
                     break
 
@@ -1452,7 +1501,6 @@ def audit_single_candidate(item, idx, total_count):
             continue
 
         chunk_data = None
-        cache_key = f"{vid}_{start}_{end}"
         combos = quota_scheduler.get_candidate_combos(idx + chunk_idx)
 
         for attempt in range(1, MAX_CHUNK_ATTEMPTS + 1):
@@ -1467,9 +1515,11 @@ def audit_single_candidate(item, idx, total_count):
             c_idx, model_name = pair
             client = quota_scheduler.clients[c_idx]
 
+            cache_key = make_token_cache_key(vid, model_name, start, end, chunk_prompt)
             ctx_metrics = calculate_context_window(client, model_name, part, chunk_prompt, cache_key=cache_key)
             tok_used = ctx_metrics['tokens_used']
             util_pct = ctx_metrics['utilization_percent']
+            tok_status = " [measured API]" if ctx_metrics.get('is_measured') else " [heuristic fallback]"
             cached_str = " [cached]" if ctx_metrics.get('cached') else ""
 
             t0 = time.time()
@@ -1509,7 +1559,7 @@ def audit_single_candidate(item, idx, total_count):
                 chunk_data['model_used'] = model_name
                 print(f"   [Chunk {chunk_idx}/{len(intervals)} | Attempt {attempt}/{MAX_CHUNK_ATTEMPTS}] "
                       f"Model: {model_name} | Elapsed: {elapsed:.2f}s | Status: SUCCESS | "
-                      f"Tokens: {tok_used:,}{cached_str} ({util_pct:.1f}% util)")
+                      f"Tokens: {tok_used:,}{tok_status}{cached_str} ({util_pct:.1f}% util)")
                 sys.stdout.flush()
                 break
 
@@ -1553,7 +1603,7 @@ def audit_single_candidate(item, idx, total_count):
             break
 
         interval_reports.append(validated_chunk)
-        checkpoint_key = f"{start}_{end}_{chunk_data.get('model_used', 'gemini')}_{AUDIT_POLICY_VERSION}"
+        checkpoint_key = make_checkpoint_key(start, end, chunk_data.get('model_used', 'gemini'), chunk_prompt, AUDIT_POLICY_VERSION)
         interval_checkpoints.setdefault(vid, {})[checkpoint_key] = validated_chunk
         try:
             atomic_save_json(CHUNK_CHECKPOINT_FILE, interval_checkpoints)

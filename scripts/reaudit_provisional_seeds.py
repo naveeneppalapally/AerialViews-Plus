@@ -27,11 +27,15 @@ from full_video_audit import (
     classify_error,
     is_daily_quota_exhausted,
     safe_gemini_stream,
+    make_token_cache_key,
+    make_checkpoint_key,
     SegmentAuditReport,
     AUDIT_POLICY_VERSION,
     MAX_INTERVAL_SECONDS,
     CONTEXT_WINDOW_LIMIT,
     MAX_CHUNK_ATTEMPTS,
+    DEFAULT_PROJECT_TPM_LIMIT,
+    DEFAULT_TPM_HEADROOM_RATIO,
     MAX_SINGLE_WINDOW_TOKENS
 )
 
@@ -186,17 +190,25 @@ def main():
         effective_audit_duration = min(duration, 3600)
 
         # Stage 5a: Measured Token & Rate Admission Control before dispatch
+        probe_model = "gemini-3.8-flash"
         probe_prompt = build_chunk_audit_prompt(0, int(round(effective_audit_duration)), duration, effective_audit_duration)
         probe_part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
         probe_part.video_metadata = types.VideoMetadata(start_offset="0s", end_offset=f"{int(round(effective_audit_duration))}s")
-        probe_cache_key = f"{vid}_probe_0_{int(round(effective_audit_duration))}"
+        probe_cache_key = make_token_cache_key(vid, probe_model, 0, int(round(effective_audit_duration)), probe_prompt)
 
         probe_client = clients[0]
-        probe_metrics = calculate_context_window(probe_client, "gemini-3.8-flash", probe_part, probe_prompt, cache_key=probe_cache_key)
+        probe_metrics = calculate_context_window(probe_client, probe_model, probe_part, probe_prompt, cache_key=probe_cache_key)
         measured_tokens = probe_metrics['tokens_used']
+        is_measured = probe_metrics.get('is_measured', False)
+        tok_label = "Measured tokens" if is_measured else "Estimated tokens"
 
-        intervals = plan_audit_intervals(effective_audit_duration, estimated_tokens=measured_tokens, max_single_tokens=MAX_SINGLE_WINDOW_TOKENS)
-        print(f"   Intervals to Audit: {len(intervals)} request(s) for {effective_audit_duration}s window (Measured tokens: {measured_tokens:,})", flush=True)
+        intervals = plan_audit_intervals(
+            effective_audit_duration,
+            estimated_tokens=measured_tokens,
+            max_single_tokens=MAX_SINGLE_WINDOW_TOKENS,
+            project_tpm_limit=DEFAULT_PROJECT_TPM_LIMIT
+        )
+        print(f"   Intervals to Audit: {len(intervals)} request(s) for {effective_audit_duration}s window ({tok_label}: {measured_tokens:,})", flush=True)
 
         interval_reports = []
         video_failed = False
@@ -207,12 +219,16 @@ def main():
 
         for chunk_idx, (start, end) in enumerate(intervals, 1):
             chunk_duration = end - start
+            chunk_prompt = build_chunk_audit_prompt(start, end, duration, effective_audit_duration)
+            part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
+            part.video_metadata = types.VideoMetadata(start_offset=f"{start}s", end_offset=f"{end}s")
 
             # Check if chunk checkpoint exists using exact request identity
             cached_match = None
             if vid in seed_checkpoints:
                 for k, v in seed_checkpoints[vid].items():
-                    if k.startswith(f"{start}_{end}_") and k.endswith(f"_{AUDIT_POLICY_VERSION}"):
+                    m_used = v.get('model_used') or (k.split('_')[2] if len(k.split('_')) >= 5 else None)
+                    if m_used and k == make_checkpoint_key(start, end, m_used, chunk_prompt, AUDIT_POLICY_VERSION):
                         cached_match = v
                         break
 
@@ -221,11 +237,6 @@ def main():
                 print(f"   ⚡ [{vid}] Resumed Chunk {chunk_idx}/{len(intervals)} [{start}s-{end}s] from exact checkpoint ({AUDIT_POLICY_VERSION}): Approved", flush=True)
                 continue
 
-            chunk_prompt = build_chunk_audit_prompt(start, end, duration, effective_audit_duration)
-            part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
-            part.video_metadata = types.VideoMetadata(start_offset=f"{start}s", end_offset=f"{end}s")
-            cache_key = f"{vid}_{chunk_idx}_{start}_{end}"
-
             data = None
             for attempt in range(1, MAX_CHUNK_ATTEMPTS + 1):
                 client = clients[key_idx % len(clients)]
@@ -233,9 +244,11 @@ def main():
                 key_idx += 1
 
                 # Dynamic context window calculation with token caching
+                cache_key = make_token_cache_key(vid, m_name, start, end, chunk_prompt)
                 ctx_metrics = calculate_context_window(client, m_name, part, chunk_prompt, cache_key=cache_key)
                 tok_used = ctx_metrics['tokens_used']
                 util_pct = ctx_metrics['utilization_percent']
+                tok_status = " [measured API]" if ctx_metrics.get('is_measured') else " [heuristic fallback]"
                 cached_str = " [cached]" if ctx_metrics.get('cached') else ""
 
                 t0 = time.time()
@@ -273,7 +286,7 @@ def main():
                     data['model_used'] = m_name
                     print(f"   [Chunk {chunk_idx}/{len(intervals)} | Attempt {attempt}/{MAX_CHUNK_ATTEMPTS}] "
                           f"Model: {m_name} | Elapsed: {elapsed:.2f}s | Status: SUCCESS | "
-                          f"Tokens: {tok_used:,}{cached_str} ({util_pct:.1f}% util)", flush=True)
+                          f"Tokens: {tok_used:,}{tok_status}{cached_str} ({util_pct:.1f}% util)", flush=True)
                     break
                 except Exception as e:
                     elapsed = time.time() - t0
@@ -319,7 +332,7 @@ def main():
                 break
 
             interval_reports.append(validated_data)
-            checkpoint_key = f"{start}_{end}_{m_name}_{AUDIT_POLICY_VERSION}"
+            checkpoint_key = make_checkpoint_key(start, end, m_name, chunk_prompt, AUDIT_POLICY_VERSION)
             seed_checkpoints.setdefault(vid, {})[checkpoint_key] = validated_data
             try:
                 atomic_save_json(SEED_CHECKPOINT_FILE, seed_checkpoints)

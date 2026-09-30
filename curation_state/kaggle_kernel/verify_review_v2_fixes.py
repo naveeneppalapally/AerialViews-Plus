@@ -15,12 +15,20 @@ from math import ceil
 from pathlib import Path
 from types import SimpleNamespace
 
+import hashlib
 import numpy as np
 from PIL import Image
 
 ROOT = Path('/home/naveen/Videos/Aerial_views/AerialViews-Plus')
 sys.path.insert(0, str(ROOT / 'curation_state/kaggle_kernel'))
-from full_video_audit import SegmentAuditReport, AUDIT_POLICY_VERSION
+from full_video_audit import (
+    SegmentAuditReport,
+    AUDIT_POLICY_VERSION,
+    DEFAULT_PROJECT_TPM_LIMIT,
+    DEFAULT_TPM_HEADROOM_RATIO,
+    CONTEXT_WINDOW_LIMIT,
+    MAX_SINGLE_WINDOW_TOKENS
+)
 
 SOURCE = ROOT / 'curation_state/kaggle_kernel/curation_worker.py'
 tree = ast.parse(SOURCE.read_text())
@@ -28,7 +36,8 @@ names = {
     'audit_intervals', 'plan_audit_intervals', 'validate_segment_response', 'complete_approved_coverage',
     'safe_gemini_call', 'safe_gemini_stream', 'audit_single_candidate', 'compute_dgc',
     'extract_stream_frames', 'process_stage4_candidate', 'is_explicit_content_defect',
-    'build_chunk_audit_prompt', 'atomic_save_json', 'classify_error', 'is_daily_quota_exhausted'
+    'build_chunk_audit_prompt', 'atomic_save_json', 'classify_error', 'is_daily_quota_exhausted',
+    'make_token_cache_key', 'make_checkpoint_key'
 }
 defs = ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef)
                        and n.name in names], type_ignores=[])
@@ -40,8 +49,11 @@ fake_types = SimpleNamespace(
     HttpRetryOptions=lambda **kw: SimpleNamespace(**kw))
 ns = dict(ceil=ceil, concurrent=concurrent, ThreadPoolExecutor=ThreadPoolExecutor,
           threading=threading, types=fake_types, json=json, sys=sys, time=time,
-          np=np, Image=Image, MAX_INTERVAL_SECONDS=1800, OVERLAP_SECONDS=15,
-          MAX_SINGLE_WINDOW_TOKENS=750000,
+          np=np, Image=Image, hashlib=hashlib, MAX_INTERVAL_SECONDS=1800, OVERLAP_SECONDS=15,
+          DEFAULT_PROJECT_TPM_LIMIT=DEFAULT_PROJECT_TPM_LIMIT,
+          DEFAULT_TPM_HEADROOM_RATIO=DEFAULT_TPM_HEADROOM_RATIO,
+          CONTEXT_WINDOW_LIMIT=CONTEXT_WINDOW_LIMIT,
+          MAX_SINGLE_WINDOW_TOKENS=MAX_SINGLE_WINDOW_TOKENS,
           SegmentAuditReport=SegmentAuditReport, AUDIT_POLICY_VERSION=AUDIT_POLICY_VERSION,
           MAX_CHUNK_ATTEMPTS=3, interval_checkpoints={}, daily_quota_exhausted=False,
           CHUNK_CHECKPOINT_FILE='/tmp/test_chunk_checkpoints.json')
@@ -81,7 +93,7 @@ ns['quota_scheduler'] = SimpleNamespace(
     is_on_cooldown=lambda *_: False, mark_cooldown=lambda *_: None,
     mark_key_disabled=lambda *_: None)
 ns['check_video_embeddable'] = lambda _: (True, 'mock')
-ns['calculate_context_window'] = lambda *_, **__: dict(tokens_used=100, utilization_percent=.01, headroom_tokens=1048476)
+ns['calculate_context_window'] = lambda *_, **__: dict(tokens_used=100, utilization_percent=.01, headroom_tokens=1048476, is_measured=True)
 ns['MASTER_AUDIT_PROMPT'] = 'mock'
 ns['audit_lock'] = threading.Lock()
 ns['audit_log'], ns['approved_catalog'] = [], []
@@ -112,9 +124,10 @@ assert res['endTime'] == 3585
 assert len(rejections) == 0
 print("✅ FIXED: Clip-relative second chunk timestamps auto-normalized to full timeline bounds")
 
-# 3b. Single 1-hour unified window planning
+# 3b. Single 1-hour unified window planning with TPM limit awareness
 assert ns['plan_audit_intervals'](3600) == [(0, 3600)]
-print("✅ FIXED: Unified 1-hour request planned when tokens fit comfortably")
+assert len(ns['plan_audit_intervals'](3600, project_tpm_limit=200000)) > 1
+print("✅ FIXED: Unified 1-hour request planned when tokens fit comfortably, adaptive splitting under tight TPM")
 
 # 4. P1: Quota-only failure does not blacklist
 rejections.clear()
@@ -176,12 +189,21 @@ helpers = ast.parse((ROOT / 'curation_state/kaggle_kernel/full_video_audit.py').
 parity_names = [
     'audit_intervals', 'calculate_context_window', 'validate_segment_response',
     'complete_approved_coverage', 'plan_audit_intervals', 'classify_error',
-    'is_daily_quota_exhausted', 'safe_gemini_stream'
+    'is_daily_quota_exhausted', 'safe_gemini_stream', 'make_token_cache_key', 'make_checkpoint_key'
 ]
 for name in parity_names:
     a = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
     b = next(n for n in helpers.body if isinstance(n, ast.FunctionDef) and n.name == name)
     assert ast.dump(a, include_attributes=False) == ast.dump(b, include_attributes=False)
 print(f"✅ FIXED: All {len(parity_names)} helper functions have 100% AST parity between worker and module")
+
+# 10. Request Identity & Cache Key Check
+tok_k = ns['make_token_cache_key']('vid1', 'gemini-3.8-flash', 0, 3600, 'prompt1')
+assert tok_k == ns['make_token_cache_key']('vid1', 'gemini-3.8-flash', 0, 3600, 'prompt1')
+assert tok_k != ns['make_token_cache_key']('vid1', 'gemini-2.5-pro', 0, 3600, 'prompt1')
+chk_k = ns['make_checkpoint_key'](0, 3600, 'gemini-3.8-flash', 'prompt1', 'v3.0')
+assert chk_k == ns['make_checkpoint_key'](0, 3600, 'gemini-3.8-flash', 'prompt1', 'v3.0')
+assert chk_k != ns['make_checkpoint_key'](0, 3600, 'gemini-3.8-flash', 'prompt2', 'v3.0')
+print("✅ FIXED: Deterministic token cache and exact request identity checkpoint keys verified")
 
 print("\n🎉 ALL REVIEW V2 VERIFICATION TESTS PASSED SUCCESSFULLY! 100% OK.")
