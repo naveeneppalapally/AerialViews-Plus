@@ -96,6 +96,7 @@ ns['check_video_embeddable'] = lambda _: (True, 'mock')
 ns['calculate_context_window'] = lambda *_, **__: dict(tokens_used=100, utilization_percent=.01, headroom_tokens=1048476, is_measured=True)
 ns['MASTER_AUDIT_PROMPT'] = 'mock'
 ns['audit_lock'] = threading.Lock()
+ns['checkpoint_lock'] = threading.Lock()
 ns['audit_log'], ns['approved_catalog'] = [], []
 rejections = []
 ns['record_rejection'] = lambda *a, **kw: rejections.append((a, kw))

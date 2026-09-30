@@ -1417,6 +1417,7 @@ Respond with ONLY a JSON object:
 }}"""
 
 audit_lock = threading.Lock()
+checkpoint_lock = threading.Lock()
 approved_catalog = []
 audit_log = []
 
@@ -1604,11 +1605,12 @@ def audit_single_candidate(item, idx, total_count):
 
         interval_reports.append(validated_chunk)
         checkpoint_key = make_checkpoint_key(start, end, chunk_data.get('model_used', 'gemini'), chunk_prompt, AUDIT_POLICY_VERSION)
-        interval_checkpoints.setdefault(vid, {})[checkpoint_key] = validated_chunk
-        try:
-            atomic_save_json(CHUNK_CHECKPOINT_FILE, interval_checkpoints)
-        except Exception:
-            pass
+        with checkpoint_lock:
+            interval_checkpoints.setdefault(vid, {})[checkpoint_key] = validated_chunk
+            try:
+                atomic_save_json(CHUNK_CHECKPOINT_FILE, interval_checkpoints)
+            except Exception:
+                pass
         time.sleep(1.0)
 
     if video_failed:
@@ -1667,34 +1669,45 @@ def atomic_save_json(filepath, data):
     os.replace(tmp_path, filepath)
 
 def checkpoint_artifacts():
-    try:
-        atomic_save_json(APPROVED_FILE, approved_catalog)
-        atomic_save_json(REJECTED_OUT_FILE, list(rejected_registry.values()))
-    except Exception as e:
-        print(f"   ⚠️ Checkpoint save warning: {e}")
+    with audit_lock:
+        try:
+            atomic_save_json(APPROVED_FILE, approved_catalog)
+            atomic_save_json(REJECTED_OUT_FILE, list(rejected_registry.values()))
+        except Exception as e:
+            print(f"   ⚠️ Checkpoint save warning: {e}")
 
-# SAFE, SERIALIZED GEMINI AUDITOR (1 video at a time, polite delay)
-# Guarantees 100% compliance with Google Cloud API Terms of Service
-print(f"💎 Dispatching {len(top_finalists)} full-video audits sequentially across {len(GEMINI_KEYS)} keys...")
-print(f"   🛡️ Serialized execution with polite 5s inter-audit delay to protect all keys.")
+# PARALLEL GEMINI AUDITOR (Parallel workers load-balanced across key pool)
+STAGE5_WORKERS = int(os.environ.get("GEMINI_AUDIT_CONCURRENCY", 4))
+print(f"💎 Dispatching {len(top_finalists)} full-video audits across {len(GEMINI_KEYS)} keys...")
+print(f"   ⚡ Concurrency: {STAGE5_WORKERS} Parallel Workers (Key Pool Rotation)")
 sys.stdout.flush()
 
-for i, item in enumerate(top_finalists):
+def _audit_worker(item_with_idx):
+    idx, item = item_with_idx
     if daily_quota_exhausted:
-        print(f"🛑 Halting candidate audits early: Project Daily Quota is exhausted.")
-        sys.stdout.flush()
-        break
+        return None
     try:
-        audit_single_candidate(item, i + 1, len(top_finalists))
+        res = audit_single_candidate(item, idx, len(top_finalists))
         checkpoint_artifacts()
+        return res
     except Exception as e:
         print(f"   ⚠️ Unexpected exception auditing candidate {item.get('videoId')}: {e}")
-    if daily_quota_exhausted:
-        print(f"🛑 Halting candidate audits early: Project Daily Quota is exhausted.")
-        sys.stdout.flush()
-        break
-    if i < len(top_finalists) - 1:
-        time.sleep(5.0)  # Polite inter-request delay
+        return None
+
+with ThreadPoolExecutor(max_workers=STAGE5_WORKERS) as s5_executor:
+    futures = [
+        s5_executor.submit(_audit_worker, (i + 1, item))
+        for i, item in enumerate(top_finalists)
+    ]
+    for f in as_completed(futures):
+        if daily_quota_exhausted:
+            print(f"🛑 Halting candidate audits early: Project Daily Quota is exhausted.")
+            sys.stdout.flush()
+            break
+        try:
+            f.result()
+        except Exception as e:
+            print(f"   ⚠️ Stage 5 worker error: {e}")
 
 # ==============================================================================
 # STAGE 6: Export Master Catalog & Rejection Registry
