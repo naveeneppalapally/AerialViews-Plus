@@ -22,6 +22,7 @@ from full_video_audit import (
     calculate_context_window,
     complete_approved_coverage,
     validate_segment_response,
+    is_explicit_content_defect,
     MAX_INTERVAL_SECONDS,
     CONTEXT_WINDOW_LIMIT
 )
@@ -31,37 +32,69 @@ SEED_GZ = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "curated_youtu
 KEYS_FILE = os.path.join(REPO_ROOT, "curation_state", "kaggle_kernel", "gemini_keys.json")
 REJECTED_FILE = os.path.join(REPO_ROOT, "curation_state", "rejected_videos.json")
 
-AUDIT_CHUNK_PROMPT = """You are the master art director for AerialViews+, a pristine 4K living-room screensaver for OLED TVs matching Apple TV's original screensaver standards.
+def build_chunk_audit_prompt(start, end, duration, effective_duration):
+    chunk_dur = end - start
+    return f"""You are the master art director for AerialViews+, a pristine 4K living-room screensaver for OLED TVs matching Apple TV's original screensaver standards.
 
-Evaluate this video clip interval strictly against Apple TV Screensaver criteria:
-1. MOTION & FLIGHT DYNAMICS: Is camera movement slow, fluid, weightless, and perfectly stabilized?
-   - REJECT if acrobatic, FPV rolls, diving, or jerky amateur movements.
+You are evaluating video segment {start}s to {end}s (duration: {chunk_dur}s).
+Total video duration: {duration}s. Playable screensaver window: {effective_duration}s.
+
+Evaluate this segment strictly against Apple TV Screensaver criteria:
+1. MOTION & FLIGHT DYNAMICS: Is camera movement slow, fluid, weightless, and perfectly stabilized (like a Cineflex helicopter or tripod glide)?
+   - REJECT if fast, acrobatic, FPV rolls, diving, or jerky amateur movements.
 2. SHOT PACING & EDITING: Are shots long, hypnotic, and meditative?
-   - REJECT if rapid jump-cuts (<15 seconds per cut) or music-video editing.
+   - REJECT if edited like a music-video with rapid jump-cuts (<15 seconds per cut).
 3. VISUAL PURITY: Are there stationary corner logos, watermark text, channel bugs, or subtitles?
-   - REJECT if ANY watermark text or channel bugs appear in this interval.
+   - REJECT if persistent watermarks or channel bugs exist.
 4. HUMAN PRESENCE: Does any human face, vlogger, tourist crowd, or drone operator appear?
-   - REJECT if humans or equipment are prominent.
-5. FULL 16:9 FORMAT: Zero pillarbox or letterbox black bars.
-6. OLED BURN-IN SAFETY: Zero fixed unmoving bright spots or persistent HUD graphics.
-7. AUDIO MOOD: Must be pure nature, meditative ambient, or silent. Reject loud pop/rock music.
+   - REJECT if human subjects or equipment are prominent.
+5. FULL 16:9 FORMAT: Must fill the entire 16:9 screen with zero pillarbox or letterbox black bars.
+6. TEMPORARY LOCATION TITLES: Brief landmark titles (3-10s) at the start or during transition are acceptable. Use startTime to trim past it if at the start.
+7. ABSOLUTE TIMESTAMPS:
+   - Provide startTime and endTime in ABSOLUTE video timeline seconds (between {start} and {end}).
+   - If entire interval is pristine, set startTime={start} and endTime={end}.
+   - If start needs trimming, set startTime to absolute second (>= {start}) where pristine footage begins.
+   - If end needs trimming, set endTime to absolute second (<= {end}) where pristine footage ends.
+   - Do NOT use relative 0 to {chunk_dur} seconds; use absolute video timeline seconds ({start} to {end}).
+8. OLED BURN-IN SAFETY: Scrutinize whether any stationary bright lights, fixed sun glares, unmoving reflections, or persistent HUD graphics sit in one place. Output "oled_burn_in_safety": "SAFE" or "AT_RISK", and "static_luminance_detected": false or true.
+9. CLASSIFICATION: Tag biome, time_of_day, and audio_mood (must be PURE_NATURE, CALMING_AMBIENT, or SILENT).
 
 Respond with ONLY a JSON object:
-{
+{{
   "decision": "APPROVED" or "APPROVED_WITH_TRIM" or "VETOED",
-  "startTime": <integer seconds within this interval to start, or start of interval>,
-  "endTime": <integer seconds within this interval to stop, or end of interval>,
+  "startTime": <integer absolute video seconds between {start} and {end}>,
+  "endTime": <integer absolute video seconds between {start} and {end}>,
   "motion_fluidity": "HYPNOTIC_SLOW" or "JERKY_FPV_FAST",
   "shot_pacing": "LONG_TAKES" or "RAPID_JUMP_CUTS",
   "watermark_detected": "<name of watermark or 'none'>",
-  "human_presence": true or false,
-  "letterboxed": true or false,
-  "cinematography_score": <1 to 10>,
+  "human_presence": false or true,
+  "letterboxed": false or true,
+  "ai_generated": false or true,
+  "pov_or_fpv": false or true,
+  "cinematography_score": <integer 8 to 10 for approval, or <8 if vetoed>,
   "oled_burn_in_safety": "SAFE" or "AT_RISK",
   "static_luminance_detected": false or true,
-  "audio_mood": "PURE_NATURE" or "CALMING_AMBIENT" or "SILENT" or "LOUD_MUSIC",
-  "reason": "<clear justification of what was observed>"
-}"""
+  "biome": "ALPS" or "FJORDS" or "COASTAL" or "CITY_SKYLINE" or "SPACE_ORBIT" or "DESERT" or "UNDERWATER",
+  "time_of_day": "DAYLIGHT" or "GOLDEN_HOUR" or "SUNSET" or "NIGHT_CITY" or "AURORA",
+  "audio_mood": "PURE_NATURE" or "CALMING_AMBIENT" or "SILENT",
+  "reason": "<detailed justification of what was seen>"
+}}"""
+
+AUDIT_CHUNK_PROMPT = build_chunk_audit_prompt(0, 1800, 3600, 3600)
+
+def atomic_save_json(filepath, data, compress_gz=False):
+    """Atomically saves JSON (and optionally GZ) via temp file and atomic rename."""
+    tmp_path = filepath + ".tmp"
+    with open(tmp_path, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp_path, filepath)
+
+    if compress_gz:
+        gz_path = filepath + ".gz"
+        tmp_gz = gz_path + ".tmp"
+        with gzip.open(tmp_gz, "wt", encoding="utf-8") as f:
+            json.dump(data, f, separators=(',', ':'))
+        os.replace(tmp_gz, gz_path)
 
 def main():
     print("=" * 80)
@@ -136,9 +169,11 @@ def main():
         api_error = False
         fail_reason = ""
         veto_watermark = "none"
+        is_defect = False
 
         for chunk_idx, (start, end) in enumerate(intervals, 1):
             chunk_duration = end - start
+            chunk_prompt = build_chunk_audit_prompt(start, end, duration, effective_audit_duration)
             part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
             part.video_metadata = types.VideoMetadata(start_offset=f"{start}s", end_offset=f"{end}s")
 
@@ -146,7 +181,7 @@ def main():
             key_idx += 1
 
             # DYNAMIC CONTEXT WINDOW CALCULATION EACH TIME
-            ctx_metrics = calculate_context_window(client, "gemini-3.8-flash", part, AUDIT_CHUNK_PROMPT)
+            ctx_metrics = calculate_context_window(client, "gemini-3.8-flash", part, chunk_prompt)
             tok_used = ctx_metrics['tokens_used']
             util_pct = ctx_metrics['utilization_percent']
             headroom = ctx_metrics['headroom_tokens']
@@ -162,12 +197,27 @@ def main():
                         t0 = time.time()
                         resp = client.models.generate_content(
                             model=m_name,
-                            contents=[part, AUDIT_CHUNK_PROMPT],
-                            config=types.GenerateContentConfig(response_mime_type="application/json")
+                            contents=[part, chunk_prompt],
+                            config=types.GenerateContentConfig(
+                                response_mime_type="application/json",
+                                http_options=types.HttpOptions(timeout=150000) if hasattr(types, 'HttpOptions') else None
+                            )
                         )
                         elapsed = time.time() - t0
                         raw_text = resp.text.strip()
-                        data = json.loads(raw_text)
+                        if raw_text.startswith("```json"):
+                            raw_text = raw_text[7:]
+                        if raw_text.startswith("```"):
+                            raw_text = raw_text[3:]
+                        if raw_text.endswith("```"):
+                            raw_text = raw_text[:-3]
+                        raw_text = raw_text.strip()
+                        parsed = json.loads(raw_text)
+                        if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+                            parsed = parsed[0]
+                        if not isinstance(parsed, dict):
+                            continue
+                        data = parsed
                         data['time_taken'] = round(elapsed, 2)
                         data['model_used'] = m_name
                         break
@@ -197,6 +247,7 @@ def main():
                 video_failed = True
                 fail_reason = f"Chunk {chunk_idx} ({start}s-{end}s) vetoed: {veto_reason}"
                 veto_watermark = watermark
+                is_defect = is_explicit_content_defect(data)
                 break
 
             interval_reports.append(validated_data)
@@ -210,13 +261,19 @@ def main():
             approved_count += 1
             start_trim = interval_reports[0].get('startTime', 0)
             end_trim = min(interval_reports[-1].get('endTime', effective_audit_duration), effective_audit_duration)
+            score = round(sum(r.get('cinematography_score', 9) for r in interval_reports) / len(interval_reports), 1)
             print(f"   ✨ FULL-TIMELINE APPROVED by Gemini! (Trim: {start_trim}s -> {end_trim}s across {len(intervals)} chunks)", flush=True)
             
-            # Update seed entry in catalog
+            # Update seed entry in catalog with complete validated metadata
             for s in seeds:
                 if s['videoId'] == vid:
                     s['startTime'] = start_trim
                     s['endTime'] = end_trim
+                    s['score'] = score
+                    s['oledBurnInSafety'] = interval_reports[0].get('oled_burn_in_safety', 'SAFE')
+                    s['audioMood'] = interval_reports[0].get('audio_mood', 'CALMING_AMBIENT')
+                    s['biome'] = interval_reports[0].get('biome', s.get('biome', 'NATURE'))
+                    s['timeOfDay'] = interval_reports[0].get('time_of_day', 'DAYLIGHT')
                     s['verifiedBy'] = f"Gemini Flash Full-Timeline ({len(intervals)} chunks, 100% Watched)"
                     s['verifiedAt'] = datetime.now(timezone.utc).isoformat()
                     s['visualDescription'] = (
@@ -224,7 +281,7 @@ def main():
                         f"{interval_reports[0].get('reason', '')}"
                     )
                     break
-        else:
+        elif video_failed and is_defect:
             vetoed_count += 1
             print(f"   🚫 VETOED & PURGED from catalog: {fail_reason}", flush=True)
             # Remove from seed catalog
@@ -240,14 +297,13 @@ def main():
                 "reason": fail_reason,
                 "rejectedAt": datetime.now(timezone.utc).isoformat()
             }
+        else:
+            print(f"   ⚠️ SKIPPED [{vid}] due to incomplete coverage or invalid model report. NOT blacklisting as content flaw.", flush=True)
+            continue
 
-        # Save progress after every video
-        with open(SEED_JSON, "w") as f:
-            json.dump(seeds, f, indent=2)
-        with gzip.open(SEED_GZ, "wt", encoding="utf-8") as f:
-            json.dump(seeds, f, separators=(',', ':'))
-        with open(REJECTED_FILE, "w") as f:
-            json.dump(list(rejected_dict.values()), f, indent=2)
+        # Save progress after every video atomically
+        atomic_save_json(SEED_JSON, seeds, compress_gz=True)
+        atomic_save_json(REJECTED_FILE, list(rejected_dict.values()))
 
     print("\n" + "=" * 80)
     print("🏁 Re-Audit Complete!")

@@ -100,17 +100,30 @@ def audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=
 def calculate_context_window(client, model, part, prompt):
     """
     Dynamically calculates token consumption and context window utilization for a video interval.
+    Bounded with strict 8s timeout and safe fallback estimation.
     """
+    tokens_used = None
     try:
-        resp = client.models.count_tokens(model=model, contents=[part, prompt])
-        tokens_used = resp.total_tokens
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            fut = pool.submit(client.models.count_tokens, model=model, contents=[part, prompt])
+            resp = fut.result(timeout=8.0)
+            tokens_used = resp.total_tokens
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     except Exception:
-        # Fallback estimation if count_tokens API is rate-limited: ~105 tokens/sec
+        pass
+
+    if tokens_used is None:
+        # Fallback estimation if count_tokens API times out or rate-limited: ~105 tokens/sec
         tokens_used = 2000
         if hasattr(part, 'video_metadata') and part.video_metadata:
-            s = int(part.video_metadata.start_offset.replace('s', ''))
-            e = int(part.video_metadata.end_offset.replace('s', ''))
-            tokens_used += (e - s) * 105
+            try:
+                s = int(str(part.video_metadata.start_offset).replace('s', ''))
+                e = int(str(part.video_metadata.end_offset).replace('s', ''))
+                tokens_used += max(0, e - s) * 105
+            except Exception:
+                tokens_used += 1800 * 105
 
     utilization_pct = (tokens_used / CONTEXT_WINDOW_LIMIT) * 100.0
     headroom = CONTEXT_WINDOW_LIMIT - tokens_used
@@ -121,6 +134,42 @@ def calculate_context_window(client, model, part, prompt):
         "headroom_tokens": headroom
     }
 
+def is_explicit_content_defect(data):
+    """Returns True ONLY if Gemini affirmatively observed an actual defect in the footage."""
+    if not isinstance(data, dict):
+        return False
+    if data.get("decision") == "VETOED":
+        return True
+    if data.get("motion_fluidity") == "JERKY_FPV_FAST":
+        return True
+    if data.get("shot_pacing") == "RAPID_JUMP_CUTS":
+        return True
+    wm = str(data.get("watermark_detected", "none")).strip().lower()
+    if wm not in ("none", "", "null", "false", "undefined"):
+        return True
+    if data.get("human_presence") is True:
+        return True
+    if data.get("letterboxed") is True:
+        return True
+    if data.get("oled_burn_in_safety") == "AT_RISK":
+        return True
+    if data.get("static_luminance_detected") is True:
+        return True
+    if str(data.get("audio_mood", "")).upper() in ("LOUD_MUSIC", "POPVOCALS", "ROCK"):
+        return True
+    if data.get("ai_generated") is True:
+        return True
+    if data.get("pov_or_fpv") is True:
+        return True
+    score = data.get("cinematography_score", data.get("score"))
+    try:
+        s_float = float(score)
+        if s_float < 8.0:
+            return True
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return False
+
 def validate_segment_response(data, start, end, duration_seconds):
     """
     Enforces strict Apple TV screensaver standards on a single Gemini interval report.
@@ -129,6 +178,16 @@ def validate_segment_response(data, start, end, duration_seconds):
     if not isinstance(data, dict):
         return False, None, "Invalid Gemini response format (not a JSON dict)"
     
+    # 1. Require all schema fields to be present
+    required_fields = [
+        "decision", "motion_fluidity", "shot_pacing", "watermark_detected",
+        "human_presence", "letterboxed", "oled_burn_in_safety",
+        "static_luminance_detected", "audio_mood", "cinematography_score"
+    ]
+    for rf in required_fields:
+        if rf not in data:
+            return False, data, f"Missing required field in report: {rf}"
+
     decision = data.get("decision")
     if decision not in ("APPROVED", "APPROVED_WITH_TRIM"):
         return False, data, f"Vetoed by model decision: {decision} ({data.get('reason', '')})"
@@ -155,24 +214,48 @@ def validate_segment_response(data, start, end, duration_seconds):
     if data.get("static_luminance_detected") is not False:
         return False, data, "Static luminance / unmoving bright spot detected"
         
-    if data.get("audio_mood") == "LOUD_MUSIC":
-        return False, data, "Loud music / pop vocals detected"
+    allowed_audio = {"PURE_NATURE", "CALMING_AMBIENT", "SILENT"}
+    if str(data.get("audio_mood")).upper() not in allowed_audio:
+        if str(data.get("audio_mood")).upper() == "LOUD_MUSIC":
+            return False, data, "Loud music / pop vocals detected"
+        return False, data, f"Audio mood not allowed: {data.get('audio_mood')}"
+        
+    if data.get("ai_generated", False) is not False:
+        return False, data, "AI generated footage detected"
+        
+    if data.get("pov_or_fpv", False) is not False:
+        return False, data, "POV / acrobatic FPV footage detected"
         
     score = data.get("cinematography_score", data.get("score"))
     try:
-        score_val = int(score)
-    except (ValueError, TypeError):
+        score_f = float(score)
+        import math
+        if math.isnan(score_f) or math.isinf(score_f):
+            return False, data, "Non-finite cinematography score"
+        score_val = int(round(score_f))
+    except (ValueError, TypeError, OverflowError):
         return False, data, f"Invalid cinematography score: {score}"
         
-    if score_val < 8:
-        return False, data, f"Cinematography score too low: {score_val}/10"
+    if not (8 <= score_val <= 10):
+        return False, data, f"Cinematography score outside 8-10 range: {score_val}"
         
     try:
-        trim_start = int(data.get("startTime", start))
-        trim_end = int(data.get("endTime", end))
-    except (ValueError, TypeError):
+        import math
+        t_start_f = float(data.get("startTime", start))
+        t_end_f = float(data.get("endTime", end))
+        if math.isnan(t_start_f) or math.isnan(t_end_f) or math.isinf(t_start_f) or math.isinf(t_end_f):
+            return False, data, "Non-finite trim timestamp"
+        trim_start = int(round(t_start_f))
+        trim_end = int(round(t_end_f))
+    except (ValueError, TypeError, OverflowError):
         return False, data, "Invalid trim timestamp format"
         
+    # Auto-normalize clip-relative timestamps if model output relative to clip (0 to chunk_len)
+    chunk_len = end - start
+    if start > 0 and trim_start < start and 0 <= trim_start < trim_end <= chunk_len:
+        trim_start += start
+        trim_end = min(end, trim_end + start)
+
     if not (start <= trim_start < trim_end <= end):
         return False, data, f"Trim times ({trim_start}s-{trim_end}s) outside interval ({start}s-{end}s)"
         
@@ -197,7 +280,7 @@ def complete_approved_coverage(intervals, reports, duration_seconds):
         return False
     covered_until = 0
     for (start, end), report in zip(intervals, reports):
-        if not report:
+        if not report or start > covered_until:
             return False
         valid, _, _ = validate_segment_response(report, start, end, duration_seconds)
         if not valid:
@@ -257,7 +340,12 @@ sys.stdout.flush()
 print(f"\n🔍 [Dynamic Model Engine] Probing available Gemini Flash models...")
 sys.stdout.flush()
 
-gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
+gemini_clients = [
+    genai.Client(
+        api_key=k,
+        http_options=types.HttpOptions(timeout=180000) if hasattr(types, 'HttpOptions') else None
+    ) for k in GEMINI_KEYS
+]
 gemini_client = gemini_clients[0]
 
 ORDERED_FLASH_MODELS = [
@@ -267,7 +355,23 @@ ORDERED_FLASH_MODELS = [
 ]
 
 def safe_gemini_call(client, model_name, contents, config=None, timeout_sec=30):
-    """Guaranteed bounded call to Gemini API with strict thread timeout without blocking on exit."""
+    """Guaranteed bounded call to Gemini API with HTTP transport deadline and strict thread timeout."""
+    timeout_ms = int(timeout_sec * 1000)
+    if config is None and hasattr(types, 'GenerateContentConfig'):
+        if hasattr(types, 'HttpOptions'):
+            config = types.GenerateContentConfig(http_options=types.HttpOptions(timeout=timeout_ms))
+        else:
+            config = types.GenerateContentConfig()
+    elif config is not None and hasattr(types, 'HttpOptions'):
+        if hasattr(config, 'http_options') and config.http_options is not None:
+            if getattr(config.http_options, 'timeout', None) is None:
+                config.http_options.timeout = timeout_ms
+        else:
+            try:
+                config.http_options = types.HttpOptions(timeout=timeout_ms)
+            except Exception:
+                pass
+
     pool = ThreadPoolExecutor(max_workers=1)
     try:
         kwargs = {"model": model_name, "contents": contents}
@@ -732,12 +836,40 @@ for idx, item in enumerate(stage2_survivors, 1):
             else:
                 transcript = YouTubeTranscriptApi().fetch(vid).to_raw_data()
 
-            clean_text = " ".join(entry.get('text', '') for entry in transcript).replace('[Music]', '').replace('[Applause]', '').strip()
-            word_count = len(clean_text.split())
-            total_speech_duration = sum(entry.get('duration', 0) for entry in transcript)
-            speech_density = (total_speech_duration / max(1, item['duration'])) * 100.0
+            playable_dur = min(float(item['duration']), 3600.0)
+            speech_spans = []
+            words = []
+            non_speech_pattern = re.compile(r'\[.*?\]|[\(\)]|[♪♫#\-_*]')
 
-            if word_count > 15 or speech_density > 5.0:
+            for entry in transcript:
+                raw_text = entry.get('text', '')
+                clean_entry_text = non_speech_pattern.sub(' ', raw_text).strip()
+                entry_words = [w for w in clean_entry_text.split() if any(c.isalnum() for c in w)]
+                if entry_words:
+                    words.extend(entry_words)
+                    e_start = max(0.0, float(entry.get('start', 0.0)))
+                    e_dur = max(0.0, float(entry.get('duration', 0.0)))
+                    e_end = min(playable_dur, e_start + e_dur)
+                    if e_start < playable_dur and e_end > e_start:
+                        speech_spans.append((e_start, e_end))
+
+            merged_spans = []
+            if speech_spans:
+                speech_spans.sort(key=lambda s: s[0])
+                cur_start, cur_end = speech_spans[0]
+                for s, e in speech_spans[1:]:
+                    if s <= cur_end:
+                        cur_end = max(cur_end, e)
+                    else:
+                        merged_spans.append((cur_start, cur_end))
+                        cur_start, cur_end = s, e
+                merged_spans.append((cur_start, cur_end))
+
+            total_speech_duration = sum(e - s for s, e in merged_spans)
+            word_count = len(words)
+            speech_density = (total_speech_duration / max(1.0, playable_dur)) * 100.0
+
+            if word_count > 15 and speech_density > 5.0:
                 has_speech = True
                 speech_reason = f"Detected {word_count} spoken words ({speech_density:.1f}% duration)"
         except Exception as e:
@@ -846,6 +978,9 @@ def extract_stream_frames(video_id, duration):
         try:
             info = ydl.extract_info(url, download=False)
             formats = info.get('formats', [])
+            if not formats:
+                return None, None  # Transient metadata extraction failure; do NOT blacklist as sub-4K
+
             # Must satisfy landscape True 4K (width >= 3840, height >= 1600, width >= height to reject portrait)
             has_4k = any(
                 (f.get('width') or 0) >= 3840 and (f.get('height') or 0) >= 1600 and (f.get('width') or 0) >= (f.get('height') or 0)
@@ -877,12 +1012,13 @@ def extract_stream_frames(video_id, duration):
     if not stream_url:
         return None, None
 
+    effective_dur = min(float(duration), 3600.0)
     sample_timestamps = [
         6.0,
-        max(15.0, duration * 0.25),
-        max(30.0, duration * 0.50),
-        max(45.0, duration * 0.75),
-        max(duration - 12.0, 60.0)
+        max(15.0, effective_dur * 0.25),
+        max(30.0, effective_dur * 0.50),
+        max(45.0, effective_dur * 0.75),
+        max(effective_dur - 12.0, 60.0)
     ]
 
     frames_bytes = []
@@ -1033,9 +1169,57 @@ Respond with ONLY a JSON object:
   "static_luminance_detected": false or true,
   "biome": "ALPS" or "FJORDS" or "COASTAL" or "CITY_SKYLINE" or "SPACE_ORBIT" or "DESERT" or "UNDERWATER",
   "time_of_day": "DAYLIGHT" or "GOLDEN_HOUR" or "SUNSET" or "NIGHT_CITY" or "AURORA",
-  "audio_mood": "PURE_NATURE" or "CALMING_AMBIENT" or "SILENT" or "LOUD_MUSIC",
+  "audio_mood": "PURE_NATURE" or "CALMING_AMBIENT" or "SILENT",
   "reason": "<detailed justification of what was seen>"
 }"""
+
+def build_chunk_audit_prompt(start, end, duration, effective_duration):
+    chunk_dur = end - start
+    return f"""You are the master art director for AerialViews+, a pristine 4K living-room screensaver for OLED TVs matching Apple TV's original screensaver standards.
+
+You are evaluating video segment {start}s to {end}s (duration: {chunk_dur}s).
+Total video duration: {duration}s. Playable screensaver window: {effective_duration}s.
+
+Evaluate this segment strictly against Apple TV Screensaver criteria:
+1. MOTION & FLIGHT DYNAMICS: Is camera movement slow, fluid, weightless, and perfectly stabilized (like a Cineflex helicopter or tripod glide)?
+   - REJECT if fast, acrobatic, FPV rolls, diving, or jerky amateur movements.
+2. SHOT PACING & EDITING: Are shots long, hypnotic, and meditative?
+   - REJECT if edited like a music-video with rapid jump-cuts (<15 seconds per cut).
+3. VISUAL PURITY: Are there stationary corner logos, watermark text, channel bugs, or subtitles?
+   - REJECT if persistent watermarks or channel bugs exist.
+4. HUMAN PRESENCE: Does any human face, vlogger, tourist crowd, or drone operator appear?
+   - REJECT if human subjects or equipment are prominent.
+5. FULL 16:9 FORMAT: Must fill the entire 16:9 screen with zero pillarbox or letterbox black bars.
+6. TEMPORARY LOCATION TITLES: Brief landmark titles (3-10s) at the start or during transition are acceptable. Use startTime to trim past it if at the start.
+7. ABSOLUTE TIMESTAMPS:
+   - Provide startTime and endTime in ABSOLUTE video timeline seconds (between {start} and {end}).
+   - If entire interval is pristine, set startTime={start} and endTime={end}.
+   - If start needs trimming, set startTime to absolute second (>= {start}) where pristine footage begins.
+   - If end needs trimming, set endTime to absolute second (<= {end}) where pristine footage ends.
+   - Do NOT use relative 0 to {chunk_dur} seconds; use absolute video timeline seconds ({start} to {end}).
+8. OLED BURN-IN SAFETY: Scrutinize whether any stationary bright lights, fixed sun glares, unmoving reflections, or persistent HUD graphics sit in one place. Output "oled_burn_in_safety": "SAFE" or "AT_RISK", and "static_luminance_detected": false or true.
+9. CLASSIFICATION: Tag biome, time_of_day, and audio_mood (must be PURE_NATURE, CALMING_AMBIENT, or SILENT).
+
+Respond with ONLY a JSON object:
+{{
+  "decision": "APPROVED" or "APPROVED_WITH_TRIM" or "VETOED",
+  "startTime": <integer absolute video seconds between {start} and {end}>,
+  "endTime": <integer absolute video seconds between {start} and {end}>,
+  "motion_fluidity": "HYPNOTIC_SLOW" or "JERKY_FPV_FAST",
+  "shot_pacing": "LONG_TAKES" or "RAPID_JUMP_CUTS",
+  "watermark_detected": "<name of watermark or 'none'>",
+  "human_presence": false or true,
+  "letterboxed": false or true,
+  "ai_generated": false or true,
+  "pov_or_fpv": false or true,
+  "cinematography_score": <integer 8 to 10 for approval, or <8 if vetoed>,
+  "oled_burn_in_safety": "SAFE" or "AT_RISK",
+  "static_luminance_detected": false or true,
+  "biome": "ALPS" or "FJORDS" or "COASTAL" or "CITY_SKYLINE" or "SPACE_ORBIT" or "DESERT" or "UNDERWATER",
+  "time_of_day": "DAYLIGHT" or "GOLDEN_HOUR" or "SUNSET" or "NIGHT_CITY" or "AURORA",
+  "audio_mood": "PURE_NATURE" or "CALMING_AMBIENT" or "SILENT",
+  "reason": "<detailed justification of what was seen>"
+}}"""
 
 audit_lock = threading.Lock()
 approved_catalog = []
@@ -1078,9 +1262,11 @@ def audit_single_candidate(item, idx, total_count):
     video_failed = False
     fail_reason = ""
     veto_watermark = "none"
+    is_defect = False
 
     for chunk_idx, (start, end) in enumerate(intervals, 1):
         chunk_duration = end - start
+        chunk_prompt = build_chunk_audit_prompt(start, end, duration, effective_duration)
         part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
         part.video_metadata = types.VideoMetadata(start_offset=f"{start}s", end_offset=f"{end}s")
 
@@ -1095,7 +1281,7 @@ def audit_single_candidate(item, idx, total_count):
                 client = quota_scheduler.clients[c_idx]
 
                 # DYNAMIC CONTEXT WINDOW CALCULATION EACH TIME
-                ctx_metrics = calculate_context_window(client, model_name, part, MASTER_AUDIT_PROMPT)
+                ctx_metrics = calculate_context_window(client, model_name, part, chunk_prompt)
                 tok_used = ctx_metrics['tokens_used']
                 util_pct = ctx_metrics['utilization_percent']
                 headroom = ctx_metrics['headroom_tokens']
@@ -1108,13 +1294,26 @@ def audit_single_candidate(item, idx, total_count):
                     res = safe_gemini_call(
                         client,
                         model_name=model_name,
-                        contents=[part, MASTER_AUDIT_PROMPT],
+                        contents=[part, chunk_prompt],
                         config=types.GenerateContentConfig(response_mime_type="application/json"),
                         timeout_sec=150
                     )
                     elapsed = time.time() - t0
                     raw_text = res.text.strip()
-                    chunk_data = json.loads(raw_text)
+                    if raw_text.startswith("```json"):
+                        raw_text = raw_text[7:]
+                    if raw_text.startswith("```"):
+                        raw_text = raw_text[3:]
+                    if raw_text.endswith("```"):
+                        raw_text = raw_text[:-3]
+                    raw_text = raw_text.strip()
+                    parsed = json.loads(raw_text)
+                    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+                        parsed = parsed[0]
+                    if not isinstance(parsed, dict):
+                        print(f"   ⚠️ [{vid}] Chunk {chunk_idx}: non-dict JSON response from model.")
+                        continue
+                    chunk_data = parsed
                     chunk_data['videoId'] = vid
                     chunk_data['time_taken'] = round(elapsed, 2)
                     chunk_data['model_used'] = model_name
@@ -1144,19 +1343,27 @@ def audit_single_candidate(item, idx, total_count):
             video_failed = True
             fail_reason = f"Chunk {chunk_idx} ({start}s-{end}s) vetoed: {veto_reason}"
             veto_watermark = chunk_data.get('watermark_detected', 'none')
+            is_defect = is_explicit_content_defect(chunk_data)
             break
 
         interval_reports.append(validated_chunk)
         time.sleep(1.0)
 
-    if video_failed or not complete_approved_coverage(intervals, interval_reports, effective_duration):
-        print(f"   🚫 [{idx}/{total_count}] VETOED: {fail_reason}")
-        record_rejection(
-            vid, title, "GEMINI_FULL_TIMELINE_VETO",
-            fail_reason or "Failed full-timeline coverage",
-            decision="VETOED",
-            watermark=veto_watermark
-        )
+    if video_failed:
+        if is_defect:
+            print(f"   🚫 [{idx}/{total_count}] CONTENT VETO: {fail_reason}")
+            record_rejection(
+                vid, title, "GEMINI_FULL_TIMELINE_VETO",
+                fail_reason,
+                decision="VETOED",
+                watermark=veto_watermark
+            )
+        else:
+            print(f"   ⚠️ [{idx}/{total_count}] Skipped [{vid}]: Invalid Gemini report format on chunk {chunk_idx}: {fail_reason}. NOT blacklisting as content flaw.")
+        return None
+
+    if not complete_approved_coverage(intervals, interval_reports, effective_duration):
+        print(f"   ⚠️ [{idx}/{total_count}] Skipped [{vid}]: Incomplete timeline coverage. NOT blacklisting as content flaw.")
         return None
 
     # Full timeline 100% approved!
@@ -1190,17 +1397,17 @@ def audit_single_candidate(item, idx, total_count):
 
     return approved_item
 
+def atomic_save_json(filepath, data):
+    """Atomically saves data to JSON via a temporary file and atomic replacement."""
+    tmp_path = filepath + ".tmp"
+    with open(tmp_path, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp_path, filepath)
+
 def checkpoint_artifacts():
     try:
-        tmp_approved = APPROVED_FILE + ".tmp"
-        with open(tmp_approved, "w") as f:
-            json.dump(approved_catalog, f, indent=2)
-        os.replace(tmp_approved, APPROVED_FILE)
-
-        tmp_rej = REJECTED_OUT_FILE + ".tmp"
-        with open(tmp_rej, "w") as f:
-            json.dump(list(rejected_registry.values()), f, indent=2)
-        os.replace(tmp_rej, REJECTED_OUT_FILE)
+        atomic_save_json(APPROVED_FILE, approved_catalog)
+        atomic_save_json(REJECTED_OUT_FILE, list(rejected_registry.values()))
     except Exception as e:
         print(f"   ⚠️ Checkpoint save warning: {e}")
 
@@ -1233,25 +1440,22 @@ print(f"   Stage 5 (Gemini Apple-Approved)      : {len(approved_catalog)}")
 print(f"   Total Persistent Rejections Tracked  : {len(rejected_registry)}")
 print("="*75)
 
-with open(APPROVED_FILE, "w") as f:
-    json.dump(approved_catalog, f, indent=2)
+atomic_save_json(APPROVED_FILE, approved_catalog)
 
-with open(SUMMARY_FILE, "w") as f:
-    json.dump({
-        "total_searched": total_search_results,
-        "blacklist_collisions": total_blacklist_collisions,
-        "collision_rate_percent": round(overall_rate, 2),
-        "total_discovered": len(raw_candidates),
-        "stage2_passed": len(stage2_survivors),
-        "stage3_passed": len(quiet_nature_contenders),
-        "stage4_passed": len(high_probability_finalists),
-        "top_finalists_evaluated": len(audit_log),
-        "approved_count": len(approved_catalog),
-        "results": audit_log
-    }, f, indent=2)
+atomic_save_json(SUMMARY_FILE, {
+    "total_searched": total_search_results,
+    "blacklist_collisions": total_blacklist_collisions,
+    "collision_rate_percent": round(overall_rate, 2),
+    "total_discovered": len(raw_candidates),
+    "stage2_passed": len(stage2_survivors),
+    "stage3_passed": len(quiet_nature_contenders),
+    "stage4_passed": len(high_probability_finalists),
+    "top_finalists_evaluated": len(audit_log),
+    "approved_count": len(approved_catalog),
+    "results": audit_log
+})
 
-with open(REJECTED_OUT_FILE, "w") as f:
-    json.dump(list(rejected_registry.values()), f, indent=2)
+atomic_save_json(REJECTED_OUT_FILE, list(rejected_registry.values()))
 
 print(f"📁 Master Approved Catalog saved to: {APPROVED_FILE}")
 print(f"📁 Full Audit Summary saved to: {SUMMARY_FILE}")

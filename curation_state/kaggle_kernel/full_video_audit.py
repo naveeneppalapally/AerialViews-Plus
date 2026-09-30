@@ -4,6 +4,7 @@ Splits long videos into context-safe intervals and guarantees 100% timeline cove
 """
 
 from math import ceil
+from concurrent.futures import ThreadPoolExecutor
 from google.genai import types
 
 MAX_INTERVAL_SECONDS = 1800  # 30 mins max per interval (~185k tokens, reliable low latency <35s)
@@ -33,17 +34,30 @@ def audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=
 def calculate_context_window(client, model, part, prompt):
     """
     Dynamically calculates token consumption and context window utilization for a video interval.
+    Bounded with strict 8s timeout and safe fallback estimation.
     """
+    tokens_used = None
     try:
-        resp = client.models.count_tokens(model=model, contents=[part, prompt])
-        tokens_used = resp.total_tokens
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            fut = pool.submit(client.models.count_tokens, model=model, contents=[part, prompt])
+            resp = fut.result(timeout=8.0)
+            tokens_used = resp.total_tokens
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     except Exception:
-        # Fallback estimation if count_tokens API is rate-limited: ~105 tokens/sec
+        pass
+
+    if tokens_used is None:
+        # Fallback estimation if count_tokens API times out or rate-limited: ~105 tokens/sec
         tokens_used = 2000
         if hasattr(part, 'video_metadata') and part.video_metadata:
-            s = int(part.video_metadata.start_offset.replace('s', ''))
-            e = int(part.video_metadata.end_offset.replace('s', ''))
-            tokens_used += (e - s) * 105
+            try:
+                s = int(str(part.video_metadata.start_offset).replace('s', ''))
+                e = int(str(part.video_metadata.end_offset).replace('s', ''))
+                tokens_used += max(0, e - s) * 105
+            except Exception:
+                tokens_used += 1800 * 105
 
     utilization_pct = (tokens_used / CONTEXT_WINDOW_LIMIT) * 100.0
     headroom = CONTEXT_WINDOW_LIMIT - tokens_used
@@ -54,6 +68,42 @@ def calculate_context_window(client, model, part, prompt):
         "headroom_tokens": headroom
     }
 
+def is_explicit_content_defect(data):
+    """Returns True ONLY if Gemini affirmatively observed an actual defect in the footage."""
+    if not isinstance(data, dict):
+        return False
+    if data.get("decision") == "VETOED":
+        return True
+    if data.get("motion_fluidity") == "JERKY_FPV_FAST":
+        return True
+    if data.get("shot_pacing") == "RAPID_JUMP_CUTS":
+        return True
+    wm = str(data.get("watermark_detected", "none")).strip().lower()
+    if wm not in ("none", "", "null", "false", "undefined"):
+        return True
+    if data.get("human_presence") is True:
+        return True
+    if data.get("letterboxed") is True:
+        return True
+    if data.get("oled_burn_in_safety") == "AT_RISK":
+        return True
+    if data.get("static_luminance_detected") is True:
+        return True
+    if str(data.get("audio_mood", "")).upper() in ("LOUD_MUSIC", "POPVOCALS", "ROCK"):
+        return True
+    if data.get("ai_generated") is True:
+        return True
+    if data.get("pov_or_fpv") is True:
+        return True
+    score = data.get("cinematography_score", data.get("score"))
+    try:
+        s_float = float(score)
+        if s_float < 8.0:
+            return True
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return False
+
 def validate_segment_response(data, start, end, duration_seconds):
     """
     Enforces strict Apple TV screensaver standards on a single Gemini interval report.
@@ -62,6 +112,16 @@ def validate_segment_response(data, start, end, duration_seconds):
     if not isinstance(data, dict):
         return False, None, "Invalid Gemini response format (not a JSON dict)"
     
+    # 1. Require all schema fields to be present
+    required_fields = [
+        "decision", "motion_fluidity", "shot_pacing", "watermark_detected",
+        "human_presence", "letterboxed", "oled_burn_in_safety",
+        "static_luminance_detected", "audio_mood", "cinematography_score"
+    ]
+    for rf in required_fields:
+        if rf not in data:
+            return False, data, f"Missing required field in report: {rf}"
+
     decision = data.get("decision")
     if decision not in ("APPROVED", "APPROVED_WITH_TRIM"):
         return False, data, f"Vetoed by model decision: {decision} ({data.get('reason', '')})"
@@ -88,24 +148,48 @@ def validate_segment_response(data, start, end, duration_seconds):
     if data.get("static_luminance_detected") is not False:
         return False, data, "Static luminance / unmoving bright spot detected"
         
-    if data.get("audio_mood") == "LOUD_MUSIC":
-        return False, data, "Loud music / pop vocals detected"
+    allowed_audio = {"PURE_NATURE", "CALMING_AMBIENT", "SILENT"}
+    if str(data.get("audio_mood")).upper() not in allowed_audio:
+        if str(data.get("audio_mood")).upper() == "LOUD_MUSIC":
+            return False, data, "Loud music / pop vocals detected"
+        return False, data, f"Audio mood not allowed: {data.get('audio_mood')}"
+        
+    if data.get("ai_generated", False) is not False:
+        return False, data, "AI generated footage detected"
+        
+    if data.get("pov_or_fpv", False) is not False:
+        return False, data, "POV / acrobatic FPV footage detected"
         
     score = data.get("cinematography_score", data.get("score"))
     try:
-        score_val = int(score)
-    except (ValueError, TypeError):
+        score_f = float(score)
+        import math
+        if math.isnan(score_f) or math.isinf(score_f):
+            return False, data, "Non-finite cinematography score"
+        score_val = int(round(score_f))
+    except (ValueError, TypeError, OverflowError):
         return False, data, f"Invalid cinematography score: {score}"
         
-    if score_val < 8:
-        return False, data, f"Cinematography score too low: {score_val}/10"
+    if not (8 <= score_val <= 10):
+        return False, data, f"Cinematography score outside 8-10 range: {score_val}"
         
     try:
-        trim_start = int(data.get("startTime", start))
-        trim_end = int(data.get("endTime", end))
-    except (ValueError, TypeError):
+        import math
+        t_start_f = float(data.get("startTime", start))
+        t_end_f = float(data.get("endTime", end))
+        if math.isnan(t_start_f) or math.isnan(t_end_f) or math.isinf(t_start_f) or math.isinf(t_end_f):
+            return False, data, "Non-finite trim timestamp"
+        trim_start = int(round(t_start_f))
+        trim_end = int(round(t_end_f))
+    except (ValueError, TypeError, OverflowError):
         return False, data, "Invalid trim timestamp format"
         
+    # Auto-normalize clip-relative timestamps if model output relative to clip (0 to chunk_len)
+    chunk_len = end - start
+    if start > 0 and trim_start < start and 0 <= trim_start < trim_end <= chunk_len:
+        trim_start += start
+        trim_end = min(end, trim_end + start)
+
     if not (start <= trim_start < trim_end <= end):
         return False, data, f"Trim times ({trim_start}s-{trim_end}s) outside interval ({start}s-{end}s)"
         
@@ -130,7 +214,7 @@ def complete_approved_coverage(intervals, reports, duration_seconds):
         return False
     covered_until = 0
     for (start, end), report in zip(intervals, reports):
-        if not report:
+        if not report or start > covered_until:
             return False
         valid, _, _ = validate_segment_response(report, start, end, duration_seconds)
         if not valid:
