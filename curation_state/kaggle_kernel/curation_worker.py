@@ -837,7 +837,7 @@ def extract_stream_frames(video_id, duration):
         'skip_download': True,
         'extractor_args': {
             'youtube': {
-                'player_client': ['tv_embedded', 'android', 'ios']
+                'player_client': ['tv_embedded']
             }
         }
     }
