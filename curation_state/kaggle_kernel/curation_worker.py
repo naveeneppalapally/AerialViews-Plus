@@ -716,34 +716,41 @@ print(f"\n🎙️ [Stage 3] Checking YouTube Auto-Transcripts for Spoken Speech.
 sys.stdout.flush()
 
 quiet_nature_contenders = []
+transcript_api_blocked = False
+
 for idx, item in enumerate(stage2_survivors, 1):
     vid = item['videoId']
     title = item['title']
     
     has_speech = False
     speech_reason = ""
-    try:
-        # Support both youtube-transcript-api >= 1.2.0 (instance fetch) and legacy static get_transcript
-        if hasattr(YouTubeTranscriptApi, 'get_transcript'):
-            transcript = YouTubeTranscriptApi.get_transcript(vid)
-        else:
-            transcript = YouTubeTranscriptApi().fetch(vid).to_raw_data()
+    if not transcript_api_blocked:
+        try:
+            # Support both youtube-transcript-api >= 1.2.0 (instance fetch) and legacy static get_transcript
+            if hasattr(YouTubeTranscriptApi, 'get_transcript'):
+                transcript = YouTubeTranscriptApi.get_transcript(vid)
+            else:
+                transcript = YouTubeTranscriptApi().fetch(vid).to_raw_data()
 
-        clean_text = " ".join(entry.get('text', '') for entry in transcript).replace('[Music]', '').replace('[Applause]', '').strip()
-        word_count = len(clean_text.split())
-        total_speech_duration = sum(entry.get('duration', 0) for entry in transcript)
-        speech_density = (total_speech_duration / max(1, item['duration'])) * 100.0
+            clean_text = " ".join(entry.get('text', '') for entry in transcript).replace('[Music]', '').replace('[Applause]', '').strip()
+            word_count = len(clean_text.split())
+            total_speech_duration = sum(entry.get('duration', 0) for entry in transcript)
+            speech_density = (total_speech_duration / max(1, item['duration'])) * 100.0
 
-        if word_count > 15 or speech_density > 5.0:
-            has_speech = True
-            speech_reason = f"Detected {word_count} spoken words ({speech_density:.1f}% duration)"
-    except Exception as e:
-        err_type = type(e).__name__
-        if any(k in err_type for k in ["TranscriptsDisabled", "NoTranscriptFound", "CouldNotRetrieveTranscript"]):
-            has_speech = False
-        else:
-            print(f"   ⚠️ Transcript retrieval error on [{vid}]: {err_type} - {e}")
-            has_speech = False
+            if word_count > 15 or speech_density > 5.0:
+                has_speech = True
+                speech_reason = f"Detected {word_count} spoken words ({speech_density:.1f}% duration)"
+        except Exception as e:
+            err_type = type(e).__name__
+            if any(k in err_type for k in ["RequestBlocked", "IpBlocked"]):
+                if not transcript_api_blocked:
+                    print(f"   ℹ️ YouTube transcript scraping blocked on cloud IP ({err_type}). Bypassing Stage 3; Stage 4 & 5 will perform speech and audio filtering.")
+                    transcript_api_blocked = True
+                has_speech = False
+            elif any(k in err_type for k in ["TranscriptsDisabled", "NoTranscriptFound", "CouldNotRetrieveTranscript"]):
+                has_speech = False
+            else:
+                has_speech = False
         
     if has_speech:
         print(f"   🚫 Discarded vlog [{vid}]: {title[:40]}... ({speech_reason})")
@@ -751,8 +758,6 @@ for idx, item in enumerate(stage2_survivors, 1):
         sys.stdout.flush()
         continue
         
-    print(f"   ✨ Passed transcript [{vid}]: {title[:45]}... (Pure Ambient)")
-    sys.stdout.flush()
     quiet_nature_contenders.append(item)
 
 print(f"✅ Stage 3 Complete: {len(quiet_nature_contenders)} quiet ambient contenders identified.")
@@ -829,7 +834,12 @@ def extract_stream_frames(video_id, duration):
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
-        'skip_download': True
+        'skip_download': True,
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['tv_embedded', 'android', 'ios']
+            }
+        }
     }
     stream_url = None
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
