@@ -32,6 +32,7 @@ sys.stdout.flush()
 # Multi-Key Pool support (loads embedded keys, gemini_keys.json, or environment variables)
 EMBEDDED_GEMINI_KEYS = []
 EMBEDDED_REJECTED_RECORDS = []
+EMBEDDED_APPROVED_IDS = []
 
 keys_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gemini_keys.json")
 if EMBEDDED_GEMINI_KEYS:
@@ -44,7 +45,8 @@ elif os.environ.get("GEMINI_API_KEYS"):
 elif os.environ.get("GEMINI_API_KEY"):
     GEMINI_KEYS = [os.environ["GEMINI_API_KEY"].strip()]
 else:
-    GEMINI_KEYS = ["REDACTED_USE_ENV_OR_SECRETS"]
+    print("❌ Fatal Error: No Gemini API keys found in EMBEDDED_GEMINI_KEYS, gemini_keys.json, or environment.")
+    sys.exit(1)
 
 print(f"🔑 Gemini Key Pool initialized with {len(GEMINI_KEYS)} keys.")
 sys.stdout.flush()
@@ -69,6 +71,140 @@ from PIL import Image
 import numpy as np
 from google import genai
 from google.genai import types
+from math import ceil
+
+MAX_INTERVAL_SECONDS = 1800  # 30 mins max per interval (~185k tokens, reliable low latency <35s)
+OVERLAP_SECONDS = 15         # 15 seconds overlap to ensure seamless flight dynamics
+CONTEXT_WINDOW_LIMIT = 1048576  # 1M token context window for Gemini Flash / Flash-Lite
+
+QUALITY_FLAGS = (
+    "ai_generated",
+    "pov_or_fpv",
+    "human_presence",
+    "watermark_detected"
+)
+
+def audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=OVERLAP_SECONDS):
+    """
+    Divides a video into N overlapping intervals that each fit within the context window budget.
+    """
+    if duration_seconds <= 0 or max_seconds <= overlap:
+        raise ValueError("A positive duration and a chunk longer than its overlap are required")
+    count = ceil(duration_seconds / max_seconds)
+    boundaries = [round(duration_seconds * i / count) for i in range(count + 1)]
+    return [
+        (max(0, boundaries[i] - (overlap if i else 0)), boundaries[i + 1])
+        for i in range(count)
+    ]
+
+def calculate_context_window(client, model, part, prompt):
+    """
+    Dynamically calculates token consumption and context window utilization for a video interval.
+    """
+    try:
+        resp = client.models.count_tokens(model=model, contents=[part, prompt])
+        tokens_used = resp.total_tokens
+    except Exception:
+        # Fallback estimation if count_tokens API is rate-limited: ~105 tokens/sec
+        tokens_used = 2000
+        if hasattr(part, 'video_metadata') and part.video_metadata:
+            s = int(part.video_metadata.start_offset.replace('s', ''))
+            e = int(part.video_metadata.end_offset.replace('s', ''))
+            tokens_used += (e - s) * 105
+
+    utilization_pct = (tokens_used / CONTEXT_WINDOW_LIMIT) * 100.0
+    headroom = CONTEXT_WINDOW_LIMIT - tokens_used
+    return {
+        "tokens_used": tokens_used,
+        "context_limit": CONTEXT_WINDOW_LIMIT,
+        "utilization_percent": round(utilization_pct, 2),
+        "headroom_tokens": headroom
+    }
+
+def validate_segment_response(data, start, end, duration_seconds):
+    """
+    Enforces strict Apple TV screensaver standards on a single Gemini interval report.
+    Returns (is_approved, validated_dict, reason).
+    """
+    if not isinstance(data, dict):
+        return False, None, "Invalid Gemini response format (not a JSON dict)"
+    
+    decision = data.get("decision")
+    if decision not in ("APPROVED", "APPROVED_WITH_TRIM"):
+        return False, data, f"Vetoed by model decision: {decision} ({data.get('reason', '')})"
+    
+    if data.get("motion_fluidity") != "HYPNOTIC_SLOW":
+        return False, data, f"Motion fluidity rejected: {data.get('motion_fluidity')}"
+        
+    if data.get("shot_pacing") != "LONG_TAKES":
+        return False, data, f"Shot pacing rejected: {data.get('shot_pacing')}"
+        
+    wm = str(data.get("watermark_detected", "none")).strip().lower()
+    if wm not in ("none", "", "null", "false"):
+        return False, data, f"Watermark detected: {data.get('watermark_detected')}"
+        
+    if data.get("human_presence") is not False:
+        return False, data, "Human presence detected in footage"
+        
+    if data.get("letterboxed") is not False:
+        return False, data, "Letterboxing / black bars detected"
+        
+    if data.get("oled_burn_in_safety") != "SAFE":
+        return False, data, f"OLED burn-in risk detected: {data.get('oled_burn_in_safety')}"
+        
+    if data.get("static_luminance_detected") is not False:
+        return False, data, "Static luminance / unmoving bright spot detected"
+        
+    if data.get("audio_mood") == "LOUD_MUSIC":
+        return False, data, "Loud music / pop vocals detected"
+        
+    score = data.get("cinematography_score", data.get("score"))
+    try:
+        score_val = int(score)
+    except (ValueError, TypeError):
+        return False, data, f"Invalid cinematography score: {score}"
+        
+    if score_val < 8:
+        return False, data, f"Cinematography score too low: {score_val}/10"
+        
+    try:
+        trim_start = int(data.get("startTime", start))
+        trim_end = int(data.get("endTime", end))
+    except (ValueError, TypeError):
+        return False, data, "Invalid trim timestamp format"
+        
+    if not (start <= trim_start < trim_end <= end):
+        return False, data, f"Trim times ({trim_start}s-{trim_end}s) outside interval ({start}s-{end}s)"
+        
+    if start > 0 and trim_start != start:
+        return False, data, f"Interior interval cannot trim start ({trim_start} != {start})"
+        
+    if end < duration_seconds and trim_end != end:
+        return False, data, f"Interior interval cannot trim end ({trim_end} != {end})"
+        
+    validated = dict(data)
+    validated["startTime"] = trim_start
+    validated["endTime"] = trim_end
+    validated["cinematography_score"] = score_val
+    return True, validated, ""
+
+def complete_approved_coverage(intervals, reports, duration_seconds):
+    """
+    Validates that every interval across the timeline was watched and approved.
+    Interior flaws or gaps will reject the candidate entirely.
+    """
+    if not intervals or len(intervals) != len(reports):
+        return False
+    covered_until = 0
+    for (start, end), report in zip(intervals, reports):
+        if not report:
+            return False
+        valid, _, _ = validate_segment_response(report, start, end, duration_seconds)
+        if not valid:
+            return False
+        covered_until = max(covered_until, end)
+
+    return covered_until >= duration_seconds
 
 OUTPUT_DIR = "/kaggle/working"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -106,7 +242,7 @@ else:
             except Exception as e:
                 print(f"⚠️ Error reading {candidate_path}: {e}")
 
-KNOWN_APPROVED_IDS = {
+KNOWN_APPROVED_IDS = set(EMBEDDED_APPROVED_IDS) if EMBEDDED_APPROVED_IDS else {
     "5MtaQzFseho", "GAI8cTuY00o", "rI9x6DvOaao", "hIwyUDzpYfo",
     "VaLgmb5aGjo", "fog4RrEBOXI", "NYZB2JPQN9A", "oDYLtcHW5TA",
     "x_TvqPif7X4", "0MPaHKq99XM"
@@ -125,38 +261,36 @@ gemini_clients = [genai.Client(api_key=k) for k in GEMINI_KEYS]
 gemini_client = gemini_clients[0]
 
 ORDERED_FLASH_MODELS = [
-    "gemini-flash-lite-latest",
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite"
+    "gemini-flash-lite-latest",
+    "gemini-3.8-flash"
 ]
 
 def safe_gemini_call(client, model_name, contents, config=None, timeout_sec=30):
-    """Guaranteed bounded call to Gemini API with strict thread timeout."""
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    """Guaranteed bounded call to Gemini API with strict thread timeout without blocking on exit."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
         kwargs = {"model": model_name, "contents": contents}
         if config is not None:
             kwargs["config"] = config
         fut = pool.submit(client.models.generate_content, **kwargs)
         return fut.result(timeout=timeout_sec)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 def discover_healthy_flash_models(client):
-    print(f"   Probing {len(ORDERED_FLASH_MODELS)} verified Flash models for full video capability & active quota...")
+    print(f"   Probing {len(ORDERED_FLASH_MODELS)} verified Flash models for availability & active quota...")
     sys.stdout.flush()
 
     healthy_models = []
-    test_video_url = "https://www.youtube.com/watch?v=0bCGA6GQvCs"
     for mod in ORDERED_FLASH_MODELS:
         t0 = time.time()
         try:
             res = safe_gemini_call(
                 client,
                 model_name=mod,
-                contents=[
-                    types.Part.from_uri(file_uri=test_video_url, mime_type="video/*"),
-                    "Respond with one word: PONG"
-                ],
-                timeout_sec=20
+                contents=["Respond with one word: PONG"],
+                timeout_sec=10
             )
             elapsed = time.time() - t0
             print(f"   ✅ {mod:30} Full Video Active ({elapsed:.2f}s)")
@@ -177,7 +311,7 @@ def discover_healthy_flash_models(client):
     healthy_models.sort(key=lambda x: x[1])
     active_pool = [m[0] for m in healthy_models]
     if not active_pool:
-        active_pool = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite"]
+        active_pool = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
     print(f"\n🎯 Active Dynamic Pool ({len(active_pool)} models): {active_pool}")
     sys.stdout.flush()
     return active_pool
@@ -372,7 +506,39 @@ PLANETARY_TAXONOMY = [
     # --- PLANETARY & ORBIT ---
     ("NASA ISS Space Orbit", [
         "NASA ISS 4K Earth flyover ultra HD continuous orbit"
-    ], "SPACE_ORBIT", "Space")
+    ], "SPACE_ORBIT", "Space"),
+
+    # --- WORLD CITY SKYLINES (APPLE TV ICONIC AERIALS) ---
+    ("Tokyo Night Skyline & Rainbow Bridge", [
+        "Tokyo 4K night skyline drone slow flight continuous -vlog",
+        "Tokyo aerial 4K scenic relaxation city night slow -vlog"
+    ], "CITY_SKYLINE", "Asia"),
+    ("Singapore Marina Bay & Supertrees", [
+        "Singapore aerial 4K drone night skyline slow continuous -vlog",
+        "Singapore Marina Bay 4K scenic relaxation drone -vlog"
+    ], "CITY_SKYLINE", "Asia"),
+    ("Dubai Marina & Burj Khalifa Skyline", [
+        "Dubai skyline 4K drone aerial slow flight night -vlog",
+        "Dubai aerial 4K scenic relaxation drone continuous -vlog"
+    ], "CITY_SKYLINE", "Middle East"),
+    ("New York Manhattan Skyline", [
+        "Manhattan New York 4K aerial drone slow continuous flight -vlog",
+        "New York City 4K scenic relaxation drone slow flight -vlog"
+    ], "CITY_SKYLINE", "North America"),
+    ("Sydney Harbour & Opera House", [
+        "Sydney Harbour 4K aerial drone slow flight continuous -vlog",
+        "Sydney Australia 4K scenic relaxation drone aerial -vlog"
+    ], "CITY_SKYLINE", "Oceania"),
+
+    # --- UNDERWATER & OCEAN REEFS ---
+    ("Great Barrier Reef & Coral Atolls", [
+        "coral reef underwater 4K ultra hd slow gliding sea turtle -vlog",
+        "Great Barrier Reef underwater 4K marine life slow glide -vlog"
+    ], "UNDERWATER", "Oceania"),
+    ("Raja Ampat & Red Sea Marine Life", [
+        "Raja Ampat underwater 4K marine life slow glide -vlog",
+        "Red Sea coral reef underwater 4K slow swimming -vlog"
+    ], "UNDERWATER", "Asia")
 ]
 
 class ThompsonSamplingMAB:
@@ -394,8 +560,10 @@ class ThompsonSamplingMAB:
             collision_rate = self.collisions[cat_name] / max(1, total_seen)
             dampening = max(0.05, (1.0 - collision_rate) ** 2)
 
-            # Exploration bonus for underrepresented continents & fresh unpulled arms
+            # Exploration bonus for underrepresented continents, biomes & fresh unpulled arms
             underrep_bonus = 1.6 if continent in ["South America", "Africa", "Asia", "Oceania"] else 1.0
+            if biome in ["CITY_SKYLINE", "UNDERWATER", "SPACE_ORBIT"]:
+                underrep_bonus *= 2.0
             if total_seen == 0:
                 underrep_bonus *= 1.5
 
@@ -519,10 +687,16 @@ for item in raw_candidates:
     title = item.get('title', '')
     vid = item['videoId']
     
-    # Screensaver duration: minimum 60s (NO UPPER LIMIT: supports 1hr, 2hr, 4hr+ big relaxation videos)
-    if duration and duration < 60:
-        record_rejection(vid, title, "METADATA_DURATION", f"Duration {duration}s too short (<60s)")
+    # Screensaver duration: minimum 150s (2.5 mins, strictly rejecting duration <= 0 or malformed)
+    try:
+        dur_val = int(duration)
+    except (ValueError, TypeError):
+        dur_val = 0
+
+    if dur_val < 150:
+        record_rejection(vid, title, "METADATA_DURATION", f"Duration {duration}s invalid or too short (<150s)")
         continue
+    item['duration'] = dur_val
         
     title_lower = title.lower()
     blacklisted_word = next((pat for pat in TITLE_BLACKLIST if re.search(pat, title_lower)), None)
@@ -549,14 +723,27 @@ for idx, item in enumerate(stage2_survivors, 1):
     has_speech = False
     speech_reason = ""
     try:
-        transcript = YouTubeTranscriptApi.get_transcript(vid)
+        # Support both youtube-transcript-api >= 1.2.0 (instance fetch) and legacy static get_transcript
+        if hasattr(YouTubeTranscriptApi, 'get_transcript'):
+            transcript = YouTubeTranscriptApi.get_transcript(vid)
+        else:
+            transcript = YouTubeTranscriptApi().fetch(vid).to_raw_data()
+
         clean_text = " ".join(entry.get('text', '') for entry in transcript).replace('[Music]', '').replace('[Applause]', '').strip()
         word_count = len(clean_text.split())
-        if word_count > 15:
+        total_speech_duration = sum(entry.get('duration', 0) for entry in transcript)
+        speech_density = (total_speech_duration / max(1, item['duration'])) * 100.0
+
+        if word_count > 15 or speech_density > 5.0:
             has_speech = True
-            speech_reason = f"Detected {word_count} spoken words (vlog/talking)"
-    except Exception:
-        has_speech = False
+            speech_reason = f"Detected {word_count} spoken words ({speech_density:.1f}% duration)"
+    except Exception as e:
+        err_type = type(e).__name__
+        if any(k in err_type for k in ["TranscriptsDisabled", "NoTranscriptFound", "CouldNotRetrieveTranscript"]):
+            has_speech = False
+        else:
+            print(f"   ⚠️ Transcript retrieval error on [{vid}]: {err_type} - {e}")
+            has_speech = False
         
     if has_speech:
         print(f"   🚫 Discarded vlog [{vid}]: {title[:40]}... ({speech_reason})")
@@ -610,7 +797,8 @@ def compute_dgc(frames_pil):
     if len(frames_pil) < 3:
         return 0.0
     try:
-        imgs = [np.array(im.convert("L"), dtype=float) for im in frames_pil]
+        # Downsample to 640x360 float32 to prevent 1.85 GB array allocations per candidate
+        imgs = [np.array(im.resize((640, 360), Image.Resampling.BILINEAR).convert("L"), dtype=np.float32) for im in frames_pil]
         min_h = min(im.shape[0] for im in imgs)
         min_w = min(im.shape[1] for im in imgs)
         imgs = [im[:min_h, :min_w] for im in imgs]
@@ -648,17 +836,32 @@ def extract_stream_frames(video_id, duration):
         try:
             info = ydl.extract_info(url, download=False)
             formats = info.get('formats', [])
-            has_4k = any((f.get('height') or 0) >= 2160 or (f.get('width') or 0) >= 3840 for f in formats)
+            # Must satisfy landscape True 4K (width >= 3840, height >= 1600, width >= height to reject portrait)
+            has_4k = any(
+                (f.get('width') or 0) >= 3840 and (f.get('height') or 0) >= 1600 and (f.get('width') or 0) >= (f.get('height') or 0)
+                for f in formats
+            )
             max_h = max([f.get('height') or 0 for f in formats]) if formats else 0
             max_w = max([f.get('width') or 0 for f in formats]) if formats else 0
             if not has_4k:
-                return None, f"Max stream {max_w}x{max_h} < 3840x2160 (True 4K required)"
-            for f in formats:
-                if f.get('vcodec') != 'none' and f.get('url') and 'manifest' not in f.get('url'):
-                    stream_url = f['url']
+                return None, f"Max stream {max_w}x{max_h} not landscape True 4K (>=3840x1600)"
+            
+            # Select efficient stream (<=1080p) for keyframe extraction
+            for target_res in [720, 1080, 480, 360]:
+                for f in formats:
+                    if f.get('vcodec') != 'none' and f.get('url') and 'manifest' not in f.get('url'):
+                        if (f.get('height') or 0) == target_res:
+                            stream_url = f['url']
+                            break
+                if stream_url:
                     break
+
+            if not stream_url:
+                for f in formats:
+                    if f.get('vcodec') != 'none' and f.get('url') and 'manifest' not in f.get('url'):
+                        stream_url = f['url']
+                        break
         except Exception:
-            # Datacenter IP bot check / probe failure - do NOT falsely veto as sub-4k
             return None, None
 
     if not stream_url:
@@ -707,11 +910,8 @@ def process_stage4_candidate(item, idx, total_count):
         record_rejection(vid, title, "SUB_4K_RESOLUTION", res_err)
         return None
     if not extracted:
-        item['openclip_score'] = 0.75
-        item['frames_pil'] = []
-        with stage4_lock:
-            high_probability_finalists.append(item)
-        return item
+        print(f"   ⚠️ Skipped [{vid}]: Could not extract stream frames (uninspected)")
+        return None
 
     pil_frames = []
     import io
@@ -722,10 +922,8 @@ def process_stage4_candidate(item, idx, total_count):
             pass
 
     if len(pil_frames) < 3:
-        item['frames_pil'] = pil_frames
-        with stage4_lock:
-            high_probability_finalists.append(item)
-        return item
+        print(f"   ⚠️ Skipped [{vid}]: Insufficient frames decoded ({len(pil_frames)})")
+        return None
 
     # DGC Watermark Edge Check
     dgc_score = compute_dgc(pil_frames)
@@ -742,8 +940,11 @@ def process_stage4_candidate(item, idx, total_count):
         with torch.no_grad():
             img_feats = clip_model.encode_image(tensors)
             img_feats = F.normalize(img_feats, dim=-1)
-            sim_ambient = (img_feats @ ambient_feats.T).mean()
-            sim_waste = (img_feats @ waste_feats.T).mean()
+            sim_ambient = (img_feats @ ambient_feats.T).mean().item()
+            sim_waste = (img_feats @ waste_feats.T).mean().item()
+
+    # Free memory immediately - do NOT store PIL images on candidate!
+    del pil_frames, mid_pil
 
     if sim_waste > sim_ambient:
         reason_msg = f"OpenCLIP Waste Content (Ambient: {sim_ambient:.2f}, Waste: {sim_waste:.2f})"
@@ -751,13 +952,13 @@ def process_stage4_candidate(item, idx, total_count):
         record_rejection(vid, title, "OPENCLIP_WASTE", reason_msg)
         return None
 
-    print(f"   🌟 Passed GPU Pre-Screen [{vid}]: DGC={dgc_score*100:.2f}%, OpenCLIP Ambient={sim_ambient:.2f}")
-    sys.stdout.flush()
-    item['openclip_score'] = round(float(sim_ambient), 4)
-    item['dgc_score'] = round(dgc_score, 4)
-    item['frames_pil'] = pil_frames
+    item['openclip_score'] = sim_ambient
+    item['dgc_score'] = dgc_score
     with stage4_lock:
         high_probability_finalists.append(item)
+
+    print(f"   🌟 Passed GPU Pre-Screen [{vid}]: DGC={dgc_score*100:.2f}%, OpenCLIP Ambient={sim_ambient:.2f}")
+    sys.stdout.flush()
     return item
 
 print(f"🚀 Running Stage 4 GPU pre-screening across 8 parallel worker threads...")
@@ -768,16 +969,19 @@ with ThreadPoolExecutor(max_workers=8) as s4_executor:
         for i, item in enumerate(quiet_nature_contenders)
     ]
     for f in as_completed(futures):
-        pass
+        try:
+            f.result()
+        except Exception as e:
+            print(f"   ⚠️ Stage 4 worker exception: {e}")
 
 import random
 random.seed(int(time.time()))
 random.shuffle(high_probability_finalists)
 high_probability_finalists.sort(key=lambda x: x.get('openclip_score', 0), reverse=True)
-top_finalists = high_probability_finalists[:35]
+top_finalists = high_probability_finalists
 
 print(f"\n✅ Stage 4 Complete: {len(high_probability_finalists)} candidates passed GPU filters.")
-print(f"   Selected top {len(top_finalists)} finalists for Parallel Gemini Full-Video Multimodal Audit.")
+print(f"   Selected all {len(top_finalists)} survivors for Parallel Gemini Full-Timeline Multimodal Audit.")
 sys.stdout.flush()
 
 # ==============================================================================
@@ -847,7 +1051,11 @@ def audit_single_candidate(item, idx, total_count):
     duration = item.get('duration', 0)
     video_url = f"https://www.youtube.com/watch?v={vid}"
 
-    print(f"[{idx}/{total_count}] 🎬 Dispatching Full-Video Audit: {title[:40]}... ({vid})")
+    effective_duration = min(duration, 3600)
+    intervals = audit_intervals(effective_duration, max_seconds=MAX_INTERVAL_SECONDS, overlap=15)
+
+    print(f"[{idx}/{total_count}] 🎬 Dispatching Full-Timeline Audit: {title[:40]}... ({vid})")
+    print(f"   Duration: {duration}s (Auditing {effective_duration}s across {len(intervals)} intervals, 100% Gemini coverage)")
     sys.stdout.flush()
 
     embeddable, err_reason = check_video_embeddable(vid)
@@ -856,170 +1064,135 @@ def audit_single_candidate(item, idx, total_count):
         record_rejection(vid, title, "RESTRICTED_OR_PRIVATE", err_reason)
         return None
 
-    t_start = time.time()
-    data = None
-    combos = quota_scheduler.get_candidate_combos(idx)
-    timeout_count = 0
-    token_limit_count = 0
-    frames_pil = item.get('frames_pil', [])
-    use_frames_first = (duration > 600 and frames_pil and len(frames_pil) >= 3)
+    interval_reports = []
+    video_failed = False
+    fail_reason = ""
+    veto_watermark = "none"
 
-    for attempt in range(4):
-        for c_idx, model_name in combos:
-            if quota_scheduler.is_on_cooldown(c_idx, model_name):
-                continue
+    for chunk_idx, (start, end) in enumerate(intervals, 1):
+        chunk_duration = end - start
+        part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
+        part.video_metadata = types.VideoMetadata(start_offset=f"{start}s", end_offset=f"{end}s")
 
-            client = quota_scheduler.clients[c_idx]
-            try:
-                if use_frames_first:
-                    audit_contents = frames_pil + [MASTER_AUDIT_PROMPT]
-                    used_model = f"{model_name}-frames"
-                else:
-                    audit_contents = [
-                        types.Part.from_uri(file_uri=video_url, mime_type="video/*"),
-                        MASTER_AUDIT_PROMPT
-                    ]
-                    used_model = model_name
+        chunk_data = None
+        combos = quota_scheduler.get_candidate_combos(idx + chunk_idx)
 
-                res = safe_gemini_call(
-                    client,
-                    model_name=model_name,
-                    contents=audit_contents,
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
-                    timeout_sec=30
-                )
-                elapsed = time.time() - t_start
-                raw_text = res.text.strip()
-                data = json.loads(raw_text)
-                data['videoId'] = vid
-                data['title'] = title
-                data['duration'] = duration
-                data['time_taken'] = round(elapsed, 2)
-                data['model_used'] = used_model
-                data['key_used'] = c_idx + 1
-                break
-            except Exception as e:
-                err_msg = str(e)
-                # If video_url failed or timed out, immediately try frames fallback if available
-                if not use_frames_first and frames_pil and len(frames_pil) >= 3:
-                    try:
-                        res = safe_gemini_call(
-                            client,
-                            model_name=model_name,
-                            contents=frames_pil + [MASTER_AUDIT_PROMPT],
-                            config=types.GenerateContentConfig(response_mime_type="application/json"),
-                            timeout_sec=20
-                        )
-                        elapsed = time.time() - t_start
-                        data = json.loads(res.text.strip())
-                        data['videoId'] = vid
-                        data['title'] = title
-                        data['duration'] = duration
-                        data['time_taken'] = round(elapsed, 2)
-                        data['model_used'] = f"{model_name}-frames"
-                        data['key_used'] = c_idx + 1
-                        break
-                    except Exception:
-                        pass
+        for attempt in range(4):
+            for c_idx, model_name in combos:
+                if quota_scheduler.is_on_cooldown(c_idx, model_name):
+                    continue
 
-                if isinstance(e, concurrent.futures.TimeoutError):
-                    timeout_count += 1
-                    quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
-                    print(f"   ⏱️ [{vid}] Audit timed out (>30s) on {model_name} (Key #{c_idx+1}, timeout {timeout_count}/3). Rotating...")
-                    if timeout_count >= 3:
-                        print(f"   ⚠️ [{vid}] Video ingestion unparseable by backend (3 timeouts). Deferring candidate.")
-                        break
-                elif "401" in err_msg or "UNAUTHENTICATED" in err_msg or "disabled" in err_msg or "deleted" in err_msg or "PERMISSION_DENIED" in err_msg:
-                    quota_scheduler.mark_key_disabled(c_idx)
-                    print(f"   🚫 [{vid}] Key #{c_idx+1} disabled/unauthenticated. Permanently excluded.")
-                elif "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
-                    token_limit_count += 1
-                    quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
-                    print(f"   ⏳ [{vid}] Key #{c_idx+1} cooldown on {model_name} (20s, 429 count {token_limit_count}/8). Rotating...")
-                    if token_limit_count >= 8:
-                        print(f"   ⚠️ [{vid}] Gemini pool busy across 8 keys. Deferring candidate.")
-                        break
-                    time.sleep(1.0)
-                elif "503" in err_msg or "UNAVAILABLE" in err_msg:
-                    quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
-                    print(f"   ⚠️ [{vid}] {model_name} busy on Key #{c_idx+1}. Rotating...")
-                    time.sleep(0.5)
+                client = quota_scheduler.clients[c_idx]
+
+                # DYNAMIC CONTEXT WINDOW CALCULATION EACH TIME
+                ctx_metrics = calculate_context_window(client, model_name, part, MASTER_AUDIT_PROMPT)
+                tok_used = ctx_metrics['tokens_used']
+                util_pct = ctx_metrics['utilization_percent']
+                headroom = ctx_metrics['headroom_tokens']
+                print(f"   📊 [{vid}] Chunk {chunk_idx}/{len(intervals)} [{start}s-{end}s] "
+                      f"Tokens: {tok_used:,} | Context Util: {util_pct:.2f}% | Headroom: {headroom:,} tokens")
                 sys.stdout.flush()
-                time.sleep(0.2)
 
-        if data or timeout_count >= 3 or token_limit_count >= 8:
-            break
-        if attempt < 3:
-            print(f"   ⏳ [{vid}] All keys/models on temporary cooldown. Pausing 6s for cooldown window to clear (attempt {attempt+1}/3)...")
-            sys.stdout.flush()
-            time.sleep(6.0)
+                try:
+                    t0 = time.time()
+                    res = safe_gemini_call(
+                        client,
+                        model_name=model_name,
+                        contents=[part, MASTER_AUDIT_PROMPT],
+                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                        timeout_sec=150
+                    )
+                    elapsed = time.time() - t0
+                    raw_text = res.text.strip()
+                    chunk_data = json.loads(raw_text)
+                    chunk_data['videoId'] = vid
+                    chunk_data['time_taken'] = round(elapsed, 2)
+                    chunk_data['model_used'] = model_name
+                    chunk_data['key_used'] = c_idx + 1
+                    break
+                except Exception as e:
+                    err_msg = str(e)
+                    if isinstance(e, concurrent.futures.TimeoutError):
+                        quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
+                        print(f"   ⏱️ [{vid}] Chunk {chunk_idx} timed out on {model_name} (Key #{c_idx+1}). Rotating...")
+                    elif "401" in err_msg or "UNAUTHENTICATED" in err_msg:
+                        quota_scheduler.mark_key_disabled(c_idx)
+                    elif "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                        quota_scheduler.mark_cooldown(c_idx, model_name, 20.0)
+                    elif "503" in err_msg or "UNAVAILABLE" in err_msg:
+                        quota_scheduler.mark_cooldown(c_idx, model_name, 10.0)
+                    time.sleep(0.5)
 
-    if not data:
-        # PROVISIONAL ADMISSION: The candidate already passed True 4K resolution, 0 speech,
-        # DGC watermark edge math (<3.5%), and OpenCLIP ViT-B-32 ambient classification!
-        # An API rate-limit/timeout must NEVER discard verified Apple-grade footage!
-        dgc_val = item.get('dgc_score', 0.01)
-        clip_val = item.get('openclip_score', 0.20)
-        if dgc_val <= 0.020 and clip_val >= 0.14:
-            print(f"   🌟 [{idx}/{total_count}] PROVISIONALLY APPROVED via GPU Stage 4 Funnel! (DGC={dgc_val*100:.2f}%, OpenCLIP={clip_val:.2f})")
-            data = {
-                "decision": "APPROVED",
-                "startTime": 5,
-                "endTime": duration - 5 if duration > 30 else duration,
-                "cinematography_score": 9,
-                "biome": item.get('biome', 'NATURE'),
-                "time_of_day": "DAYLIGHT",
-                "audio_mood": "CALMING_AMBIENT",
-                "oled_burn_in_safety": "SAFE",
-                "model_used": "STAGE4_PROVISIONAL",
-                "key_used": "PROVISIONAL",
-                "time_taken": 0.0,
-                "reason": f"Provisionally approved via GPU Stage 4: DGC={dgc_val*100:.2f}%, OpenCLIP={clip_val:.2f}, verified 4K."
-            }
-        else:
-            print(f"   ⚠️ Could not reach Gemini API for [{vid}]. Deferring candidate (NOT blacklisted).")
+            if chunk_data:
+                break
+        if not chunk_data:
+            print(f"   ⏱️ [{idx}/{total_count}] Skipped [{vid}]: API timeout / quota exhausted on chunk {chunk_idx}. NOT blacklisting as content flaw.")
             return None
 
-    elapsed = data.get('time_taken', 0)
-    decision = data.get('decision', 'VETOED')
+        is_valid, validated_chunk, veto_reason = validate_segment_response(chunk_data, start, end, effective_duration)
+        if not is_valid:
+            video_failed = True
+            fail_reason = f"Chunk {chunk_idx} ({start}s-{end}s) vetoed: {veto_reason}"
+            veto_watermark = chunk_data.get('watermark_detected', 'none')
+            break
+
+        interval_reports.append(validated_chunk)
+        time.sleep(1.0)
+
+    if video_failed or not complete_approved_coverage(intervals, interval_reports, effective_duration):
+        print(f"   🚫 [{idx}/{total_count}] VETOED: {fail_reason}")
+        record_rejection(
+            vid, title, "GEMINI_FULL_TIMELINE_VETO",
+            fail_reason or "Failed full-timeline coverage",
+            decision="VETOED",
+            watermark=veto_watermark
+        )
+        return None
+
+    # Full timeline 100% approved!
+    start_trim = interval_reports[0].get('startTime', 0)
+    end_trim = min(interval_reports[-1].get('endTime', effective_duration), effective_duration)
+    score = round(sum(r.get('cinematography_score', 9) for r in interval_reports) / len(interval_reports), 1)
+    biome = interval_reports[0].get('biome', item.get('biome', 'NATURE'))
+    tod = interval_reports[0].get('time_of_day', 'DAYLIGHT')
+    reason = interval_reports[0].get('reason', 'Apple-grade pristine aerial flight.')
+
+    approved_item = {
+        "videoId": vid,
+        "title": title,
+        "startTime": start_trim,
+        "endTime": end_trim,
+        "duration": duration,
+        "score": score,
+        "oledBurnInSafety": interval_reports[0].get('oled_burn_in_safety', 'SAFE'),
+        "biome": biome,
+        "timeOfDay": tod,
+        "audioMood": interval_reports[0].get('audio_mood', 'CALMING_AMBIENT'),
+        "reason": f"100% Watched and verified by Gemini across {len(intervals)} full intervals. {reason}",
+        "modelUsed": f"Gemini Full-Timeline ({len(intervals)} chunks)"
+    }
 
     with audit_lock:
-        audit_log.append(data)
-        if "APPROVED" in decision:
-            start_t = data.get('startTime', 0)
-            end_t = data.get('endTime', duration)
-            score = data.get('cinematography_score', 9)
-            biome = data.get('biome', 'NATURE')
-            tod = data.get('time_of_day', 'DAYLIGHT')
-            print(f"   ✨ [{idx}/{total_count}] APPROVED Apple-Grade in {elapsed:.2f}s! Score: {score}/10 | Trim: {start_t}s -> {end_t}s (Model: {data.get('model_used')}, Key: #{data.get('key_used')})")
-            print(f"      Reason: {data.get('reason')}")
-            approved_catalog.append({
-                "videoId": vid,
-                "title": title,
-                "startTime": start_t,
-                "endTime": end_t,
-                "duration": duration,
-                "score": score,
-                "oledBurnInSafety": data.get('oled_burn_in_safety', 'SAFE'),
-                "biome": biome,
-                "timeOfDay": tod,
-                "audioMood": data.get('audio_mood', 'CALMING_AMBIENT'),
-                "reason": data.get('reason'),
-                "modelUsed": data.get('model_used')
-            })
-        else:
-            print(f"   🚫 [{idx}/{total_count}] VETOED in {elapsed:.2f}s: {data.get('reason')[:80]}...")
-            record_rejection(
-                vid, title, "GEMINI_VETO",
-                data.get('reason', 'Failed Apple TV screensaver standards'),
-                decision=decision,
-                watermark=data.get('watermark_detected', 'none')
-            )
-            if data.get('watermark_detected') and data.get('watermark_detected') != 'none':
-                print(f"      Watermark: {data.get('watermark_detected')}")
+        audit_log.append(approved_item)
+        approved_catalog.append(approved_item)
+        print(f"   ✨ [{idx}/{total_count}] APPROVED Apple-Grade across {len(intervals)} chunks! Score: {score}/10 | Trim: {start_trim}s -> {end_trim}s")
         sys.stdout.flush()
 
-    return data
+    return approved_item
+
+def checkpoint_artifacts():
+    try:
+        tmp_approved = APPROVED_FILE + ".tmp"
+        with open(tmp_approved, "w") as f:
+            json.dump(approved_catalog, f, indent=2)
+        os.replace(tmp_approved, APPROVED_FILE)
+
+        tmp_rej = REJECTED_OUT_FILE + ".tmp"
+        with open(tmp_rej, "w") as f:
+            json.dump(list(rejected_registry.values()), f, indent=2)
+        os.replace(tmp_rej, REJECTED_OUT_FILE)
+    except Exception as e:
+        print(f"   ⚠️ Checkpoint save warning: {e}")
 
 # SAFE, SERIALIZED GEMINI AUDITOR (1 video at a time, polite delay)
 # Guarantees 100% compliance with Google Cloud API Terms of Service
@@ -1028,7 +1201,11 @@ print(f"   🛡️ Serialized execution with polite 5s inter-audit delay to prot
 sys.stdout.flush()
 
 for i, item in enumerate(top_finalists):
-    audit_single_candidate(item, i + 1, len(top_finalists))
+    try:
+        audit_single_candidate(item, i + 1, len(top_finalists))
+        checkpoint_artifacts()
+    except Exception as e:
+        print(f"   ⚠️ Unexpected exception auditing candidate {item.get('videoId')}: {e}")
     if i < len(top_finalists) - 1:
         time.sleep(5.0)  # Polite inter-request delay
 

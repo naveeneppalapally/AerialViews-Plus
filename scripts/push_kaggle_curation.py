@@ -17,6 +17,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KERNEL_DIR = os.path.join(REPO_ROOT, "curation_state", "kaggle_kernel")
 KEYS_FILE = os.path.join(KERNEL_DIR, "gemini_keys.json")
 REJECTED_FILE = os.path.join(REPO_ROOT, "curation_state", "rejected_videos.json")
+CATALOG_FILE = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "curated_youtube_seed.json")
 WORKER_FILE = os.path.join(KERNEL_DIR, "curation_worker.py")
 META_FILE = os.path.join(KERNEL_DIR, "kernel-metadata.json")
 
@@ -39,13 +40,20 @@ def main():
             rejected_records = json.load(f)
     print(f"🛡️ Loaded {len(rejected_records)} persistent rejection records.")
 
+    catalog_ids = []
+    if os.path.exists(CATALOG_FILE):
+        with open(CATALOG_FILE) as f:
+            catalog_data = json.load(f)
+            catalog_ids = [item["videoId"] for item in catalog_data if "videoId" in item]
+    print(f"🎬 Loaded {len(catalog_ids)} catalog approved video IDs.")
+
     with open(WORKER_FILE, "r", encoding="utf-8") as f:
         worker_code = f.read()
 
     with open(META_FILE, "r", encoding="utf-8") as f:
         meta_data = json.load(f)
 
-    # Inject keys and rejection records into temporary payload
+    # Inject keys, rejection records, and approved catalog IDs into temporary payload
     worker_code = worker_code.replace(
         "EMBEDDED_GEMINI_KEYS = []",
         f"EMBEDDED_GEMINI_KEYS = {json.dumps(gemini_keys)}"
@@ -54,16 +62,26 @@ def main():
         "EMBEDDED_REJECTED_RECORDS = []",
         f"EMBEDDED_REJECTED_RECORDS = {json.dumps(rejected_records)}"
     )
+    worker_code = worker_code.replace(
+        "EMBEDDED_APPROVED_IDS = []",
+        f"EMBEDDED_APPROVED_IDS = {json.dumps(catalog_ids)}"
+    )
 
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_worker = os.path.join(temp_dir, "curation_worker.py")
         temp_meta = os.path.join(temp_dir, "kernel-metadata.json")
+        temp_audit = os.path.join(temp_dir, "full_video_audit.py")
 
         with open(temp_worker, "w", encoding="utf-8") as f:
             f.write(worker_code)
 
         with open(temp_meta, "w", encoding="utf-8") as f:
             json.dump(meta_data, f, indent=2)
+
+        audit_src = os.path.join(KERNEL_DIR, "full_video_audit.py")
+        if os.path.exists(audit_src):
+            with open(audit_src, "r", encoding="utf-8") as src, open(temp_audit, "w", encoding="utf-8") as dst:
+                dst.write(src.read())
 
         print(f"📦 Prepared deployment bundle in isolated scratch directory.")
         print(f"🌐 Authenticating with Kaggle API...")

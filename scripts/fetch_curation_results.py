@@ -26,7 +26,7 @@ BIOME_TO_CATEGORY = {
     "FJORDS": "nature",
     "COASTAL": "nature",
     "DESERT": "nature",
-    "UNDERWATER": "marine",
+    "UNDERWATER": "ocean",
     "CITY_SKYLINE": "cities",
     "SPACE_ORBIT": "space",
     "NATURE": "nature"
@@ -98,67 +98,16 @@ def monitor_and_fetch():
             new_approved = json.load(f)
         print(f"\n🌟 Retrieved {len(new_approved)} newly approved True 4K master videos from cloud factory!")
 
-        # Load existing seeds
-        existing_seeds = []
-        if os.path.exists(SEED_JSON):
-            with open(SEED_JSON) as f:
-                existing_seeds = json.load(f)
-        seen_seed_ids = {s['videoId'] for s in existing_seeds}
+        # 1. Ingest updated rejection records first so we know what is blacklisted
+        local_rejections = {}
+        if os.path.exists(REJECTED_FILE):
+            with open(REJECTED_FILE) as f:
+                for r in json.load(f):
+                    local_rejections[r['videoId']] = r
 
-        added_count = 0
-        now_iso = datetime.now(timezone.utc).isoformat()
-        for item in new_approved:
-            vid = item['videoId']
-            if vid in seen_seed_ids:
-                continue
-            biome = item.get('biome', 'NATURE')
-            category_key = BIOME_TO_CATEGORY.get(biome, 'nature')
-            score = item.get('score', 9)
-
-            seed_entry = {
-                "videoId": vid,
-                "title": item.get('title', ''),
-                "uploaderName": "Verified Apple Screensaver Creator",
-                "durationSeconds": item.get('duration', 0),
-                "categoryKey": category_key,
-                "videoPageUrl": f"https://www.youtube.com/watch?v={vid}",
-                "streamQualityScore": score * 10,
-                "resolution": "3840x2160",
-                "visualDescription": item.get('reason', 'Apple-grade meditative slow aerial flight with zero watermarks.'),
-                "verifiedBy": f"Gemini Flash Native Multimodal ({biome})",
-                "verifiedAt": now_iso,
-                "startTime": item.get('startTime', 0),
-                "endTime": item.get('endTime', item.get('duration', 0)),
-                "biome": biome,
-                "timeOfDay": item.get('timeOfDay', 'DAYLIGHT'),
-                "audioMood": item.get('audioMood', 'CALMING_AMBIENT'),
-                "oledBurnInSafety": item.get('oledBurnInSafety', 'SAFE')
-            }
-            existing_seeds.append(seed_entry)
-            seen_seed_ids.add(vid)
-            added_count += 1
-
-        print(f"✨ Merged {added_count} brand new True 4K master videos into seed catalog (Total: {len(existing_seeds)}).")
-
-        # Save updated seed JSON & GZ
-        with open(SEED_JSON, "w") as f:
-            json.dump(existing_seeds, f, indent=2)
-
-        with gzip.open(SEED_GZ, "wt", encoding="utf-8") as f:
-            json.dump(existing_seeds, f, separators=(',', ':'))
-
-        print(f"📁 Updated {SEED_JSON} and {SEED_GZ}.")
-
-        # Ingest updated rejection records
         if os.path.exists(rejected_path):
             with open(rejected_path) as f:
                 cloud_rejections = json.load(f)
-
-            local_rejections = {}
-            if os.path.exists(REJECTED_FILE):
-                with open(REJECTED_FILE) as f:
-                    for r in json.load(f):
-                        local_rejections[r['videoId']] = r
 
             new_rejections_count = 0
             for r in cloud_rejections:
@@ -171,6 +120,88 @@ def monitor_and_fetch():
                 json.dump(list(local_rejections.values()), f, indent=2)
 
             print(f"🛡️ Updated rejection blacklist with {new_rejections_count} new entries (Total tracked: {len(local_rejections)}).")
+
+        # 2. Load existing seeds
+        existing_seeds = []
+        if os.path.exists(SEED_JSON):
+            with open(SEED_JSON) as f:
+                existing_seeds = json.load(f)
+
+        # Map by videoId for upsert
+        seed_dict = {s['videoId']: s for s in existing_seeds}
+
+        added_count = 0
+        updated_count = 0
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for item in new_approved:
+            vid = item['videoId']
+            # Never ingest a blacklisted video
+            if vid in local_rejections:
+                print(f"   🚫 Skipping approved item [{vid}]: Already blacklisted ({local_rejections[vid].get('reason', '')[:50]})")
+                continue
+
+            biome = item.get('biome', 'NATURE')
+            category_key = BIOME_TO_CATEGORY.get(biome, 'nature')
+            score = item.get('score', 9)
+            duration = int(item.get('duration', 0))
+            start_trim = int(item.get('startTime', 0))
+            end_trim = min(int(item.get('endTime', duration)), duration)
+
+            if vid in seed_dict:
+                # Upsert newer verified evidence
+                s = seed_dict[vid]
+                s['startTime'] = start_trim
+                s['endTime'] = end_trim
+                s['verifiedBy'] = f"Gemini Flash Native Multimodal ({biome})"
+                s['verifiedAt'] = now_iso
+                s['visualDescription'] = item.get('reason', s.get('visualDescription', ''))
+                updated_count += 1
+            else:
+                seed_entry = {
+                    "videoId": vid,
+                    "title": item.get('title', ''),
+                    "uploaderName": "Verified Apple Screensaver Creator",
+                    "durationSeconds": duration,
+                    "categoryKey": category_key,
+                    "videoPageUrl": f"https://www.youtube.com/watch?v={vid}",
+                    "streamQualityScore": int(score * 10),
+                    "resolution": "3840x2160",
+                    "visualDescription": item.get('reason', 'Apple-grade meditative slow aerial flight with zero watermarks.'),
+                    "verifiedBy": f"Gemini Flash Native Multimodal ({biome})",
+                    "verifiedAt": now_iso,
+                    "startTime": start_trim,
+                    "endTime": end_trim,
+                    "biome": biome,
+                    "timeOfDay": item.get('timeOfDay', 'DAYLIGHT'),
+                    "audioMood": item.get('audioMood', 'CALMING_AMBIENT'),
+                    "oledBurnInSafety": item.get('oledBurnInSafety', 'SAFE')
+                }
+                seed_dict[vid] = seed_entry
+                added_count += 1
+
+        # 3. Final catalog sanity: remove any blacklisted seeds and clamp endTimes
+        clean_catalog = []
+        purged_count = 0
+        for s in seed_dict.values():
+            vid = s['videoId']
+            if vid in local_rejections:
+                purged_count += 1
+                continue
+            dur = s.get('durationSeconds', 0)
+            if s.get('endTime', 0) > dur and dur > 0:
+                s['endTime'] = dur
+            clean_catalog.append(s)
+
+        print(f"✨ Catalog reconciliation complete: Added {added_count}, Updated {updated_count}, Purged {purged_count} (Total Clean Seeds: {len(clean_catalog)}).")
+
+        # Save updated seed JSON & GZ
+        with open(SEED_JSON, "w") as f:
+            json.dump(clean_catalog, f, indent=2)
+
+        with gzip.open(SEED_GZ, "wt", encoding="utf-8") as f:
+            json.dump(clean_catalog, f, separators=(',', ':'))
+
+        print(f"📁 Updated {SEED_JSON} and {SEED_GZ}.")
 
         # Print audit summary if available
         if os.path.exists(summary_path):

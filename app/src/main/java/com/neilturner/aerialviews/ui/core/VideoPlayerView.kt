@@ -335,8 +335,10 @@ class VideoPlayerView
                 val maxVideoLength = GeneralPrefs.maxVideoLength.toLong() * 1000
                 val isLengthLimited = maxVideoLength >= 10000
                 val isShortVideo = exoPlayer.duration in 1..<maxVideoLength
+                val isCuratedWithTrims = currentMedia?.source == AerialMediaSource.YOUTUBE &&
+                    ((currentMedia.metadata.startTimeSeconds > 0) || (currentMedia.metadata.endTimeSeconds > 0))
                 player?.repeatMode =
-                    if (GeneralPrefs.loopUntilSkipped || (isShortVideo && isLengthLimited && GeneralPrefs.loopShortVideos)) {
+                    if (!isCuratedWithTrims && (GeneralPrefs.loopUntilSkipped || (isShortVideo && isLengthLimited && GeneralPrefs.loopShortVideos))) {
                         Player.REPEAT_MODE_ALL
                     } else {
                         Player.REPEAT_MODE_OFF
@@ -788,7 +790,10 @@ class VideoPlayerView
                 )
             }
 
-            if (GeneralPrefs.loopUntilSkipped || (state.type == AerialMediaSource.RTSP && state.endPosition == 0L)) {
+            val isCuratedWithEndTime = state.type == AerialMediaSource.YOUTUBE &&
+                ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
+
+            if ((GeneralPrefs.loopUntilSkipped && !isCuratedWithEndTime) || (state.type == AerialMediaSource.RTSP && state.endPosition == 0L)) {
                 Timber.i("The video will only finish when skipped manually")
             } else {
                 Timber.i("Video will finish in: ${durationMinusSpeedAndProgressAndFade.milliseconds}")
@@ -801,6 +806,13 @@ class VideoPlayerView
             endPosition: Long,
         ): Long {
             if (state.type != AerialMediaSource.YOUTUBE) {
+                return startPosition
+            }
+
+            // Do not apply generic intro skip to curated videos with explicit AI trims
+            val isCurated = ((state.currentMedia?.metadata?.startTimeSeconds ?: 0) > 0) ||
+                ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
+            if (isCurated) {
                 return startPosition
             }
 

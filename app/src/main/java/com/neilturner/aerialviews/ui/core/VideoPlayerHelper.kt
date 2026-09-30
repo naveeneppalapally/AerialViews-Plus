@@ -372,7 +372,6 @@ object VideoPlayerHelper {
         val playbackPolicy = resolvePlaybackPolicy(type, prefs)
         val maxVideoLength = playbackPolicy.maxVideoLengthMs
         val isLengthLimited = maxVideoLength >= TEN_SECONDS
-        val isShortVideo = effectiveDuration < maxVideoLength && effectiveDuration > 0
 
         if (type == AerialMediaSource.RTSP) {
             Timber.i("Calculating RTSP stream length...")
@@ -390,15 +389,34 @@ object VideoPlayerHelper {
             effectiveDuration
         }
 
+        val allowedSpan = if (isCurated) (curatedEndMs - curatedStartMs).coerceAtLeast(0L) else effectiveDuration
+        val isShortVideo = allowedSpan < maxVideoLength && allowedSpan > 0
+
         if (!isLengthLimited && playbackPolicy.randomStartEnabled) {
             Timber.i("Calculating random start position...")
             val range = GeneralPrefs.randomStartPositionRange.toInt()
-            return calculateRandomStartPosition(effectiveDuration, range)
+            return if (isCurated) {
+                calculateRandomStartPosition(
+                    duration = curatedEndMs,
+                    range = range,
+                    startOffset = curatedStartMs,
+                )
+            } else {
+                calculateRandomStartPosition(effectiveDuration, range)
+            }
         }
 
         if (isShortVideo && isLengthLimited && prefs.loopShortVideos) {
             Timber.i("Calculating looping short video...")
-            return calculateLoopingVideo(effectiveDuration, maxVideoLength)
+            return if (isCurated) {
+                calculateLoopingVideo(
+                    duration = curatedEndMs,
+                    maxLength = maxVideoLength,
+                    startOffset = curatedStartMs,
+                )
+            } else {
+                calculateLoopingVideo(effectiveDuration, maxVideoLength)
+            }
         }
 
         if (!isShortVideo && isLengthLimited) {
@@ -406,11 +424,10 @@ object VideoPlayerHelper {
                 LimitLongerVideos.LIMIT -> {
                     Timber.i("Calculating long video type... obey limit, play until time limit")
                     val start = if (isCurated) curatedStartMs else 0L
-                    val allowedSpan = if (isCurated) (curatedEndMs - curatedStartMs).coerceAtLeast(0L) else effectiveDuration
                     val duration =
                         if (maxVideoLength >= allowedSpan) {
                             Timber.i("Using video duration as limit (shorter than max!)")
-                            curatedEndMs
+                            if (isCurated) curatedEndMs else effectiveDuration
                         } else {
                             Timber.i("Using user limit")
                             start + maxVideoLength
@@ -425,7 +442,8 @@ object VideoPlayerHelper {
                         duration = if (isCurated) curatedEndMs else effectiveDuration,
                         maxLength = maxVideoLength,
                         consumedMask = mask,
-                        introSkipMs = if (isCurated) curatedStartMs else INTRO_SKIP_MS,
+                        introSkipMs = if (isCurated) 0L else INTRO_SKIP_MS,
+                        startOffset = if (isCurated) curatedStartMs else 0L,
                     )
                 }
 
@@ -486,16 +504,19 @@ object VideoPlayerHelper {
     private fun calculateRandomStartPosition(
         duration: Long,
         range: Int,
+        startOffset: Long = 0L,
     ): Pair<Long, Long> {
-        if (duration <= 0 || range < 5) {
-            Timber.e("Invalid duration or range: duration=$duration, range=$range%")
-            return Pair(0, duration)
+        val playableDuration = duration - startOffset
+        if (playableDuration <= 0 || range < 5) {
+            Timber.e("Invalid duration or range: duration=$duration, range=$range%, startOffset=$startOffset")
+            return Pair(startOffset, duration)
         }
-        val seekPosition = (duration * range / 100.0).toLong()
-        val randomPosition = Random.nextLong(seekPosition)
+        val seekPosition = (playableDuration * range / 100.0).toLong()
+        val randomOffset = Random.nextLong(seekPosition.coerceAtLeast(1L))
+        val randomPosition = startOffset + randomOffset
 
-        val percent = (randomPosition.toFloat() / duration.toFloat() * 100).toInt()
-        Timber.i("Start at ${randomPosition.milliseconds} ($percent%, from 0%-%$range)")
+        val percent = ((randomOffset.toFloat() / playableDuration.toFloat()) * 100).toInt()
+        Timber.i("Start at ${randomPosition.milliseconds} ($percent%, from 0%-%$range of valid window [${startOffset.milliseconds}..${duration.milliseconds}])")
 
         return Pair(randomPosition, duration)
     }
@@ -506,23 +527,27 @@ object VideoPlayerHelper {
         consumedMask: Long = 0L,
         random: Random = Random.Default,
         introSkipMs: Long = INTRO_SKIP_MS,
+        startOffset: Long = 0L,
     ): Pair<Long, Long> {
-        if (duration <= 0 || maxLength < TEN_SECONDS) {
-            Timber.e("Invalid duration or max length: duration=$duration, maxLength=$maxLength")
-            return Pair(0, duration.coerceAtLeast(0L))
+        val span = duration - startOffset
+        if (span <= 0 || maxLength < TEN_SECONDS) {
+            Timber.e("Invalid duration or max length: duration=$duration, startOffset=$startOffset, maxLength=$maxLength")
+            return Pair(startOffset, duration.coerceAtLeast(startOffset))
         }
 
         val res =
             SegmentMaskEngine.calculateNextSegment(
-                durationMs = duration,
+                durationMs = span,
                 segmentDurationMs = maxLength,
                 currentMask = consumedMask,
                 random = random,
                 introSkipMs = introSkipMs,
-                outroGuardMs = OUTRO_GUARD_MS,
+                outroGuardMs = if (startOffset > 0L) 0L else OUTRO_GUARD_MS,
             )
-        Timber.i("64-bit segment: [${res.segmentIndex}] ${res.startMs.milliseconds} - ${res.endMs.milliseconds} (mask=0x${res.updatedMask.toString(16)}, rollover=${res.isRollover})")
-        return Pair(res.startMs, res.endMs)
+        val boundedStart = (startOffset + res.startMs).coerceIn(startOffset, duration)
+        val boundedEnd = (startOffset + res.endMs).coerceIn(boundedStart, duration)
+        Timber.i("64-bit segment: [${res.segmentIndex}] ${boundedStart.milliseconds} - ${boundedEnd.milliseconds} (mask=0x${res.updatedMask.toString(16)}, rollover=${res.isRollover})")
+        return Pair(boundedStart, boundedEnd)
     }
 
     private fun getWebDavValidateSslFromUri(uri: android.net.Uri): Boolean {
@@ -551,16 +576,18 @@ object VideoPlayerHelper {
     private fun calculateLoopingVideo(
         duration: Long,
         maxLength: Long,
+        startOffset: Long = 0L,
     ): Pair<Long, Long> {
-        if (duration <= 0 || maxLength < TEN_SECONDS) {
-            Timber.e("Invalid duration or video length: duration=$duration, maxLength=$maxLength%")
-            return Pair(0, duration)
+        val span = duration - startOffset
+        if (span <= 0 || maxLength < TEN_SECONDS) {
+            Timber.e("Invalid duration or video length: duration=$duration, startOffset=$startOffset, maxLength=$maxLength")
+            return Pair(startOffset, duration)
         }
-        val loopCount = ceil(maxLength / duration.toDouble()).toInt()
-        val targetDuration = duration * loopCount
+        val loopCount = ceil(maxLength / span.toDouble()).toInt()
+        val targetDuration = startOffset + (span * loopCount)
         Timber.i(
-            "Looping $loopCount times (video is ${duration.milliseconds}, total is ${targetDuration.milliseconds}, limit is ${maxLength.milliseconds})",
+            "Looping $loopCount times (span is ${span.milliseconds}, total is ${targetDuration.milliseconds}, limit is ${maxLength.milliseconds})",
         )
-        return Pair(0, targetDuration)
+        return Pair(startOffset, targetDuration)
     }
 }
