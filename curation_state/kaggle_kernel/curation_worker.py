@@ -71,11 +71,89 @@ from PIL import Image
 import numpy as np
 from google import genai
 from google.genai import types
+from types import SimpleNamespace
+from typing import Literal
+from pydantic import BaseModel
 from math import ceil
 
+AUDIT_POLICY_VERSION = "v3.0"
 MAX_INTERVAL_SECONDS = 1800  # 30 mins max per interval (~185k tokens, reliable low latency <35s)
 OVERLAP_SECONDS = 15         # 15 seconds overlap to ensure seamless flight dynamics
 CONTEXT_WINDOW_LIMIT = 1048576  # 1M token context window for Gemini Flash / Flash-Lite
+
+class SegmentAuditReport(BaseModel):
+    decision: Literal['APPROVED', 'APPROVED_WITH_TRIM', 'VETOED']
+    startTime: int
+    endTime: int
+    motion_fluidity: Literal['HYPNOTIC_SLOW', 'JERKY_FPV_FAST']
+    shot_pacing: Literal['LONG_TAKES', 'RAPID_JUMP_CUTS']
+    watermark_detected: str
+    human_presence: bool
+    letterboxed: bool
+    ai_generated: bool
+    pov_or_fpv: bool
+    cinematography_score: int
+    oled_burn_in_safety: Literal['SAFE', 'AT_RISK']
+    static_luminance_detected: bool
+    biome: str
+    time_of_day: str
+    audio_mood: Literal['PURE_NATURE', 'CALMING_AMBIENT', 'SILENT', 'NARRATION', 'LOUD_MUSIC']
+    reason: str
+
+def safe_gemini_stream(client, model_name, contents, config=None, timeout_sec=120):
+    """
+    Streams Gemini API response to prevent transport/gateway drops on long video processing.
+    Configures retry_options=HttpRetryOptions(attempts=1) to prevent SDK hidden retry cascades.
+    Returns aggregated response object with .text property.
+    """
+    timeout_ms = int(timeout_sec * 1000)
+    if config is None and hasattr(types, 'GenerateContentConfig'):
+        if hasattr(types, 'HttpOptions') and hasattr(types, 'HttpRetryOptions'):
+            config = types.GenerateContentConfig(
+                http_options=types.HttpOptions(
+                    timeout=timeout_ms,
+                    retry_options=types.HttpRetryOptions(attempts=1)
+                )
+            )
+        elif hasattr(types, 'HttpOptions'):
+            config = types.GenerateContentConfig(http_options=types.HttpOptions(timeout=timeout_ms))
+        else:
+            config = types.GenerateContentConfig()
+    elif config is not None and hasattr(types, 'HttpOptions'):
+        if not hasattr(config, 'http_options') or config.http_options is None:
+            if hasattr(types, 'HttpRetryOptions'):
+                config.http_options = types.HttpOptions(
+                    timeout=timeout_ms,
+                    retry_options=types.HttpRetryOptions(attempts=1)
+                )
+            else:
+                config.http_options = types.HttpOptions(timeout=timeout_ms)
+        else:
+            if getattr(config.http_options, 'timeout', None) is None:
+                config.http_options.timeout = timeout_ms
+            if hasattr(types, 'HttpRetryOptions') and getattr(config.http_options, 'retry_options', None) is None:
+                config.http_options.retry_options = types.HttpRetryOptions(attempts=1)
+
+    def _fetch_stream():
+        if hasattr(client, 'models') and hasattr(client.models, 'generate_content_stream'):
+            stream = client.models.generate_content_stream(model=model_name, contents=contents, config=config)
+            chunks = []
+            for chunk in stream:
+                if hasattr(chunk, 'text') and chunk.text:
+                    chunks.append(chunk.text)
+            return "".join(chunks).strip()
+        elif hasattr(client, 'models') and hasattr(client.models, 'generate_content'):
+            res = client.models.generate_content(model=model_name, contents=contents, config=config)
+            return res.text.strip() if hasattr(res, 'text') else str(res)
+        return ""
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        fut = pool.submit(_fetch_stream)
+        full_text = fut.result(timeout=timeout_sec)
+        return SimpleNamespace(text=full_text)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 QUALITY_FLAGS = (
     "ai_generated",
@@ -1323,10 +1401,22 @@ def audit_single_candidate(item, idx, total_count):
     video_url = f"https://www.youtube.com/watch?v={vid}"
 
     effective_duration = min(duration, 3600)
-    intervals = plan_audit_intervals(effective_duration)
+
+    # Stage 5a: Measured Token & Project-Rate Admission Control before dispatch
+    probe_prompt = build_chunk_audit_prompt(0, int(round(effective_duration)), duration, effective_duration)
+    probe_part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
+    probe_part.video_metadata = types.VideoMetadata(start_offset="0s", end_offset=f"{int(round(effective_duration))}s")
+    probe_cache_key = f"{vid}_probe_0_{int(round(effective_duration))}"
+
+    probe_client = quota_scheduler.clients[0]
+    probe_metrics = calculate_context_window(probe_client, "gemini-3.8-flash", probe_part, probe_prompt, cache_key=probe_cache_key)
+    measured_tokens = probe_metrics['tokens_used']
+
+    # Plan intervals based on ACTUAL MEASURED TOKENS (admission control)
+    intervals = plan_audit_intervals(effective_duration, estimated_tokens=measured_tokens, max_single_tokens=MAX_SINGLE_WINDOW_TOKENS)
 
     print(f"[{idx}/{total_count}] 🎬 Dispatching Full-Timeline Audit: {title[:40]}... ({vid})")
-    print(f"   Duration: {duration}s (Auditing {effective_duration}s across {len(intervals)} interval{'s' if len(intervals) > 1 else ''}, 100% Gemini coverage)")
+    print(f"   Duration: {duration}s (Auditing {effective_duration}s across {len(intervals)} interval{'s' if len(intervals) > 1 else ''}, Measured tokens: {measured_tokens:,}, 100% Gemini coverage)")
     sys.stdout.flush()
 
     embeddable, err_reason = check_video_embeddable(vid)
@@ -1348,11 +1438,17 @@ def audit_single_candidate(item, idx, total_count):
         part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
         part.video_metadata = types.VideoMetadata(start_offset=f"{start}s", end_offset=f"{end}s")
 
-        # Check if already completed and approved in checkpoint
-        if vid in interval_checkpoints and str(chunk_idx) in interval_checkpoints[vid]:
-            validated_chunk = interval_checkpoints[vid][str(chunk_idx)]
-            interval_reports.append(validated_chunk)
-            print(f"   ⚡ [{vid}] Resumed Chunk {chunk_idx}/{len(intervals)} [{start}s-{end}s] from checkpoint: Approved")
+        # Check if already completed and approved in checkpoint using exact request identity
+        cached_match = None
+        if vid in interval_checkpoints:
+            for k, v in interval_checkpoints[vid].items():
+                if k.startswith(f"{start}_{end}_") and k.endswith(f"_{AUDIT_POLICY_VERSION}"):
+                    cached_match = v
+                    break
+
+        if cached_match:
+            interval_reports.append(cached_match)
+            print(f"   ⚡ [{vid}] Resumed Chunk {chunk_idx}/{len(intervals)} [{start}s-{end}s] from exact checkpoint ({AUDIT_POLICY_VERSION}): Approved")
             continue
 
         chunk_data = None
@@ -1378,11 +1474,18 @@ def audit_single_candidate(item, idx, total_count):
 
             t0 = time.time()
             try:
-                res = safe_gemini_call(
+                res = safe_gemini_stream(
                     client,
                     model_name=model_name,
                     contents=[part, chunk_prompt],
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=SegmentAuditReport,
+                        http_options=types.HttpOptions(
+                            timeout=120000,
+                            retry_options=types.HttpRetryOptions(attempts=1)
+                        )
+                    ),
                     timeout_sec=120
                 )
                 elapsed = time.time() - t0
@@ -1450,7 +1553,8 @@ def audit_single_candidate(item, idx, total_count):
             break
 
         interval_reports.append(validated_chunk)
-        interval_checkpoints.setdefault(vid, {})[str(chunk_idx)] = validated_chunk
+        checkpoint_key = f"{start}_{end}_{chunk_data.get('model_used', 'gemini')}_{AUDIT_POLICY_VERSION}"
+        interval_checkpoints.setdefault(vid, {})[checkpoint_key] = validated_chunk
         try:
             atomic_save_json(CHUNK_CHECKPOINT_FILE, interval_checkpoints)
         except Exception:

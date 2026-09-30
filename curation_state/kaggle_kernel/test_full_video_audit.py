@@ -267,5 +267,74 @@ class FullVideoAuditTest(unittest.TestCase):
         self.assertEqual(res2["tokens_used"], 12345)
         self.assertTrue(res2["cached"])
 
+    def test_segment_audit_report_schema(self):
+        from full_video_audit import SegmentAuditReport
+        valid_payload = {
+            "decision": "APPROVED",
+            "startTime": 0,
+            "endTime": 3600,
+            "motion_fluidity": "HYPNOTIC_SLOW",
+            "shot_pacing": "LONG_TAKES",
+            "watermark_detected": "none",
+            "human_presence": False,
+            "letterboxed": False,
+            "ai_generated": False,
+            "pov_or_fpv": False,
+            "cinematography_score": 9,
+            "oled_burn_in_safety": "SAFE",
+            "static_luminance_detected": False,
+            "biome": "COASTAL",
+            "time_of_day": "SUNSET",
+            "audio_mood": "PURE_NATURE",
+            "reason": "Pristine Apple-grade aerial flight."
+        }
+        report = SegmentAuditReport.model_validate(valid_payload)
+        self.assertEqual(report.decision, "APPROVED")
+        self.assertEqual(report.cinematography_score, 9)
+
+        # Invalid enum raises ValidationError
+        from pydantic import ValidationError
+        with self.assertRaises(ValidationError):
+            SegmentAuditReport.model_validate({**valid_payload, "motion_fluidity": "FAST_CHOPPY"})
+
+    def test_safe_gemini_stream(self):
+        from full_video_audit import safe_gemini_stream
+        class MockStreamChunk:
+            def __init__(self, text):
+                self.text = text
+
+        class MockModels:
+            def generate_content_stream(self, model, contents, config=None):
+                return [MockStreamChunk('{"decision": '), MockStreamChunk('"APPROVED"}')]
+
+        class MockClient:
+            models = MockModels()
+
+        res = safe_gemini_stream(MockClient(), "gemini-3.8-flash", ["mock"])
+        self.assertEqual(res.text, '{"decision": "APPROVED"}')
+
+    def test_exact_checkpoint_identity(self):
+        from full_video_audit import AUDIT_POLICY_VERSION
+        checkpoints = {
+            "vid123": {
+                f"0_1800_gemini-3.8-flash_{AUDIT_POLICY_VERSION}": {"decision": "APPROVED", "startTime": 0, "endTime": 1800}
+            }
+        }
+        # If intervals change to 0-3600, old 0-1800 checkpoint must NOT match
+        target_start, target_end = 0, 3600
+        matches = [
+            v for k, v in checkpoints["vid123"].items()
+            if k.startswith(f"{target_start}_{target_end}_") and k.endswith(f"_{AUDIT_POLICY_VERSION}")
+        ]
+        self.assertEqual(len(matches), 0)
+
+        # Exact match succeeds
+        exact_start, exact_end = 0, 1800
+        exact_matches = [
+            v for k, v in checkpoints["vid123"].items()
+            if k.startswith(f"{exact_start}_{exact_end}_") and k.endswith(f"_{AUDIT_POLICY_VERSION}")
+        ]
+        self.assertEqual(len(exact_matches), 1)
+
 if __name__ == "__main__":
     unittest.main()

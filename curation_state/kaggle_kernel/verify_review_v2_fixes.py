@@ -19,11 +19,14 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path('/home/naveen/Videos/Aerial_views/AerialViews-Plus')
+sys.path.insert(0, str(ROOT / 'curation_state/kaggle_kernel'))
+from full_video_audit import SegmentAuditReport, AUDIT_POLICY_VERSION
+
 SOURCE = ROOT / 'curation_state/kaggle_kernel/curation_worker.py'
 tree = ast.parse(SOURCE.read_text())
 names = {
     'audit_intervals', 'plan_audit_intervals', 'validate_segment_response', 'complete_approved_coverage',
-    'safe_gemini_call', 'audit_single_candidate', 'compute_dgc',
+    'safe_gemini_call', 'safe_gemini_stream', 'audit_single_candidate', 'compute_dgc',
     'extract_stream_frames', 'process_stage4_candidate', 'is_explicit_content_defect',
     'build_chunk_audit_prompt', 'atomic_save_json', 'classify_error', 'is_daily_quota_exhausted'
 }
@@ -33,11 +36,13 @@ fake_types = SimpleNamespace(
     Part=SimpleNamespace(from_uri=lambda **kw: SimpleNamespace(**kw)),
     VideoMetadata=lambda **kw: SimpleNamespace(**kw),
     GenerateContentConfig=lambda **kw: SimpleNamespace(**kw),
-    HttpOptions=lambda **kw: SimpleNamespace(**kw))
+    HttpOptions=lambda **kw: SimpleNamespace(**kw),
+    HttpRetryOptions=lambda **kw: SimpleNamespace(**kw))
 ns = dict(ceil=ceil, concurrent=concurrent, ThreadPoolExecutor=ThreadPoolExecutor,
           threading=threading, types=fake_types, json=json, sys=sys, time=time,
           np=np, Image=Image, MAX_INTERVAL_SECONDS=1800, OVERLAP_SECONDS=15,
           MAX_SINGLE_WINDOW_TOKENS=750000,
+          SegmentAuditReport=SegmentAuditReport, AUDIT_POLICY_VERSION=AUDIT_POLICY_VERSION,
           MAX_CHUNK_ATTEMPTS=3, interval_checkpoints={}, daily_quota_exhausted=False,
           CHUNK_CHECKPOINT_FILE='/tmp/test_chunk_checkpoints.json')
 exec(compile(defs, str(SOURCE), 'exec'), ns)
@@ -85,6 +90,7 @@ ns['record_rejection'] = lambda *a, **kw: rejections.append((a, kw))
 
 def audit(payload, duration=60, vid='mock'):
     ns['safe_gemini_call'] = lambda *_, **__: SimpleNamespace(text=json.dumps(payload))
+    ns['safe_gemini_stream'] = lambda *_, **__: SimpleNamespace(text=json.dumps(payload))
     with contextlib.redirect_stdout(io.StringIO()):
         return ns['audit_single_candidate'](dict(videoId=vid, title='Offline test', duration=duration), 1, 1)
 
@@ -97,7 +103,7 @@ print("✅ FIXED: Incomplete JSON report skipped without blacklisting video as c
 # 3. P1: Clip-relative second chunk timestamps auto-normalized
 rejections.clear()
 orig_planner = ns['plan_audit_intervals']
-ns['plan_audit_intervals'] = lambda d: [(0, 1800), (1785, 3600)]
+ns['plan_audit_intervals'] = lambda d, *_, **__: [(0, 1800), (1785, 3600)]
 res = audit({**good, 'startTime': 0, 'endTime': 1800}, duration=3600)
 ns['plan_audit_intervals'] = orig_planner
 assert res is not None, f"Expected approval with auto-normalized timestamps, got {res}"
@@ -114,6 +120,7 @@ print("✅ FIXED: Unified 1-hour request planned when tokens fit comfortably")
 rejections.clear()
 def quota_error(*args, **kwargs): raise RuntimeError('429 RESOURCE_EXHAUSTED')
 ns['safe_gemini_call'] = quota_error
+ns['safe_gemini_stream'] = quota_error
 with contextlib.redirect_stdout(io.StringIO()):
     assert ns['audit_single_candidate'](dict(videoId='quota', title='Offline', duration=60), 1, 1) is None
 assert not rejections
@@ -169,7 +176,7 @@ helpers = ast.parse((ROOT / 'curation_state/kaggle_kernel/full_video_audit.py').
 parity_names = [
     'audit_intervals', 'calculate_context_window', 'validate_segment_response',
     'complete_approved_coverage', 'plan_audit_intervals', 'classify_error',
-    'is_daily_quota_exhausted'
+    'is_daily_quota_exhausted', 'safe_gemini_stream'
 ]
 for name in parity_names:
     a = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)

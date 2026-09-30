@@ -6,12 +6,35 @@ Splits long videos into context-safe intervals and guarantees 100% timeline cove
 from math import ceil
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from typing import Literal
+from pydantic import BaseModel
 from google.genai import types
 
+AUDIT_POLICY_VERSION = "v3.0"
 MAX_INTERVAL_SECONDS = 1800  # 30 mins max per interval (~185k tokens, reliable low latency <35s)
 OVERLAP_SECONDS = 15         # 15 seconds overlap to ensure seamless flight dynamics
 CONTEXT_WINDOW_LIMIT = 1048576  # 1M token context window for Gemini Flash / Flash-Lite
 MAX_CHUNK_ATTEMPTS = 3
+
+class SegmentAuditReport(BaseModel):
+    decision: Literal['APPROVED', 'APPROVED_WITH_TRIM', 'VETOED']
+    startTime: int
+    endTime: int
+    motion_fluidity: Literal['HYPNOTIC_SLOW', 'JERKY_FPV_FAST']
+    shot_pacing: Literal['LONG_TAKES', 'RAPID_JUMP_CUTS']
+    watermark_detected: str
+    human_presence: bool
+    letterboxed: bool
+    ai_generated: bool
+    pov_or_fpv: bool
+    cinematography_score: int
+    oled_burn_in_safety: Literal['SAFE', 'AT_RISK']
+    static_luminance_detected: bool
+    biome: str
+    time_of_day: str
+    audio_mood: Literal['PURE_NATURE', 'CALMING_AMBIENT', 'SILENT', 'NARRATION', 'LOUD_MUSIC']
+    reason: str
 
 QUALITY_FLAGS = (
     "ai_generated",
@@ -22,6 +45,61 @@ QUALITY_FLAGS = (
 
 TOKEN_CACHE = {}
 MAX_SINGLE_WINDOW_TOKENS = 750000  # 750k tokens safe headroom within 1M context and TPM limit
+
+def safe_gemini_stream(client, model_name, contents, config=None, timeout_sec=120):
+    """
+    Streams Gemini API response to prevent transport/gateway drops on long video processing.
+    Configures retry_options=HttpRetryOptions(attempts=1) to prevent SDK hidden retry cascades.
+    Returns aggregated response object with .text property.
+    """
+    timeout_ms = int(timeout_sec * 1000)
+    if config is None and hasattr(types, 'GenerateContentConfig'):
+        if hasattr(types, 'HttpOptions') and hasattr(types, 'HttpRetryOptions'):
+            config = types.GenerateContentConfig(
+                http_options=types.HttpOptions(
+                    timeout=timeout_ms,
+                    retry_options=types.HttpRetryOptions(attempts=1)
+                )
+            )
+        elif hasattr(types, 'HttpOptions'):
+            config = types.GenerateContentConfig(http_options=types.HttpOptions(timeout=timeout_ms))
+        else:
+            config = types.GenerateContentConfig()
+    elif config is not None and hasattr(types, 'HttpOptions'):
+        if not hasattr(config, 'http_options') or config.http_options is None:
+            if hasattr(types, 'HttpRetryOptions'):
+                config.http_options = types.HttpOptions(
+                    timeout=timeout_ms,
+                    retry_options=types.HttpRetryOptions(attempts=1)
+                )
+            else:
+                config.http_options = types.HttpOptions(timeout=timeout_ms)
+        else:
+            if getattr(config.http_options, 'timeout', None) is None:
+                config.http_options.timeout = timeout_ms
+            if hasattr(types, 'HttpRetryOptions') and getattr(config.http_options, 'retry_options', None) is None:
+                config.http_options.retry_options = types.HttpRetryOptions(attempts=1)
+
+    def _fetch_stream():
+        if hasattr(client, 'models') and hasattr(client.models, 'generate_content_stream'):
+            stream = client.models.generate_content_stream(model=model_name, contents=contents, config=config)
+            chunks = []
+            for chunk in stream:
+                if hasattr(chunk, 'text') and chunk.text:
+                    chunks.append(chunk.text)
+            return "".join(chunks).strip()
+        elif hasattr(client, 'models') and hasattr(client.models, 'generate_content'):
+            res = client.models.generate_content(model=model_name, contents=contents, config=config)
+            return res.text.strip() if hasattr(res, 'text') else str(res)
+        return ""
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        fut = pool.submit(_fetch_stream)
+        full_text = fut.result(timeout=timeout_sec)
+        return SimpleNamespace(text=full_text)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 def is_daily_quota_exhausted(err_msg):
     """Detects whether error is an unrecoverable project-level daily quota exhaustion."""

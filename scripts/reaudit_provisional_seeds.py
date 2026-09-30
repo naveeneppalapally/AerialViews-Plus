@@ -26,9 +26,13 @@ from full_video_audit import (
     is_explicit_content_defect,
     classify_error,
     is_daily_quota_exhausted,
+    safe_gemini_stream,
+    SegmentAuditReport,
+    AUDIT_POLICY_VERSION,
     MAX_INTERVAL_SECONDS,
     CONTEXT_WINDOW_LIMIT,
-    MAX_CHUNK_ATTEMPTS
+    MAX_CHUNK_ATTEMPTS,
+    MAX_SINGLE_WINDOW_TOKENS
 )
 
 SEED_JSON = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "curated_youtube_seed.json")
@@ -180,8 +184,19 @@ def main():
 
         # Target full timeline (up to 1 hour / 3600s of continuous flight, 100% full duration for normal videos)
         effective_audit_duration = min(duration, 3600)
-        intervals = plan_audit_intervals(effective_audit_duration)
-        print(f"   Intervals to Audit: {len(intervals)} request(s) for {effective_audit_duration}s window", flush=True)
+
+        # Stage 5a: Measured Token & Rate Admission Control before dispatch
+        probe_prompt = build_chunk_audit_prompt(0, int(round(effective_audit_duration)), duration, effective_audit_duration)
+        probe_part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
+        probe_part.video_metadata = types.VideoMetadata(start_offset="0s", end_offset=f"{int(round(effective_audit_duration))}s")
+        probe_cache_key = f"{vid}_probe_0_{int(round(effective_audit_duration))}"
+
+        probe_client = clients[0]
+        probe_metrics = calculate_context_window(probe_client, "gemini-3.8-flash", probe_part, probe_prompt, cache_key=probe_cache_key)
+        measured_tokens = probe_metrics['tokens_used']
+
+        intervals = plan_audit_intervals(effective_audit_duration, estimated_tokens=measured_tokens, max_single_tokens=MAX_SINGLE_WINDOW_TOKENS)
+        print(f"   Intervals to Audit: {len(intervals)} request(s) for {effective_audit_duration}s window (Measured tokens: {measured_tokens:,})", flush=True)
 
         interval_reports = []
         video_failed = False
@@ -193,14 +208,18 @@ def main():
         for chunk_idx, (start, end) in enumerate(intervals, 1):
             chunk_duration = end - start
 
-            # Check if chunk checkpoint exists
-            if vid in seed_checkpoints and str(chunk_idx) in seed_checkpoints[vid]:
-                cached_chunk = seed_checkpoints[vid][str(chunk_idx)]
-                is_valid, validated_chunk, veto_reason = validate_segment_response(cached_chunk, start, end, effective_audit_duration)
-                if is_valid:
-                    print(f"   ⚡ [Chunk {chunk_idx}/{len(intervals)}] Resumed from disk checkpoint!", flush=True)
-                    interval_reports.append(validated_chunk)
-                    continue
+            # Check if chunk checkpoint exists using exact request identity
+            cached_match = None
+            if vid in seed_checkpoints:
+                for k, v in seed_checkpoints[vid].items():
+                    if k.startswith(f"{start}_{end}_") and k.endswith(f"_{AUDIT_POLICY_VERSION}"):
+                        cached_match = v
+                        break
+
+            if cached_match:
+                interval_reports.append(cached_match)
+                print(f"   ⚡ [{vid}] Resumed Chunk {chunk_idx}/{len(intervals)} [{start}s-{end}s] from exact checkpoint ({AUDIT_POLICY_VERSION}): Approved", flush=True)
+                continue
 
             chunk_prompt = build_chunk_audit_prompt(start, end, duration, effective_audit_duration)
             part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
@@ -221,13 +240,19 @@ def main():
 
                 t0 = time.time()
                 try:
-                    resp = client.models.generate_content(
-                        model=m_name,
+                    resp = safe_gemini_stream(
+                        client,
+                        model_name=m_name,
                         contents=[part, chunk_prompt],
                         config=types.GenerateContentConfig(
                             response_mime_type="application/json",
-                            http_options=types.HttpOptions(timeout=120000) if hasattr(types, 'HttpOptions') else None
-                        )
+                            response_schema=SegmentAuditReport,
+                            http_options=types.HttpOptions(
+                                timeout=120000,
+                                retry_options=types.HttpRetryOptions(attempts=1)
+                            )
+                        ),
+                        timeout_sec=120
                     )
                     elapsed = time.time() - t0
                     raw_text = resp.text.strip()
@@ -294,7 +319,8 @@ def main():
                 break
 
             interval_reports.append(validated_data)
-            seed_checkpoints.setdefault(vid, {})[str(chunk_idx)] = validated_data
+            checkpoint_key = f"{start}_{end}_{m_name}_{AUDIT_POLICY_VERSION}"
+            seed_checkpoints.setdefault(vid, {})[checkpoint_key] = validated_data
             try:
                 atomic_save_json(SEED_CHECKPOINT_FILE, seed_checkpoints)
             except Exception:
