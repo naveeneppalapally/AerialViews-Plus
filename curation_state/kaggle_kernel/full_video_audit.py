@@ -4,12 +4,14 @@ Splits long videos into context-safe intervals and guarantees 100% timeline cove
 """
 
 from math import ceil
+import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
 from google.genai import types
 
 MAX_INTERVAL_SECONDS = 1800  # 30 mins max per interval (~185k tokens, reliable low latency <35s)
 OVERLAP_SECONDS = 15         # 15 seconds overlap to ensure seamless flight dynamics
 CONTEXT_WINDOW_LIMIT = 1048576  # 1M token context window for Gemini Flash / Flash-Lite
+MAX_CHUNK_ATTEMPTS = 3
 
 QUALITY_FLAGS = (
     "ai_generated",
@@ -17,6 +19,36 @@ QUALITY_FLAGS = (
     "human_presence",
     "watermark_detected"
 )
+
+TOKEN_CACHE = {}
+MAX_SINGLE_WINDOW_TOKENS = 750000  # 750k tokens safe headroom within 1M context and TPM limit
+
+def is_daily_quota_exhausted(err_msg):
+    """Detects whether error is an unrecoverable project-level daily quota exhaustion."""
+    lower = str(err_msg).lower()
+    return any(p in lower for p in [
+        "requests per day", "daily quota", "daily limit",
+        "free_tier_requests_per_day", "generate content api requests' and limit 'requests per day'"
+    ])
+
+def classify_error(err):
+    """Categorizes exception into standard diagnostic categories without exposing credentials."""
+    err_msg = str(err)
+    if isinstance(err, concurrent.futures.TimeoutError):
+        return "TRANSPORT_TIMEOUT", "Client transport timeout exceeded"
+    if is_daily_quota_exhausted(err_msg):
+        return "DAILY_QUOTA_EXHAUSTED", "Project daily request quota exhausted"
+    if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+        return "RATE_LIMITED_TPM_RPM", "Rate limit (TPM/RPM) exceeded"
+    if "503" in err_msg or "UNAVAILABLE" in err_msg:
+        return "SERVICE_UNAVAILABLE", "Model backend temporarily unavailable (503)"
+    if "500" in err_msg or "INTERNAL" in err_msg:
+        return "SERVICE_ERROR", "Internal service error (500)"
+    if "401" in err_msg or "UNAUTHENTICATED" in err_msg:
+        return "AUTH_ERROR", "API key unauthenticated or disabled (401)"
+    if "404" in err_msg or "NOT_FOUND" in err_msg:
+        return "MODEL_NOT_FOUND", "Model endpoint not found (404)"
+    return "UNKNOWN_ERROR", err_msg[:100]
 
 def audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=OVERLAP_SECONDS):
     """
@@ -31,11 +63,41 @@ def audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=
         for i in range(count)
     ]
 
-def calculate_context_window(client, model, part, prompt):
+def plan_audit_intervals(duration_seconds, estimated_tokens=None, max_single_tokens=MAX_SINGLE_WINDOW_TOKENS):
+    """
+    Intelligently plans audit intervals for a video.
+    If the reviewed window fits comfortably within the model's context window and TPM budget,
+    returns a single unified interval [(0, duration_seconds)] to avoid unnecessary splitting.
+    Otherwise, falls back to context-safe overlapping intervals.
+    """
+    if duration_seconds <= 0:
+        raise ValueError("A positive duration is required")
+        
+    est_tok = estimated_tokens if estimated_tokens is not None else (int(duration_seconds * 105) + 2000)
+    
+    if duration_seconds <= 3600 and est_tok <= max_single_tokens:
+        return [(0, int(round(duration_seconds)))]
+        
+    return audit_intervals(duration_seconds, max_seconds=MAX_INTERVAL_SECONDS, overlap=OVERLAP_SECONDS)
+
+def calculate_context_window(client, model, part, prompt, cache_key=None):
     """
     Dynamically calculates token consumption and context window utilization for a video interval.
+    Uses in-memory cache to avoid duplicate count_tokens API calls on retries.
     Bounded with strict 8s timeout and safe fallback estimation.
     """
+    if cache_key and cache_key in TOKEN_CACHE:
+        tokens_used = TOKEN_CACHE[cache_key]
+        utilization_pct = (tokens_used / CONTEXT_WINDOW_LIMIT) * 100.0
+        headroom = CONTEXT_WINDOW_LIMIT - tokens_used
+        return {
+            "tokens_used": tokens_used,
+            "context_limit": CONTEXT_WINDOW_LIMIT,
+            "utilization_percent": round(utilization_pct, 2),
+            "headroom_tokens": headroom,
+            "cached": True
+        }
+
     tokens_used = None
     try:
         pool = ThreadPoolExecutor(max_workers=1)
@@ -59,13 +121,17 @@ def calculate_context_window(client, model, part, prompt):
             except Exception:
                 tokens_used += 1800 * 105
 
+    if cache_key and tokens_used:
+        TOKEN_CACHE[cache_key] = tokens_used
+
     utilization_pct = (tokens_used / CONTEXT_WINDOW_LIMIT) * 100.0
     headroom = CONTEXT_WINDOW_LIMIT - tokens_used
     return {
         "tokens_used": tokens_used,
         "context_limit": CONTEXT_WINDOW_LIMIT,
         "utilization_percent": round(utilization_pct, 2),
-        "headroom_tokens": headroom
+        "headroom_tokens": headroom,
+        "cached": False
     }
 
 def is_explicit_content_defect(data):

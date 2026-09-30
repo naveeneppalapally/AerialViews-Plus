@@ -22,10 +22,10 @@ ROOT = Path('/home/naveen/Videos/Aerial_views/AerialViews-Plus')
 SOURCE = ROOT / 'curation_state/kaggle_kernel/curation_worker.py'
 tree = ast.parse(SOURCE.read_text())
 names = {
-    'audit_intervals', 'validate_segment_response', 'complete_approved_coverage',
+    'audit_intervals', 'plan_audit_intervals', 'validate_segment_response', 'complete_approved_coverage',
     'safe_gemini_call', 'audit_single_candidate', 'compute_dgc',
     'extract_stream_frames', 'process_stage4_candidate', 'is_explicit_content_defect',
-    'build_chunk_audit_prompt', 'atomic_save_json'
+    'build_chunk_audit_prompt', 'atomic_save_json', 'classify_error', 'is_daily_quota_exhausted'
 }
 defs = ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef)
                        and n.name in names], type_ignores=[])
@@ -36,7 +36,10 @@ fake_types = SimpleNamespace(
     HttpOptions=lambda **kw: SimpleNamespace(**kw))
 ns = dict(ceil=ceil, concurrent=concurrent, ThreadPoolExecutor=ThreadPoolExecutor,
           threading=threading, types=fake_types, json=json, sys=sys, time=time,
-          np=np, Image=Image, MAX_INTERVAL_SECONDS=1800, OVERLAP_SECONDS=15)
+          np=np, Image=Image, MAX_INTERVAL_SECONDS=1800, OVERLAP_SECONDS=15,
+          MAX_SINGLE_WINDOW_TOKENS=750000,
+          MAX_CHUNK_ATTEMPTS=3, interval_checkpoints={}, daily_quota_exhausted=False,
+          CHUNK_CHECKPOINT_FILE='/tmp/test_chunk_checkpoints.json')
 exec(compile(defs, str(SOURCE), 'exec'), ns)
 
 print("🧪 Starting Review v2 Verification Tests...")
@@ -73,7 +76,7 @@ ns['quota_scheduler'] = SimpleNamespace(
     is_on_cooldown=lambda *_: False, mark_cooldown=lambda *_: None,
     mark_key_disabled=lambda *_: None)
 ns['check_video_embeddable'] = lambda _: (True, 'mock')
-ns['calculate_context_window'] = lambda *_: dict(tokens_used=100, utilization_percent=.01, headroom_tokens=1048476)
+ns['calculate_context_window'] = lambda *_, **__: dict(tokens_used=100, utilization_percent=.01, headroom_tokens=1048476)
 ns['MASTER_AUDIT_PROMPT'] = 'mock'
 ns['audit_lock'] = threading.Lock()
 ns['audit_log'], ns['approved_catalog'] = [], []
@@ -93,12 +96,19 @@ print("✅ FIXED: Incomplete JSON report skipped without blacklisting video as c
 
 # 3. P1: Clip-relative second chunk timestamps auto-normalized
 rejections.clear()
+orig_planner = ns['plan_audit_intervals']
+ns['plan_audit_intervals'] = lambda d: [(0, 1800), (1785, 3600)]
 res = audit({**good, 'startTime': 0, 'endTime': 1800}, duration=3600)
+ns['plan_audit_intervals'] = orig_planner
 assert res is not None, f"Expected approval with auto-normalized timestamps, got {res}"
 assert res['startTime'] == 0
 assert res['endTime'] == 3585
 assert len(rejections) == 0
 print("✅ FIXED: Clip-relative second chunk timestamps auto-normalized to full timeline bounds")
+
+# 3b. Single 1-hour unified window planning
+assert ns['plan_audit_intervals'](3600) == [(0, 3600)]
+print("✅ FIXED: Unified 1-hour request planned when tokens fit comfortably")
 
 # 4. P1: Quota-only failure does not blacklist
 rejections.clear()
@@ -156,10 +166,15 @@ print("✅ FIXED: Disjoint gap intervals correctly rejected by coverage validato
 
 # 9. AST Parity Check
 helpers = ast.parse((ROOT / 'curation_state/kaggle_kernel/full_video_audit.py').read_text())
-for name in ['audit_intervals', 'calculate_context_window', 'validate_segment_response', 'complete_approved_coverage']:
+parity_names = [
+    'audit_intervals', 'calculate_context_window', 'validate_segment_response',
+    'complete_approved_coverage', 'plan_audit_intervals', 'classify_error',
+    'is_daily_quota_exhausted'
+]
+for name in parity_names:
     a = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
     b = next(n for n in helpers.body if isinstance(n, ast.FunctionDef) and n.name == name)
     assert ast.dump(a, include_attributes=False) == ast.dump(b, include_attributes=False)
-print("✅ FIXED: All four helper functions have 100% AST parity between worker and module")
+print(f"✅ FIXED: All {len(parity_names)} helper functions have 100% AST parity between worker and module")
 
 print("\n🎉 ALL REVIEW V2 VERIFICATION TESTS PASSED SUCCESSFULLY! 100% OK.")

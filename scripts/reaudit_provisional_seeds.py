@@ -19,18 +19,23 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "curation_state", "kaggle_kernel"))
 from full_video_audit import (
     audit_intervals,
+    plan_audit_intervals,
     calculate_context_window,
     complete_approved_coverage,
     validate_segment_response,
     is_explicit_content_defect,
+    classify_error,
+    is_daily_quota_exhausted,
     MAX_INTERVAL_SECONDS,
-    CONTEXT_WINDOW_LIMIT
+    CONTEXT_WINDOW_LIMIT,
+    MAX_CHUNK_ATTEMPTS
 )
 
 SEED_JSON = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "curated_youtube_seed.json")
 SEED_GZ = os.path.join(REPO_ROOT, "app", "src", "main", "assets", "curated_youtube_seed.json.gz")
 KEYS_FILE = os.path.join(REPO_ROOT, "curation_state", "kaggle_kernel", "gemini_keys.json")
 REJECTED_FILE = os.path.join(REPO_ROOT, "curation_state", "rejected_videos.json")
+SEED_CHECKPOINT_FILE = os.path.join(REPO_ROOT, "curation_state", "seed_chunk_checkpoints.json")
 
 def build_chunk_audit_prompt(start, end, duration, effective_duration):
     chunk_dur = end - start
@@ -143,14 +148,28 @@ def main():
             json.dump(seeds, f, separators=(',', ':'))
         print(f"💾 Saved purged catalog to disk ({len(seeds)} remaining seeds).")
 
+    seed_checkpoints = {}
+    if os.path.exists(SEED_CHECKPOINT_FILE):
+        try:
+            with open(SEED_CHECKPOINT_FILE, "r") as f:
+                seed_checkpoints = json.load(f)
+            print(f"📦 Resumed {len(seed_checkpoints)} video chunk checkpoints from disk.")
+        except Exception:
+            seed_checkpoints = {}
+
     clients = [genai.Client(api_key=k) for k in keys]
     MODELS_POOL = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
 
     key_idx = 0
     approved_count = 0
     vetoed_count = 0
+    daily_quota_exhausted = False
 
     for idx, item in enumerate(remaining_provisional, 1):
+        if daily_quota_exhausted:
+            print("🛑 Halting re-audit early: Project Daily Quota is exhausted.", flush=True)
+            break
+
         vid = item['videoId']
         title = item.get('title', '')
         duration = item.get('durationSeconds', 0)
@@ -159,10 +178,10 @@ def main():
         print(f"\n[{idx}/{len(remaining_provisional)}] 🎬 Auditing Full Timeline: {title[:40]}... ({vid})")
         print(f"   Duration: {duration}s ({duration/60:.1f}m)")
 
-        # Target full timeline (up to 1 hour / 3600s of continuous flight for extreme 12h loops, 100% full duration for normal videos)
+        # Target full timeline (up to 1 hour / 3600s of continuous flight, 100% full duration for normal videos)
         effective_audit_duration = min(duration, 3600)
-        intervals = audit_intervals(effective_audit_duration, max_seconds=1800, overlap=15)
-        print(f"   Intervals to Audit: {len(intervals)} chunk(s) (Max chunk: 1800s/30m, Overlap: 15s)", flush=True)
+        intervals = plan_audit_intervals(effective_audit_duration)
+        print(f"   Intervals to Audit: {len(intervals)} request(s) for {effective_audit_duration}s window", flush=True)
 
         interval_reports = []
         video_failed = False
@@ -173,64 +192,88 @@ def main():
 
         for chunk_idx, (start, end) in enumerate(intervals, 1):
             chunk_duration = end - start
+
+            # Check if chunk checkpoint exists
+            if vid in seed_checkpoints and str(chunk_idx) in seed_checkpoints[vid]:
+                cached_chunk = seed_checkpoints[vid][str(chunk_idx)]
+                is_valid, validated_chunk, veto_reason = validate_segment_response(cached_chunk, start, end, effective_audit_duration)
+                if is_valid:
+                    print(f"   ⚡ [Chunk {chunk_idx}/{len(intervals)}] Resumed from disk checkpoint!", flush=True)
+                    interval_reports.append(validated_chunk)
+                    continue
+
             chunk_prompt = build_chunk_audit_prompt(start, end, duration, effective_audit_duration)
             part = types.Part.from_uri(file_uri=video_url, mime_type="video/*")
             part.video_metadata = types.VideoMetadata(start_offset=f"{start}s", end_offset=f"{end}s")
+            cache_key = f"{vid}_{chunk_idx}_{start}_{end}"
 
-            client = clients[key_idx % len(clients)]
-            key_idx += 1
-
-            # DYNAMIC CONTEXT WINDOW CALCULATION EACH TIME
-            ctx_metrics = calculate_context_window(client, "gemini-3.8-flash", part, chunk_prompt)
-            tok_used = ctx_metrics['tokens_used']
-            util_pct = ctx_metrics['utilization_percent']
-            headroom = ctx_metrics['headroom_tokens']
-
-            print(f"   📊 [Chunk {chunk_idx}/{len(intervals)}] [{start}s -> {end}s ({chunk_duration}s)] "
-                  f"Tokens: {tok_used:,} | Context Window Util: {util_pct:.2f}% | Headroom: {headroom:,} tokens", flush=True)
-
-            # Dispatch chunk audit to Gemini with multi-model fallback
             data = None
-            for m_name in MODELS_POOL:
-                for retry in range(2):
-                    try:
-                        t0 = time.time()
-                        resp = client.models.generate_content(
-                            model=m_name,
-                            contents=[part, chunk_prompt],
-                            config=types.GenerateContentConfig(
-                                response_mime_type="application/json",
-                                http_options=types.HttpOptions(timeout=150000) if hasattr(types, 'HttpOptions') else None
-                            )
+            for attempt in range(1, MAX_CHUNK_ATTEMPTS + 1):
+                client = clients[key_idx % len(clients)]
+                m_name = MODELS_POOL[(attempt - 1) % len(MODELS_POOL)]
+                key_idx += 1
+
+                # Dynamic context window calculation with token caching
+                ctx_metrics = calculate_context_window(client, m_name, part, chunk_prompt, cache_key=cache_key)
+                tok_used = ctx_metrics['tokens_used']
+                util_pct = ctx_metrics['utilization_percent']
+                cached_str = " [cached]" if ctx_metrics.get('cached') else ""
+
+                t0 = time.time()
+                try:
+                    resp = client.models.generate_content(
+                        model=m_name,
+                        contents=[part, chunk_prompt],
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            http_options=types.HttpOptions(timeout=120000) if hasattr(types, 'HttpOptions') else None
                         )
-                        elapsed = time.time() - t0
-                        raw_text = resp.text.strip()
-                        if raw_text.startswith("```json"):
-                            raw_text = raw_text[7:]
-                        if raw_text.startswith("```"):
-                            raw_text = raw_text[3:]
-                        if raw_text.endswith("```"):
-                            raw_text = raw_text[:-3]
-                        raw_text = raw_text.strip()
-                        parsed = json.loads(raw_text)
-                        if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
-                            parsed = parsed[0]
-                        if not isinstance(parsed, dict):
-                            continue
-                        data = parsed
-                        data['time_taken'] = round(elapsed, 2)
-                        data['model_used'] = m_name
-                        break
-                    except Exception as e:
-                        err_msg = str(e)
-                        client = clients[key_idx % len(clients)]
-                        key_idx += 1
-                        time.sleep(1.5)
-                if data:
+                    )
+                    elapsed = time.time() - t0
+                    raw_text = resp.text.strip()
+                    if raw_text.startswith("```json"):
+                        raw_text = raw_text[7:]
+                    if raw_text.startswith("```"):
+                        raw_text = raw_text[3:]
+                    if raw_text.endswith("```"):
+                        raw_text = raw_text[:-3]
+                    raw_text = raw_text.strip()
+                    parsed = json.loads(raw_text)
+                    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+                        parsed = parsed[0]
+                    if not isinstance(parsed, dict):
+                        raise ValueError(f"Model returned non-dict JSON ({type(parsed).__name__})")
+                    data = parsed
+                    data['time_taken'] = round(elapsed, 2)
+                    data['model_used'] = m_name
+                    print(f"   [Chunk {chunk_idx}/{len(intervals)} | Attempt {attempt}/{MAX_CHUNK_ATTEMPTS}] "
+                          f"Model: {m_name} | Elapsed: {elapsed:.2f}s | Status: SUCCESS | "
+                          f"Tokens: {tok_used:,}{cached_str} ({util_pct:.1f}% util)", flush=True)
                     break
+                except Exception as e:
+                    elapsed = time.time() - t0
+                    status_cat, err_detail = classify_error(e)
+                    print(f"   ⚠️ [Chunk {chunk_idx}/{len(intervals)} | Attempt {attempt}/{MAX_CHUNK_ATTEMPTS}] "
+                          f"Model: {m_name} | Elapsed: {elapsed:.2f}s | Status: {status_cat} ({err_detail})", flush=True)
+
+                    if status_cat == "DAILY_QUOTA_EXHAUSTED":
+                        print("   🛑 Project Daily Quota Exhausted. Stopping further retries across all keys.", flush=True)
+                        daily_quota_exhausted = True
+                        break
+                    elif status_cat == "RATE_LIMITED_TPM_RPM":
+                        import random
+                        backoff = min(30.0, 4.0 * (2 ** (attempt - 1)) + random.uniform(1.0, 3.0))
+                        time.sleep(backoff)
+                    elif status_cat in ("SERVICE_UNAVAILABLE", "TRANSPORT_TIMEOUT"):
+                        time.sleep(3.0)
+                    else:
+                        time.sleep(2.0)
+
+            if daily_quota_exhausted:
+                break
 
             if not data:
-                print(f"      ⏱️ Failed to audit chunk {chunk_idx} across all models (API timeout / rate-limit).", flush=True)
+                print(f"      ⏱️ Failed to audit chunk {chunk_idx} across attempts (API timeout / rate-limit).", flush=True)
                 api_error = True
                 break
 
@@ -251,7 +294,15 @@ def main():
                 break
 
             interval_reports.append(validated_data)
+            seed_checkpoints.setdefault(vid, {})[str(chunk_idx)] = validated_data
+            try:
+                atomic_save_json(SEED_CHECKPOINT_FILE, seed_checkpoints)
+            except Exception:
+                pass
             time.sleep(1.0)  # Polite inter-chunk pacing
+
+        if daily_quota_exhausted:
+            break
 
         if api_error:
             print(f"   ⏱️ SKIPPED [{vid}] due to transient API timeout/quota. NOT blacklisting as content flaw.", flush=True)

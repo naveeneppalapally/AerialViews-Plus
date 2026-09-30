@@ -199,5 +199,73 @@ class FullVideoAuditTest(unittest.TestCase):
         self.assertTrue(is_explicit_content_defect({"oled_burn_in_safety": "AT_RISK"}))
         self.assertTrue(is_explicit_content_defect({"cinematography_score": 6}))
 
+    def test_plan_audit_intervals_prefers_single_request_within_safe_limits(self):
+        from full_video_audit import plan_audit_intervals
+        # Short video (60s) -> 1 request
+        self.assertEqual(plan_audit_intervals(60), [(0, 60)])
+
+        # 1-hour video (3600s) with default token estimate (~380k tokens) fits comfortably under 750k -> 1 request
+        iv_1hr = plan_audit_intervals(3600)
+        self.assertEqual(iv_1hr, [(0, 3600)])
+
+        # If estimated tokens exceed max_single_tokens (e.g. 800k), splits into overlapping intervals
+        iv_split = plan_audit_intervals(3600, estimated_tokens=800000, max_single_tokens=750000)
+        self.assertEqual(len(iv_split), 2)
+        self.assertEqual(iv_split[0], (0, 1800))
+        self.assertEqual(iv_split[1], (1785, 3600))
+
+        # Videos longer than 3600s are split into intervals
+        iv_2hr = plan_audit_intervals(7200)
+        self.assertEqual(len(iv_2hr), 4)
+
+    def test_classify_error_and_daily_quota(self):
+        import concurrent.futures
+        from full_video_audit import classify_error, is_daily_quota_exhausted
+
+        # Daily quota patterns
+        self.assertTrue(is_daily_quota_exhausted("Resource has been exhausted: Requests per day limit exceeded"))
+        self.assertTrue(is_daily_quota_exhausted("Quota exceeded for quota metric 'Generate content API requests' and limit 'Requests per day'"))
+        cat, _ = classify_error(Exception("Quota exceeded: requests per day"))
+        self.assertEqual(cat, "DAILY_QUOTA_EXHAUSTED")
+
+        # Rate limits (TPM/RPM)
+        cat, _ = classify_error(Exception("429 Resource has been exhausted (e.g. check quota)"))
+        self.assertEqual(cat, "RATE_LIMITED_TPM_RPM")
+
+        # Transport timeout
+        cat, _ = classify_error(concurrent.futures.TimeoutError())
+        self.assertEqual(cat, "TRANSPORT_TIMEOUT")
+
+        # Backend service unavailable
+        cat, _ = classify_error(Exception("503 UNAVAILABLE: backend overloaded"))
+        self.assertEqual(cat, "SERVICE_UNAVAILABLE")
+
+        # Auth error
+        cat, _ = classify_error(Exception("401 UNAUTHENTICATED: API key invalid"))
+        self.assertEqual(cat, "AUTH_ERROR")
+
+    def test_calculate_context_window_cache(self):
+        from full_video_audit import calculate_context_window, TOKEN_CACHE
+        TOKEN_CACHE.clear()
+
+        # Dummy client with mock count_tokens
+        class MockClient:
+            class MockModels:
+                def count_tokens(self, model, contents):
+                    class Resp:
+                        total_tokens = 12345
+                    return Resp()
+            models = MockModels()
+
+        client = MockClient()
+        res1 = calculate_context_window(client, "gemini-3.8-flash", None, "prompt", cache_key="test_cache_k1")
+        self.assertEqual(res1["tokens_used"], 12345)
+        self.assertFalse(res1["cached"])
+
+        # Second call with same cache_key should hit cache
+        res2 = calculate_context_window(None, "gemini-3.8-flash", None, "prompt", cache_key="test_cache_k1")
+        self.assertEqual(res2["tokens_used"], 12345)
+        self.assertTrue(res2["cached"])
+
 if __name__ == "__main__":
     unittest.main()
