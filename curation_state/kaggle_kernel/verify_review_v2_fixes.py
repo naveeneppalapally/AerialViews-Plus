@@ -30,7 +30,8 @@ from full_video_audit import (
     MAX_SINGLE_WINDOW_TOKENS
 )
 
-SOURCE = ROOT / 'curation_state/kaggle_kernel/curation_worker.py'
+# Preserve historical regression checks against the archived worker, never execute it.
+SOURCE = ROOT / 'curation_state/kaggle_kernel/legacy_worker_v11.py'
 tree = ast.parse(SOURCE.read_text())
 names = {
     'audit_intervals', 'plan_audit_intervals', 'validate_segment_response', 'complete_approved_coverage',

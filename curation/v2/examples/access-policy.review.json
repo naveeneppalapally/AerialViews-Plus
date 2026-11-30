@@ -1,0 +1,20 @@
+{
+  "limits": {
+    "project": "REPLACE_WITH_SINGLE_PROJECT",
+    "rpm": null,
+    "tpm": null,
+    "rpd": null,
+    "daily_video_seconds": null,
+    "context_tokens": null,
+    "verified_at": null,
+    "billing_disabled": true,
+    "daily_reset_offset_seconds": null,
+    "headroom": 0.75
+  },
+  "access": {
+    "native_analysis": false,
+    "clock_verified": false,
+    "docs_reviewed_at": null,
+    "allowance_accounting_verified": false
+  }
+}

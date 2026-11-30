@@ -1,0 +1,26 @@
+{
+  "measurement_kind": "UNMEASURED",
+  "target_counts": {
+    "EXCEPTIONAL": 15,
+    "ORDINARY": 15,
+    "UNSUITABLE": 15,
+    "AMBIGUOUS": 15
+  },
+  "rows": [],
+  "required_difficult_cases": [
+    "stationary_beautiful",
+    "stable_POV",
+    "calm_music_FPV",
+    "persistent_and_intermittent_corner_logos",
+    "distant_people",
+    "waves_and_foliage",
+    "fog_and_exposure",
+    "dissolves_and_titles",
+    "compression_and_bars",
+    "synthetic_scene",
+    "speech_and_vocals",
+    "changing_theme_without_edit",
+    "reupload_crop_regrade",
+    "clean_island_beyond_hour_one"
+  ]
+}

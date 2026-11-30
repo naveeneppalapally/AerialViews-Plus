@@ -1,0 +1,114 @@
+{
+  "date": "2026-10-03",
+  "architecture": "PUBLIC_YOUTUBE_METADATA_NATIVE_AUDIT_STREAMED_SHOT_INSPECTION_NEWPipe_MEDIA3",
+  "local_implementation_complete": true,
+  "production_quality_proven": false,
+  "catalog": {
+    "entries": 48,
+    "nominal_legacy_hours": 182.01805555555555,
+    "generation": "863cae920e0428cf7f396e9b98a3956ef4df84ee639d4ab5899e3b327aff12dd",
+    "generation_equals_catalog_sha256": true,
+    "gzip_hash_and_decompression_parity": true,
+    "provisional": 26,
+    "review_required": 22,
+    "short_legacy_exceptions": 5,
+    "original_bounds_preserved": true,
+    "legacy_seed_sha256": "56cac613f04f684c6557b4d34bd5bba0bc5ddeb48b1461478fc752f8af248981",
+    "legacy_seed_gzip_sha256": "c49affaf0d37e5cb6717c564833eaddab6871b191c392c0c5d7d67b9752177e5"
+  },
+  "software_regressions": {
+    "cloud_python": 15,
+    "retained_v2_python": 34,
+    "retained_full_video_python": 16,
+    "android_jvm": {
+      "tests": 401,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "android_tv_selected_instrumentation": {
+      "tests": 12,
+      "failures": 0,
+      "seconds": 11.719
+    },
+    "git_diff_check": "PASS"
+  },
+  "real_network_smoke": {
+    "tests": 1,
+    "failures": 0,
+    "seconds": 10.105,
+    "video_id": "5MtaQzFseho",
+    "source": "EXISTING_LEGACY_CATALOG",
+    "resolution": [
+      1920,
+      1080
+    ],
+    "catalog_start_ms": 0,
+    "catalog_end_ms": 416000,
+    "clipped_transport_duration_ms": 415400,
+    "first_render_pts_us": 0,
+    "last_render_pts_us": 415367000,
+    "seek_to_last_second_and_end": true,
+    "full_interval_continuous_playback_measured": false,
+    "exceptional_quality_evaluated": false,
+    "real_tv_4k_hdr_verified": false,
+    "projectivy_binder_delivery_bounds": "PASS_SYNTHETIC_STREAM_URL_CONTRACT",
+    "projectivy_host_rendering_verified": false,
+    "initial_experiments": "One earlier live smoke assertion exposed 600 ms legacy duration rounding; one Projectivy assertion omitted existing yt identity fragment. Corrected contract assertions and reran successfully."
+  },
+  "dry_runs": [
+    "factory",
+    "private_CPU_bundle",
+    "provisional_reaudit_26_targets",
+    "legacy_import_48",
+    "fetch_merge_existing_48_no_new"
+  ],
+  "resources": {
+    "kaggle_dispatches": 0,
+    "kaggle_gpu_hours_used": 0,
+    "gemini_api_calls": 0,
+    "billing_changes": 0,
+    "production_catalog_publications": 0,
+    "user_device_deployments": 0,
+    "new_raw_media_downloads_or_hosting": 0,
+    "synthetic_decoder_fixture_media": "Generated only for disposable tests, excluded from application APK",
+    "public_youtube_http_requests": "Not separately counted; two live smoke experiments used real public streams"
+  },
+  "evaluation": {
+    "new_real_footage_audit_approvals": 0,
+    "unique_exceptional_minutes": null,
+    "unique_exceptional_minutes_delivered": null,
+    "time_to_first_real_approval": null,
+    "theme_precision": null,
+    "false_rejection": null,
+    "boundary_contamination": null,
+    "retrieval_and_audit_latency": null,
+    "gpu_usage_measured_live_factory": null,
+    "api_consumption_live_factory": null,
+    "retries_live_factory": null,
+    "manual_intervention_live_factory": null,
+    "creator_family_disjoint_reference_manifest": "EMPTY_NOT_EVALUATED"
+  },
+  "remaining_gates": [
+    "account-confirmed free project model/version/quota and video/token allowance accounting",
+    "isolated private Dataset checkpoint recovery round trip",
+    "Kaggle workload eligibility and dependencies/artifact license checks",
+    "representative creator/footage-family-disjoint quality/theme/boundary/copy evaluation",
+    "actual TV 4K/HDR/audio/buffering/fades and Projectivy host bounds/history"
+  ],
+  "artifacts": {
+    "release-review/AerialViewsPlus-youtube-streaming-1.3-debug.apk": {
+      "sha256": "2d8acd178f1618355c0db2bf6b5aef881c01c098718cbbd62618913e85617ad7",
+      "bytes": 27626776
+    },
+    "release-review/AerialViewsPlus-youtube-streaming-androidTest.apk": {
+      "sha256": "b4527af1c5ca410ddc25955e318f0c635039fc70cb95b7a03dde00a256660184",
+      "bytes": 1880027
+    },
+    "release-review/aerialviews-youtube-cpu-next.zip": {
+      "sha256": "c1725c58632f7636dedc0a5240a575c04ed3e64271954c4c0abc5342c16262c1",
+      "bytes": 161930
+    }
+  },
+  "apk_assets_checked": true
+}

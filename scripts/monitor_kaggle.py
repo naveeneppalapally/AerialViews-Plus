@@ -1,32 +1,49 @@
 #!/usr/bin/env python3
+"""Read one Kaggle execution status, without dispatching jobs or printing logs."""
+import argparse
+import contextlib
+import io
+import json
+import re
 import time
-from kaggle.api.kaggle_api_extended import KaggleApi
 
-KERNEL_SLUG = "naveeneppalapally/aerialviews-curator-pilot"
+KERNEL_SLUG = "naveeneppalapally/aerialviews-cpu-library-inspection"
+STATUSES = {'QUEUED', 'RUNNING', 'COMPLETE', 'ERROR',
+            'CANCEL_REQUESTED', 'CANCEL_ACKNOWLEDGED'}
 
-def check_progress():
-    api = KaggleApi()
-    api.authenticate()
-    status_resp = api.kernels_status(KERNEL_SLUG)
-    status_str = str(status_resp.status).split(".")[-1].upper()
-    fail_msg = getattr(status_resp, "failure_message", None) or getattr(status_resp, "failureMessage", None)
-    
-    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Kernel Status: {status_str} (error: {fail_msg})")
-    
+
+def check_progress(kernel=KERNEL_SLUG, api=None):
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+', kernel):
+        raise ValueError('Expected owner/notebook-slug')
+    report = {'kernel': kernel, 'checked_at': time.time()}
     try:
-        logs = api.kernels_logs(KERNEL_SLUG)
-        if logs and logs.strip():
-            lines = logs.strip().split("\n")
-            print("--- Latest Logs (last 15 lines) ---")
-            for line in lines[-15:]:
-                print("  ", line)
-            print("-----------------------------------")
-        else:
-            print("   (No logs emitted yet - installing dependencies or running Stage 0/1)")
-    except Exception as e:
-        print(f"   Log retrieval note: {e}")
-        
-    return status_str
+        # Kaggle imports/authentication may print provider diagnostics. Capture
+        # them rather than exposing credentials, signed URLs or exception bodies.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            if api is None:
+                from kaggle.api.kaggle_api_extended import KaggleApi
+                api = KaggleApi()
+            api.authenticate()
+            response = api.kernels_status(kernel)
+        status = str(response.status).split('.')[-1].upper()
+        report['execution_status'] = status if status in STATUSES else 'UNKNOWN'
+    except Exception as error:
+        report.update(execution_status='MONITOR_FAILED', error_class=type(error).__name__)
+    # COMPLETE is the execution state, not proof of completed auditing or approval.
+    print(json.dumps(report))
+    return report['execution_status']
 
-if __name__ == "__main__":
-    check_progress()
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--kernel', default=KERNEL_SLUG, help='Owner/notebook-slug')
+    args = parser.parse_args(argv)
+    try:
+        status = check_progress(args.kernel)
+    except ValueError:
+        parser.error('Expected owner/notebook-slug')
+    return 1 if status in {'MONITOR_FAILED', 'UNKNOWN'} else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

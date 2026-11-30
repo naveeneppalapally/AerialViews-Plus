@@ -1,0 +1,118 @@
+{
+  "research_date": "2026-10-03",
+  "evidence_kind": "INSPECTED_CURRENT_WORKTREE_AND_PREVIOUS_DEVICE_SNAPSHOT",
+  "inspected_worktree": {
+    "base_commit": "d132aa78a7f5d44c7c06be15c304c78172de92e3",
+    "uncommitted_changes_present": true,
+    "file_sha256": {
+      "catalog_parser": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/providers/curated/YouTubeCatalog.kt",
+        "sha256": "e97d99e3f072660adaadf579fb903242320b6085fe88cbb845413e14e9bdf5da"
+      },
+      "repository": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/providers/curated/CuratedRepository.kt",
+        "sha256": "fe9180ec8086fcd4d50c09116a88a7e05019d0b2f4d637e4f6cce4cbfdfdd8e9"
+      },
+      "database": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/providers/curated/CuratedDatabase.kt",
+        "sha256": "c617e4ca3f1c7cb7028f96a26f165a33dc4818ef39ce8fbadf847758d1eb1c8a"
+      },
+      "footage_policy": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/providers/curated/FootagePolicy.kt",
+        "sha256": "2d56b27fc17988b67947da554334701ff73cd905bb1d6977fa4289c9518d0f06"
+      },
+      "player_helper": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/ui/core/VideoPlayerHelper.kt",
+        "sha256": "169f726eab62b4071854626b76c72f295c4416682b7bd09126ed7dadf67c706a"
+      },
+      "player_view": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/ui/core/VideoPlayerView.kt",
+        "sha256": "db88ba80b028cd2d23d3c322767941003d0d57e4b05976872d03d30fce721893"
+      },
+      "screen_controller": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/ui/core/ScreenController.kt",
+        "sha256": "ac6e2f172004dcf2a0e55d83892cc94ba9f5cb5f9a7744d86d21d31873176e25"
+      },
+      "catalog_statistics": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/providers/curated/CatalogStatistics.kt",
+        "sha256": "f2fda78ef7e2f5adf48b1f3e4a51f42ffff4b39a69fc998eef1685b73fecc3a9"
+      },
+      "cloud_factory": {
+        "path": "curation/cloud/factory.py",
+        "sha256": "0bae725775abfc32227bb3652cce4f0ed63a60600aedfdb4b062013210ccf306"
+      },
+      "cloud_inspection": {
+        "path": "curation/cloud/youtube.py",
+        "sha256": "3c9038b123fe14d6e6349e47ee94bf7b04000f2b495f3e9d464f09296e9d8a7b"
+      },
+      "cloud_commands": {
+        "path": "curation/cloud/commands.py",
+        "sha256": "7c9cc304e78586aa3b4ae29f5a46e0c3b042db9442d2c3a28ee33036029e4a38"
+      },
+      "projectivy": {
+        "path": "app/src/main/java/com/neilturner/aerialviews/services/projectivy/WallpaperProviderService.kt",
+        "sha256": "175b46304fd04b744dc2243849d6ecb599e38315aa3f6c020fab35598c59cbf2"
+      },
+      "cloud_catalog": {
+        "path": "curation/cloud/catalog.py",
+        "sha256": "ca2933214d4c8cc62f8b545a741d086833ef6a919b049edd2d913006b26f14a9"
+      }
+    }
+  },
+  "previous_read_only_tv_snapshot": {
+    "model": "MiTV-AXFR0",
+    "address": "192.168.1.4:5555",
+    "snapshot_integrity": "ok",
+    "snapshot_sha256": "d00b710ebe09f2527e47882a5d44501fdb407c3e4b1711215b2b29a45a0ed887",
+    "reservations": 31,
+    "reserved_hours": 87.04444444444445,
+    "recorded_first_last_spans_seconds": 1373.867,
+    "example_source_id": "youtube:5-d218HdpKg",
+    "example_bounds_and_recorded_extrema": [
+      5000,
+      36132000,
+      5000,
+      67397
+    ],
+    "limitations": [
+      "Existing copied snapshot, not a new live TV measurement",
+      "App may have been active during copying; integrity success is not proof of an atomic export",
+      "Sum of recorded extrema is not measured watched time or optical display evidence",
+      "No TV history, settings or installed application changed in this research"
+    ]
+  },
+  "official_sources_checked": [
+    "https://developer.android.com/reference/androidx/media3/ui/AspectRatioFrameLayout",
+    "https://developer.android.com/reference/androidx/media3/common/VideoSize",
+    "https://developer.android.com/reference/androidx/media3/exoplayer/source/ClippingMediaSource",
+    "https://developer.android.com/reference/androidx/media3/exoplayer/video/VideoFrameMetadataListener",
+    "https://developer.android.com/media/media3/exoplayer/listening-to-player-events",
+    "https://developer.android.com/reference/androidx/room/RoomDatabaseKt",
+    "https://www.sqlite.org/atomiccommit.html",
+    "https://ai.google.dev/gemini-api/docs/video-understanding",
+    "https://ai.google.dev/gemini-api/docs/rate-limits",
+    "https://ffmpeg.org/ffmpeg-filters.html#scdet",
+    "https://www.scenedetect.com/docs/latest/api/detectors.html"
+  ],
+  "research_side_effects": {
+    "app_code_changes": 0,
+    "apk_builds_or_installs": 0,
+    "tv_mutations": 0,
+    "cloud_dispatches": 0,
+    "gemini_requests": 0,
+    "model_installs": 0,
+    "catalog_publications": 0,
+    "raw_media_files_downloaded": 0
+  },
+  "research_artifacts": {
+    "report": "docs/playback-curation-gap-research-2026-10-03.md",
+    "diagnostics": "docs/playback-curation-gap-diagnostics-2026-10-03.json",
+    "reference_script": "scripts/research_playback_interval_diagnostics.py"
+  },
+  "verification": {
+    "diagnostic_status": "PASS",
+    "diagnostic_cli_import_path_initially_failed_then_corrected": true,
+    "production_app_tests_rerun": false,
+    "reason": "Research-only changes; previous build tests cited with their original scope"
+  }
+}

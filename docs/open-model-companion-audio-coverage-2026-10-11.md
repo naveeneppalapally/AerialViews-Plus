@@ -1,0 +1,13 @@
+# Companion audio input coverage
+
+The full-source ledger previously required a continuous waveform in every visual and focused request. That duplicated input requirements across heads and could keep a future visual-only Qwen head pending even when a companion had supplied measured audio for the identical footage interval. Audio belongs to the source timeline, rather than to a particular visual encoder.
+
+`curation/cloud/nomination_review.py` now credits continuous audio once per exact planned core interval. Credit still requires a valid completed experimental report, source metadata agreement, 320,000 measured samples at 16 kHz, a waveform hash, integer source-clock blocks with no gap, and actual processor audio counts. Boolean substitutes cannot stand in for measured marker counts. Overlapping context from another request cannot replace a missing core owner or a short tail. All required visual/focused report subdivisions remain separately required.
+
+The ledger distinguishes requests that did not receive audio from footage intervals still missing audio input. It records unique audio core seconds without doubling duration across heads. Input coverage does not establish speech/defect accuracy, independently verified audio quality, current immutable source revision or pristine approval. Those flags and release gates remain unresolved.
+
+Two new mocked regressions cover one audio companion with an intentionally audio-free visual head, a fractional tail that remains pending despite earlier overlapping context, and boolean count substitution. The complete lightweight suite passes 266 tests in 3.667 seconds. No model, decoder, weights or video/audio processing ran locally. The submitted version-48 Qwen worker, native adapter and package were not changed.
+
+This corrects shared input accounting in preparation for multiple model roles; it does not by itself connect Qwen's current eight-case diagnostic worker to the whole-source scheduler. That integration and real accuracy still require the native fit result and authenticated complete-source experiments.
+
+The new ledger was also checked against authentic archived server-version-41 outputs after verifying the complete file receipt. It reparsed all 126 records in 0.380 seconds and retained exactly 124 valid tasks, 1,101 unique audio core seconds and the same two pending final-window tasks. Whole-source completion, independent audio quality, immutable revision and approvals remain false/zero. This is a local reanalysis of recorded cloud evidence, not new inference or new footage. Archived files and conclusions were left unchanged; the check is recorded separately in `release-review/open-model-review-20261010/companion-audio-coverage-archive-verification.json`.

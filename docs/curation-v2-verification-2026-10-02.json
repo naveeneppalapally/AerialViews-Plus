@@ -1,0 +1,50 @@
+{
+  "version_code": 105,
+  "github_debug_version_name": "1.3",
+  "beta_flavor_version_name": "1.3-beta1",
+  "measurement_kind": "LOCAL_SOFTWARE_VERIFICATION_WITH_SYNTHETIC_MEDIA",
+  "v2_python_tests": {
+    "tests": 34,
+    "failures": 0
+  },
+  "retained_python_tests": {
+    "tests": 16,
+    "failures": 0
+  },
+  "android_jvm_tests": {
+    "tests": 400,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "selected_emulator_tests": {
+    "tests": 7,
+    "failures": 0,
+    "android_tv_api": 34
+  },
+  "new_certified_approved_minutes": 0,
+  "delivered_exceptional_minutes": null,
+  "new_live_gemini_calls": 0,
+  "kaggle_gpu_hours_consumed_by_this_work": 0,
+  "real_reference_evaluation": "NOT_RUN_NO_REVIEWED_PERMITTED_REFERENCE_SET",
+  "remote_dataset_roundtrip": "MOCKED_ONLY_FUTURE_ISOLATED_LIVE_TEST_REQUIRED",
+  "kaggle_workflow_dispatch_ready": false,
+  "apk_sha256": "e692e59c72782b7b7a701212b95ee73e2446e23de1e002f88c25d4999dcafc04",
+  "artifact_checksums": {
+    "kaggle-next-review.zip": "42a2238a671a74f5882608722354c771e891dfe7541949ed99157d5f2eac23f6",
+    "aerialviews-isolated-instrumentation.log": "df7ddebabc8985752a2aab25a1a2f2d11c8d2b8275e587499b680250413cf9a4",
+    "aerialviews-android-release-review.log": "51936ce7eb5d9356451e5d069be907cc61fd4fda4f3db0044467711d12665b35",
+    "aerialviews-curation-v2-tests.log": "14dffbbb2409728a28c409d4712115a2dd9a058bc2c6158655e47514df45b8af",
+    "AerialViews-Plus-1.3-instrumentation.apk": "05222bdf74740809b4951362c4c475e8783a0efb3d7080cdeccce411a7eabde6",
+    "AerialViews-Plus-1.3-github-debug.apk": "e692e59c72782b7b7a701212b95ee73e2446e23de1e002f88c25d4999dcafc04"
+  },
+  "remaining_release_gates": [
+    "Permitted originals and custom delivery",
+    "Full creator/footage-family-disjoint AV reference labels",
+    "Confirmed Kaggle eligibility/balance/reset/code and artifact licenses",
+    "One free Gemini project/model/quotas/current API clock and allowance accounting",
+    "Private Dataset interruption/retrieval/checksum/version test",
+    "Production-TV rendered pixels/audible boundaries/network buffering/fades/composition/color"
+  ],
+  "preservation": "Legacy worker/catalog/research retained; no jobs stopped/restarted, kernel pushed, production publication, or user-device deployment"
+}

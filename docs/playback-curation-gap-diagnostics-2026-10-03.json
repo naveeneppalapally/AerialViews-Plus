@@ -1,0 +1,131 @@
+{
+  "measurement_kind": "SYNTHETIC_INTERVAL_AND_ANALYTICAL_GEOMETRY_WITH_LOCAL_CATALOG_INVENTORY",
+  "exhaustive_subtraction_cases": 56320,
+  "eight_minute_partition_lengths_checked": 3427,
+  "named_synthetic_examples": {
+    "completed_eight_minutes": [
+      [
+        735000,
+        1110000
+      ]
+    ],
+    "clean_stop_after_165_seconds": [
+      [
+        420000,
+        1110000
+      ]
+    ],
+    "forward_seek_keeps_gap": [
+      [
+        315000,
+        555000
+      ],
+      [
+        615000,
+        1110000
+      ]
+    ],
+    "nine_minutes_avoids_one_minute_tail": [
+      [
+        0,
+        360000
+      ],
+      [
+        360000,
+        540000
+      ]
+    ],
+    "eight_minutes_plus_one_ms": [
+      [
+        0,
+        300001
+      ],
+      [
+        300001,
+        480001
+      ]
+    ],
+    "five_minute_cap_cannot_cover_five_and_half_minutes_with_three_minute_portions": null,
+    "bad_middle_keeps_two_islands": [
+      [
+        0,
+        600000
+      ],
+      [
+        650000,
+        1300000
+      ]
+    ],
+    "unseen_short_tail_is_retained_but_not_initially_eligible": [
+      [
+        480000,
+        540000
+      ]
+    ],
+    "active_lease_blocks_only_selected_portion": [
+      [
+        735000,
+        1110000
+      ]
+    ]
+  },
+  "current_pure_catalog_merge_counterexample": {
+    "overlapping_legacy_refinement_rejected": true,
+    "error": "Overlapping source intervals require reconciliation"
+  },
+  "analytical_geometry_square_pixels_unrotated": [
+    {
+      "source_aspect": "16:9",
+      "fit_size_on_1280x720": [
+        1280,
+        720
+      ],
+      "center_zoom_area_cropped_percent": 0.0,
+      "stretch_horizontal_to_vertical_scale_ratio": 1.0
+    },
+    {
+      "source_aspect": "4:3",
+      "fit_size_on_1280x720": [
+        960.0,
+        720
+      ],
+      "center_zoom_area_cropped_percent": 25.0,
+      "stretch_horizontal_to_vertical_scale_ratio": 1.3333333333333333
+    },
+    {
+      "source_aspect": "2.39:1",
+      "fit_size_on_1280x720": [
+        1280,
+        535.5648535564853
+      ],
+      "center_zoom_area_cropped_percent": 25.615992561599267,
+      "stretch_horizontal_to_vertical_scale_ratio": 0.7438400743840073
+    },
+    {
+      "source_aspect": "9:16",
+      "fit_size_on_1280x720": [
+        405.0,
+        720
+      ],
+      "center_zoom_area_cropped_percent": 68.359375,
+      "stretch_horizontal_to_vertical_scale_ratio": 3.1604938271604937
+    }
+  ],
+  "catalog_inventory": {
+    "generation": "863cae920e0428cf7f396e9b98a3956ef4df84ee639d4ab5899e3b327aff12dd",
+    "segments": 48,
+    "nominal_hours": 182.01805555555555,
+    "longer_than_eight_minutes": 35,
+    "statuses": {
+      "LEGACY_REVIEW_REQUIRED": 22,
+      "LEGACY_PROVISIONAL": 26
+    }
+  },
+  "limits": [
+    "Not an implemented Android scheduler or history migration",
+    "No decoder, optical geometry, real watched-time or crash-recovery measurement",
+    "No footage inspected or classified; no new approvals or published fixtures",
+    "Clean-stop example omits the measured renderer/audio uncertainty guard",
+    "Minimum duration for delivery portions is a proposed interpretation of viewing policy"
+  ]
+}

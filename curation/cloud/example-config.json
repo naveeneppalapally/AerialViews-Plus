@@ -1,0 +1,34 @@
+{
+  "rounds": 3,
+  "candidates_per_target": 20,
+  "max_seconds": 7200,
+  "max_jobs": 100,
+  "discovery_targets": [
+    "ytsearch20:4K continuous drone Norway fjord slow aerial",
+    "ytsearch20:4K ocean beach continuous drone no music",
+    "ytsearch20:4K forest snow mountains slow drone",
+    "ytsearch20:4K city skyline continuous aerial",
+    "ytsearch20:4K earth from space continuous orbital footage"
+  ],
+  "proposal_window_ms": 1200000,
+  "boundary_margin_ms": 1000,
+  "stream_timeout_seconds": 180,
+  "settings": {
+    "model": "gemini-3.8-flash",
+    "model_revision": "REPLACE_WITH_ACCOUNT_CONFIRMED_MODEL_VERSION",
+    "fps": 1,
+    "resolution": "HIGH",
+    "generation": {
+      "temperature": 0,
+      "maxOutputTokens": 4096
+    },
+    "max_subdivision_ms": 300000,
+    "probe_reservation_estimate_tokens": 100000
+  },
+  "limits": null,
+  "docs_reviewed_at": null,
+  "allowance_accounting_verified": false,
+  "checkpoint_store": null,
+  "kaggle_workload_eligibility_verified_at": null,
+  "dependency_license_review": null
+}
