@@ -5,14 +5,9 @@ import android.hardware.display.DisplayManager
 import android.util.Log
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
-import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.workDataOf
 import com.neilturner.aerialviews.models.prefs.AmazonVideoPrefs
 import com.neilturner.aerialviews.models.prefs.AppleVideoPrefs
 import com.neilturner.aerialviews.models.prefs.Comm1VideoPrefs
@@ -26,16 +21,6 @@ import com.neilturner.aerialviews.models.prefs.SambaMediaPrefs2
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs2
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
-import java.time.Duration
-import java.time.LocalTime
-import java.time.ZonedDateTime
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import timber.log.Timber
 
 object YouTubeFeature {
     const val DAILY_REFRESH_WORK_NAME = "youtube_daily_refresh"
@@ -48,49 +33,14 @@ object YouTubeFeature {
     private var initialized = false
 
     fun isInitialized() = initialized
-    private val featureScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     fun initialize(context: Context) {
         if (initialized) return
         initialized = true
         val appContext = context.applicationContext
-        featureScope.launch(Dispatchers.IO) {
-            try {
-                repository(appContext)
-                initializePreferences(appContext)
-                scheduleAutomaticRefresh(appContext)
-                NewPipeHelper.init()
-                Timber.tag(TAG).d("NewPipe initialized")
-            } catch (exception: Exception) {
-                Timber.tag(TAG).e(exception, "YouTube feature initialization failed")
-            }
-        }
-
-        featureScope.launch(Dispatchers.IO) {
-            delay(INITIAL_PREWARM_DELAY_MS)
-            preWarmIfNeeded(this)
-        }
-    }
-
-    fun preWarmIfNeeded(scope: CoroutineScope) {
-        val currentRepository = repository ?: return
-        scope.launch(Dispatchers.IO) {
-            try {
-                val cacheSize = currentRepository.getCacheSize()
-                if (cacheSize < MIN_PREWARM_CACHE_SIZE) {
-                    Timber.tag(TAG).d("Cache cold (%s videos), pre-warming", cacheSize)
-                    // skipIfPopulated: the startup worker (or another prewarm)
-                    // may already be filling; re-check under the lock instead
-                    // of queueing a duplicate 25-query search behind it.
-                    currentRepository.refreshSearchResults(skipIfPopulated = true)
-                    Timber.tag(TAG).d("Pre-warm complete")
-                } else {
-                    Timber.tag(TAG).d("Cache warm (%s videos), skipping pre-warm", cacheSize)
-                }
-            } catch (exception: Exception) {
-                Timber.tag(TAG).w(exception, "Pre-warm failed")
-            }
-        }
+        initializePreferences(appContext)
+        NewPipeHelper.init()
+        scheduleAutomaticRefresh(appContext)
     }
 
     fun repository(context: Context): YouTubeSourceRepository {
@@ -107,37 +57,13 @@ object YouTubeFeature {
             }
     }
 
-    fun requestImmediateRefresh(
-        context: Context,
-        forceSearchRefresh: Boolean = true,
-    ) {
-        if (forceSearchRefresh) {
-            markCountPending()
-        }
-
-        val constraints =
-            Constraints
-                .Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-        val request =
-            OneTimeWorkRequestBuilder<YouTubeRefreshWorker>()
-                .setConstraints(constraints)
-                .setInputData(
-                    workDataOf(YouTubeRefreshWorker.KEY_FORCE_SEARCH_REFRESH to forceSearchRefresh),
-                )
-                .addTag(ON_DEMAND_REFRESH_WORK_NAME)
-                .build()
-
-        val workManager = WorkManager.getInstance(context.applicationContext)
-
-        workManager
-            .enqueueUniqueWork(
-                ON_DEMAND_REFRESH_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                request,
-            )
+    @Suppress("UNUSED_PARAMETER") // Retain callers from older source settings; refresh is catalog-only now.
+    fun requestImmediateRefresh(context: Context, forceSearchRefresh: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<YouTubeRefreshWorker>()
+            .addTag(ON_DEMAND_REFRESH_WORK_NAME)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            ON_DEMAND_REFRESH_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
     }
 
     fun markCountPending() {
@@ -167,57 +93,10 @@ object YouTubeFeature {
 
     private fun scheduleAutomaticRefresh(context: Context) {
         val workManager = WorkManager.getInstance(context)
-        val constraints =
-            Constraints
-                .Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-        val dailyRequest =
-            PeriodicWorkRequestBuilder<YouTubeRefreshWorker>(1, TimeUnit.DAYS)
-                .setInitialDelay(millisecondsUntilNextThreeAm(), TimeUnit.MILLISECONDS)
-                .setConstraints(constraints)
-                .setInputData(
-                    workDataOf(YouTubeRefreshWorker.KEY_FORCE_SEARCH_REFRESH to true),
-                )
-                .addTag(DAILY_REFRESH_WORK_NAME)
-                .build()
-
-        val streamRequest =
-            PeriodicWorkRequestBuilder<YouTubeRefreshWorker>(STREAM_REFRESH_INTERVAL_MINUTES, TimeUnit.MINUTES)
-                .setInitialDelay(STREAM_REFRESH_INITIAL_DELAY_MINUTES, TimeUnit.MINUTES)
-                .setConstraints(constraints)
-                .setInputData(
-                    workDataOf(YouTubeRefreshWorker.KEY_FORCE_SEARCH_REFRESH to false),
-                )
-                .addTag(STREAM_REFRESH_WORK_NAME)
-                .build()
-
-        val startupRequest =
-            OneTimeWorkRequestBuilder<YouTubeRefreshWorker>()
-                .setInitialDelay(STARTUP_REFRESH_INITIAL_DELAY_SECONDS, TimeUnit.SECONDS)
-                .setConstraints(constraints)
-                .setInputData(
-                    workDataOf(YouTubeRefreshWorker.KEY_FORCE_SEARCH_REFRESH to false),
-                )
-                .addTag(STARTUP_REFRESH_WORK_NAME)
-                .build()
-
-        workManager.enqueueUniquePeriodicWork(
-            DAILY_REFRESH_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
-            dailyRequest,
-        )
-        workManager.enqueueUniquePeriodicWork(
-            STREAM_REFRESH_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
-            streamRequest,
-        )
-        workManager.enqueueUniqueWork(
-            STARTUP_REFRESH_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
-            startupRequest,
-        )
+        // Retire device discovery scheduled by earlier installs. Stream extraction stays on demand.
+        listOf(DAILY_REFRESH_WORK_NAME, STREAM_REFRESH_WORK_NAME, STARTUP_REFRESH_WORK_NAME)
+            .forEach { workManager.cancelUniqueWork(it) }
+        requestImmediateRefresh(context)
     }
 
     private fun initializePreferences(context: Context) {
@@ -294,20 +173,6 @@ object YouTubeFeature {
             ?: FULL_HD_HEIGHT
     }
 
-    private fun millisecondsUntilNextThreeAm(): Long {
-        val now = ZonedDateTime.now()
-        var nextRun = now.with(LocalTime.of(3, 0)).withSecond(0).withNano(0)
-        if (!nextRun.isAfter(now)) {
-            nextRun = nextRun.plusDays(1)
-        }
-        return Duration.between(now, nextRun).toMillis().coerceAtLeast(0L)
-    }
-
-    private const val STREAM_REFRESH_INTERVAL_MINUTES = 330L
-    private const val STREAM_REFRESH_INITIAL_DELAY_MINUTES = 15L
-    private const val STARTUP_REFRESH_INITIAL_DELAY_SECONDS = 90L
-    private const val MIN_PREWARM_CACHE_SIZE = 10
-    private const val INITIAL_PREWARM_DELAY_MS = 10_000L
     private const val KEY_QUALITY_INITIALIZED = "yt_quality_initialized"
     private const val KEY_QUALITY_USER_SELECTED = "yt_quality_user_selected"
     private const val PENDING_CACHE_COUNT = "-1"

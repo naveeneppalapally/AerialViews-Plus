@@ -723,6 +723,24 @@ internal class YouTubeSourceRepositoryTest {
             ),
         )
 
+    @Test
+    @DisplayName("Production refresh remains local and preserves cached rows without search or extraction")
+    fun productionRefreshIsCatalogOnly() = runTest {
+        val rows = buildEntries(System.currentTimeMillis())
+        val dao = FakeYouTubeCacheDao(rows)
+        val extractor = FakeStreamExtractor()
+        val repository = YouTubeSourceRepository(context = mockPackageContext(), cacheDao = dao,
+            watchHistoryDao = FakeYouTubeWatchHistoryDao(), sharedPreferences = freshPrefs(), extractor = extractor)
+        withContext(Dispatchers.Default) {
+            withTimeout(2_000) {
+                assertEquals(rows.map { it.videoId }.toSet(), repository.refreshSearchResults().map { it.videoId }.toSet())
+                repository.triggerFullLibraryRebuild()
+            }
+        }
+        assertEquals(rows.map { it.videoId }.toSet(), dao.getAllGood().map { it.videoId }.toSet())
+        assertEquals(0, extractor.extractionCalls)
+    }
+
     private fun mockPackageContext(): Context {        val packageManager = mockk<PackageManager>()
         val packageInfo = mockk<PackageInfo>()
         every { packageInfo.longVersionCode } returns 1L

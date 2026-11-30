@@ -16,6 +16,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.source.ClippingMediaSource
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -226,7 +228,19 @@ object VideoPlayerHelper {
             } else {
                 createMediaSource(context, mediaItem, media.source)
             }
-        setMediaSourceWithOptionalStart(player, mediaSource, startPositionMs)
+        if (media.metadata.approvedSegmentId.isNotBlank()) {
+            val start = media.metadata.approvedStartMs
+            val end = media.metadata.approvedEndMs
+            // Admission owns the 180-second policy and explicit legacy exceptions.
+            // Playback must honor every admitted positive interval, including shorter legacy windows.
+            require(start >= 0 && end > start && end <= Long.MAX_VALUE / 1000)
+            // Clip AFTER merging: video and audio share the same authoritative timeline.
+            val clipped = ClippingMediaSource(mediaSource, start * 1000, end * 1000)
+            player.setSeekParameters(SeekParameters.EXACT)
+            player.setMediaSource(clipped, 0L)
+        } else {
+            setMediaSourceWithOptionalStart(player, mediaSource, startPositionMs)
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -365,6 +379,9 @@ object VideoPlayerHelper {
         media: AerialMedia,
         prefs: GeneralPrefs,
     ): Pair<Long, Long> {
+        if (media.metadata.approvedSegmentId.isNotBlank()) {
+            return Pair(0L, media.metadata.approvedEndMs - media.metadata.approvedStartMs)
+        }
         val type = media.source
         val metadataDurationMs = media.metadata.exif.durationSeconds?.toLong()?.times(1000) ?: 0L
         val effectiveDuration = if (player.duration > 0) player.duration else metadataDurationMs

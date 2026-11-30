@@ -38,9 +38,9 @@ android {
         applicationId = "com.naveen.aerialviewsplus"
         minSdk = 23 // Android v6
         targetSdk = 37
-        versionCode = 104
-        versionName = "1.2"
-        betaVersion = "-beta12"
+        versionCode = 106
+        versionName = "1.4"
+        betaVersion = "-beta1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -110,6 +110,12 @@ android {
             manifestPlaceholders["crashlyticsCollectionEnabled"] = true
             manifestPlaceholders["performanceCollectionEnabled"] = true
         }
+    }
+
+    androidResources {
+        // AGP treats .json.gz as the same logical asset as .json. Keep both
+        // release artifacts in source, but package the reviewed JSON and .gzip.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:*.json.gz"
     }
 
     packaging {

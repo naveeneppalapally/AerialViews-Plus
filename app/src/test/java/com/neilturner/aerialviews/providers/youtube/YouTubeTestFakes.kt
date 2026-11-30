@@ -151,6 +151,8 @@ internal class FakeYouTubeWatchHistoryDao : YouTubeWatchHistoryDao {
     private val history = mutableListOf<YouTubeWatchHistoryEntity>()
     private var nextHistoryId = 1L
 
+    override suspend fun allRetainedVideoIds(): List<String> = history.map { it.videoId }.distinct()
+
     override suspend fun insert(entry: YouTubeWatchHistoryEntity) {
         history += entry.copy(historyId = nextHistoryId++)
     }

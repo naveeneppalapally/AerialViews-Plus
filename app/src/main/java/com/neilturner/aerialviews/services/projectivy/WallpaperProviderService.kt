@@ -140,7 +140,7 @@ class WallpaperProviderService : Service() {
         if (!forceRefresh) {
             synchronized(wallpaperCacheLock) {
                 val now = System.currentTimeMillis()
-                if (cachedWallpapers.isNotEmpty() && now - cachedWallpapersAt < WALLPAPER_REUSE_WINDOW_MS) {
+                if (cachedWallpapers.isNotEmpty() && !YouTubeVideoPrefs.approvedOnly && now - cachedWallpapersAt < WALLPAPER_REUSE_WINDOW_MS) {
                     Timber.i("Reusing cached Projectivy wallpapers: %s", cachedWallpapers.size)
                     return cachedWallpapers
                 }
@@ -561,7 +561,7 @@ class WallpaperProviderService : Service() {
         invalidateWallpaperCacheIfConfigChanged()
         synchronized(wallpaperCacheLock) {
             val now = System.currentTimeMillis()
-            if (cachedWallpapers.isNotEmpty() && now - cachedWallpapersAt < WALLPAPER_REUSE_WINDOW_MS) {
+            if (cachedWallpapers.isNotEmpty() && !YouTubeVideoPrefs.approvedOnly && now - cachedWallpapersAt < WALLPAPER_REUSE_WINDOW_MS) {
                 return cachedWallpapers
             }
         }
@@ -571,7 +571,7 @@ class WallpaperProviderService : Service() {
                 // Double check cache inside mutex
                 synchronized(wallpaperCacheLock) {
                     val now = System.currentTimeMillis()
-                    if (cachedWallpapers.isNotEmpty() && now - cachedWallpapersAt < WALLPAPER_REUSE_WINDOW_MS) {
+                    if (cachedWallpapers.isNotEmpty() && !YouTubeVideoPrefs.approvedOnly && now - cachedWallpapersAt < WALLPAPER_REUSE_WINDOW_MS) {
                         return@runBlocking if (ProjectivyPrefs.shuffleVideos) cachedWallpapers.shuffled() else cachedWallpapers
                     }
                 }
@@ -611,11 +611,8 @@ class WallpaperProviderService : Service() {
                     }",
                 )
 
-                val youtubeProviderEnabled =
-                    enabledProviders.any { provider ->
-                        provider is YouTubeMediaProvider
-                    }
-                if (providerMediaBatches.none { (_, media) -> media.isNotEmpty() } && youtubeProviderEnabled) {
+                val youtubeProviderEnabled = enabledProviders.any { it is YouTubeMediaProvider }
+                if (providerMediaBatches.none { (_, media) -> media.isNotEmpty() } && youtubeProviderEnabled && !YouTubeVideoPrefs.approvedOnly) {
                     Timber.w("Projectivy providers returned no media; using YouTube bootstrap fallback list")
                     providerMediaBatches = listOf(PROJECTIVY_BOOTSTRAP_PROVIDER_KEY to projectivyBootstrapMedia())
                 }
@@ -646,7 +643,7 @@ class WallpaperProviderService : Service() {
 
                 if (wallpapers.isEmpty()) {
                     synchronized(wallpaperCacheLock) {
-                        if (cachedWallpapers.isNotEmpty()) {
+                        if (cachedWallpapers.isNotEmpty() && !YouTubeVideoPrefs.approvedOnly) {
                             Timber.w("Projectivy refresh produced empty wallpapers; reusing previous cache without extending cache TTL")
                             return@withLock cachedWallpapers
                         }
@@ -805,6 +802,16 @@ class WallpaperProviderService : Service() {
                         if (resolvedUrl.isNullOrBlank()) {
                             null
                         } else {
+                            if (indexed.value.metadata.approvedSegmentId.isNotBlank()) {
+                                val curated = com.neilturner.aerialviews.providers.curated.CuratedRepository.get(applicationContext)
+                                try {
+                                    val execution = curated.reserve(indexed.value)
+                                    curated.arm(execution)
+                                    curated.abandon(execution) // Host offers no reliable rendered-span callback.
+                                } catch (error: com.neilturner.aerialviews.providers.curated.FootageUnavailable) {
+                                    return@async null
+                                }
+                            }
                             indexed.index to
                                 indexed.value.copy(
                                     uri = Uri.parse(resolvedUrl),
@@ -892,6 +899,9 @@ class WallpaperProviderService : Service() {
     }
 
     private fun buildProjectivyYouTubeTimeFragment(media: AerialMedia): String? {
+        if (media.metadata.approvedSegmentId.isNotBlank()) {
+            return "t=${media.metadata.approvedStartMs / 1000.0},${media.metadata.approvedEndMs / 1000.0}"
+        }
         val knownDurationSeconds = media.metadata.exif.durationSeconds?.toLong()?.takeIf { it > 0L } ?: 0L
         val playbackWindow = resolveProjectivyYouTubePlaybackWindow(media, knownDurationSeconds)
         val adjustedStartSeconds =
@@ -913,6 +923,9 @@ class WallpaperProviderService : Service() {
         media: AerialMedia,
         knownDurationSeconds: Long,
     ): ProjectivyPlaybackWindow {
+        if (media.metadata.approvedSegmentId.isNotBlank()) {
+            return ProjectivyPlaybackWindow(media.metadata.approvedStartMs / 1000, media.metadata.approvedEndMs / 1000)
+        }
         val youtubeMode = YouTubeVideoPrefs.playbackLengthMode.trim().lowercase()
         val youtubeMaxLengthSeconds = YouTubeVideoPrefs.playbackMaxMinutes.toLong() * 60L
 

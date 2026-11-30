@@ -27,6 +27,10 @@ data class AerialMediaMetadata(
     var endTimeSeconds: Int = 0,
     var consumedSegmentsMask: Long = 0L,
     var oledBurnInSafe: Boolean = true,
+    var approvedEvidenceIdentity: String = "",
+    var approvedSegmentId: String = "",
+    var approvedStartMs: Long = 0,
+    var approvedEndMs: Long = 0,
 )
 
 data class AerialExifMetadata(

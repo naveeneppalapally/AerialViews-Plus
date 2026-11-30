@@ -161,8 +161,8 @@
     <string name="sources_custom_feed_title">Custom feeds</string>
     <string name="sources_custom_feed_summary">Add expansion packs from Jetson Creative or a custom feed of media with descriptions</string>
 
-    <string name="sources_youtube_title">YouTube search</string>
-    <string name="sources_youtube_summary">Search YouTube on-device and cache ambient videos for screensaver playback</string>
+    <string name="sources_youtube_title">Curated YouTube videos</string>
+    <string name="sources_youtube_summary">Stream catalog segments selected by your enabled categories</string>
     <string name="sources_mode_category_title">Playback mode</string>
     <string name="sources_mode_title">Video source mode</string>
     <string name="sources_mode_summary">Choose AerialViews only, YouTube only, or both together</string>
@@ -212,7 +212,7 @@
     <string name="youtube_query_title">Base Search Theme</string>
     <string name="youtube_query_default_value">4K aerial nature ambient</string>
     <string name="youtube_content_categories_title">Content Categories</string>
-    <string name="youtube_content_categories_summary">Choose what types of videos appear</string>
+    <string name="youtube_content_categories_summary">Choose which catalog categories can play</string>
     <string name="youtube_category_nature_title">Nature and Landscapes</string>
     <string name="youtube_category_nature_summary">Forests, mountains, rivers, countryside</string>
     <string name="youtube_category_animals_title">Wildlife and Animals</string>
@@ -241,8 +241,8 @@
     <string name="youtube_count_pending_summary">Searching in background…</string>
     <string name="youtube_shuffle_title">Shuffle Playback</string>
     <string name="youtube_refresh_now_title">Refresh Now</string>
-    <string name="youtube_refresh_now_summary">Rebuild your YouTube library now</string>
-    <string name="youtube_cache_count_title">YouTube library</string>
+    <string name="youtube_refresh_now_summary">Reload the installed curated catalog</string>
+    <string name="youtube_cache_count_title">Curated catalog</string>
     <string name="youtube_cache_count_summary">Videos in library: %1$d</string>
     <string name="youtube_cache_count_summary_updated">Videos in library: %1$d · updated %2$s</string>
     <string name="youtube_cache_empty_retry">Library is empty. Tap Refresh Now to build it.</string>
@@ -1056,4 +1056,7 @@
     <string name="home_update_downloading">Downloading… %1$d%%</string>
     <string name="home_update_downloaded">Download complete — opening installer…</string>
 
+    <string name="youtube_catalog_hours_summary">Total: %1$.1f hours (%2$d segments) • %3$.1f hours enabled</string>
+    <string name="youtube_catalog_count_loading">Reading catalog…</string>
+    <string name="youtube_catalog_count_unavailable">Catalog unavailable. Try Refresh Now.</string>
 </resources>

@@ -537,6 +537,21 @@ class ScreenController(
             return
         }
 
+        if (upcomingMedia.metadata.approvedSegmentId.isNotBlank()) {
+            preloadJob = mainScope.launch {
+                try {
+                    kotlinx.coroutines.withTimeout(25_000) {
+                        com.neilturner.aerialviews.providers.curated.CuratedRepository.get(context).preloadPlayback(upcomingMedia)
+                    }
+                } catch (exception: kotlinx.coroutines.CancellationException) {
+                    throw exception
+                } catch (exception: Exception) {
+                    Timber.w(exception, "Catalog stream preload failed for segment=%s", upcomingMedia.metadata.approvedSegmentId)
+                }
+            }
+            return
+        }
+
         val sourceUri = upcomingMedia.uri.toString()
         if (!isYouTubePageUrl(sourceUri)) {
             preloadedNextSourceUri = sourceUri
@@ -608,12 +623,7 @@ class ScreenController(
                 val refreshedPlaylist =
                     withContext(Dispatchers.IO) {
                         runCatching {
-                            if (YouTubeVideoPrefs.enabled) {
-                                // Stream-URL-only refresh: a full search rebuild on every
-                                // playlist wrap drained battery/data and contended the
-                                // refresh mutex. Daily worker covers full refreshes.
-                                YouTubeFeature.repository(context).warmCache(forceSearchRefresh = false)
-                            }
+
                             MediaService(context).fetchMedia().mediaPlaylist
                         }.onFailure { exception ->
                             Timber.w(exception, "Failed to prebuild next playlist")
@@ -785,7 +795,7 @@ class ScreenController(
         val nextMedia =
             when {
                 explicitSkip && previousItem -> playlist.previousItem()
-                !explicitSkip && GeneralPrefs.loopUntilSkipped && currentMedia != null -> currentMedia!!
+                !explicitSkip && GeneralPrefs.loopUntilSkipped && currentMedia != null && currentMedia!!.metadata.approvedSegmentId.isBlank() -> currentMedia!!
                 else -> nextPlaylistItem()
             }
         explicitSkip = false
@@ -834,6 +844,12 @@ class ScreenController(
     private fun showLoadingError() {
         val shouldRetryYouTube = shouldShowYouTubeLoadingMessage()
         loadingText.text = resources.getString(R.string.loading_error)
+        if (YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
+            mainScope.launch {
+                loadingText.text = runCatching { com.neilturner.aerialviews.providers.curated.CuratedRepository.get(context).unavailableMessage() }
+                    .getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
+            }
+        }
         loadingSpinner.visibility = View.GONE
 
         if (shouldRetryYouTube) {
@@ -848,7 +864,7 @@ class ScreenController(
         if (!YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
             return false
         }
-        return true
+        return false // Exhaustion is explicit; catalog review/additions require a new fetch.
     }
 
     private fun scheduleYouTubePlaylistRetry() {
@@ -1307,6 +1323,24 @@ class ScreenController(
         }
 
         fadeInNextItem()
+    }
+
+    override fun onApprovedFootageExhausted() {
+        mainScope.launch {
+            val result = withContext(Dispatchers.IO) { MediaService(context).fetchMedia() }
+            if (result.mediaPlaylist.size > 0) {
+                playlist = result.mediaPlaylist
+                loadItem(playlist.nextItem())
+            } else {
+                videoPlayer.stop()
+                videoViewBinding.root.visibility = View.INVISIBLE
+                loadingView.visibility = View.VISIBLE
+                loadingText.text = runCatching { com.neilturner.aerialviews.providers.curated.CuratedRepository.get(context).unavailableMessage() }
+                    .getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
+                loadingSpinner.visibility = View.GONE
+                initialPlaylistRetryJob?.cancel()
+            }
+        }
     }
 
     override fun onVideoError() = handleError()

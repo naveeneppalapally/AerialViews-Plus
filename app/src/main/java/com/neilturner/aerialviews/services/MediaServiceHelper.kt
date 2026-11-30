@@ -1,17 +1,32 @@
 package com.neilturner.aerialviews.services
 
-import com.neilturner.aerialviews.models.music.MusicTrack
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
+import com.neilturner.aerialviews.models.enums.ProviderSourceType
+import com.neilturner.aerialviews.models.music.MusicTrack
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.providers.MediaProvider
 import com.neilturner.aerialviews.providers.ProviderFetchResult
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.utils.parallelForEach
-import timber.log.Timber
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import timber.log.Timber
 
 internal object MediaServiceHelper {
+    internal data class ProviderError(
+        val providerType: ProviderSourceType,
+        val providerName: String,
+        val message: String,
+    )
+
+    internal data class ProviderContentResult(
+        val media: List<AerialMedia>,
+        val tracks: List<MusicTrack>,
+        val errors: List<ProviderError> = emptyList(),
+    )
+
     suspend fun addMetadataToManifestVideos(
         media: List<AerialMedia>,
         providers: List<MediaProvider>,
@@ -19,8 +34,9 @@ internal object MediaServiceHelper {
         val matched = CopyOnWriteArrayList<AerialMedia>()
         val unmatched = CopyOnWriteArrayList<AerialMedia>()
 
-        // Let each provider enrich the media list with metadata
-        var enrichedMedia = media
+        // Approved identity/bounds belong to the catalog, never filename enrichment.
+        val approved = media.filter { it.metadata.approvedSegmentId.isNotBlank() }
+        var enrichedMedia = media.filter { it.metadata.approvedSegmentId.isBlank() }
         providers.forEach {
             try {
                 enrichedMedia = it.fetchMetadata(enrichedMedia)
@@ -30,7 +46,7 @@ internal object MediaServiceHelper {
         }
 
         // Split into matched (has metadata) and unmatched
-        enrichedMedia.forEach { video ->
+        (enrichedMedia + approved).forEach { video ->
             if (video.metadata.shortDescription.isNotEmpty() || video.metadata.pointsOfInterest.isNotEmpty()) {
                 matched.add(video)
             } else {
@@ -42,25 +58,62 @@ internal object MediaServiceHelper {
     }
 
     suspend fun buildProviderContent(providers: List<MediaProvider>): Pair<List<AerialMedia>, List<MusicTrack>> {
+        val result = buildProviderContentWithErrors(providers)
+        return Pair(result.media, result.tracks)
+    }
+
+    suspend fun buildProviderContentWithErrors(providers: List<MediaProvider>): ProviderContentResult {
         val media = CopyOnWriteArrayList<AerialMedia>()
         val tracks = CopyOnWriteArrayList<MusicTrack>()
+        val errors = CopyOnWriteArrayList<ProviderError>()
 
         providers
             .filter { it.enabled }
-            .parallelForEach {
+            .parallelForEach { provider ->
+                val providerName = provider::class.java.simpleName.ifBlank { provider.type.name }
                 try {
-                    it.prepare()
-                    when (val result = it.fetch()) {
+                    provider.prepare()
+                    when (val result = provider.fetch()) {
                         is ProviderFetchResult.Success -> media.addAll(result.media)
-                        is ProviderFetchResult.Error -> Timber.w("Provider ${it.type} returned error: ${result.message}")
+                        is ProviderFetchResult.Error -> {
+                            Timber.w("Provider %s (%s) returned error: %s", providerName, provider.type, result.message)
+                            errors.add(ProviderError(provider.type, providerName, result.message))
+                        }
                     }
-                    tracks.addAll(it.fetchMusic())
+                    tracks.addAll(provider.fetchMusic())
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (ex: Exception) {
-                    Timber.e(ex, "Exception while fetching media from ${it.type}")
-                    // FirebaseHelper.logExceptionIfRecent(ex)
+                    Timber.e(ex, "Exception while fetching media from %s (%s)", providerName, provider.type)
+                    errors.add(
+                        ProviderError(
+                            providerType = provider.type,
+                            providerName = providerName,
+                            message = ex.message?.takeIf { it.isNotBlank() } ?: "Provider failed unexpectedly",
+                        ),
+                    )
                 }
             }
-        return Pair(media, tracks)
+        return ProviderContentResult(
+            media = media.toList(),
+            tracks = tracks.toList(),
+            errors = errors.toList(),
+        )
+    }
+
+    fun filterAvailableYouTubeMedia(media: List<AerialMedia>): List<AerialMedia> {
+        if (media.none { it.source == AerialMediaSource.YOUTUBE }) {
+            return media
+        }
+        val youtubeUnavailable = YouTubeThrottling.isYouTubeUnavailable()
+        return media.filterNot { item ->
+            if (item.source != AerialMediaSource.YOUTUBE) {
+                return@filterNot false
+            }
+            youtubeUnavailable ||
+                YouTubeThrottling.isVideoSuppressed(item.uri.toString()) ||
+                YouTubeThrottling.isVideoSuppressed(item.metadata.exif.description.orEmpty())
+        }
     }
 
     fun weightedInterleavedShuffle(

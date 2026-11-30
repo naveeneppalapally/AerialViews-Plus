@@ -47,7 +47,7 @@ class YouTubeSourceRepository(
     private val cacheDao: YouTubeCacheDao,
     private val watchHistoryDao: YouTubeWatchHistoryDao,
     private val sharedPreferences: SharedPreferences,
-    private val searcher: VideoSearcher = NewPipeVideoSearcher(),
+    private val searcher: VideoSearcher = NoDeviceVideoSearcher,
     extractor: StreamExtractor? = null,
 ) {
     // Lazy so constructing the repository never touches the network stack or
@@ -1059,6 +1059,8 @@ class YouTubeSourceRepository(
         replaceExistingCache: Boolean = false,
         skipIfPopulated: Boolean = false,
     ): List<YouTubeCacheEntity> {
+        // Compatibility calls cannot delete/refill the legacy cache or start TV search trials.
+        if (searcher === NoDeviceVideoSearcher) return cacheDao.getAllGood()
         return refreshMutex.withLock {
             // Deduplicate automatic cold fills. Several triggers race on an
             // empty cache — the 10s prewarm, the 90s startup worker, a
@@ -1079,6 +1081,7 @@ class YouTubeSourceRepository(
     private suspend fun performLoadFreshSearchResults(
         replaceExistingCache: Boolean = false,
     ): List<YouTubeCacheEntity> {
+        if (searcher === NoDeviceVideoSearcher) return cacheDao.getAllGood()
         if (enabledCategoryKeys().isEmpty()) {
             Timber.tag(TAG).w(
                 "All YouTube categories are disabled; using fallback discovery categories to avoid an empty playlist",
@@ -2035,6 +2038,8 @@ class YouTubeSourceRepository(
         bypassCooldown: Boolean = false,
         replaceExistingCacheOverride: Boolean? = null,
     ) {
+        // Legacy playback/bootstrap paths must never refill by searching on the TV.
+        if (searcher === NoDeviceVideoSearcher) return
         val now = System.currentTimeMillis()
         if (!bypassCooldown && now - lastBackgroundWarmAt.get() < BACKGROUND_REFRESH_COOLDOWN_MS) {
             Log.d(TAG, "Background warm skipped by cooldown")

@@ -19,9 +19,10 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
-import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.linkhandler.LinkHandler
 import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler
 import org.schabi.newpipe.extractor.search.SearchInfo
@@ -42,9 +43,9 @@ import timber.log.Timber
 
 object NewPipeHelper {
     private const val TAG = "NewPipeHelper"
+    // Matches NewPipeExtractor v0.27.x Firefox ESR default client header.
     private const val USER_AGENT =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
     private const val REFERER = "https://www.youtube.com/"
     private const val ORIGIN = "https://www.youtube.com"
 
@@ -61,9 +62,9 @@ object NewPipeHelper {
             .Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
@@ -152,6 +153,10 @@ object NewPipeHelper {
                 YouTubeThrottling.noteBotBlock()
                 Timber.tag(TAG).w("YouTube bot gate for %s, cooling down", videoPageUrl)
                 throw exception
+            } catch (exception: ReCaptchaException) {
+                YouTubeThrottling.noteBotBlock()
+                Timber.tag(TAG).w("YouTube rate-limit/captcha gate for %s, cooling down", videoPageUrl)
+                throw exception
             } catch (exception: GeographicRestrictionException) {
                 Timber.tag(TAG).d("Geo-blocked stream rejected: %s", videoPageUrl)
                 throw exception
@@ -164,6 +169,9 @@ object NewPipeHelper {
             } catch (exception: YouTubeExtractionException) {
                 throw exception
             } catch (exception: Exception) {
+                if (exception is kotlinx.coroutines.CancellationException) {
+                    throw exception
+                }
                 Timber.tag(TAG).w(exception, "Unexpected stream extraction failure for %s", videoPageUrl)
                 throw YouTubeExtractionException(
                     "Failed to extract a playable stream for $videoPageUrl",
@@ -171,6 +179,70 @@ object NewPipeHelper {
                 )
             }
         }
+
+    internal fun isBotGateFailure(throwable: Throwable): Boolean =
+        hasCauseMatching(throwable) {
+            it is YouTubeBotBlockedException ||
+                it is SignInConfirmNotBotException ||
+                it is ReCaptchaException
+        }
+
+    internal fun isPermanentVideoFailure(throwable: Throwable): Boolean =
+        hasCauseMatching(throwable) { error ->
+            when (error) {
+                is AgeRestrictedContentException,
+                is GeographicRestrictionException,
+                is ContentNotAvailableException,
+                -> true
+
+                is YouTubeExtractionException -> {
+                    val message = error.message.orEmpty().lowercase(Locale.US)
+                    message.contains("rejected non-16:9") ||
+                        message.contains("could not extract a video id") ||
+                        message.contains("not available") ||
+                        message.contains("unavailable") ||
+                        message.contains("private") ||
+                        message.contains("403")
+                }
+
+                is ExtractionException -> {
+                    val message = error.message.orEmpty().lowercase(Locale.US)
+                    message.contains("not available") ||
+                        message.contains("unavailable") ||
+                        message.contains("private") ||
+                        message.contains("403") ||
+                        message.contains("404") ||
+                        message.contains("410")
+                }
+
+                else -> false
+            }
+        }
+
+    internal fun isRetryableExtractionFailure(throwable: Throwable): Boolean {
+        if (throwable is kotlinx.coroutines.CancellationException) {
+            return false
+        }
+        if (isBotGateFailure(throwable) || isPermanentVideoFailure(throwable)) {
+            return false
+        }
+        return throwable.isNetworkError() ||
+            hasCauseMatching(throwable) { it is ExtractionException || it is YouTubeExtractionException }
+    }
+
+    private inline fun hasCauseMatching(
+        throwable: Throwable,
+        predicate: (Throwable) -> Boolean,
+    ): Boolean {
+        var current: Throwable? = throwable
+        while (current != null) {
+            if (predicate(current)) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
 
     private fun loadSearchInfo(query: String): SearchInfo {
         val service = NewPipe.getService("YouTube")
@@ -346,44 +418,14 @@ object NewPipeHelper {
         // sustainable quality, instead of gambling one fixed progressive file
         // that either stalls (too big) or looks soft (too small).
         if (preferManifests && allowAdaptiveManifests) {
-            dashUrl?.takeIf { it.isNotBlank() }?.let {
-                Log.i(TAG, "STREAM PICKED: DASH manifest (adaptive)")
-                return PlaybackStreams(videoUrl = it)
-            }
-            hlsUrl?.takeIf { it.isNotBlank() }?.let {
-                Log.i(TAG, "STREAM PICKED: HLS manifest (adaptive)")
-                return PlaybackStreams(videoUrl = it)
-            }
+            selectAdaptiveManifest(dashUrl, hlsUrl)?.let { return it }
         }
-        val effectiveScreenHeight =
-            if (isAmlogicDevice() && screenHeight in 1 until 1080) {
-                1080
-            } else {
-                screenHeight
-            }
-        val screenTargetHeight = targetHeightForScreen(effectiveScreenHeight)
-        val qualityTargetHeight = preferredHeightForQuality(preferredQuality)
-        // "best" (Highest Available) means the best this screen can show, not
-        // unconditionally 4K: a 1080p TV must not download 2160p files it can
-        // never display. Explicit pins below still behave exactly as before.
-        val targetHeight =
-            if (preferredQuality.trim().equals("best", ignoreCase = true)) {
-                minOf(screenTargetHeight, 2160)
-            } else if (qualityTargetHeight > 0) {
-                qualityTargetHeight
-            } else {
-                screenTargetHeight
-            }
+        val targetHeight = resolveTargetHeight(screenHeight, preferredQuality)
         val minimumFallbackHeight = minimumAllowedHeight(targetHeight)
-        Log.i(
-            TAG,
-            "Screen: ${screenHeight}p (effective=${effectiveScreenHeight}p, screenTarget=${screenTargetHeight}p), quality=${preferredQuality}, targeting: ${targetHeight}p",
-        )
         val playableProgressiveStreams =
             progressiveStreams.filter { !it.isVideoOnly() && it.isUrl() && it.getContent().isNotBlank() }
         val playableVideoOnlyStreams =
             videoOnlyStreams.filter { it.isUrl() && it.getContent().isNotBlank() }
-        val playableAnyStreams = (playableProgressiveStreams + playableVideoOnlyStreams)
         val primaryStreams =
             if (preferVideoOnly && playableVideoOnlyStreams.isNotEmpty()) {
                 playableVideoOnlyStreams
@@ -403,30 +445,113 @@ object NewPipeHelper {
             playableVideoOnlyStreams.size,
             if (primaryStreams === playableVideoOnlyStreams) "videoOnlyPreferred" else "progressivePreferred",
         )
-        val primarySelection = selectPreferredStream(primaryStreams, targetHeight)
-        if (shouldPreferDashManifest(dashUrl, primarySelection, targetHeight, allowAdaptiveManifests, preferAdaptiveManifests)) {
-            Log.i(TAG, "STREAM PICKED: DASH manifest preferred for ${targetHeight}p over ${describeStream(primarySelection!!)}")
+        selectCandidatePlayback(
+            candidates = primaryStreams,
+            audioStreams = audioStreams,
+            dashUrl = dashUrl,
+            targetHeight = targetHeight,
+            allowAdaptiveManifests = allowAdaptiveManifests,
+            preferAdaptiveManifests = preferAdaptiveManifests,
+        )?.let { return it }
+
+        selectCandidatePlayback(
+            candidates = secondaryStreams,
+            audioStreams = audioStreams,
+            dashUrl = dashUrl,
+            targetHeight = targetHeight,
+            allowAdaptiveManifests = allowAdaptiveManifests,
+            preferAdaptiveManifests = preferAdaptiveManifests,
+        )?.let { return it }
+
+        return selectFallbackPlayback(
+            playableProgressiveStreams = playableProgressiveStreams,
+            playableAnyStreams = playableProgressiveStreams + playableVideoOnlyStreams,
+            audioStreams = audioStreams,
+            dashUrl = dashUrl,
+            hlsUrl = hlsUrl,
+            targetHeight = targetHeight,
+            minimumFallbackHeight = minimumFallbackHeight,
+            preferredQuality = preferredQuality,
+            preferVideoOnly = preferVideoOnly,
+            allowAdaptiveManifests = allowAdaptiveManifests,
+        )
+    }
+
+    private fun selectAdaptiveManifest(
+        dashUrl: String?,
+        hlsUrl: String?,
+    ): PlaybackStreams? {
+        dashUrl?.takeIf { it.isNotBlank() }?.let {
+            Log.i(TAG, "STREAM PICKED: DASH manifest (adaptive)")
+            return PlaybackStreams(videoUrl = it)
+        }
+        hlsUrl?.takeIf { it.isNotBlank() }?.let {
+            Log.i(TAG, "STREAM PICKED: HLS manifest (adaptive)")
+            return PlaybackStreams(videoUrl = it)
+        }
+        return null
+    }
+
+    private fun resolveTargetHeight(
+        screenHeight: Int,
+        preferredQuality: String,
+    ): Int {
+        val effectiveScreenHeight =
+            if (isAmlogicDevice() && screenHeight in 1 until 1080) {
+                1080
+            } else {
+                screenHeight
+            }
+        val screenTargetHeight = targetHeightForScreen(effectiveScreenHeight)
+        val qualityTargetHeight = preferredHeightForQuality(preferredQuality)
+        // "best" (Highest Available) means the best this screen can show, not
+        // unconditionally 4K: a 1080p TV must not download 2160p files it can
+        // never display. Explicit pins below still behave exactly as before.
+        val targetHeight =
+            if (preferredQuality.trim().equals("best", ignoreCase = true)) {
+                minOf(screenTargetHeight, 2160)
+            } else if (qualityTargetHeight > 0) {
+                qualityTargetHeight
+            } else {
+                screenTargetHeight
+            }
+        Log.i(
+            TAG,
+            "Screen: ${screenHeight}p (effective=${effectiveScreenHeight}p, screenTarget=${screenTargetHeight}p), quality=${preferredQuality}, targeting: ${targetHeight}p",
+        )
+        return targetHeight
+    }
+
+    private fun selectCandidatePlayback(
+        candidates: List<VideoStream>,
+        audioStreams: List<AudioStream>,
+        dashUrl: String?,
+        targetHeight: Int,
+        allowAdaptiveManifests: Boolean,
+        preferAdaptiveManifests: Boolean,
+    ): PlaybackStreams? {
+        val selection = selectPreferredStream(candidates, targetHeight) ?: return null
+        if (shouldPreferDashManifest(dashUrl, selection, targetHeight, allowAdaptiveManifests, preferAdaptiveManifests)) {
+            Log.i(TAG, "STREAM PICKED: DASH manifest preferred for ${targetHeight}p over ${describeStream(selection)}")
             return PlaybackStreams(videoUrl = checkNotNull(dashUrl))
         }
-        primarySelection?.let { stream ->
-            playbackStreamsFor(stream, audioStreams)?.let { playback ->
-                logSelectedStream(stream)
-                return playback
-            }
+        return playbackStreamsFor(selection, audioStreams)?.also {
+            logSelectedStream(selection)
         }
+    }
 
-        val secondarySelection = selectPreferredStream(secondaryStreams, targetHeight)
-        if (shouldPreferDashManifest(dashUrl, secondarySelection, targetHeight, allowAdaptiveManifests, preferAdaptiveManifests)) {
-            Log.i(TAG, "STREAM PICKED: DASH manifest preferred for ${targetHeight}p over ${describeStream(secondarySelection!!)}")
-            return PlaybackStreams(videoUrl = checkNotNull(dashUrl))
-        }
-        secondarySelection?.let { stream ->
-            playbackStreamsFor(stream, audioStreams)?.let { playback ->
-                logSelectedStream(stream)
-                return playback
-            }
-        }
-
+    private fun selectFallbackPlayback(
+        playableProgressiveStreams: List<VideoStream>,
+        playableAnyStreams: List<VideoStream>,
+        audioStreams: List<AudioStream>,
+        dashUrl: String?,
+        hlsUrl: String?,
+        targetHeight: Int,
+        minimumFallbackHeight: Int,
+        preferredQuality: String,
+        preferVideoOnly: Boolean,
+        allowAdaptiveManifests: Boolean,
+    ): PlaybackStreams? {
         // Fallbacks stay within budget AND above the bitrate floor: a weak
         // high-res file (e.g. 720p at 140kbps) must not beat a strong lower
         // one. Anything weaker falls through to adaptive DASH (which carries
@@ -434,9 +559,9 @@ object NewPipeHelper {
         return playableProgressiveStreams
             .filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight }
             .filter(::meetsBitrateFloor)
-                .sortedWith(streamQualityComparator())
-                .firstOrNull()
-                ?.let { stream ->
+            .sortedWith(streamQualityComparator())
+            .firstOrNull()
+            ?.let { stream ->
                 Log.w(TAG, "STREAM FALLBACK 1 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
                 PlaybackStreams(videoUrl = stream.getContent())
             }
@@ -446,9 +571,9 @@ object NewPipeHelper {
                 .sortedWith(streamQualityComparator())
                 .firstOrNull()
                 ?.let { stream ->
-                Log.w(TAG, "STREAM FALLBACK 2 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
-                playbackStreamsFor(stream, audioStreams) ?: PlaybackStreams(videoUrl = stream.getContent())
-            }
+                    Log.w(TAG, "STREAM FALLBACK 2 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
+                    playbackStreamsFor(stream, audioStreams) ?: PlaybackStreams(videoUrl = stream.getContent())
+                }
             ?: dashUrl?.takeIf { allowAdaptiveManifests && it.isNotBlank() }?.let {
                 Log.w(TAG, "STREAM FALLBACK 3 (dash): using DASH manifest URL")
                 PlaybackStreams(videoUrl = it)
@@ -462,8 +587,8 @@ object NewPipeHelper {
                     "No playable YouTube stream found for target=%sp (preference=%s progressive=%s videoOnly=%s dash=%s hls=%s preferVideoOnly=%s)",
                     targetHeight,
                     preferredQuality,
-                    progressiveStreams.size,
-                    videoOnlyStreams.size,
+                    playableProgressiveStreams.size,
+                    playableAnyStreams.size - playableProgressiveStreams.size,
                     !dashUrl.isNullOrBlank(),
                     !hlsUrl.isNullOrBlank(),
                     preferVideoOnly,
@@ -1351,6 +1476,9 @@ object NewPipeHelper {
             val okHttpRequest = buildOkHttpRequest(request)
 
             client.newCall(okHttpRequest).execute().use { response ->
+                if (response.code == 429) {
+                    throw ReCaptchaException("YouTube rate-limited request (HTTP 429)", request.url())
+                }
                 return Response(
                     response.code,
                     response.message,

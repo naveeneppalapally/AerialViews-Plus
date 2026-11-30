@@ -1,0 +1,388 @@
+package com.neilturner.aerialviews.providers.curated
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import timber.log.Timber
+
+sealed interface CatalogSyncResult {
+    data class Updated(val generation: String, val entries: Int) : CatalogSyncResult
+    data object UpToDate : CatalogSyncResult
+    data object SkippedRateLimited : CatalogSyncResult
+    data class Failed(val reason: String, val cause: Throwable? = null) : CatalogSyncResult
+}
+
+data class CatalogFetchResponse(
+    val code: Int,
+    val bytes: ByteArray = ByteArray(0),
+    val etag: String? = null,
+    val lastModified: String? = null,
+)
+
+/**
+ * Fetches, verifies, stages, and atomically promotes remote YouTube catalog generations
+ * into `filesDir/youtube_catalog/`, keeping the previous working snapshot intact on any failure.
+ */
+class RemoteCatalogUpdater internal constructor(
+    private val filesDir: File,
+    private val prefs: SharedPreferences,
+    private val baseUrlProvider: () -> String,
+    private val fetcher: suspend (url: String, headers: Map<String, String>, maxBytes: Int) -> CatalogFetchResponse,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val minSyncIntervalMs: Long = DEFAULT_MIN_SYNC_INTERVAL_MS,
+) {
+    private val syncMutex = Mutex()
+
+    suspend fun sync(force: Boolean = false): CatalogSyncResult = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val now = clockMs()
+            val lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT_MS, 0L)
+            if (!force && lastAttempt > 0L && now - lastAttempt in 0 until minSyncIntervalMs) {
+                return@withLock CatalogSyncResult.SkippedRateLimited
+            }
+            prefs.edit().putLong(KEY_LAST_ATTEMPT_MS, now).apply()
+
+            val baseUrl = normalizeHttpsBaseUrl(baseUrlProvider())
+                ?: return@withLock CatalogSyncResult.Failed("Invalid catalog URL; HTTPS without credentials required")
+
+            val targetDir = File(filesDir, CATALOG_DIR_NAME)
+            val stagedDir = File(filesDir, STAGING_DIR_NAME)
+            val backupDir = File(filesDir, BACKUP_DIR_NAME)
+
+            val localValidManifest = readValidLocalManifest(targetDir)
+            val headers = buildMap {
+                if (localValidManifest != null) {
+                    prefs.getString(KEY_MANIFEST_ETAG, null)?.takeIf { it.isNotBlank() }?.let {
+                        put("If-None-Match", it)
+                    }
+                    prefs.getString(KEY_MANIFEST_LAST_MODIFIED, null)?.takeIf { it.isNotBlank() }?.let {
+                        put("If-Modified-Since", it)
+                    }
+                }
+            }
+
+            try {
+                val manifestResponse = fetcher("${baseUrl}current.json", headers, MAX_MANIFEST_BYTES)
+                if (manifestResponse.code == 304 && localValidManifest != null) {
+                    prefs.edit().putLong(KEY_LAST_SUCCESS_MS, now).apply()
+                    return@withLock CatalogSyncResult.UpToDate
+                }
+                if (manifestResponse.code != 200) {
+                    return@withLock CatalogSyncResult.Failed("HTTP ${manifestResponse.code} fetching manifest")
+                }
+
+                val manifestBytes = manifestResponse.bytes
+                val parsedManifest = parseAndValidateManifest(manifestBytes)
+
+                if (localValidManifest != null && localValidManifest == parsedManifest) {
+                    prefs.edit()
+                        .putLong(KEY_LAST_SUCCESS_MS, now)
+                        .putString(KEY_LAST_GENERATION, parsedManifest.generation)
+                        .apply {
+                            manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
+                            manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
+                        }
+                        .apply()
+                    return@withLock CatalogSyncResult.UpToDate
+                }
+
+                val catalogPath = "generations/${parsedManifest.generation}/catalog.json"
+                val gzipPath = "generations/${parsedManifest.generation}/catalog.gzip"
+                val evidencePath = parsedManifest.evidenceFile
+
+                val catalogResponse = fetcher("$baseUrl$catalogPath", emptyMap(), MAX_ARTIFACT_BYTES)
+                if (catalogResponse.code != 200) {
+                    return@withLock CatalogSyncResult.Failed("HTTP ${catalogResponse.code} fetching catalog.json")
+                }
+                val gzipResponse = fetcher("$baseUrl$gzipPath", emptyMap(), MAX_ARTIFACT_BYTES)
+                if (gzipResponse.code != 200) {
+                    return@withLock CatalogSyncResult.Failed("HTTP ${gzipResponse.code} fetching catalog.gzip")
+                }
+                val evidenceResponse = fetcher("$baseUrl$evidencePath", emptyMap(), MAX_ARTIFACT_BYTES)
+                if (evidenceResponse.code != 200) {
+                    return@withLock CatalogSyncResult.Failed("HTTP ${evidenceResponse.code} fetching evidence")
+                }
+
+                val catalogBytes = catalogResponse.bytes
+                val gzipBytes = gzipResponse.bytes
+                val evidenceBytes = evidenceResponse.bytes
+
+                require(ApprovedCatalog.sha256(catalogBytes) == parsedManifest.generation) {
+                    "catalog.json SHA-256 mismatch"
+                }
+                require(ApprovedCatalog.sha256(gzipBytes) == parsedManifest.gzipSha256) {
+                    "catalog.gzip SHA-256 mismatch"
+                }
+                require(ApprovedCatalog.sha256(evidenceBytes) == parsedManifest.evidenceSha256) {
+                    "evidence SHA-256 mismatch"
+                }
+                val decompressed = GZIPInputStream(gzipBytes.inputStream()).use { it.readBytes() }
+                require(decompressed.contentEquals(catalogBytes)) {
+                    "catalog.gzip decompression mismatch"
+                }
+
+                val artifacts = mapOf(
+                    catalogPath to catalogBytes,
+                    gzipPath to gzipBytes,
+                    evidencePath to evidenceBytes,
+                )
+                val approvedCatalog = YouTubeCatalog.readGeneration(manifestBytes) { path ->
+                    artifacts[path] ?: throw IllegalArgumentException("Unexpected manifest path: $path")
+                }
+                require(approvedCatalog.segments.size == parsedManifest.entries) {
+                    "Entry count mismatch"
+                }
+
+                writeStagingDirectory(
+                    stagedDir = stagedDir,
+                    manifest = parsedManifest,
+                    manifestBytes = manifestBytes,
+                    catalogBytes = catalogBytes,
+                    gzipBytes = gzipBytes,
+                    evidenceBytes = evidenceBytes,
+                )
+                promoteAtomically(stagedDir, targetDir, backupDir)
+
+                prefs.edit()
+                    .putLong(KEY_LAST_SUCCESS_MS, now)
+                    .putString(KEY_LAST_GENERATION, parsedManifest.generation)
+                    .putString(KEY_MANIFEST_ETAG, manifestResponse.etag)
+                    .putString(KEY_MANIFEST_LAST_MODIFIED, manifestResponse.lastModified)
+                    .apply()
+
+                CatalogSyncResult.Updated(parsedManifest.generation, approvedCatalog.segments.size)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Timber.tag(TAG).w(error, "Remote catalog update rejected; keeping existing snapshot")
+                CatalogSyncResult.Failed(error.message ?: error.javaClass.simpleName, error)
+            } finally {
+                if (stagedDir.exists()) {
+                    stagedDir.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    private data class ManifestSummary(
+        val generation: String,
+        val catalogSha256: String,
+        val gzipSha256: String,
+        val evidenceSha256: String,
+        val evidenceFile: String,
+        val entries: Int,
+    )
+
+    private fun parseAndValidateManifest(manifestBytes: ByteArray): ManifestSummary {
+        val root = Json.parseToJsonElement(manifestBytes.toString(Charsets.UTF_8)).jsonObject
+        val generation = requireString(root, "generation")
+        val catalogSha256 = requireString(root, "catalog_sha256")
+        val gzipSha256 = requireString(root, "gzip_sha256")
+        val evidenceSha256 = requireString(root, "evidence_sha256")
+        val evidenceFile = requireString(root, "evidence_file")
+        val entries = requireInt(root, "entries")
+
+        require(generation.matches(SHA256_REGEX)) { "Invalid generation hash" }
+        require(catalogSha256 == generation) { "catalog_sha256 must match generation" }
+        require(gzipSha256.matches(SHA256_REGEX)) { "Invalid gzip_sha256" }
+        require(evidenceSha256.matches(SHA256_REGEX)) { "Invalid evidence_sha256" }
+        require(evidenceFile == "evidence/$evidenceSha256.json") { "Invalid evidence_file path" }
+        require(entries in 1..MAX_CATALOG_ENTRIES) { "Entries out of bounds: $entries" }
+
+        return ManifestSummary(
+            generation = generation,
+            catalogSha256 = catalogSha256,
+            gzipSha256 = gzipSha256,
+            evidenceSha256 = evidenceSha256,
+            evidenceFile = evidenceFile,
+            entries = entries,
+        )
+    }
+
+    private fun readValidLocalManifest(targetDir: File): ManifestSummary? {
+        val currentFile = File(targetDir, "current.json")
+        if (!currentFile.exists()) return null
+        return runCatching {
+            val manifestBytes = currentFile.readBytes()
+            val summary = parseAndValidateManifest(manifestBytes)
+            YouTubeCatalog.readGeneration(manifestBytes) { path ->
+                File(targetDir, path).readBytes()
+            }
+            summary
+        }.getOrNull()
+    }
+
+    private fun writeStagingDirectory(
+        stagedDir: File,
+        manifest: ManifestSummary,
+        manifestBytes: ByteArray,
+        catalogBytes: ByteArray,
+        gzipBytes: ByteArray,
+        evidenceBytes: ByteArray,
+    ) {
+        if (stagedDir.exists()) {
+            check(stagedDir.deleteRecursively()) { "Could not clear catalog staging directory" }
+        }
+        check(stagedDir.mkdirs()) { "Could not create catalog staging directory" }
+
+        fun writeFile(relativePath: String, bytes: ByteArray) {
+            val file = File(stagedDir, relativePath)
+            file.parentFile?.mkdirs()
+            file.writeBytes(bytes)
+        }
+
+        val genPrefix = "generations/${manifest.generation}"
+        writeFile("$genPrefix/catalog.json", catalogBytes)
+        writeFile("$genPrefix/catalog.gzip", gzipBytes)
+        writeFile("$genPrefix/evidence.json", evidenceBytes)
+        writeFile("$genPrefix/manifest.json", manifestBytes)
+        writeFile(manifest.evidenceFile, evidenceBytes)
+        writeFile("catalog.json", catalogBytes)
+        writeFile("catalog.gzip", gzipBytes)
+        writeFile("evidence.json", evidenceBytes)
+
+        val tempManifest = File(stagedDir, "current.tmp")
+        tempManifest.writeBytes(manifestBytes)
+        val stagedManifest = File(stagedDir, "current.json")
+        check(tempManifest.renameTo(stagedManifest)) { "Could not finalize staged current.json" }
+    }
+
+    private fun promoteAtomically(stagedDir: File, targetDir: File, backupDir: File) {
+        if (backupDir.exists()) {
+            check(backupDir.deleteRecursively()) { "Could not clear stale catalog backup" }
+        }
+        if (targetDir.exists()) {
+            check(targetDir.renameTo(backupDir)) { "Could not move previous catalog to backup" }
+            if (!stagedDir.renameTo(targetDir)) {
+                backupDir.renameTo(targetDir)
+                throw IllegalStateException("Could not promote staged catalog into place")
+            }
+            backupDir.deleteRecursively()
+        } else {
+            check(stagedDir.renameTo(targetDir)) { "Could not promote staged catalog into place" }
+        }
+    }
+
+    private fun requireString(obj: JsonObject, key: String): String {
+        val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
+        require(primitive.isString) { "Expected string for $key" }
+        return primitive.content
+    }
+
+    private fun requireInt(obj: JsonObject, key: String): Int {
+        val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
+        require(!primitive.isString) { "Expected integer for $key" }
+        val value = primitive.content.toLongOrNull() ?: throw IllegalArgumentException("Expected integer for $key")
+        require(value in Int.MIN_VALUE..Int.MAX_VALUE) { "Integer out of range for $key" }
+        return value.toInt()
+    }
+
+    companion object {
+        private const val TAG = "RemoteCatalogUpdater"
+        const val DEFAULT_CATALOG_BASE_URL =
+            "https://raw.githubusercontent.com/naveeneppalapally/AerialViews-Plus/main/app/src/main/assets/youtube_catalog/"
+        const val DEFAULT_MIN_SYNC_INTERVAL_MS = 6 * 60 * 60_000L
+        const val MAX_MANIFEST_BYTES = 64 * 1024
+        const val MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
+        const val MAX_CATALOG_ENTRIES = 10_000
+
+        private const val CATALOG_DIR_NAME = "youtube_catalog"
+        private const val STAGING_DIR_NAME = "youtube_catalog.staged"
+        private const val BACKUP_DIR_NAME = "youtube_catalog.backup"
+        private const val PREFS_NAME = "youtube_catalog_sync"
+        private const val KEY_LAST_ATTEMPT_MS = "last_attempt_at_ms"
+        private const val KEY_LAST_SUCCESS_MS = "last_success_at_ms"
+        private const val KEY_LAST_GENERATION = "last_generation"
+        private const val KEY_MANIFEST_ETAG = "manifest_etag"
+        private const val KEY_MANIFEST_LAST_MODIFIED = "manifest_last_modified"
+        private val SHA256_REGEX = Regex("[a-f0-9]{64}")
+
+        @Volatile
+        private var instance: RemoteCatalogUpdater? = null
+
+        private val defaultHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(45, TimeUnit.SECONDS)
+                .build()
+        }
+
+        fun get(context: Context): RemoteCatalogUpdater {
+            val appContext = context.applicationContext
+            return instance ?: synchronized(this) {
+                instance ?: RemoteCatalogUpdater(
+                    filesDir = appContext.filesDir,
+                    prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                    baseUrlProvider = { YouTubeVideoPrefs.catalogUrl },
+                    fetcher = ::httpFetch,
+                ).also { instance = it }
+            }
+        }
+
+        internal fun normalizeHttpsBaseUrl(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true)) return null
+            if (uri.host.isNullOrBlank() || uri.userInfo != null) return null
+            return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
+        }
+
+        private fun httpFetch(url: String, headers: Map<String, String>, maxBytes: Int): CatalogFetchResponse {
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json, application/gzip, */*")
+            headers.forEach { (name, value) -> requestBuilder.header(name, value) }
+
+            defaultHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                require(response.request.url.isHttps) { "Non-HTTPS redirect rejected" }
+                if (response.code == 304 || response.code != 200) {
+                    return CatalogFetchResponse(
+                        code = response.code,
+                        etag = response.header("ETag"),
+                        lastModified = response.header("Last-Modified"),
+                    )
+                }
+                val body = response.body ?: return CatalogFetchResponse(code = 502)
+                val contentLength = body.contentLength()
+                require(contentLength <= maxBytes) { "Response exceeds size limit ($contentLength > $maxBytes)" }
+
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                var total = 0
+                body.byteStream().use { input ->
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        total += read
+                        require(total <= maxBytes) { "Stream exceeds size limit ($total > $maxBytes)" }
+                        buffer.write(chunk, 0, read)
+                    }
+                }
+                return CatalogFetchResponse(
+                    code = response.code,
+                    bytes = buffer.toByteArray(),
+                    etag = response.header("ETag"),
+                    lastModified = response.header("Last-Modified"),
+                )
+            }
+        }
+    }
+}

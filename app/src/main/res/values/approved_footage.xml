@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approved_footage_enabled">Curated YouTube footage</string>
+    <string name="approved_footage_count">Unseen catalog portions</string>
+    <string name="approved_footage_refresh">Reload catalog</string>
+    <string name="approved_theme_title">Catalog theme</string>
+    <string-array name="approved_theme_entries">
+        <item>All footage</item><item>Ocean and beach</item><item>Snow mountains</item><item>Forest</item><item>Nature</item><item>Cities</item><item>Space</item><item>Other</item>
+    </string-array>
+    <string-array name="approved_theme_values">
+        <item>ALL</item><item>OCEAN_BEACH</item><item>SNOW_MOUNTAINS</item><item>FOREST</item><item>NATURE</item><item>CITIES</item><item>SPACE</item><item>OTHER</item>
+    </string-array>
+</resources>

@@ -18,8 +18,9 @@
                 <Preference
                     app:key="yt_cache_count"
                     app:title="@string/youtube_cache_count_title"
-                    app:summary="@string/youtube_cache_count_pending"
+                    app:summary="@string/youtube_catalog_count_loading"
                     app:selectable="false" />
+                <Preference app:key="yt_review_count" app:title="@string/catalog_review_status_title" app:selectable="false" />
         </PreferenceCategory>
 
         <PreferenceCategory
@@ -93,6 +94,18 @@
         </PreferenceCategory>
 
         <PreferenceCategory app:title="@string/youtube_playlist_category_title">
+                <SwitchPreference app:key="yt_approved_only" app:title="@string/catalog_approved_only_title"
+                    app:summary="@string/catalog_approved_only_summary" app:defaultValue="false" />
+                <ListPreference app:key="approved_theme" app:title="@string/approved_theme_title"
+                    app:entries="@array/approved_theme_entries" app:entryValues="@array/approved_theme_values"
+                    app:defaultValue="ALL" app:useSimpleSummaryProvider="true" />
+                <SwitchPreference
+                    app:dependency="yt_enabled"
+                    app:disableDependentsState="false"
+                    app:key="yt_strict_no_repeat"
+                    app:title="@string/catalog_strict_no_repeat_title"
+                    app:summary="@string/catalog_strict_no_repeat_summary"
+                    app:defaultValue="false" />
                 <ListPreference
                     app:dependency="yt_enabled"
                     app:disableDependentsState="false"

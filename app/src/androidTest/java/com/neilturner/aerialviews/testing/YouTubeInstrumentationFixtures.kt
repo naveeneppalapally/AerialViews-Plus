@@ -3,6 +3,7 @@ package com.neilturner.aerialviews.testing
 import android.content.Context
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
+import kotlinx.coroutines.runBlocking
 import androidx.core.content.edit
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
@@ -85,8 +86,8 @@ object YouTubeInstrumentationFixtures {
             putString(YouTubeSourceRepository.KEY_MIX_WEIGHT, YouTubeSourceRepository.DEFAULT_MIX_WEIGHT)
             putBoolean(KEY_QUALITY_INITIALIZED, true)
             putBoolean(KEY_QUALITY_USER_SELECTED, true)
-            putBoolean(YouTubeSourceRepository.KEY_FIRST_LAUNCH, false)
-            putInt(YouTubeSourceRepository.KEY_FIRST_LAUNCH_INDEX, 0)
+            putBoolean("yt_first_launch", false)
+            putInt("yt_first_launch_index", 0)
             putInt(YouTubeSourceRepository.KEY_CACHE_VERSION, currentCacheVersion())
             putString(YouTubeSourceRepository.KEY_CACHE_SIGNATURE, currentCacheSignature(context))
             putString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, currentStreamQualitySignature(quality))
@@ -111,8 +112,8 @@ object YouTubeInstrumentationFixtures {
             putString(YouTubeSourceRepository.KEY_MIX_WEIGHT, YouTubeSourceRepository.DEFAULT_MIX_WEIGHT)
             putBoolean(KEY_QUALITY_INITIALIZED, true)
             putBoolean(KEY_QUALITY_USER_SELECTED, true)
-            putBoolean(YouTubeSourceRepository.KEY_FIRST_LAUNCH, false)
-            putInt(YouTubeSourceRepository.KEY_FIRST_LAUNCH_INDEX, 0)
+            putBoolean("yt_first_launch", false)
+            putInt("yt_first_launch_index", 0)
             putInt(YouTubeSourceRepository.KEY_CACHE_VERSION, currentCacheVersion())
             putString(YouTubeSourceRepository.KEY_CACHE_SIGNATURE, currentCacheSignature(context))
             putString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, currentStreamQualitySignature(quality))
@@ -159,7 +160,7 @@ object YouTubeInstrumentationFixtures {
         entryCount: Int,
     ) {
         val now = System.currentTimeMillis()
-        database.youtubeCacheDao().insertAll(
+        runBlocking { database.youtubeCacheDao().insertAll(
             (1..entryCount).map { index ->
                 val paddedIndex = index.toString().padStart(4, '0')
                 YouTubeCacheEntity(
@@ -177,7 +178,7 @@ object YouTubeInstrumentationFixtures {
                     lastPlayedAt = 0L,
                 )
             },
-        )
+        ) }
     }
 
     fun seedProjectivyYouTubeCache(
@@ -189,7 +190,7 @@ object YouTubeInstrumentationFixtures {
     ) {
         val now = System.currentTimeMillis()
         val sanitizedPrefix = videoIdPrefix.trim().ifBlank { "projectivy" }
-        database.youtubeCacheDao().insertAll(
+        runBlocking { database.youtubeCacheDao().insertAll(
             (1..entryCount).map { index ->
                 val paddedIndex = index.toString().padStart(4, '0')
                 val videoId = "$sanitizedPrefix$paddedIndex"
@@ -208,7 +209,7 @@ object YouTubeInstrumentationFixtures {
                     lastPlayedAt = 0L,
                 )
             },
-        )
+        ) }
     }
 
     private fun currentCacheSignature(context: Context): String {

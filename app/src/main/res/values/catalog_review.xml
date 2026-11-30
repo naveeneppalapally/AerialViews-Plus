@@ -1,0 +1,11 @@
+<resources>
+    <string name="catalog_approved_only_title">Verified segments only</string>
+    <string name="catalog_approved_only_summary">Exclude the legacy library awaiting review. The bundled legacy videos have not passed the new audit.</string>
+    <string name="catalog_review_counts">%1$.1f hours verified • %2$.1f hours awaiting review • %3$.1f hours eligible and unseen</string>
+    <string name="catalog_review_status_title">Verification and unseen footage</string>
+    <string name="catalog_strict_no_repeat_title">Strict no-repeat mode</string>
+    <string name="catalog_strict_no_repeat_summary">Never replay watched segments even after the whole catalog has been seen</string>
+    <string name="catalog_sync_updated">Catalog updated (%1$d segments)</string>
+    <string name="catalog_sync_up_to_date">Catalog is already up to date</string>
+    <string name="catalog_sync_failed">Catalog update unavailable; keeping current catalog</string>
+</resources>

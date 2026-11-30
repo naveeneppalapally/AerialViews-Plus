@@ -41,8 +41,10 @@ import com.neilturner.aerialviews.providers.ncmemories.NCMemoriesMediaProvider
 import com.neilturner.aerialviews.providers.samba.SambaMediaProvider
 import com.neilturner.aerialviews.providers.webdav.WebDavMediaProvider
 import com.neilturner.aerialviews.providers.youtube.YouTubeMediaProvider
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.services.MediaServiceHelper.addMetadataToManifestVideos
-import com.neilturner.aerialviews.services.MediaServiceHelper.buildProviderContent
+import com.neilturner.aerialviews.services.MediaServiceHelper.buildProviderContentWithErrors
+import com.neilturner.aerialviews.services.MediaServiceHelper.filterAvailableYouTubeMedia
 import com.neilturner.aerialviews.services.MediaServiceHelper.weightedInterleavedShuffle
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.filename
@@ -56,6 +58,10 @@ class MediaService(
     private val config: Config = Config.fromPreferences(),
     private val hashFn: (() -> String)? = null,
 ) {
+    @Volatile
+    var lastFetchErrorSummary: String? = null
+        private set
+
     data class Config(
         val removeDuplicates: Boolean,
         val ignoreNonManifestVideos: Boolean,
@@ -132,18 +138,20 @@ class MediaService(
             val networkType = NetworkHelper.getNetworkType(context)
             val filterRemote = config.wifiOnly && !NetworkHelper.isOnWifiOrEthernet(context)
             Timber.i("MediaService: Network: $networkType | WiFi-only mode: ${config.wifiOnly} | Filtering remote sources: $filterRemote")
+            val youtubeEnabled = isYouTubeEnabledSafely()
             val cacheRepo =
-                if (config.playlistCache) {
+                if (config.playlistCache && !youtubeEnabled) {
                     com.neilturner.aerialviews.data
                         .PlaylistCacheRepository(context)
                 } else {
                     null
                 }
 
-            if (config.playlistCache) {
+            if (config.playlistCache && !youtubeEnabled) {
                 if (cacheRepo != null && cacheRepo.isCacheValid(settingsHash)) {
                     val cached = cacheRepo.getCachedPlaylist(filterRemote = filterRemote)
                     if (cached != null) {
+                        lastFetchErrorSummary = null
                         onStatus(LoadingStatus.RESUMING)
                         Timber.i("MediaService: USING CACHED PLAYLIST")
                         return@withContext cached
@@ -159,9 +167,27 @@ class MediaService(
                 onStatus(LoadingStatus.LOADING)
             }
 
-            var (media, tracks) = buildProviderContent(providers)
-            if (media.isEmpty()) {
-                val youtubeOnlyMedia = tryYouTubeFallback()
+            val providerContent = buildProviderContentWithErrors(providers)
+            val providerErrors = providerContent.errors.toMutableList()
+            var media = filterAvailableYouTubeMedia(providerContent.media)
+            val tracks = providerContent.tracks
+
+            if (providerContent.media.size != media.size && media.none { it.source == AerialMediaSource.YOUTUBE }) {
+                YouTubeThrottling.unavailableReason()?.let { reason ->
+                    if (providerErrors.none { it.providerName == "YouTubeMediaProvider" }) {
+                        providerErrors.add(
+                            MediaServiceHelper.ProviderError(
+                                providerType = ProviderSourceType.REMOTE,
+                                providerName = "YouTubeMediaProvider",
+                                message = reason,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            if (media.isEmpty() && shouldTryDirectYouTubeFallback()) {
+                val youtubeOnlyMedia = filterAvailableYouTubeMedia(tryYouTubeFallback())
                 if (youtubeOnlyMedia.isNotEmpty()) {
                     Timber.i("Recovered empty playlist using direct YouTube fallback (%s items)", youtubeOnlyMedia.size)
                     media = youtubeOnlyMedia
@@ -178,16 +204,13 @@ class MediaService(
                 val numPhotos = photos.size
                 videos =
                     videos.distinctBy { videos ->
-                        when (videos.source) {
-                            AerialMediaSource.IMMICH -> videos.uri.toString().lowercase()
-                            // Direct googlevideo URLs carry unique sig/expire params, so the
-                            // URI never dedups. The stable key is the videoId in description.
-                            AerialMediaSource.YOUTUBE ->
-                                videos.metadata.exif.description?.lowercase()?.takeIf { it.isNotBlank() }
-                                    ?: videos.uri.toString().lowercase()
-
+                        when {
+                            videos.metadata.approvedSegmentId.isNotBlank() -> videos.metadata.approvedSegmentId
+                            videos.source == AerialMediaSource.IMMICH -> videos.uri.toString().lowercase()
+                            videos.source == AerialMediaSource.YOUTUBE -> videos.metadata.exif.description?.lowercase()?.takeIf { it.isNotBlank() } ?: videos.uri.toString().lowercase()
                             else -> videos.uri.filename.lowercase()
                         }
+
                     }
                 photos =
                     photos.distinctBy { photo ->
@@ -215,7 +238,7 @@ class MediaService(
             if (config.ignoreNonManifestVideos) {
                 val (youtubeVideos, otherUnmatchedVideos) =
                     unmatchedVideos.partition { video ->
-                        video.source == AerialMediaSource.YOUTUBE
+                        video.source == AerialMediaSource.YOUTUBE || video.metadata.approvedSegmentId.isNotBlank()
                     }
                 if (otherUnmatchedVideos.isNotEmpty()) {
                     Timber.i("Removing ${otherUnmatchedVideos.size} non-manifest videos")
@@ -275,7 +298,7 @@ class MediaService(
 
             if (config.shuffleVideos) {
                 filteredMedia = weightedInterleavedShuffle(filteredMedia)
-                val youtubeMixWeight = YouTubeVideoPrefs.mixWeight.toIntOrNull() ?: 1
+                val youtubeMixWeight = youtubeMixWeightSafely()
                 filteredMedia = MediaServiceHelper.applyYouTubeMixWeight(filteredMedia, youtubeMixWeight)
                 Timber.i("Shuffling media items with weighted source interleaving (YouTube mix weight %s)", youtubeMixWeight)
             }
@@ -297,7 +320,7 @@ class MediaService(
             // Track enabled media sources and media counts
             trackMediaUsage(filteredMedia)
 
-            if (config.playlistCache && cacheRepo != null) {
+            if (config.playlistCache && cacheRepo != null && !youtubeEnabled) {
                 // Cache enabled: save to DB, return windowed playlist that streams from DB
                 cacheRepo.cachePlaylist(
                     media = filteredMedia,
@@ -322,6 +345,8 @@ class MediaService(
                 filteredMedia = filteredMedia.filter { it.source !in remoteSources }
                 Timber.i("MediaService: WiFi-only filter removed ${before - filteredMedia.size} remote items (in-memory path)")
             }
+
+            updateFetchErrorSummary(filteredMedia, providerErrors)
 
             MediaFetchResult(
                 mediaPlaylist = MediaPlaylist(filteredMedia),
@@ -400,6 +425,46 @@ class MediaService(
         }
         if (changed) {
             Timber.i("Normalized providers for source_mode=youtube (default aerial providers off)")
+        }
+    }
+
+    private fun shouldTryDirectYouTubeFallback(): Boolean =
+        providers.none { it is YouTubeMediaProvider && it.enabled } &&
+            isYouTubeEnabledSafely() &&
+            !YouTubeThrottling.isYouTubeUnavailable()
+
+    private fun isYouTubeEnabledSafely(): Boolean =
+        runCatching { YouTubeVideoPrefs.enabled }.getOrDefault(false)
+
+    private fun youtubeMixWeightSafely(): Int =
+        runCatching { YouTubeVideoPrefs.mixWeight.toIntOrNull() }.getOrNull() ?: 1
+
+    private fun updateFetchErrorSummary(
+        filteredMedia: List<AerialMedia>,
+        providerErrors: List<MediaServiceHelper.ProviderError>,
+    ) {
+        if (filteredMedia.isEmpty()) {
+            val summary =
+                providerErrors
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString("; ") { "${it.providerName}: ${it.message}" }
+                    ?: YouTubeThrottling.unavailableReason()
+                    ?: "No media available from any enabled source."
+            lastFetchErrorSummary = summary
+            Timber.w("MediaService: Playlist empty (%s)", summary)
+            return
+        }
+
+        lastFetchErrorSummary = null
+        if (providerErrors.isNotEmpty()) {
+            val activeSources = filteredMedia.map { it.source }.distinct()
+            val errorSummary = providerErrors.joinToString("; ") { "${it.providerName}: ${it.message}" }
+            Timber.w(
+                "MediaService: Falling back to %d item(s) from %s after provider error(s): %s",
+                filteredMedia.size,
+                activeSources,
+                errorSummary,
+            )
         }
     }
 

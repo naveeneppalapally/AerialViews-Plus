@@ -7,6 +7,9 @@ import androidx.room.Query
 
 @Dao
 interface YouTubeWatchHistoryDao {
+    @Query("SELECT DISTINCT videoId FROM youtube_watch_history")
+    suspend fun allRetainedVideoIds(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entry: YouTubeWatchHistoryEntity)
 

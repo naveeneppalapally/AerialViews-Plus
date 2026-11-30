@@ -3,18 +3,60 @@ package com.neilturner.aerialviews.ui.core
 import androidx.core.net.toUri
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.videos.AerialMedia
+import com.neilturner.aerialviews.models.videos.AerialMediaMetadata
+import com.neilturner.aerialviews.providers.curated.YouTubeCatalog
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class VideoPlayerHelperTest {
+    @Test fun allFiveBundledShortLegacyWindowsCanBePrepared() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val catalog = YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
+            context.assets.open("youtube_catalog/$it").use { it.readBytes() }
+        }
+        val short = catalog.segments.filter { it.endMs - it.startMs < 180_000 }
+        assertEquals(5, short.size)
+        instrumentation.runOnMainSync {
+            val player = ExoPlayer.Builder(context).build()
+            try {
+                short.forEach { segment ->
+                    val media = AerialMedia("https://example.invalid/SYNTHETIC.mp4".toUri(), source = AerialMediaSource.YOUTUBE,
+                        metadata = AerialMediaMetadata(approvedSegmentId = segment.segmentId,
+                            approvedStartMs = segment.startMs, approvedEndMs = segment.endMs))
+                    VideoPlayerHelper.setupMediaSource(context, player, media)
+                }
+            } finally { player.release() }
+        }
+    }
+
+    @Test fun invalidOrOverflowingBoundsRemainRejected() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        instrumentation.runOnMainSync {
+            val player = ExoPlayer.Builder(context).build()
+            try {
+                listOf(-1L to 90_000L, 100L to 100L, 200L to 100L, 0L to Long.MAX_VALUE).forEach { (start, end) ->
+                    val media = AerialMedia("https://example.invalid/SYNTHETIC.mp4".toUri(), source = AerialMediaSource.YOUTUBE,
+                        metadata = AerialMediaMetadata(approvedSegmentId = "SYNTHETIC_ONLY", approvedStartMs = start, approvedEndMs = end))
+                    assertThrows(IllegalArgumentException::class.java) { VideoPlayerHelper.setupMediaSource(context, player, media) }
+                }
+            } finally { player.release() }
+        }
+    }
+
     @Test
     fun youtubeMediaSourceMergesSeparateAudioStreams() {
         val media =
