@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/:license-gpl%20v3-lightgrey.svg?style=flat)](https://raw.githubusercontent.com/naveeneppalapally/AerialViews-Plus/main/LICENSE)
 [![API](https://img.shields.io/badge/API-23%2B-lightgrey.svg?style=flat)](https://android-arsenal.com/api?level=23)
 
-A fork of [AerialViews](https://github.com/theothernt/AerialViews) that adds YouTube as a native video source. Plays fresh 4K nature, aerial, and ambient videos from YouTube directly on your Android TV. No API key, no account, no server required.
+A fork of [AerialViews](https://github.com/theothernt/AerialViews) that adds YouTube as a native video source. Plays reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No API key, no account, no server required.
 
 ## Everything from AerialViews
 
@@ -20,15 +20,10 @@ A fork of [AerialViews](https://github.com/theothernt/AerialViews) that adds You
 
 ## New in this fork
 
-- YouTube as a native video source, no API key or account needed
-- On-device search using [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) v0.26.0
-- Local cache of up to 200 videos, refreshed daily in the background
-- 8 content categories: Nature, Wildlife, Drone, Ocean, Space, Cities, Weather, Winter
-- Filters out AI-generated videos, vlogs, and talking head content
-- Videos never repeat within a 7-day window
-- Stream URLs auto-renewed before YouTube links expire
-- YouTube mixes with built-in sources in the same playlist
-- Projectivy Launcher integration
+- 36 reviewed YouTube segments, each between three and seven minutes
+- Verified-only playback, eight category filters, and a queue that cycles by default
+- Catalog updates from GitHub and on-device stream resolution with NewPipeExtractor v0.27.1
+- Mixed playlists with other enabled sources and Projectivy Launcher integration
 
 ## A note on YouTube video quality
 
@@ -42,7 +37,7 @@ The app targets 2160p on 4K displays and 1080p on 1080p displays. A higher resol
 
 > Play Protect may show a warning during install. Tap **Install anyway**. This is normal for all sideloaded apps. Source code is fully open above.
 
-This app is not on the Play Store and never will be. See the FAQ for why.
+This fork is distributed through GitHub Releases.
 
 ## How to set AerialViews+ as the default screensaver
 
@@ -298,28 +293,15 @@ Enable Developer Mode and USB/Network Debugging first. Instructions are above.
 
 ## How YouTube works
 
-When YouTube is enabled, the app builds a set of search queries on-device and uses NewPipe Extractor to find and resolve playable video streams. Nothing is sent to a custom server. No Google account is needed.
+The bundled catalog contains 36 segments from 17 videos, totaling 3 hours and 6 minutes. Enable **Verified segments only** to limit playback to reviewed or audit-approved footage. The default queue starts another cycle after the eligible segments have played. Enable **Strict no-repeat mode** to keep watched segments excluded.
 
-Results are cached locally for up to 200 videos and refreshed daily. Stream URLs are renewed automatically before they expire. If a refresh fails, the app falls back to the last working cache so playback keeps going.
+The app checks GitHub for catalog updates at startup. **Refresh Now** checks on demand. Each update includes a manifest, segment bounds, and review evidence. The app verifies the hashes before replacing its local catalog. A failed update leaves the current catalog available.
 
-You can choose which types of content to include from the YouTube settings screen: Nature, Wildlife, Drone, Ocean, Space, Cities, Weather, and Winter. Categories can be toggled individually and the library updates without wiping existing videos.
+NewPipeExtractor resolves streams when needed. Temporary extraction failures are retried. Repeated failures trigger a cooldown, and mixed playlists can continue with other enabled sources.
 
-## What to expect from YouTube videos
+## Maintaining the catalog
 
-The built-in Apple and Amazon videos in AerialViews are a fixed, hand-picked collection. The YouTube source in this fork pulls fresh content automatically. It is a different experience.
-
-**What you will see:**
-- New videos as the cache refreshes daily
-- A wide variety of locations, seasons, and subjects over time
-- Content that rotates week to week
-
-**What keeps it consistent:**
-- AI-generated videos are filtered by title, channel name, and duration patterns
-- Vlog, tutorial, and talking head videos are filtered out
-- No more than a few videos from the same channel in one cache
-- The same video will not repeat within 7 days
-
-The Apple and Amazon sources can be used alongside YouTube or instead of it. All sources mix in the same playlist.
+For local review, install FFmpeg and the Python packages `yt-dlp`, `numpy`, and `Pillow`. Run `python3 scripts/local_cpu_audit.py` to capture previews and source-level checks. Then run `python3 scripts/refine_clean_catalog.py` to refine the windows for visually selected sources. Both helpers accept `--catalog` and write their results under `curation_output/local_audit/`. Review the output before publishing a catalog generation.
 
 ## FAQ
 
@@ -327,7 +309,7 @@ The Apple and Amazon sources can be used alongside YouTube or instead of it. All
 <summary>YouTube stopped working suddenly</summary>
 &nbsp;
 
-NewPipe Extractor occasionally breaks when YouTube updates its internal API. Open an issue on this repo with your device model and Android version. It is usually fixed within a few days by bumping the NewPipe version in `gradle/libs.versions.toml`.
+NewPipe Extractor occasionally breaks when YouTube updates its internal API. Open an issue on this repo with your device model and Android version.
 
 Check [NewPipe Extractor releases](https://github.com/TeamNewPipe/NewPipeExtractor/releases) to see if a newer version is available.
 </details>
@@ -635,23 +617,23 @@ Thanks to [OpenWeather](https://openweathermap.org/) for providing weather data 
 
 ## Building from source
 
-Clone the repo and open it in Android Studio. JDK 21 and Android Studio Hedgehog or newer are required.
+Install the Android SDK, set `JAVA_HOME` to a JDK 21 installation, and run the unit tests and debug build from the repository root.
 
 ```sh
-./gradlew :app:assembleGithubNonMinifiedRelease
+./gradlew testGithubDebugUnitTest assembleGithubDebug
 ```
 
-The APK will be at `app/build/outputs/apk/github/nonMinifiedRelease/`.
+The debug APK is written to `app/build/outputs/apk/github/debug/app-github-debug.apk`. For the non-minified release APK, use `./gradlew :app:assembleGithubNonMinifiedRelease`. Its output is under `app/build/outputs/apk/github/nonMinifiedRelease/`.
 
 ## Contributing
 
-Pull requests are welcome. For NewPipe breakage, open an issue with your device model and Android version. The fix is almost always a version bump in `gradle/libs.versions.toml`.
+Pull requests are welcome. For NewPipe breakage, open an issue with your device model and Android version.
 
 Please open an issue before submitting a pull request for larger changes.
 
 ## About
 
-AerialViews+ is based on [AerialViews](https://github.com/theothernt/AerialViews) by Neil Turner, which is based on [Aerial Dream](https://github.com/cachapa/AerialDream) by Daniel Cachapa. This fork adds YouTube as a video source without requiring any external server or API key.
+AerialViews+ is based on [AerialViews](https://github.com/theothernt/AerialViews) by Neil Turner, which is based on [Aerial Dream](https://github.com/cachapa/AerialDream) by Daniel Cachapa. This fork adds YouTube as a video source without requiring a YouTube account or API key.
 
 ## Credits
 
@@ -659,8 +641,8 @@ See [CREDITS.md](./CREDITS.md) for full attribution.
 
 ## License
 
-GPL v3. See [LICENSE](./LICENSE).
+GPL v3 with the upstream distribution term in section 18. See [LICENSE](./LICENSE).
 
 ## Disclaimer
 
-This fork is not affiliated with YouTube, Google, or Apple. It uses NewPipe Extractor for on-device stream extraction and is distributed for personal use only.
+This fork is not affiliated with YouTube, Google, or Apple. It uses NewPipe Extractor for on-device stream extraction and is distributed through GitHub Releases.

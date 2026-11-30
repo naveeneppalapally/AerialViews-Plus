@@ -29,7 +29,7 @@ class CatalogCategorySettingsTest {
         StreamingCatalogFixtures.remove(context)
         CuratedDatabase.get(context).clearAllTables()
         YouTubeInstrumentationFixtures.resetAppState(context, YouTubeCacheDatabase.getInstance(context), preferences)
-        YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context, preferences, 0)
+        YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context, preferences)
         YouTubeVideoPrefs.approvedTheme = "ALL"
     }
 
@@ -84,7 +84,7 @@ class CatalogCategorySettingsTest {
                     activity.supportFragmentManager.beginTransaction()
                         .replace(R.id.container, YouTubeSettingsFragment(), "catalog-settings").commitNow()
                 }
-                awaitSummary(scenario, 655_265_000 / 3_600_000.0, 48, 655_265_000 / 3_600_000.0)
+                awaitSummary(scenario, 11_171_000 / 3_600_000.0, 36, 11_171_000 / 3_600_000.0)
                 val titles = listOf("Nature and Landscapes", "Wildlife and Animals", "Drone and Aerial",
                     "Ocean and Underwater", "Space and Earth", "Cities and Urban", "Weather and Storms", "Winter and Arctic")
                 val descriptions = listOf("Forests, mountains, rivers, countryside", "Wildlife documentaries, animal footage",

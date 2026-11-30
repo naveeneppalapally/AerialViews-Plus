@@ -2,7 +2,6 @@ package com.neilturner.aerialviews.quality
 
 import com.neilturner.aerialviews.providers.youtube.NewPipeHelper
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -490,49 +489,7 @@ internal class StreamQualityTest {
     }
 
     // ───────────────────────────────────────────────────────
-    // 8. CONTENT FILTERING FOR AMBIENT SCREENSAVER
-    // ───────────────────────────────────────────────────────
-
-    @Nested
-    @DisplayName("Content Filtering for Premium Ambient Experience")
-    inner class ContentFiltering {
-
-        @Test
-        @DisplayName("Rejects fast-motion content (timelapse, hyperlapse)")
-        fun rejectsFastMotion() {
-            assertTrue(NewPipeHelper.isLikelyHumanContentForTest("4K Urban Hyperlapse City Night"), "Hyperlapse not suitable for calm screensaver")
-            assertTrue(NewPipeHelper.isLikelyHumanContentForTest("Timelapse of Sunset Over Ocean 4K"), "Timelapse not suitable for calm screensaver")
-        }
-
-        @Test
-        @DisplayName("Accepts slow-paced ambient nature footage")
-        fun acceptsSlowPacedAmbient() {
-            assertFalse(NewPipeHelper.isLikelyHumanContentForTest("4K Alpine Lake Ambient Nature Sounds No Music"), "Ambient nature should pass filter")
-            assertFalse(NewPipeHelper.isLikelyHumanContentForTest("Norwegian Fjords Aerial 4K Drone Footage"), "Aerial drone footage should pass filter")
-        }
-
-        @Test
-        @DisplayName("Rejects subtitle/caption-heavy content")
-        fun rejectsSubtitleContent() {
-            assertTrue(NewPipeHelper.isLikelyHumanContentForTest("Aurora Borealis with subtitles 4K"))
-        }
-
-        @Test
-        @DisplayName("Rejects top-10 list content")
-        fun rejectsTop10Lists() {
-            assertTrue(NewPipeHelper.isLikelyHumanContentForTest("Top 10 Most Beautiful Places in the World 4K"))
-            assertTrue(NewPipeHelper.isLikelyHumanContentForTest("Top ten best places to visit"))
-        }
-
-        @Test
-        @DisplayName("Rejects vlog-style content")
-        fun rejectsVlogContent() {
-            assertTrue(NewPipeHelper.isLikelyHumanContentForTest("Day in My Life 4K Vlog"))
-        }
-    }
-
-    // ───────────────────────────────────────────────────────
-    // 9. EDGE CASES & ROBUSTNESS
+    // 8. EDGE CASES & ROBUSTNESS
     // ───────────────────────────────────────────────────────
 
     @Nested

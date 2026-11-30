@@ -235,7 +235,10 @@ object VideoPlayerHelper {
             // Playback must honor every admitted positive interval, including shorter legacy windows.
             require(start >= 0 && end > start && end <= Long.MAX_VALUE / 1000)
             // Clip AFTER merging: video and audio share the same authoritative timeline.
-            val clipped = ClippingMediaSource(mediaSource, start * 1000, end * 1000)
+            val clipped = ClippingMediaSource.Builder(mediaSource)
+                .setStartPositionMs(start)
+                .setEndPositionMs(end)
+                .build()
             player.setSeekParameters(SeekParameters.EXACT)
             player.setMediaSource(clipped, 0L)
         } else {

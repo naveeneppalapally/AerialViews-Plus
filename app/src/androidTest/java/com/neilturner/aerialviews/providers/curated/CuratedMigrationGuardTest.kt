@@ -31,7 +31,7 @@ class CuratedMigrationGuardTest {
         YouTubeInstrumentationFixtures.resetAppState(context, old, prefs)
         try {
             YouTubeInstrumentationFixtures.seedPlayableYouTubeCache(old, 2)
-            YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context, prefs, 2)
+            YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context, prefs)
             val result = YouTubeMediaProvider(context).fetch()
             assertTrue(result is ProviderFetchResult.Success)
             assertTrue((result as ProviderFetchResult.Success).media.none { it.metadata.exif.description?.startsWith("playable") == true })
@@ -60,7 +60,7 @@ class CuratedMigrationGuardTest {
             CuratedDatabase.get(context).clearAllTables()
             StreamingCatalogFixtures.install(context, listOf(StreamingCatalogFixtures.row("project0001",77000,482000,"NATURE"), StreamingCatalogFixtures.row("project0002",77000,482000,"NATURE")))
             YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(old, 2, videoIdPrefix = "project")
-            YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(context, prefs, 2)
+            YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(context, prefs)
             bound = context.bindService(Intent(context, WallpaperProviderService::class.java), connection, Context.BIND_AUTO_CREATE)
             assertTrue(bound && ready.await(10, TimeUnit.SECONDS))
             val wallpapers = requireNotNull(service).getWallpapers(null)

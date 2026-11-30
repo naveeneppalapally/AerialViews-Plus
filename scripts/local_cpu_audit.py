@@ -334,6 +334,11 @@ def main() -> int:
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    # Source previews and audio probes are shared by all windows of a video.
+    sources = {}
+    for row in catalog:
+        sources.setdefault(row["videoId"], row)
+    catalog = list(sources.values())
     args.out.mkdir(parents=True, exist_ok=True)
     results_path = args.out / "audit_results.json"
     previews_dir = args.out / "previews"

@@ -49,7 +49,6 @@ class WallpaperProviderServiceRebootPersistenceTest {
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
-            entryCount = 200,
         )
         YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(database, entryCount = 200)
 

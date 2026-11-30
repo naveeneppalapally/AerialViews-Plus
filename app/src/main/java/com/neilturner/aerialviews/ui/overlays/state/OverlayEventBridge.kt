@@ -19,7 +19,6 @@ class OverlayEventBridge(
         }
         receiver.subscribe<WeatherEvent> { event ->
             store.setWeather(event)
-            com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository.updateWeatherCondition(event.conditionCode)
         }
         receiver.subscribe<ForecastEvent> { event ->
             store.setForecast(event)

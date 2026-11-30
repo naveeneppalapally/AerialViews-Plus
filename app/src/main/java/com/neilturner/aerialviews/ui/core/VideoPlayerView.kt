@@ -475,10 +475,6 @@ class VideoPlayerView
                         listener?.onVideoPrepared()
                         state.ready = true
 
-                        // Pre-resolve next video immediately when current starts
-                        if (state.currentMedia?.metadata?.approvedSegmentId.isNullOrBlank()) {
-                            mainScope.launch(Dispatchers.IO) { YouTubeFeature.repository(context).preResolveNext(this) }
-                        }
                     }
 
                     setupAlmostFinishedRunnable()
@@ -713,7 +709,6 @@ class VideoPlayerView
                     youtubeVideoId?.let { videoId ->
                         repository.markAsPlayed(videoId)
                     }
-                    repository.preResolveNext(mainScope)
                     return@withContext media
                 }
 

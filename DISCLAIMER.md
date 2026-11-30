@@ -1,17 +1,5 @@
 # Disclaimer
 
-AerialViews+ is not affiliated with YouTube, Google, or Apple.
+AerialViews+ is an independent fork of AerialViews and has no affiliation with YouTube, Google, or Apple. The project distributes APKs for sideloading through GitHub Releases. Section 18 of the upstream license reserves Google Play uploads to the original developer. See [LICENSE](LICENSE).
 
-This app uses NewPipe Extractor for on-device YouTube stream extraction.
-NewPipe Extractor is a community-maintained open source library licensed
-under GPL v3.
-
-This app is for personal use only. Distribute via sideloading only.
-Do NOT publish to the Google Play Store (see LICENSE for details).
-
-YouTube stream extraction may stop working temporarily when YouTube
-updates its internal API. This is fixed by updating the NewPipe
-Extractor version number in gradle/libs.versions.toml.
-
-This app does not collect, store, or transmit any personal data.
-No YouTube account, login, or API key is required.
+The app uses NewPipeExtractor to resolve public YouTube streams on the device. YouTube changes can interrupt playback until a compatible extractor is available. Streaming requires a network connection. The app works without a YouTube account or API key.

@@ -14,19 +14,10 @@ interface YouTubeWatchHistoryDao {
     suspend fun insert(entry: YouTubeWatchHistoryEntity)
 
     @Query(
-        "SELECT * FROM youtube_watch_history " +
-            "ORDER BY playedAt DESC, historyId DESC LIMIT :limit",
-    )
-    suspend fun recentHistory(limit: Int): List<YouTubeWatchHistoryEntity>
-
-    @Query(
         "DELETE FROM youtube_watch_history " +
             "WHERE historyId NOT IN (" +
             "SELECT historyId FROM youtube_watch_history ORDER BY playedAt DESC, historyId DESC LIMIT :limit" +
             ")",
     )
     suspend fun trimToLimit(limit: Int)
-
-    @Query("DELETE FROM youtube_watch_history WHERE playedAt < :cutoff")
-    suspend fun deleteOlderThan(cutoff: Long)
 }

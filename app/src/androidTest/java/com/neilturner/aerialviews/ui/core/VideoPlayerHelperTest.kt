@@ -21,18 +21,17 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class VideoPlayerHelperTest {
-    @Test fun allFiveBundledShortLegacyWindowsCanBePrepared() {
+    @Test fun allBundledReviewedWindowsCanBePrepared() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val catalog = YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
             context.assets.open("youtube_catalog/$it").use { it.readBytes() }
         }
-        val short = catalog.segments.filter { it.endMs - it.startMs < 180_000 }
-        assertEquals(5, short.size)
+        assertEquals(36, catalog.segments.size)
         instrumentation.runOnMainSync {
             val player = ExoPlayer.Builder(context).build()
             try {
-                short.forEach { segment ->
+                catalog.segments.forEach { segment ->
                     val media = AerialMedia("https://example.invalid/SYNTHETIC.mp4".toUri(), source = AerialMediaSource.YOUTUBE,
                         metadata = AerialMediaMetadata(approvedSegmentId = segment.segmentId,
                             approvedStartMs = segment.startMs, approvedEndMs = segment.endMs))

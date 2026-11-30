@@ -9,12 +9,9 @@ internal class FakeYouTubeCacheDao(
 
     override suspend fun getAll(): List<YouTubeCacheEntity> = entries.toList()
 
-    override suspend fun getAllGood(): List<YouTubeCacheEntity> = entries.filterNot { it.isBad }
+    fun getAllGood(): List<YouTubeCacheEntity> = entries.filterNot { it.isBad }
 
-    override suspend fun countGoodEntries(): Int = entries.count { !it.isBad }
-
-    override suspend fun getValidEntries(now: Long): List<YouTubeCacheEntity> =
-        entries.filter { !it.isBad && it.streamUrlExpiresAt > now }
+    fun countGoodEntries(): Int = entries.count { !it.isBad }
 
     override suspend fun insertAll(entries: List<YouTubeCacheEntity>) {
         this.entries.removeAll { existing -> entries.any { it.videoId == existing.videoId } }
@@ -30,14 +27,6 @@ internal class FakeYouTubeCacheDao(
                 1L
             }
         }
-
-    override suspend fun clearAll() {
-        entries.clear()
-    }
-
-    override suspend fun clearAllGood() {
-        entries.removeAll { !it.isBad }
-    }
 
     override suspend fun updateStreamUrl(videoId: String, newUrl: String, newAudioUrl: String, newExpiresAt: Long) {
         updateEntry(videoId) { entry ->
@@ -63,10 +52,6 @@ internal class FakeYouTubeCacheDao(
         return invalidatedStreamUrlCount
     }
 
-    override suspend fun getOldestCachedAt(): Long? = entries.minOfOrNull { it.searchCachedAt }
-
-    override suspend fun getNewestCachedAt(): Long? = entries.maxOfOrNull { it.searchCachedAt }
-
     override suspend fun getByVideoPageUrl(videoPageUrl: String): YouTubeCacheEntity? =
         entries.firstOrNull { it.videoPageUrl == videoPageUrl }
 
@@ -82,59 +67,6 @@ internal class FakeYouTubeCacheDao(
     override suspend fun markAsPlayed(videoId: String, timestamp: Long) {
         updateEntry(videoId) { it.copy(lastPlayedAt = timestamp) }
     }
-
-    override suspend fun resetPlayHistory() {
-        entries.replaceAll { it.copy(lastPlayedAt = 0L) }
-    }
-
-    override suspend fun updateConsumedSegmentsMask(videoId: String, mask: Long): Int {
-        val before = entries.firstOrNull { it.videoId == videoId } ?: return 0
-        updateEntry(videoId) { it.copy(consumedSegmentsMask = mask) }
-        return 1
-    }
-
-    override suspend fun resetAllConsumedSegments(): Int {
-        val count = entries.size
-        entries.replaceAll { it.copy(consumedSegmentsMask = 0L) }
-        return count
-    }
-
-    override suspend fun updateCuratedMetadata(
-        videoId: String,
-        startTime: Int,
-        endTime: Int,
-        biome: String,
-        oledBurnInSafety: String,
-    ): Int {
-        val before = entries.firstOrNull { it.videoId == videoId } ?: return 0
-        updateEntry(videoId) {
-            it.copy(
-                startTime = startTime,
-                endTime = endTime,
-                biome = biome,
-                oledBurnInSafety = oledBurnInSafety,
-            )
-        }
-        return 1
-    }
-
-    override suspend fun deleteByNotInCategories(allowedCategoryKeys: List<String>): Int {
-        val before = entries.size
-        entries.removeAll { !it.isBad && it.categoryKey.isNotBlank() && it.categoryKey !in allowedCategoryKeys }
-        return before - entries.size
-    }
-
-    override suspend fun deleteByVideoIds(videoIds: List<String>): Int {
-        val before = entries.size
-        entries.removeAll { it.videoId in videoIds }
-        return before - entries.size
-    }
-
-    override suspend fun getUnwatchedEntry(cutoff: Long): YouTubeCacheEntity? =
-        entries.firstOrNull { !it.isBad && (it.lastPlayedAt == 0L || it.lastPlayedAt < cutoff) }
-
-    override suspend fun getLeastRecentlyPlayed(): YouTubeCacheEntity? =
-        entries.filterNot { it.isBad }.minByOrNull { it.lastPlayedAt }
 
     internal fun updateEntry(
         videoId: String,
@@ -157,21 +89,10 @@ internal class FakeYouTubeWatchHistoryDao : YouTubeWatchHistoryDao {
         history += entry.copy(historyId = nextHistoryId++)
     }
 
-    override suspend fun recentHistory(limit: Int): List<YouTubeWatchHistoryEntity> =
-        history
-            .sortedWith(compareByDescending<YouTubeWatchHistoryEntity> { it.playedAt }.thenByDescending { it.historyId })
-            .take(limit)
-
     override suspend fun trimToLimit(limit: Int) {
-        val retained = recentHistory(limit).map { it.historyId }.toSet()
+        val retained = history.sortedByDescending { it.playedAt }.take(limit).map { it.historyId }.toSet()
         history.removeAll { it.historyId !in retained }
     }
-
-    override suspend fun deleteOlderThan(cutoff: Long) {
-        history.removeAll { it.playedAt < cutoff }
-    }
-
-    fun lastPlayedVideoId(): String = history.lastOrNull()?.videoId ?: error("Playback was not recorded")
 }
 
 internal class InMemorySharedPreferences(

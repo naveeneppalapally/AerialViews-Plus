@@ -102,7 +102,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             // isDebuggable = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-newpipe.pro")
 
             buildConfigField("String", "OPEN_WEATHER", "\"$openWeatherRelease\"")
 
@@ -110,12 +110,6 @@ android {
             manifestPlaceholders["crashlyticsCollectionEnabled"] = true
             manifestPlaceholders["performanceCollectionEnabled"] = true
         }
-    }
-
-    androidResources {
-        // AGP treats .json.gz as the same logical asset as .json. Keep both
-        // release artifacts in source, but package the reviewed JSON and .gzip.
-        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:*.json.gz"
     }
 
     packaging {

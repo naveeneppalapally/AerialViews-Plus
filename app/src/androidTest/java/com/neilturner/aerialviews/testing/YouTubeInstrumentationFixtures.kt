@@ -52,7 +52,6 @@ object YouTubeInstrumentationFixtures {
     fun configureYouTubeOnlyPlayback(
         context: Context,
         prefs: SharedPreferences,
-        entryCount: Int,
         quality: String = "1080p",
     ) {
         val appPrefs = appPrefs(context)
@@ -88,10 +87,7 @@ object YouTubeInstrumentationFixtures {
             putBoolean(KEY_QUALITY_USER_SELECTED, true)
             putBoolean("yt_first_launch", false)
             putInt("yt_first_launch_index", 0)
-            putInt(YouTubeSourceRepository.KEY_CACHE_VERSION, currentCacheVersion())
-            putString(YouTubeSourceRepository.KEY_CACHE_SIGNATURE, currentCacheSignature(context))
             putString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, currentStreamQualitySignature(quality))
-            putString(YouTubeSourceRepository.KEY_COUNT, entryCount.toString())
         }
 
         appPrefs.edit {
@@ -114,10 +110,7 @@ object YouTubeInstrumentationFixtures {
             putBoolean(KEY_QUALITY_USER_SELECTED, true)
             putBoolean("yt_first_launch", false)
             putInt("yt_first_launch_index", 0)
-            putInt(YouTubeSourceRepository.KEY_CACHE_VERSION, currentCacheVersion())
-            putString(YouTubeSourceRepository.KEY_CACHE_SIGNATURE, currentCacheSignature(context))
             putString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, currentStreamQualitySignature(quality))
-            putString(YouTubeSourceRepository.KEY_COUNT, entryCount.toString())
 
             putBoolean(KEY_APPLE_ENABLED, false)
             putBoolean(KEY_AMAZON_ENABLED, false)
@@ -136,13 +129,11 @@ object YouTubeInstrumentationFixtures {
     fun configureProjectivyForYouTubeOnly(
         context: Context,
         prefs: SharedPreferences,
-        entryCount: Int,
         quality: String = "1080p",
     ) {
         configureYouTubeOnlyPlayback(
             context = context,
             prefs = prefs,
-            entryCount = entryCount,
             quality = quality,
         )
         prefs.edit {
@@ -212,47 +203,12 @@ object YouTubeInstrumentationFixtures {
         ) }
     }
 
-    private fun currentCacheSignature(context: Context): String {
-        val versionCode = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-        return "$versionCode|v${currentCacheVersion()}"
-    }
-
-    private fun currentCacheVersion(): Int {
-        runCatching {
-            val field = YouTubeSourceRepository::class.java.getDeclaredField("CURRENT_CACHE_VERSION")
-            field.isAccessible = true
-            return field.getInt(null)
-        }
-        val companionClass =
-            YouTubeSourceRepository::class.java.declaredClasses.firstOrNull { declaredClass ->
-                declaredClass.simpleName == "Companion"
-            } ?: error("Unable to locate YouTubeSourceRepository companion")
-        val field = companionClass.getDeclaredField("CURRENT_CACHE_VERSION")
-        field.isAccessible = true
-        return field.getInt(null)
-    }
-
     private fun currentStreamQualitySignature(quality: String): String =
         buildString {
             append(quality.trim().ifBlank { YouTubeSourceRepository.DEFAULT_QUALITY })
             append("|videoOnly=true|selector=v")
-            append(currentStreamSelectionStrategyVersion())
+            append(YouTubeSourceRepository.STREAM_SELECTION_STRATEGY_VERSION)
         }
-
-    private fun currentStreamSelectionStrategyVersion(): Int {
-        runCatching {
-            val field = YouTubeSourceRepository::class.java.getDeclaredField("STREAM_SELECTION_STRATEGY_VERSION")
-            field.isAccessible = true
-            return field.getInt(null)
-        }
-        val companionClass =
-            YouTubeSourceRepository::class.java.declaredClasses.firstOrNull { declaredClass ->
-                declaredClass.simpleName == "Companion"
-            } ?: error("Unable to locate YouTubeSourceRepository companion")
-        val field = companionClass.getDeclaredField("STREAM_SELECTION_STRATEGY_VERSION")
-        field.isAccessible = true
-        return field.getInt(null)
-    }
 
     private fun appPrefs(context: Context): SharedPreferences =
         context.getSharedPreferences("${context.packageName}_preferences", MODE_PRIVATE)

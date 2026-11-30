@@ -16,21 +16,14 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class StreamingCatalogTest {
-    @Test fun bundledManifestContainsAll48ExactLegacyWindows() {
+    @Test fun bundledManifestContains36ReviewedSegments() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val catalog = YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
             context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
         }
-        val seeds = JSONArray(context.assets.open("curated_youtube_seed.json").bufferedReader().use { it.readText() })
-        assertEquals(48, catalog.segments.size)
-        assertEquals(5, catalog.segments.count { it.legacyShort })
-        assertEquals(655265000L, catalog.segments.sumOf { it.endMs - it.startMs })
-        for (index in 0 until seeds.length()) {
-            val seed = seeds.getJSONObject(index)
-            val segment = catalog.segments.single { it.sourceId == "youtube:${seed.getString("videoId")}" }
-            assertEquals(seed.optLong("startTime", 0)*1000, segment.startMs)
-            assertEquals(seed.optLong("endTime", seed.getLong("durationSeconds"))*1000, segment.endMs)
-        }
+        assertEquals(36, catalog.segments.size)
+        assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" })
+        assertTrue(catalog.segments.all { it.endMs - it.startMs in 180_000L..420_000L })
     }
 
     @Test fun checksumAndGzipEqualityRejectCorruptOrMixedGenerations() {
@@ -65,7 +58,7 @@ class StreamingCatalogTest {
         YouTubeInstrumentationFixtures.resetAppState(context, old, prefs)
         db.clearAllTables()
         try {
-            YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context,prefs,2)
+            YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context,prefs)
             YouTubeVideoPrefs.approvedTheme = "ALL"
             val rows = listOf(StreamingCatalogFixtures.row(), StreamingCatalogFixtures.row(start=601000,end=901000))
             StreamingCatalogFixtures.install(context, rows)

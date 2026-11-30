@@ -10,7 +10,7 @@
 - Original app: AerialViews
 - Original author: Neil Turner (`theothernt`)
 - Original repository: <https://github.com/theothernt/AerialViews>
-- Original license: GNU General Public License v3.0
+- Original license: GNU General Public License v3.0 with the upstream distribution term in section 18
 
 ## AI Assistance
 
@@ -18,7 +18,7 @@ This fork was developed with AI-assisted implementation and editing, primarily u
 
 ## Third-Party Libraries
 
-The list below covers the direct libraries used by this fork and the upstream project build configuration.
+These projects provide libraries and tools used by AerialViews and this fork.
 
 ### Core App And Android Libraries
 

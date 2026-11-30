@@ -229,15 +229,17 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR)
     args = parser.parse_args()
 
-    orig_by_id = {x["videoId"]: x for x in json.loads(args.catalog.read_text(encoding="utf-8"))}
+    catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    selected = [row for row in catalog if row["videoId"] in CURATED_THEMES]
     audit_by_id = {x["videoId"]: x for x in json.loads(args.audit.read_text(encoding="utf-8"))}
 
     clean_catalog: list[dict[str, Any]] = []
     report: list[dict[str, Any]] = []
 
-    for idx, (vid, theme) in enumerate(CURATED_THEMES.items(), 1):
+    for idx, orig in enumerate(selected, 1):
+        vid = orig["videoId"]
+        theme = CURATED_THEMES[vid]
         t0 = time.time()
-        orig = orig_by_id[vid]
         prior = audit_by_id.get(vid, {})
         opts = {"quiet": True, "no_warnings": True, "skip_download": True}
         with yt_dlp.YoutubeDL(opts) as ydl:
@@ -286,7 +288,7 @@ def main() -> int:
         mdb = audio_info.get("mean_db")
         mdb_s = f"{mdb:.1f}dB" if mdb is not None else "silent/unknown"
         print(
-            f"[{idx}/{len(CURATED_THEMES)}] {vid} -> {status} "
+            f"[{idx}/{len(selected)}] {vid} -> {status} "
             f"[{start_ms//1000}s..{end_ms//1000}s] theme={theme} audio={mdb_s} "
             f"speech_words={speech_info.get('spoken_words', 0)} reasons={reasons} [{rec['elapsed_s']}s]",
             flush=True,
@@ -296,7 +298,7 @@ def main() -> int:
     (args.out / "clean_catalog.json").write_text(json.dumps(clean_catalog, indent=2), encoding="utf-8")
     (args.out / "clean_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     total_hours = sum((e["endMs"] - e["startMs"]) for e in clean_catalog) / 3_600_000.0
-    print(f"\nDone: {len(clean_catalog)}/{len(CURATED_THEMES)} clean entries ({total_hours:.2f} hours) -> {args.out / 'clean_catalog.json'}")
+    print(f"\nDone: {len(clean_catalog)}/{len(selected)} clean entries ({total_hours:.2f} hours) -> {args.out / 'clean_catalog.json'}")
     return 0
 
 

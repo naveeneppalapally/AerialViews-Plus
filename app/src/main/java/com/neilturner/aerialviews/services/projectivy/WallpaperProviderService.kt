@@ -401,8 +401,6 @@ class WallpaperProviderService : Service() {
 
         Log.i("WallpaperProviderService", "Projectivy selected sources: $selectedProviders")
         Log.i("WallpaperProviderService", "YouTube enabled: ${YouTubeVideoPrefs.enabled}")
-        val cacheSize = kotlinx.coroutines.runBlocking { YouTubeFeature.repository(applicationContext).getCacheSize() }
-        Log.i("WallpaperProviderService", "YouTube cache size: $cacheSize")
 
         val providers = mutableListOf<MediaProvider>().apply {
             if (selectedProviders.contains(PROJECTIVY_PROVIDER_APPLE)) {

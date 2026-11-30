@@ -1,5 +1,0 @@
-# CPU discovery and dense streamed-frame checks; no automatic installation.
-jsonschema==4.25.1
-yt-dlp>=2026.1.0
-# ffmpeg must be provided by the runtime.
-# Optional calibrated reference ranking: existing Torch/Pillow/open_clip_torch.

@@ -20,7 +20,7 @@ Thanks for contributing to AerialViews+.
 If YouTube extraction breaks after a YouTube site change, the first place to check is the NewPipe Extractor version in:
 
 ```text
-app/build.gradle.kts
+gradle/libs.versions.toml
 ```
 
 In many cases, the fix is a version bump of the `newpipeextractor` dependency plus any required compatibility adjustments.

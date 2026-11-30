@@ -46,7 +46,6 @@ class WallpaperProviderServiceTest {
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
-            entryCount = 200,
         )
     }
 
@@ -194,7 +193,6 @@ class WallpaperProviderServiceTest {
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
-            entryCount = 40,
             quality = "2160p",
         )
 
@@ -235,7 +233,6 @@ class WallpaperProviderServiceTest {
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
-            entryCount = 200,
             quality = expectedQualityLabel,
         )
 
@@ -259,7 +256,6 @@ class WallpaperProviderServiceTest {
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
-            entryCount = 200,
             quality = expectedQualityLabel,
         )
 
@@ -345,7 +341,6 @@ class WallpaperProviderServiceTest {
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
-            entryCount = 1_000,
         )
 
         var service = bindWallpaperService()

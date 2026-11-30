@@ -39,6 +39,7 @@ object YouTubeFeature {
         initialized = true
         val appContext = context.applicationContext
         initializePreferences(appContext)
+        YouTubeThrottling.init(PreferenceManager.getDefaultSharedPreferences(appContext))
         NewPipeHelper.init()
         scheduleAutomaticRefresh(appContext)
     }
@@ -57,17 +58,12 @@ object YouTubeFeature {
             }
     }
 
-    @Suppress("UNUSED_PARAMETER") // Retain callers from older source settings; refresh is catalog-only now.
-    fun requestImmediateRefresh(context: Context, forceSearchRefresh: Boolean = false) {
+    fun requestImmediateRefresh(context: Context) {
         val request = OneTimeWorkRequestBuilder<YouTubeRefreshWorker>()
             .addTag(ON_DEMAND_REFRESH_WORK_NAME)
             .build()
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
             ON_DEMAND_REFRESH_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
-    }
-
-    fun markCountPending() {
-        YouTubeVideoPrefs.count = PENDING_CACHE_COUNT
     }
 
     fun markQualitySelectionExplicit(context: Context) {
@@ -175,7 +171,6 @@ object YouTubeFeature {
 
     private const val KEY_QUALITY_INITIALIZED = "yt_quality_initialized"
     private const val KEY_QUALITY_USER_SELECTED = "yt_quality_user_selected"
-    private const val PENDING_CACHE_COUNT = "-1"
     private const val TAG = "YouTubeFeature"
     private const val UHD_QUALITY = "2160p"
     private const val QHD_QUALITY = "1440p"

@@ -11,16 +11,12 @@ import com.neilturner.aerialviews.models.videos.AerialMediaMetadata
 import java.io.File
 import java.net.URI
 import java.util.UUID
-import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 class CuratedRepository internal constructor(
     private val context: Context?,
@@ -555,35 +551,12 @@ class CuratedRepository internal constructor(
         private fun loadCatalogFromContext(context: Context): ApprovedCatalog {
             val local = File(context.filesDir, "youtube_catalog")
             val installedManifest = File(local, "current.json")
-            val bundledManifest = runCatching {
-                context.assets.open("youtube_catalog/current.json").use { it.readBytes() }
-            }.getOrNull()
-            if (installedManifest.exists() || bundledManifest != null) {
-                fun read(path: String): ByteArray = if (installedManifest.exists()) {
-                    File(local, path).readBytes()
-                } else {
-                    context.assets.open("youtube_catalog/$path").use { it.readBytes() }
-                }
-                val manifestBytes = if (installedManifest.exists()) installedManifest.readBytes() else requireNotNull(bundledManifest)
-                return YouTubeCatalog.readGeneration(manifestBytes, ::read)
-            }
-            // A reviewed generation can be installed in filesDir; otherwise use bundled v2 assets.
-            // No search/legacy JSON is ever interpreted as independently approved footage.
-            val v2Local = File(context.filesDir, "curation_v2")
-            fun read(path: String): ByteArray = if (File(v2Local, "current.json").exists()) {
-                File(v2Local, path).readBytes()
+            val read: (String) -> ByteArray = if (installedManifest.exists()) {
+                { path -> File(local, path).readBytes() }
             } else {
-                context.assets.open("curation_v2/$path").use { it.readBytes() }
+                { path -> context.assets.open("youtube_catalog/$path").use { it.readBytes() } }
             }
-            val manifest = Json.parseToJsonElement(read("current.json").toString(Charsets.UTF_8)).jsonObject
-            val generation = manifest.getValue("generation").jsonPrimitive.content
-            require(generation.matches(Regex("[a-f0-9]{64}")))
-            val bytes = read("$generation/catalog.json")
-            val compressed = read("$generation/catalog.gzip")
-            require(ApprovedCatalog.sha256(bytes) == generation && generation == manifest.getValue("json_sha256").jsonPrimitive.content)
-            require(ApprovedCatalog.sha256(compressed) == manifest.getValue("gzip_sha256").jsonPrimitive.content)
-            require(GZIPInputStream(compressed.inputStream()).use { it.readBytes() }.contentEquals(bytes))
-            return ApprovedCatalog.parse(bytes)
+            return YouTubeCatalog.readGeneration(read("current.json"), read)
         }
 
         private suspend fun loadLegacySeenFromContext(context: Context): List<String> =

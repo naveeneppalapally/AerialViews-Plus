@@ -250,12 +250,7 @@ class RemoteCatalogUpdater internal constructor(
         val genPrefix = "generations/${manifest.generation}"
         writeFile("$genPrefix/catalog.json", catalogBytes)
         writeFile("$genPrefix/catalog.gzip", gzipBytes)
-        writeFile("$genPrefix/evidence.json", evidenceBytes)
-        writeFile("$genPrefix/manifest.json", manifestBytes)
         writeFile(manifest.evidenceFile, evidenceBytes)
-        writeFile("catalog.json", catalogBytes)
-        writeFile("catalog.gzip", gzipBytes)
-        writeFile("evidence.json", evidenceBytes)
 
         val tempManifest = File(stagedDir, "current.tmp")
         tempManifest.writeBytes(manifestBytes)
@@ -360,7 +355,7 @@ class RemoteCatalogUpdater internal constructor(
                         lastModified = response.header("Last-Modified"),
                     )
                 }
-                val body = response.body ?: return CatalogFetchResponse(code = 502)
+                val body = response.body
                 val contentLength = body.contentLength()
                 require(contentLength <= maxBytes) { "Response exceeds size limit ($contentLength > $maxBytes)" }
 

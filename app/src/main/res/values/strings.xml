@@ -161,12 +161,6 @@
     <string name="sources_custom_feed_title">Custom feeds</string>
     <string name="sources_custom_feed_summary">Add expansion packs from Jetson Creative or a custom feed of media with descriptions</string>
 
-    <string name="sources_youtube_title">Curated YouTube videos</string>
-    <string name="sources_youtube_summary">Stream catalog segments selected by your enabled categories</string>
-    <string name="sources_mode_category_title">Playback mode</string>
-    <string name="sources_mode_title">Video source mode</string>
-    <string name="sources_mode_summary">Choose AerialViews only, YouTube only, or both together</string>
-
     <string name="sources_samba_title">SMB/Samba share</string>
     <string name="sources_samba_summary">Play videos &amp; photos from a local network share on a PC or NAS device</string>
 
@@ -203,70 +197,6 @@
     <string name="custom_media_urls_title">Feed URLs</string>
     <string name="custom_media_urls_summary">Separate multiple URLs with a comma</string>
     <string name="custom_media_urls_invalid">One or more URLs are invalid</string>
-
-    <!-- Main / Video Sources / YouTube -->
-    <string name="youtube_enabled_title">Use YouTube videos</string>
-    <string name="youtube_search_category_title">Search formula</string>
-    <string name="youtube_formula_info_title">Rotating query formula</string>
-    <string name="youtube_formula_info_summary">Builds rotating searches from the categories you enable below and refreshes the library in the background automatically.</string>
-    <string name="youtube_query_title">Base Search Theme</string>
-    <string name="youtube_query_default_value">4K aerial nature ambient</string>
-    <string name="youtube_content_categories_title">Content Categories</string>
-    <string name="youtube_content_categories_summary">Choose which catalog categories can play</string>
-    <string name="youtube_category_nature_title">Nature and Landscapes</string>
-    <string name="youtube_category_nature_summary">Forests, mountains, rivers, countryside</string>
-    <string name="youtube_category_animals_title">Wildlife and Animals</string>
-    <string name="youtube_category_animals_summary">Wildlife documentaries, animal footage</string>
-    <string name="youtube_category_drone_title">Drone and Aerial</string>
-    <string name="youtube_category_drone_summary">Aerial footage, drone videos, flyovers</string>
-    <string name="youtube_category_ocean_title">Ocean and Underwater</string>
-    <string name="youtube_category_ocean_summary">Ocean waves, underwater, coral reefs</string>
-    <string name="youtube_category_space_title">Space and Earth</string>
-    <string name="youtube_category_space_summary">Earth from space, aurora, night sky</string>
-    <string name="youtube_category_cities_title">Cities and Urban</string>
-    <string name="youtube_category_cities_summary">City skylines, architecture, streets</string>
-    <string name="youtube_category_weather_title">Weather and Storms</string>
-    <string name="youtube_category_weather_summary">Storms, clouds, rain, lightning</string>
-    <string name="youtube_category_winter_title">Winter and Arctic</string>
-    <string name="youtube_category_winter_summary">Snow, ice, frozen landscapes</string>
-    <string name="youtube_categories_changed_notice">Updating your video library in the background with the new categories</string>
-    <string name="youtube_category_refresh_started">Fetching videos for new categories…</string>
-    <string name="youtube_playlist_category_title">Quality &amp; playback</string>
-    <string name="youtube_quality_title">Video Quality</string>
-    <string name="youtube_quality_reset_notice">Video quality set to %1$s for this display.</string>
-    <string name="youtube_quality_summary">Highest Available matches your screen. Pick a lower quality to save bandwidth on slow networks.</string>
-    <string name="youtube_mix_weight_title">YouTube mix level</string>
-    <string name="youtube_mix_weight_link_summary">Current: %1$s — change this on the Sources screen</string>
-    <string name="youtube_mix_weight_disabled_summary">Used only in AerialViews + YouTube mode</string>
-    <string name="youtube_count_pending_summary">Searching in background…</string>
-    <string name="youtube_shuffle_title">Shuffle Playback</string>
-    <string name="youtube_refresh_now_title">Refresh Now</string>
-    <string name="youtube_refresh_now_summary">Reload the installed curated catalog</string>
-    <string name="youtube_cache_count_title">Curated catalog</string>
-    <string name="youtube_cache_count_summary">Videos in library: %1$d</string>
-    <string name="youtube_cache_count_summary_updated">Videos in library: %1$d · updated %2$s</string>
-    <string name="youtube_cache_empty_retry">Library is empty. Tap Refresh Now to build it.</string>
-    <string name="youtube_cache_count_pending">Videos in library: Refreshing...</string>
-    <string name="youtube_cache_loading_overlay">Loading video library... %1$d of %2$d</string>
-    <string name="youtube_cache_full_toast">Video library is full (200 videos). Tap Refresh Now to rebuild with new categories.</string>
-    <string name="youtube_playback_length_mode_title">Long-video behavior</string>
-    <string name="youtube_playback_length_mode_summary">How YouTube videos longer than the limit should play</string>
-    <string name="youtube_playback_max_minutes_title">YouTube play length limit</string>
-    <string name="youtube_playback_max_minutes_summary">Maximum play time per YouTube video</string>
-    <string name="youtube_playback_max_minutes_disabled_summary">Disabled when Long-video behavior is Play full video</string>
-    <string name="youtube_cache_full_on_category_toast">Library full. New category will be included on next Refresh Now.</string>
-    <string name="youtube_rebuilding_library">Rebuilding library from scratch...</string>
-    <string name="youtube_videos_removed_toast">Removed %1$d videos. %2$d videos remaining.</string>
-    <string name="youtube_videos_added_toast">Added %1$d videos. %2$d videos in library.</string>
-    <string name="youtube_no_categories_selected_toast">No categories selected. Screensaver will use existing videos.</string>
-    <string name="youtube_refresh_started">Refreshing YouTube library. This can take a minute.</string>
-    <string name="youtube_refresh_success">YouTube library updated: %1$d videos ready.</string>
-    <string name="youtube_refresh_failed">Refresh failed. Keeping current library.</string>
-    <string name="youtube_refresh_dialog_message">Refreshing YouTube library…</string>
-    <string name="youtube_refresh_searching">Searching for videos…</string>
-    <string name="youtube_refresh_searching_progress">Searching for videos… %1$d of %2$d</string>
-    <string name="youtube_refresh_already_in_progress_toast">YouTube refresh is already in progress. Your Refresh Now request is queued.</string>
-    <string name="youtube_refresh_rate_limited">YouTube is temporarily rate-limiting this network — showing cached videos. Try again in ~%1$d min.</string>
 
     <!-- Main / Video Sources / Local+USB videos -->
     <string name="local_videos_enabled_title">Use Local or USB storage media</string>
@@ -507,7 +437,6 @@
     <string name="settings_projectivy_title">Projectivy Integration</string>
     <string name="settings_projectivy_summary">Share videos to use with Projectivy\'s live wallpapers</string>
 
-    <string name="projectivy_youtube_videos">YouTube Videos</string>
     <string name="settings_capabilities_title">Device Capabilities</string>
     <string name="settings_capabilities_summary">View video codecs, resolution support, and other capabilities</string>
 
@@ -527,8 +456,6 @@
     <string name="projectivy_amazon_videos_options_title">Amazon video options</string>
     <string name="projectivy_comm1_videos_options_title">Jetson Creative video options</string>
     <string name="projectivy_comm2_videos_options_title">Robin Fourcade video options</string>
-    <string name="projectivy_youtube_videos_options_title">YouTube video options</string>
-    <string name="projectivy_youtube_videos_options_summary">Configure YouTube search and playback settings</string>
 
     <!-- Main / Settings / Overlays -->
     <string name="appearance_top_row_title">Top Row</string>
@@ -1056,7 +983,4 @@
     <string name="home_update_downloading">Downloading… %1$d%%</string>
     <string name="home_update_downloaded">Download complete — opening installer…</string>
 
-    <string name="youtube_catalog_hours_summary">Total: %1$.1f hours (%2$d segments) • %3$.1f hours enabled</string>
-    <string name="youtube_catalog_count_loading">Reading catalog…</string>
-    <string name="youtube_catalog_count_unavailable">Catalog unavailable. Try Refresh Now.</string>
 </resources>

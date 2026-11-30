@@ -44,7 +44,8 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeMediaProvider
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.services.MediaServiceHelper.addMetadataToManifestVideos
 import com.neilturner.aerialviews.services.MediaServiceHelper.buildProviderContentWithErrors
-import com.neilturner.aerialviews.services.MediaServiceHelper.filterAvailableYouTubeMedia
+import com.neilturner.aerialviews.providers.youtube.applyYouTubeMixWeight
+import com.neilturner.aerialviews.providers.youtube.filterAvailableYouTubeMedia
 import com.neilturner.aerialviews.services.MediaServiceHelper.weightedInterleavedShuffle
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.filename
@@ -299,7 +300,7 @@ class MediaService(
             if (config.shuffleVideos) {
                 filteredMedia = weightedInterleavedShuffle(filteredMedia)
                 val youtubeMixWeight = youtubeMixWeightSafely()
-                filteredMedia = MediaServiceHelper.applyYouTubeMixWeight(filteredMedia, youtubeMixWeight)
+                filteredMedia = applyYouTubeMixWeight(filteredMedia, youtubeMixWeight)
                 Timber.i("Shuffling media items with weighted source interleaving (YouTube mix weight %s)", youtubeMixWeight)
             }
 

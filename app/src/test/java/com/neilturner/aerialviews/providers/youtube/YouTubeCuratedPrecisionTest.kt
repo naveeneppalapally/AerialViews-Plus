@@ -55,35 +55,4 @@ class YouTubeCuratedPrecisionTest {
         assertEquals("", entity.biome)
         assertEquals("SAFE", entity.oledBurnInSafety)
     }
-
-    @Test
-    @DisplayName("YouTubeCacheDao updates curated trim and biome metadata cleanly")
-    fun testUpdateCuratedMetadata() {
-        val initial = YouTubeCacheEntity(
-            videoId = "JHKiJ5rxnmE",
-            videoPageUrl = "https://www.youtube.com/watch?v=JHKiJ5rxnmE",
-            streamUrl = "",
-            title = "Iceland Volcano",
-            streamUrlExpiresAt = 0L,
-            searchCachedAt = 0L,
-        )
-        val dao = FakeYouTubeCacheDao(mutableListOf(initial))
-
-        kotlinx.coroutines.test.runTest {
-            val updatedCount = dao.updateCuratedMetadata(
-                videoId = "JHKiJ5rxnmE",
-                startTime = 77,
-                endTime = 482,
-                biome = "DESERT",
-                oledBurnInSafety = "SAFE",
-            )
-
-            assertEquals(1, updatedCount)
-            val updated = dao.getAll().first { it.videoId == "JHKiJ5rxnmE" }
-            assertEquals(77, updated.startTime)
-            assertEquals(482, updated.endTime)
-            assertEquals("DESERT", updated.biome)
-            assertEquals("SAFE", updated.oledBurnInSafety)
-        }
-    }
 }

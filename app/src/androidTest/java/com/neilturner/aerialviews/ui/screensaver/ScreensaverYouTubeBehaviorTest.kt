@@ -34,7 +34,6 @@ class ScreensaverYouTubeBehaviorTest {
         YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(
             context = context,
             prefs = prefs,
-            entryCount = 24,
             quality = "1080p",
         )
         YouTubeInstrumentationFixtures.seedPlayableYouTubeCache(database, entryCount = 24)

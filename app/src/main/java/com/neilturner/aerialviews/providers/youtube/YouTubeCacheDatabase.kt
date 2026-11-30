@@ -136,7 +136,7 @@ abstract class YouTubeCacheDatabase : RoomDatabase() {
                             // downgrade (e.g. beta back to stable), never on upgrade.
                             // A full destructive fallback here silently discarded the
                             // cache and the 7-day watch history, causing repeats.
-                            .fallbackToDestructiveMigrationOnDowngrade()
+                            .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
                             .build()
                             .also { instance = it }
                 }

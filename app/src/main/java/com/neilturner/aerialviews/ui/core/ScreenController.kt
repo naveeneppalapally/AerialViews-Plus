@@ -27,7 +27,6 @@ import com.neilturner.aerialviews.models.enums.OverlayType
 import com.neilturner.aerialviews.models.enums.ProgressBarLocation
 import com.neilturner.aerialviews.models.music.MusicPlaylist
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
-import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.services.KtorServer
@@ -116,7 +115,6 @@ class ScreenController(
     private var preloadJob: Job? = null
     private var playlistRefreshJob: Job? = null
     private var lastTinyPlaylistPrebuildAt = 0L
-    private var initialPlaylistRetryJob: Job? = null
     private val metadataJobs = mutableMapOf<OverlayType, Job>()
     private var currentMedia: AerialMedia? = null
     private var preloadedNextMedia: AerialMedia? = null
@@ -842,7 +840,6 @@ class ScreenController(
     }
 
     private fun showLoadingError() {
-        val shouldRetryYouTube = shouldShowYouTubeLoadingMessage()
         loadingText.text = resources.getString(R.string.loading_error)
         if (YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
             mainScope.launch {
@@ -852,63 +849,6 @@ class ScreenController(
         }
         loadingSpinner.visibility = View.GONE
 
-        if (shouldRetryYouTube) {
-            scheduleYouTubePlaylistRetry()
-        } else {
-            initialPlaylistRetryJob?.cancel()
-            initialPlaylistRetryJob = null
-        }
-    }
-
-    private fun shouldShowYouTubeLoadingMessage(): Boolean {
-        if (!YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
-            return false
-        }
-        return false // Exhaustion is explicit; catalog review/additions require a new fetch.
-    }
-
-    private fun scheduleYouTubePlaylistRetry() {
-        if (initialPlaylistRetryJob != null || !YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
-            return
-        }
-
-        initialPlaylistRetryJob =
-            mainScope.launch {
-                var retryAttempt = 0
-                while (YouTubeFeature.isOnlyYouTubeSourceEnabled() && shouldShowYouTubeLoadingMessage()) {
-                    delay(YOUTUBE_PLAYLIST_RETRY_DELAY_MS)
-
-                    if (retryAttempt % YOUTUBE_FORCE_REFRESH_EVERY_ATTEMPTS == 0) {
-                        YouTubeFeature.requestImmediateRefresh(
-                            context = context,
-                            forceSearchRefresh = retryAttempt == 0,
-                        )
-                    }
-
-                    val refreshedPlaylist =
-                        withContext(Dispatchers.IO) {
-                            runCatching { MediaService(context).fetchMedia().mediaPlaylist }
-                                .onFailure { exception ->
-                                    Timber.w(exception, "Failed to retry YouTube-only playlist fetch")
-                                }.getOrNull()
-                        }
-
-                    if (refreshedPlaylist != null && refreshedPlaylist.size > 0) {
-                        playlist = refreshedPlaylist
-                        loadItem(playlist.nextItem())
-                        scheduleSleepTimer()
-                        return@launch
-                    }
-
-                    retryAttempt += 1
-                }
-            }.also { job ->
-                job.invokeOnCompletion {
-                    if (initialPlaylistRetryJob === job) {
-                        initialPlaylistRetryJob = null
-                    }
-                }
-            }
     }
 
     private fun hideOverlays(delay: Long = 0L) {
@@ -1073,7 +1013,6 @@ class ScreenController(
         sleepTimerJob?.cancel()
         preloadJob?.cancel()
         playlistRefreshJob?.cancel()
-        initialPlaylistRetryJob?.cancel()
         scheduledBlackoutJob?.cancel()
         metadataJobs.values.forEach { it.cancel() }
         metadataJobs.clear()
@@ -1338,7 +1277,6 @@ class ScreenController(
                 loadingText.text = runCatching { com.neilturner.aerialviews.providers.curated.CuratedRepository.get(context).unavailableMessage() }
                     .getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
                 loadingSpinner.visibility = View.GONE
-                initialPlaylistRetryJob?.cancel()
             }
         }
     }
@@ -1498,8 +1436,6 @@ class ScreenController(
         const val PLAYLIST_PREBUILD_MIN_SIZE: Int = 8
         const val PLAYLIST_PREBUILD_REMAINING_ITEMS: Int = 11
         const val TINY_PLAYLIST_PREBUILD_COOLDOWN_MS: Long = 60_000
-        const val YOUTUBE_PLAYLIST_RETRY_DELAY_MS: Long = 5_000
-        const val YOUTUBE_FORCE_REFRESH_EVERY_ATTEMPTS: Int = 3
         const val LOADING_FADE_OUT: Long = 300 // Fade out loading text
         const val LOADING_DELAY: Long = 100 // Delay before fading out loading view
         const val ERROR_DELAY: Long = 2000 // Delay before loading next item, after error

@@ -13,7 +13,6 @@ object YouTubeVideoPrefs : KotprefModel() {
     var strictNoRepeat by booleanPref(false, "yt_strict_no_repeat")
     var catalogUrl by stringPref(RemoteCatalogUpdater.DEFAULT_CATALOG_BASE_URL, "yt_catalog_url")
     var enabled by booleanPref(true, "yt_enabled")
-    var query by stringPref(YouTubeSourceRepository.DEFAULT_QUERY, YouTubeSourceRepository.KEY_QUERY)
     var quality by stringPref(YouTubeSourceRepository.DEFAULT_QUALITY, YouTubeSourceRepository.KEY_QUALITY)
     var mixWeight by stringPref(YouTubeSourceRepository.DEFAULT_MIX_WEIGHT, YouTubeSourceRepository.KEY_MIX_WEIGHT)
     var shuffle by booleanPref(YouTubeSourceRepository.DEFAULT_SHUFFLE, YouTubeSourceRepository.KEY_SHUFFLE)
@@ -22,7 +21,6 @@ object YouTubeVideoPrefs : KotprefModel() {
     var playbackMaxMinutes: Int
         get() = playbackMaxMinutesStr.toIntOrNull()?.coerceAtLeast(1) ?: 8
         set(value) { playbackMaxMinutesStr = value.coerceAtLeast(1).toString() }
-    var count by stringPref("-1", YouTubeSourceRepository.KEY_COUNT)
     var categoryNature by booleanPref(true, "yt_category_nature")
     var categoryAnimals by booleanPref(true, "yt_category_animals")
     var categoryDrone by booleanPref(true, "yt_category_drone")

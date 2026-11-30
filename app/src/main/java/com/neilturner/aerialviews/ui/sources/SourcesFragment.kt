@@ -114,7 +114,7 @@ class SourcesFragment : MenuStateFragment() {
         val isYouTubeEnabled = YouTubeVideoPrefs.enabled
         if (isYouTubeEnabled && !wasYouTubeEnabled) {
             // Enabling YouTube source mode should keep current cache when available.
-            YouTubeFeature.requestImmediateRefresh(requireContext(), forceSearchRefresh = false)
+            YouTubeFeature.requestImmediateRefresh(requireContext())
         }
     }
 

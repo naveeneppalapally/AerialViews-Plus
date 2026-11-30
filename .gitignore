@@ -18,6 +18,7 @@ out/
 
 # Gradle files
 .gradle/
+.gradle-local/
 build/
 
 # Local configuration file (sdk path, etc)
@@ -107,19 +108,11 @@ lint/tmp/
 # Secrets file for Act
 .secrets
 
-# ML Curation and Python artifacts
+# Local catalog audit output
 curation_output/
-frames_10k/
-curation_state/frame_batches/
 __pycache__/
 *.pyc
 *gemini_keys.json
 
-# Generated synthetic renderer fixture, reproduce using the script
-app/src/androidTest/assets/curation-boundary-fixture.mp4
-
 # Prepared local APK/workflow review artifacts
 /release-review/
-
-# Local publication coordination locks are never catalog data.
-.publisher.lock

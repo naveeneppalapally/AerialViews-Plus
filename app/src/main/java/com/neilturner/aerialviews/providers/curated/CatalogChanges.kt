@@ -14,30 +14,29 @@ object CatalogChanges {
     @Suppress("DEPRECATION")
     fun observe(context: Context) = callbackFlow {
         val root = context.filesDir
-        val names = setOf("youtube_catalog", "curation_v2")
+        val directory = File(root, "youtube_catalog")
         val lock = Any()
         var closed = false
-        val children = mutableListOf<FileObserver>()
+        var child: FileObserver? = null
         val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.MOVED_FROM or
             FileObserver.CREATE or FileObserver.DELETE or FileObserver.DELETE_SELF or FileObserver.MOVE_SELF
 
-        fun watchChildren() = synchronized(lock) {
+        fun watchCatalog() = synchronized(lock) {
             if (!closed) {
-                children.forEach { it.stopWatching() }
-                children.clear()
-                names.map { File(root, it) }.filter { it.isDirectory }.forEach { directory ->
-                    children += object : FileObserver(directory.path, mask) {
+                child?.stopWatching()
+                child = if (directory.isDirectory) {
+                    object : FileObserver(directory.path, mask) {
                         override fun onEvent(event: Int, path: String?) {
                             if (path == "current.json" || event and (DELETE_SELF or MOVE_SELF) != 0) trySend(Unit)
                         }
                     }.also { it.startWatching() }
-                }
+                } else null
             }
         }
         val parent = object : FileObserver(root.path, mask) {
             override fun onEvent(event: Int, path: String?) {
-                if (path in names) {
-                    watchChildren()
+                if (path == directory.name) {
+                    watchCatalog()
                     trySend(Unit)
                 }
             }
@@ -48,7 +47,7 @@ object CatalogChanges {
             if (key == null || key in keys) trySend(Unit)
         }
         parent.startWatching()
-        watchChildren()
+        watchCatalog()
         preferences.registerOnSharedPreferenceChangeListener(listener)
         trySend(Unit)
         awaitClose {
@@ -56,8 +55,8 @@ object CatalogChanges {
             parent.stopWatching()
             synchronized(lock) {
                 closed = true
-                children.forEach { it.stopWatching() }
-                children.clear()
+                child?.stopWatching()
+                child = null
             }
         }
     }.conflate()

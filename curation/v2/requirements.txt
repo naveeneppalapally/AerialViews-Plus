@@ -1,2 +1,0 @@
-# CPU core. Models are opt-in, reviewed artifacts, never installed on import.
-jsonschema==4.25.1
