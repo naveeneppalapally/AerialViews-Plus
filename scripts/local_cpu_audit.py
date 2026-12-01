@@ -10,12 +10,15 @@ and basic audio levels, then saves a compact preview contact sheet for fast huma
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +31,27 @@ DEFAULT_OUT_DIR = Path("curation_output/local_audit")
 MIN_DURATION_S = 180
 CORNER_STATIC_EDGE_PCT_THRESHOLD = 1.00
 OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD = 0.62
+_NEGATED_AI_RE = re.compile(
+    r"\b(?:no|not|never|zero|without|free\s+of|non|real,?\s*no)[-\s]+(?:an?\s+)?(?:ai|synthetic)\b[^.!?\n]*",
+    re.IGNORECASE,
+)
+_AI_PHRASE_RE = re.compile(
+    r"(?:"
+    r"\bai[\s-]*(?:generated|created|made|film|films|video|videos|art|artwork|animation|animated|"
+    r"cinema|cinematic|landscape|landscapes|nature|scenery|world|worlds|visuals|shorts|"
+    r"dreams?|envisioned|imagined)\b"
+    r"|\b(?:made|created|generated)\s+(?:with|by|using)\s+ai\b"
+    r"|\bgenerative\s+ai\b"
+    r"|\bsynthetic\s+(?:media|video|content)\b"
+    r"|\b(?:openai\s+sora|sora\s*(?:2|ai)|google\s+veo|veo\s*[23](?:\.\d)?|veo\s+ai|"
+    r"midjourney|kling(?:\s*ai)?|runway(?:\s*ml|\s*gen|ml|\s+ai)|"
+    r"pika(?:\s*labs|\s*art|\s*ai)|luma(?:\s*dream\s*machine|\s*ai|labs)|"
+    r"hailuo(?:\s*ai)?|minimax\s+ai|seedance|wan\s*2\.[12]|comfyui|stable\s*diffusion|gen-?3\s*alpha)\b"
+    r"|(?<!\w)#(?:ai|aivideo|aigenerated|aiart|aifilm|sora|veo2|veo3|midjourney|runwayml|klingai)(?![\w-])"
+    r")",
+    re.IGNORECASE,
+)
+_AI_CHANNEL_WORD_RE = re.compile(r"\bai\b", re.IGNORECASE)
 DEFAULT_BLOCKED_CHANNELS = {
     "Relaxing Nature Music",
     "Scenic Relaxation",
@@ -82,11 +106,228 @@ DEFAULT_BLOCKED_CHANNELS = {
     "Mohammad Arafat",
     "Josh Lehew",
     "Apalapse",
+    # Channels flagged for YouTube AI/synthetic content disclosures ('How this was made')
+    "Discover Earth 4K",
+    "Explore Nature Today",
+    "Global Piano Journeys 4K",
+    "Nature's Moments",
+    "Ocean Chill Deep",
+    "VELORA VISION",
+    "Vibe and Vision",
+    "VisionEarth 8K",
+    "WILD NATURE - Nature animal documentary",
+    "Wander Thread",
+    "WildVerse",
 }
 
 
 def _nice_cmd(cmd: list[str]) -> list[str]:
     return ["nice", "-n", "19", *cmd]
+
+
+def _strip_negated_ai(text: str) -> str:
+    return _NEGATED_AI_RE.sub(" ", text)
+
+
+def match_ai_keywords(
+    title: str = "",
+    channel: str = "",
+    description: str = "",
+    tags: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """Return labeled AI keyword/tool hits across title, channel, tags, and description."""
+    hits: list[str] = []
+    seen: set[str] = set()
+
+    def _collect(label: str, raw: str, include_channel_ai: bool = False) -> None:
+        if not raw:
+            return
+        cleaned = _strip_negated_ai(raw)
+        for m in _AI_PHRASE_RE.finditer(cleaned):
+            entry = f"{label}:{m.group(0).strip().lower()}"
+            if entry not in seen:
+                seen.add(entry)
+                hits.append(entry)
+        if include_channel_ai and _AI_CHANNEL_WORD_RE.search(cleaned):
+            entry = f"{label}:ai"
+            if entry not in seen:
+                seen.add(entry)
+                hits.append(entry)
+
+    _collect("title", title)
+    _collect("channel", channel, include_channel_ai=True)
+    if tags:
+        _collect("tags", " ".join(str(t) for t in tags if t))
+    _collect("desc", description)
+    return hits
+
+
+def _extract_json_var(html: str, var_name: str, decoder: json.JSONDecoder) -> dict[str, Any]:
+    marker = f"var {var_name} ="
+    idx = html.find(marker)
+    if idx == -1:
+        return {}
+    brace = html.find("{", idx + len(marker))
+    if brace == -1:
+        return {}
+    try:
+        obj, _ = decoder.raw_decode(html, brace)
+        return obj if isinstance(obj, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _find_how_this_was_made(node: Any) -> dict[str, Any] | None:
+    if isinstance(node, dict):
+        vm = node.get("howThisWasMadeSectionViewModel")
+        if isinstance(vm, dict):
+            return vm
+        for val in node.values():
+            found = _find_how_this_was_made(val)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_how_this_was_made(item)
+            if found is not None:
+                return found
+    return None
+
+
+def _find_key_recursive(node: Any, key: str) -> Any:
+    if isinstance(node, dict):
+        if key in node:
+            return node[key]
+        for val in node.values():
+            found = _find_key_recursive(val, key)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_key_recursive(item, key)
+            if found is not None:
+                return found
+    return None
+
+
+def _is_ai_disclosure_vm(htwm: dict[str, Any] | None, extra_panel_json: str = "") -> tuple[bool, str]:
+    """Return (is_altered_or_synthetic_ai, raw_body_text). Ignores auto-dubbed audio notices."""
+    if not htwm:
+        if "youtube/answer/15447836" in extra_panel_json:
+            return True, "YouTube altered or synthetic content disclosure (answer/15447836)"
+        return False, ""
+    body = ((htwm.get("bodyText") or {}).get("content") or "").strip()
+    body_low = body.lower()
+    if "audio tracks for some languages were automatically generated" in body_low:
+        return False, body
+    if "youtube/answer/15447836" in json.dumps(htwm, ensure_ascii=False):
+        return True, body or "YouTube altered or synthetic content disclosure (answer/15447836)"
+    if any(tok in body_low for tok in ("altered", "synthetic", "fully generated")):
+        return True, body
+    return False, body
+
+
+def _fetch_innertube_next(vid: str, timeout_s: float = 12.0) -> dict[str, Any] | None:
+    payload = json.dumps({
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": "2.20250101.00.00",
+                "hl": "en",
+                "gl": "US",
+            }
+        },
+        "videoId": vid,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    if not isinstance(data, dict):
+        return None
+    htwm = _find_how_this_was_made(data)
+    panels = data.get("engagementPanels")
+    panels_json = json.dumps(panels, ensure_ascii=False) if isinstance(panels, list) else ""
+    disclosed, disc_body = _is_ai_disclosure_vm(htwm, panels_json)
+    disc_title = ((htwm or {}).get("sectionTitle") or {}).get("content", "")
+    primary_info = _find_key_recursive(data, "videoPrimaryInfoRenderer") or {}
+    title_runs = ((primary_info.get("title") or {}).get("runs") or [])
+    title = "".join(r.get("text", "") for r in title_runs if isinstance(r, dict))
+    owner = _find_key_recursive(data, "videoOwnerRenderer") or {}
+    owner_runs = (((owner.get("title") or {}).get("runs")) or [])
+    channel = "".join(r.get("text", "") for r in owner_runs if isinstance(r, dict))
+    desc_obj = _find_key_recursive(data, "attributedDescriptionBodyText") or {}
+    description = desc_obj.get("content") or ""
+    return {
+        "ok": True,
+        "disclosed": disclosed,
+        "disclosure_title": disc_title,
+        "disclosure_body": disc_body,
+        "title": title,
+        "channel": channel,
+        "channel_id": "",
+        "description": description,
+        "tags": [],
+    }
+
+
+def _fetch_watch_ai_metadata(vid: str, timeout_s: float = 12.0) -> dict[str, Any]:
+    """Fetch YouTube AI disclosure ('How this was made') & metadata via Innertube /next + HTML fallback."""
+    try:
+        nxt = _fetch_innertube_next(vid, timeout_s=timeout_s)
+        if nxt is not None:
+            return nxt
+    except Exception:
+        pass
+
+    url = f"https://www.youtube.com/watch?v={vid}&hl=en"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "en-US,en;q=0.9",
+            "Cookie": "CONSENT=YES+cb; SOCS=CAI",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+    except Exception as exc:
+        return {"ok": False, "disclosed": None, "error": str(exc).splitlines()[0][:160]}
+
+    dec = json.JSONDecoder()
+    player = _extract_json_var(html, "ytInitialPlayerResponse", dec)
+    initial_data = _extract_json_var(html, "ytInitialData", dec)
+    if not player and not initial_data:
+        return {"ok": False, "disclosed": None, "error": "missing ytInitialData/PlayerResponse"}
+
+    vd = player.get("videoDetails") or {}
+    htwm = _find_how_this_was_made(initial_data)
+    panels = initial_data.get("engagementPanels") if isinstance(initial_data, dict) else None
+    panels_json = json.dumps(panels, ensure_ascii=False) if isinstance(panels, list) else ""
+    disclosed, disc_body = _is_ai_disclosure_vm(htwm, panels_json)
+    disc_title = ((htwm or {}).get("sectionTitle") or {}).get("content", "")
+    return {
+        "ok": True,
+        "disclosed": disclosed,
+        "disclosure_title": disc_title,
+        "disclosure_body": disc_body,
+        "title": vd.get("title") or "",
+        "channel": vd.get("author") or "",
+        "channel_id": vd.get("channelId") or "",
+        "description": vd.get("shortDescription") or "",
+        "tags": vd.get("keywords") or [],
+    }
 
 
 def _pick_stream_url(formats: list[dict[str, Any]], target_height: int = 720) -> str | None:
@@ -315,8 +556,10 @@ def audit_video(
 
     channel = info.get("channel") or ""
     channel_id = info.get("channel_id") or ""
+    title = info.get("title") or item.get("title", "")
     duration_s = float(info.get("duration") or 0)
     formats = info.get("formats") or []
+    watch_meta = _fetch_watch_ai_metadata(vid)
 
     v_formats = [f for f in formats if f.get("vcodec") != "none"]
     max_w = max((f.get("width") or 0 for f in v_formats), default=0)
@@ -328,6 +571,16 @@ def audit_video(
 
     if channel in blocked_channels or channel_id in blocked_channels:
         flags.append("BLOCKED_CHANNEL")
+    if watch_meta.get("disclosed"):
+        flags.append("AI_DISCLOSED")
+    ai_hits = match_ai_keywords(
+        title=title or watch_meta.get("title", ""),
+        channel=channel or watch_meta.get("channel", ""),
+        description=info.get("description") or watch_meta.get("description", ""),
+        tags=info.get("tags") or watch_meta.get("tags") or [],
+    )
+    if ai_hits:
+        flags.append(f"AI_KEYWORDS({','.join(ai_hits[:3])})")
     if not has_4k:
         flags.append("NOT_4K_LANDSCAPE")
     if duration_s < MIN_DURATION_S:
@@ -378,7 +631,7 @@ def audit_video(
 
     return {
         "videoId": vid,
-        "title": item.get("title", ""),
+        "title": title,
         "theme": item.get("theme", ""),
         "channel": channel,
         "channel_id": channel_id,
@@ -389,11 +642,103 @@ def audit_video(
         "grid_static_edge_pct": tile_scores,
         "corner_static_edge_pct": corner_scores,
         "audio": audio_info,
+        "ai_disclosure": watch_meta.get("disclosure_body") or None,
+        "ai_keyword_hits": ai_hits,
         "status": status,
         "flags": flags,
         "preview_image": str(previews_dir / f"{vid}.jpg") if save_preview else None,
         "elapsed_s": round(time.time() - t0, 1),
     }
+
+
+def _scan_item_ai(item: dict[str, Any]) -> dict[str, Any]:
+    """Run fast watch-page + metadata AI check without stream/frame decoding."""
+    vid = item["videoId"]
+    watch = _fetch_watch_ai_metadata(vid)
+    title = item.get("title") or watch.get("title", "")
+    channel = item.get("channel") or watch.get("channel", "")
+    channel_id = item.get("channel_id") or watch.get("channel_id", "")
+    ai_hits = match_ai_keywords(
+        title=title,
+        channel=channel,
+        description=watch.get("description", ""),
+        tags=watch.get("tags") or [],
+    )
+    flags: list[str] = []
+    if watch.get("disclosed"):
+        flags.append("AI_DISCLOSED")
+    if ai_hits:
+        flags.append(f"AI_KEYWORDS({','.join(ai_hits[:3])})")
+    if not watch.get("ok"):
+        flags.append("WATCH_FETCH_FAILED")
+    return {
+        "videoId": vid,
+        "title": title,
+        "channel": channel,
+        "channel_id": channel_id,
+        "theme": item.get("theme", ""),
+        "ai_disclosed": bool(watch.get("disclosed")),
+        "ai_disclosure": watch.get("disclosure_body") or None,
+        "ai_keyword_hits": ai_hits,
+        "flags": flags,
+        "watch_ok": bool(watch.get("ok")),
+        "watch_error": watch.get("error"),
+    }
+
+
+def run_ai_scan(catalog: list[dict[str, Any]], out_dir: Path, workers: int = 2, delay_s: float = 0.15) -> int:
+    """Scan all unique videos in catalog for YouTube AI disclosures and AI keywords (resumable)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "ai_scan_results.json"
+    results_by_id: dict[str, dict[str, Any]] = {}
+    if out_path.exists():
+        for prev in json.loads(out_path.read_text(encoding="utf-8")):
+            if prev.get("watch_ok"):
+                # Re-evaluate stored disclosure text in case rules tightened (e.g. auto-dub exclusion).
+                raw_disc = prev.get("ai_disclosure") or ""
+                is_ai_disc, _ = _is_ai_disclosure_vm({"bodyText": {"content": raw_disc}} if raw_disc else None)
+                prev["ai_disclosed"] = is_ai_disc
+                prev["flags"] = [f for f in (prev.get("flags") or []) if f != "AI_DISCLOSED"]
+                if is_ai_disc:
+                    prev["flags"].insert(0, "AI_DISCLOSED")
+                results_by_id[prev["videoId"]] = prev
+
+    pending = [item for item in catalog if item["videoId"] not in results_by_id]
+
+    def _scan_with_delay(item: dict[str, Any]) -> dict[str, Any]:
+        if delay_s > 0:
+            time.sleep(delay_s)
+        return _scan_item_ai(item)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futs = {pool.submit(_scan_with_delay, item): item for item in pending}
+        done = len(results_by_id)
+        for fut in concurrent.futures.as_completed(futs):
+            done += 1
+            res = fut.result()
+            results_by_id[res["videoId"]] = res
+            if res["ai_disclosed"] or res["ai_keyword_hits"] or not res["watch_ok"] or done % 50 == 0:
+                print(
+                    f"[{done}/{len(catalog)}] {res['videoId']} | {res['channel'] or '?'} | "
+                    f"flags={res['flags'] or ['CLEAN']} | {res['title'][:60]}",
+                    flush=True,
+                )
+            if done % 25 == 0:
+                partial = [results_by_id[item["videoId"]] for item in catalog if item["videoId"] in results_by_id]
+                out_path.write_text(json.dumps(partial, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    ordered = [results_by_id[item["videoId"]] for item in catalog if item["videoId"] in results_by_id]
+    out_path.write_text(json.dumps(ordered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    disclosed = [r for r in ordered if r["ai_disclosed"]]
+    kw_only = [r for r in ordered if not r["ai_disclosed"] and r["ai_keyword_hits"]]
+    errors = [r for r in ordered if not r["watch_ok"]]
+    clean = len(ordered) - len(disclosed) - len(kw_only) - len(errors)
+    print(
+        f"\nAI Scan Summary: total={len(ordered)} AI_DISCLOSED={len(disclosed)} "
+        f"AI_KEYWORDS_ONLY={len(kw_only)} CLEAN={clean} WATCH_ERRORS={len(errors)}"
+    )
+    print(f"Saved detailed results to {out_path}")
+    return 0
 
 
 def main() -> int:
@@ -421,6 +766,17 @@ def main() -> int:
         default=3,
         help="Stop cleanly with exit code 2 after N consecutive EXTRACT_FAILED errors (0 = disable)",
     )
+    parser.add_argument(
+        "--ai-scan",
+        action="store_true",
+        help="Run fast YouTube AI disclosure + keyword scan only (no ffmpeg stream decoding)",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=2,
+        help="Concurrent HTTP workers for --ai-scan (default 2)",
+    )
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
@@ -429,6 +785,8 @@ def main() -> int:
     for row in catalog:
         sources.setdefault(row["videoId"], row)
     catalog = list(sources.values())
+    if args.ai_scan:
+        return run_ai_scan(catalog, args.out, workers=args.workers, delay_s=max(0.0, args.delay if args.delay != 0.5 else 0.15))
     results_path = args.out / "audit_results.json"
     previews_dir = args.out / "previews"
     if args.fresh:

@@ -133,5 +133,60 @@
     "channel_id": "UCNxDaEFXPIlvqFZgvvk-K_Q",
     "channel": "AstronautiCAST",
     "reason": "STATIC_OVERLAY(R0C0,R0C1,R0C2),CORNER_OVERLAY(TL,TR)"
+  },
+  {
+    "channel_id": "UCecmbjSVa-cJdIFaY2SZ7pg",
+    "channel": "Discover Earth 4K",
+    "reason": "AI_DISCLOSED (MnGxrw1Offo)"
+  },
+  {
+    "channel_id": "UCeXYbpOvVX4huMMttMxjXxQ",
+    "channel": "Explore Nature Today",
+    "reason": "AI_DISCLOSED (IS6RPNUOXm4, lClLRQeFPOQ)"
+  },
+  {
+    "channel_id": "UCWUXG8C6FJYH4p4QI8crH_Q",
+    "channel": "Global Piano Journeys 4K",
+    "reason": "AI_DISCLOSED (5FWoHml-dfE)"
+  },
+  {
+    "channel_id": "UC7R28A21ABhLnvY9bRed8MQ",
+    "channel": "Nature's Moments",
+    "reason": "AI_DISCLOSED (gvj-aQo0uRk)"
+  },
+  {
+    "channel_id": "UC8ZRAgmJ-CWeeCWYhDbmsOg",
+    "channel": "Ocean Chill Deep",
+    "reason": "AI_DISCLOSED (C9hk5IRZuMk, UuG1xQtw_yA, taejLFZUNnc)"
+  },
+  {
+    "channel_id": "UCOfWkWA853Sm6IxLmuDJcjQ",
+    "channel": "VELORA VISION",
+    "reason": "AI_DISCLOSED (nY3oJPE1Sw0, dLq-A-A3xCQ, 1Wd1Y7pRsSU)"
+  },
+  {
+    "channel_id": "UClbu-Pv_A3YP73mjL1WgxKw",
+    "channel": "Vibe and Vision",
+    "reason": "AI_DISCLOSED (rI9x6DvOaao)"
+  },
+  {
+    "channel_id": "UC5jS-SQp0YY39swQ6jNoI0Q",
+    "channel": "VisionEarth 8K",
+    "reason": "AI_DISCLOSED (-ANncDaPM5I, tyk00ZbmuG8, 8-DARawQK6I)"
+  },
+  {
+    "channel_id": "UCJjUlbs-ZEo4draiZzz66sQ",
+    "channel": "WILD NATURE - Nature animal documentary",
+    "reason": "AI_DISCLOSED (6U7ewPCNiTE)"
+  },
+  {
+    "channel_id": "UCQMlSOhfj0nT0silFrHoE7A",
+    "channel": "Wander Thread",
+    "reason": "AI_DISCLOSED (7vKj80yemkc)"
+  },
+  {
+    "channel_id": "UCwm2tuDiDGGuULDIx18hEWQ",
+    "channel": "WildVerse",
+    "reason": "AI_DISCLOSED (INH5dL63xKM)"
   }
 ]

@@ -23,9 +23,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 try:
-    from local_cpu_audit import DEFAULT_BLOCKED_CHANNELS
+    from local_cpu_audit import DEFAULT_BLOCKED_CHANNELS, match_ai_keywords
 except Exception:
     DEFAULT_BLOCKED_CHANNELS = set()
+
+    def match_ai_keywords(*_args: Any, **_kwargs: Any) -> list[str]:
+        return []
 
 DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_REGISTRY = SCRIPT_DIR / "channels" / "channel_registry.json"
@@ -172,7 +175,7 @@ def _extract_flat(url: str, playlistend: int) -> list[dict[str, Any]]:
     return [e for e in (info.get("entries") or []) if isinstance(e, dict)]
 
 
-def _eligible_entry(entry: dict[str, Any], seen_vids: set[str]) -> bool:
+def _eligible_entry(entry: dict[str, Any], seen_vids: set[str], cname: str = "") -> bool:
     vid = entry.get("id")
     if not vid or len(vid) != 11 or vid in seen_vids:
         return False
@@ -181,8 +184,12 @@ def _eligible_entry(entry: dict[str, Any], seen_vids: set[str]) -> bool:
     dur = entry.get("duration")
     if dur is not None and float(dur) < MIN_DURATION_S:
         return False
-    title_low = (entry.get("title") or "").lower()
-    return not any(term in title_low for term in NON_VIDEO_TERMS)
+    title = entry.get("title") or ""
+    title_low = title.lower()
+    if any(term in title_low for term in NON_VIDEO_TERMS):
+        return False
+    channel_name = cname or entry.get("channel") or entry.get("uploader") or ""
+    return not match_ai_keywords(title=title, channel=channel_name)
 
 
 def _to_candidate(entry: dict[str, Any], theme: str, source: str, cid: str = "", cname: str = "") -> dict[str, Any]:
@@ -255,7 +262,7 @@ def _collect_from_pool(
         entries = _extract_flat(f"https://www.youtube.com/channel/{cid}/videos", per_channel_fetch)
         added_here = 0
         for ent in entries:
-            if not _eligible_entry(ent, seen_vids | already_audited):
+            if not _eligible_entry(ent, seen_vids | already_audited, cname):
                 continue
             seen_vids.add(ent["id"])
             picked.append(_to_candidate(ent, ch.get("default_theme", "NATURE,DRONE"), f"pool_{pool_name}", cid, cname))
@@ -301,7 +308,7 @@ def _collect_new_channels(
                 continue
             cid = hit.get("channel_id")
             cname = (hit.get("channel") or hit.get("uploader") or "").strip()
-            if _is_blocked_channel(cid or "", cname):
+            if _is_blocked_channel(cid or "", cname) or match_ai_keywords(channel=cname):
                 continue
             if (cid and cid in known_cids) or (cname and cname.lower() in known_names):
                 continue
@@ -315,7 +322,7 @@ def _collect_new_channels(
                         cname = (info or {}).get("channel") or cname
                 except Exception:
                     continue
-            if not cid or cid in known_cids or cid in discovered_cids or _is_blocked_channel(cid, cname):
+            if not cid or cid in known_cids or cid in discovered_cids or _is_blocked_channel(cid, cname) or match_ai_keywords(channel=cname):
                 continue
             discovered_cids.add(cid)
             known_cids.add(cid)
@@ -323,7 +330,7 @@ def _collect_new_channels(
             uploads = _extract_flat(f"https://www.youtube.com/channel/{cid}/videos", 8)
             added_from_ch = 0
             for ent in uploads:
-                if not _eligible_entry(ent, seen_vids):
+                if not _eligible_entry(ent, seen_vids, cname):
                     continue
                 seen_vids.add(ent["id"])
                 picked.append(_to_candidate(ent, theme, "new_channel", cid, cname))
@@ -379,7 +386,10 @@ def update_registry_from_audit(reg: dict[str, Any], audit_rows: list[dict[str, A
                 ent["fail_vids"].append(vid)
         ent["passes"] = len(ent["pass_vids"])
         ent["fails"] = len(ent["fail_vids"])
-        if _is_blocked_channel(cid or "", ent.get("channel", ""), ent):
+        row_flags = row.get("flags") or []
+        if "AI_DISCLOSED" in row_flags:
+            ent["ai_disclosed_count"] = int(ent.get("ai_disclosed_count", 0)) + 1
+        if _is_blocked_channel(cid or "", ent.get("channel", ""), ent) or match_ai_keywords(channel=cname) or int(ent.get("ai_disclosed_count", 0)) >= 2:
             ent["blocked"] = True
             new_pool = "bad"
         else:

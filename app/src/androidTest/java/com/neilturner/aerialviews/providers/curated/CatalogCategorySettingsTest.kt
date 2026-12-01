@@ -103,7 +103,7 @@ class CatalogCategorySettingsTest {
                         .replace(R.id.container, YouTubeSettingsFragment(), "catalog-settings")
                         .commitNow()
                 }
-                awaitSummary(scenario, 962_922_000 / 3_600_000.0, 262, 962_922_000 / 3_600_000.0)
+                awaitSummary(scenario, 923_895_000 / 3_600_000.0, 256, 923_895_000 / 3_600_000.0)
                 val expectedValues =
                     listOf(
                         "NATURE",
