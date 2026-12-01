@@ -8,6 +8,12 @@ import re
 from pathlib import Path
 from typing import Any
 
+try:
+    from clip_helper import classify_scene_timeline
+except Exception:
+    def classify_scene_timeline(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
 CANONICAL_THEME_ORDER = (
     "OCEAN_BEACH",
     "SNOW_MOUNTAINS",
@@ -34,21 +40,24 @@ _ANIMALS_RE = re.compile(
     re.I,
 )
 _OCEAN_RE = re.compile(
-    r"\b(?:ocean|seas?|beach(?:es)?|coast(?:al|line)?|islands?|lagoon|atoll|underwater|"
-    r"coral|reefs?|turquoise waters?|aegean|mediterranean|caribbean|maldives|tulum|"
-    r"bora bora|hawaii|maui|waikiki|ibiza|mykonos|amalfi|koh samui|koh phangan|phi phi|"
-    r"cabo|cancun|florida keys|miami|malta|dubrovnik|rio de janeiro|copacabana|capri|"
-    r"venice|barcelona|napoli|monaco|holland beach|cape cod|martha's vineyard|greece|"
-    r"greek islands|portugal|algarve|croatia|palawan|thailand)\b",
+    r"\b(?:ocean|seas?|beach(?:es)?|coast(?:al|line)?|islands?|lagoon|lagoons|atolls?|"
+    r"sandbanks?|harbou?rs?|underwater|coral|reefs?|turquoise waters?|aegean|mediterranean|"
+    r"caribbean|maldives|tulum|bora bora|hawaii|maui|waikiki|ibiza|mykonos|amalfi|"
+    r"koh samui|koh phangan|phi phi|cabo|cancun|florida keys|miami|malta|dubrovnik|"
+    r"rio de janeiro|copacabana|capri|venice|barcelona|napoli|monaco|holland beach|"
+    r"cape cod|martha's vineyard|greece|greek islands|portugal|algarve|croatia|palawan|"
+    r"thailand|azores|madeira|coron|jamaica|panama|navagio|dead sea)\b",
     re.I,
 )
 _CITY_RE = re.compile(
     r"\b(?:cit(?:y|ies)|manhattan|new york|nyc|jersey city|houston|chicago|charlotte|"
-    r"austin|las vegas|london|paris|barcelona|lisbon|madrid|rome|venice|napoli|amsterdam|"
-    r"prague|munich|bavaria|vienna|istanbul|birmingham|vilnius|jakarta|warsaw|"
-    r"washington dc|boston|seattle|tokyo|seoul|shinjuku|guanajuato|downtown|skyline|"
-    r"villages?|town|castles?|tower|cathedral|sagrada|eiffel|monaco|dubrovnik|dubai|"
-    r"burj khalifa|shrines?|onsen town|shirakawa|zermatt|chur|andermatt)\b",
+    r"austin|las vegas|london|paris|barcelona|lisbon|porto|madrid|rome|venice|napoli|"
+    r"amsterdam|prague|munich|bavaria|vienna|istanbul|birmingham|vilnius|jakarta|warsaw|"
+    r"washington dc|boston|seattle|tokyo|seoul|shinjuku|guanajuato|shenzhen|busan|"
+    r"hong kong|colombo|zurich|geneva|stockholm|oslo|copenhagen|vancouver|toronto|"
+    r"san francisco|los angeles|singapore|bangkok|kyoto|downtown|skyline|villages?|town|"
+    r"castles?|tower|cathedral|sagrada|eiffel|monaco|dubrovnik|dubai|burj khalifa|"
+    r"shrines?|onsen town|shirakawa|zermatt|chur|andermatt|megacities|petra)\b",
     re.I,
 )
 _SNOW_RE = re.compile(
@@ -73,9 +82,9 @@ _WEATHER_RE = re.compile(
     re.I,
 )
 _NATURE_RE = re.compile(
-    r"\b(?:waterfalls?|canyons?|gorge|valleys?|rivers?|lakes?|desert|dunes|volcano|"
+    r"\b(?:waterfalls?|canyons?|gorge|valleys?|rivers?|lakes?|deserts?|dunes|volcano|"
     r"timelapse|time-lapse|landscapes?|nature|scenery|wilderness|fjords?|highlands|"
-    r"savannah?|delta|okavango|wetlands|outback|salt flat)\b",
+    r"savannah?|delta|okavango|wetlands|outback|salt flat|plains?|tundra|badlands)\b",
     re.I,
 )
 _DRONE_RE = re.compile(
@@ -117,11 +126,24 @@ def classify_scene_themes(text: str, channel: str = "") -> str:
 
 
 def _is_scenic_chapter_list(chapters: list[dict[str, Any]], min_chapter_s: int = 180) -> bool:
-    """True only when a video has multiple long scenic chapters (>=3m each) with differing scenery."""
+    """True only when a video has multiple scenic chapters and isn't a music tracklist."""
     if len(chapters) < 2:
         return False
-    # Song tracklists typically have many short ~2-4m titles without scenery words.
-    song_like = sum(1 for c in chapters if not (_SNOW_RE.search(c["title"]) or _FOREST_RE.search(c["title"]) or _OCEAN_RE.search(c["title"]) or _CITY_RE.search(c["title"]) or _NATURE_RE.search(c["title"]) or _ANIMALS_RE.search(c["title"]) or _SPACE_RE.search(c["title"])))
+    song_like = sum(
+        1
+        for c in chapters
+        if not (
+            _SNOW_RE.search(c["title"])
+            or _MOUNTAIN_RE.search(c["title"])
+            or _FOREST_RE.search(c["title"])
+            or _OCEAN_RE.search(c["title"])
+            or _CITY_RE.search(c["title"])
+            or _NATURE_RE.search(c["title"])
+            or _ANIMALS_RE.search(c["title"])
+            or _SPACE_RE.search(c["title"])
+            or _WEATHER_RE.search(c["title"])
+        )
+    )
     if len(chapters) >= 6 and song_like > len(chapters) * 0.5:
         return False
     return True
@@ -176,10 +198,14 @@ def build_segments_for_video(item: dict[str, Any], min_ms: int = 180_000) -> lis
             if e_ms - s_ms < min_ms:
                 continue
             theme = classify_scene_themes(ch_title, channel)
-            # Inherit overall DRONE context from video title if chapter omitted it.
+            # Inherit dominant setting tags from video title (DRONE, OCEAN_BEACH for island compilations, SNOW_MOUNTAINS for winter titles).
             ch_tags = set(theme.split(","))
             if "DRONE" in vid_tags_set and "SPACE" not in ch_tags and "ANIMALS" not in ch_tags:
                 ch_tags.add("DRONE")
+            if "OCEAN_BEACH" in vid_tags_set and ("island" in title.lower() or "atoll" in title.lower()) and "CITIES" not in ch_tags:
+                ch_tags.add("OCEAN_BEACH")
+            if "SNOW_MOUNTAINS" in vid_tags_set and ("winter" in title.lower() or "snow" in title.lower()):
+                ch_tags.add("SNOW_MOUNTAINS")
             theme = ",".join(t for t in CANONICAL_THEME_ORDER if t in ch_tags)
             raw_spans.append((s_ms, e_ms, theme))
 
@@ -213,3 +239,44 @@ def build_segments_for_video(item: dict[str, Any], min_ms: int = 180_000) -> lis
         "startMs": safe_start,
         "endMs": safe_end,
     }]
+
+
+def build_segments_with_clip_timeline(
+    item: dict[str, Any],
+    frames_with_ts: list[tuple[float, Any]],
+    min_ms: int = 180_000,
+) -> list[dict[str, Any]]:
+    """Use OpenCLIP timeline scoring to split un-chaptered long videos by visual scene changes."""
+    vid = item["videoId"]
+    title = item["title"].strip()
+    channel = item.get("channel") or ""
+    duration_s = float(item.get("duration_s", 0))
+    if not frames_with_ts or duration_s < (min_ms / 1000.0):
+        return build_segments_for_video(item, min_ms=min_ms)
+
+    vid_tags = set(classify_scene_themes(title, channel).split(","))
+    raw_timeline = classify_scene_timeline(frames_with_ts, duration_s, min_segment_s=min_ms / 1000.0)
+    if len(raw_timeline) <= 1:
+        # Even without multiple segments, merge visual scene tag when metadata missed it.
+        if raw_timeline:
+            base = build_segments_for_video(item, min_ms=min_ms)
+            vis_tag = raw_timeline[0]["theme"]
+            if len(base) == 1 and "SPACE" not in base[0]["theme"].split(",") and vis_tag not in base[0]["theme"].split(","):
+                combined = set(base[0]["theme"].split(",")) | {vis_tag}
+                base[0]["theme"] = ",".join(t for t in CANONICAL_THEME_ORDER if t in combined)
+            return base
+        return build_segments_for_video(item, min_ms=min_ms)
+
+    out: list[dict[str, Any]] = []
+    for seg in raw_timeline:
+        tags = {seg["theme"]}
+        if "DRONE" in vid_tags and "SPACE" not in tags and "ANIMALS" not in tags:
+            tags.add("DRONE")
+        out.append({
+            "videoId": vid,
+            "title": title,
+            "theme": ",".join(t for t in CANONICAL_THEME_ORDER if t in tags),
+            "startMs": seg["startMs"],
+            "endMs": seg["endMs"],
+        })
+    return out

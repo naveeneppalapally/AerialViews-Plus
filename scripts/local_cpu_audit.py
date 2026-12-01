@@ -26,6 +26,18 @@ import numpy as np
 import yt_dlp
 from PIL import Image, ImageDraw, ImageOps
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+try:
+    from clip_helper import is_clip_available, score_frames_clip
+except Exception:
+    def is_clip_available() -> bool:
+        return False
+
+    def score_frames_clip(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {"available": False}
+
 DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
 MIN_DURATION_S = 180
@@ -534,6 +546,7 @@ def audit_video(
     previews_dir: Path,
     check_audio: bool,
     keep_previews: str = "all",
+    use_clip: bool = True,
 ) -> dict[str, Any]:
     vid = item["videoId"]
     t0 = time.time()
@@ -595,6 +608,7 @@ def audit_video(
     tile_scores: dict[str, float] = {}
     corner_scores: dict[str, float] = {}
     bars: dict[str, Any] = {"has_bars": None}
+    clip_info: dict[str, Any] = {}
     full_edge_map: Image.Image | None = None
     corner_edges: list[Image.Image] = []
 
@@ -610,6 +624,10 @@ def audit_video(
         bad_corners = [k for k, v in corner_scores.items() if v >= OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD]
         if bad_corners:
             flags.append(f"CORNER_OVERLAY({','.join(bad_corners)})")
+        if use_clip and is_clip_available():
+            clip_info = score_frames_clip(raw_imgs)
+            if clip_info.get("flagged_non_scenic"):
+                flags.append(f"CLIP_NON_SCENIC({clip_info.get('top_junk_category')})")
     else:
         flags.append("FRAME_DECODE_FAILED")
 
@@ -644,6 +662,8 @@ def audit_video(
         "audio": audio_info,
         "ai_disclosure": watch_meta.get("disclosure_body") or None,
         "ai_keyword_hits": ai_hits,
+        "clip_scene": clip_info.get("top_scene"),
+        "clip_junk_prob": clip_info.get("mean_junk_prob"),
         "status": status,
         "flags": flags,
         "preview_image": str(previews_dir / f"{vid}.jpg") if save_preview else None,
@@ -777,6 +797,11 @@ def main() -> int:
         default=2,
         help="Concurrent HTTP workers for --ai-scan (default 2)",
     )
+    parser.add_argument(
+        "--no-clip",
+        action="store_true",
+        help="Disable optional OpenCLIP non-scenic frame filter",
+    )
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
@@ -817,6 +842,7 @@ def main() -> int:
             previews_dir,
             check_audio=not args.skip_audio,
             keep_previews=args.keep_previews,
+            use_clip=not args.no_clip,
         )
         existing[vid] = res
         processed_now += 1

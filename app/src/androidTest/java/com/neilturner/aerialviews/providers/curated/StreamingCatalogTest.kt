@@ -25,7 +25,7 @@ class StreamingCatalogTest {
             YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
                 context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
             }
-        assertEquals(485, catalog.segments.size)
+        assertEquals(813, catalog.segments.size)
         assertTrue(catalog.segments.none { it.sourceId == "youtube:1TWTnQJ32W4" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:rI9x6DvOaao" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:C9hk5IRZuMk" })
