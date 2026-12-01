@@ -34,9 +34,22 @@ object IntervalPlanner {
         return subtract(FootageInterval(segment.startMs, segment.endMs), blocked)
     }
 
-    fun select(available: List<FootageInterval>, maximumMs: Long, minimumMs: Long = FootagePolicy.MIN_MS): FootageInterval? {
+    fun select(
+        available: List<FootageInterval>,
+        maximumMs: Long,
+        minimumMs: Long = FootagePolicy.MIN_MS,
+        random: kotlin.random.Random? = null,
+    ): FootageInterval? {
         require(maximumMs >= minimumMs && minimumMs > 0)
-        val span = available.firstOrNull { it.durationMs >= minimumMs } ?: return null
+        val eligible = available.filter { it.durationMs >= minimumMs }
+        if (eligible.isEmpty()) return null
+
+        val span = if (random == null || eligible.size == 1) {
+            eligible.first()
+        } else {
+            eligible[random.nextInt(eligible.size)]
+        }
+
         var length = minOf(span.durationMs, maximumMs)
         val tail = span.durationMs - length
         // Avoid a stranded short tail when both parts can satisfy the same acceptance policy.
@@ -44,6 +57,35 @@ object IntervalPlanner {
             val shorter = span.durationMs - minimumMs
             if (shorter in minimumMs..maximumMs) length = shorter
         }
-        return FootageInterval(span.startMs, span.startMs + length)
+
+        if (random == null) {
+            return FootageInterval(span.startMs, span.startMs + length)
+        }
+
+        val maxOffset = span.durationMs - length
+        if (maxOffset <= 0L) {
+            return FootageInterval(span.startMs, span.startMs + length)
+        }
+
+        val stepMs = 60_000L
+        val candidateOffsets = buildList {
+            add(0L)
+            if (maxOffset >= minimumMs) {
+                val middleStart = minimumMs
+                val middleEnd = maxOffset - minimumMs
+                if (middleEnd >= middleStart) {
+                    var offset = ((middleStart + stepMs - 1L) / stepMs) * stepMs
+                    while (offset <= middleEnd) {
+                        add(offset)
+                        offset += stepMs
+                    }
+                }
+                if (maxOffset !in this) {
+                    add(maxOffset)
+                }
+            }
+        }
+        val chosenOffset = candidateOffsets[random.nextInt(candidateOffsets.size)]
+        return FootageInterval(span.startMs + chosenOffset, span.startMs + chosenOffset + length)
     }
 }

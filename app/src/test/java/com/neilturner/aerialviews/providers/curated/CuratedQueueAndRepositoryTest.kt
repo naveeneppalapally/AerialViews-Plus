@@ -34,8 +34,7 @@ class CuratedQueueAndRepositoryTest {
     private fun defaultPrefs(strictNoRepeat: Boolean = false, shuffle: Boolean = false) = CuratedRepository.PrefsSnapshot(
         enabled = true,
         approvedOnly = true,
-        approvedTheme = "ALL",
-        enabledCategories = CatalogCategory.entries.toSet(),
+        approvedThemes = FootagePolicy.themes,
         playbackLengthMode = "segment",
         playbackMaxMinutes = 8,
         shuffle = shuffle,
@@ -212,6 +211,50 @@ class CuratedQueueAndRepositoryTest {
 
         now += CuratedQueuePlanner.UNCERTAIN_QUARANTINE_TTL_MS + 1_000L
         assertTrue(repo.playlist().any { it.metadata.approvedSegmentId == second.metadata.approvedSegmentId })
+    }
+
+    @Test
+    fun `explicit skip consumes remaining tail so next playlist does not replay same segment`() = runTest {
+        val dao = FakeCuratedDao()
+        val now = 40_000_000L
+        val repo = createRepo(dao, clock = { now }, strictNoRepeat = { false })
+
+        val initial = repo.playlist()
+        assertEquals(5, initial.size)
+        val skippedItem = initial.first()
+
+        val resId = repo.reserve(skippedItem)
+        repo.arm(resId)
+        repo.progress(resId, 0L, rendered = true)
+        repo.progress(resId, 15_000L, close = true, rendered = true, skipped = true)
+
+        val nextPlaylist = repo.playlist()
+        assertEquals(4, nextPlaylist.size)
+        assertTrue(nextPlaylist.none { it.metadata.approvedSegmentId == skippedItem.metadata.approvedSegmentId })
+        assertNotEquals(skippedItem.metadata.approvedSegmentId, nextPlaylist.first().metadata.approvedSegmentId)
+    }
+
+    @Test
+    fun `shuffled multi-hour segment picks random slice and reserve honors chosen slice`() = runTest {
+        val src = ApprovedSource("youtube:LONG3HOURS1", "youtube:LONG3HOURS1", "https://www.youtube.com/watch?v=LONG3HOURS1", "Alps 3h", "YouTube", 12_000_000L, "LONG3HOURS1")
+        val longSeg = ApprovedSegment("seg_long", src.sourceId, src.revision, 15_000L, 10_815_000L, src.sourceId, 15_000L, 10_815_000L, "SNOW_MOUNTAINS", auditStatus = "REVIEWED_SEGMENT", evidenceIdentity = "ev1")
+        val longCatalog = ApprovedCatalog(listOf(src), listOf(longSeg), emptySet())
+        val dao = FakeCuratedDao()
+        val now = 50_000_000L
+        val repo = createRepo(dao, catalog = longCatalog, clock = { now }, shuffle = { true })
+
+        val chosenStarts = mutableSetOf<Long>()
+        val items = (1..8).map {
+            val item = repo.playlist().single()
+            chosenStarts += item.metadata.approvedStartMs
+            item
+        }
+        assertTrue(chosenStarts.size > 1)
+
+        val picked = items.first()
+        val resId = repo.reserve(picked)
+        assertEquals(picked.metadata.approvedStartMs, dao.execution(resId)?.sourceStartMs)
+        assertEquals(picked.metadata.approvedEndMs, dao.execution(resId)?.sourceEndMs)
     }
 
     private class FakeCuratedDao : CuratedDao {

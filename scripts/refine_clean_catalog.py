@@ -241,7 +241,7 @@ def main() -> int:
         theme = CURATED_THEMES[vid]
         t0 = time.time()
         prior = audit_by_id.get(vid, {})
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "cachedir": False}
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
 

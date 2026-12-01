@@ -8,6 +8,9 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.view.WindowManager
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request.Builder
@@ -223,6 +226,7 @@ object NewPipeHelper {
             throw YouTubeExtractionException("Rejected non-16:9 YouTube video for $videoPageUrl")
         }
         val screenHeight = getScreenHeight(context)
+        val hdrSupported = displaySupportsHdr(context)
 
         return selectBestStreamUrl(
             progressiveStreams = streamExtractor.videoStreams,
@@ -236,6 +240,7 @@ object NewPipeHelper {
             allowAdaptiveManifests = allowAdaptiveManifests,
             preferAdaptiveManifests = preferAdaptiveManifests,
             preferManifests = preferManifests,
+            hdrSupported = hdrSupported,
         )?.takeIf { playback -> playback.videoUrl.isNotBlank() }
             ?: throw YouTubeExtractionException("No playable stream found for $videoPageUrl")
     }
@@ -252,6 +257,7 @@ object NewPipeHelper {
         allowAdaptiveManifests: Boolean,
         preferAdaptiveManifests: Boolean,
         preferManifests: Boolean,
+        hdrSupported: Boolean = true,
     ): PlaybackStreams? {
         // Adaptive-first (like the official YouTube/TizenTube player): a DASH
         // manifest starts instantly at a low rendition and ramps to the best
@@ -279,11 +285,12 @@ object NewPipeHelper {
                 playableVideoOnlyStreams
             }
         Timber.tag(TAG).i(
-            "Evaluating YouTube streams (preferred=%s, progressive=%s, videoOnly=%s, mode=%s)",
+            "Evaluating YouTube streams (preferred=%s, progressive=%s, videoOnly=%s, mode=%s, hdrSupported=%s)",
             preferredQuality,
             playableProgressiveStreams.size,
             playableVideoOnlyStreams.size,
             if (primaryStreams === playableVideoOnlyStreams) "videoOnlyPreferred" else "progressivePreferred",
+            hdrSupported,
         )
         selectCandidatePlayback(
             candidates = primaryStreams,
@@ -292,6 +299,7 @@ object NewPipeHelper {
             targetHeight = targetHeight,
             allowAdaptiveManifests = allowAdaptiveManifests,
             preferAdaptiveManifests = preferAdaptiveManifests,
+            hdrSupported = hdrSupported,
         )?.let { return it }
 
         selectCandidatePlayback(
@@ -301,6 +309,7 @@ object NewPipeHelper {
             targetHeight = targetHeight,
             allowAdaptiveManifests = allowAdaptiveManifests,
             preferAdaptiveManifests = preferAdaptiveManifests,
+            hdrSupported = hdrSupported,
         )?.let { return it }
 
         return selectFallbackPlayback(
@@ -314,6 +323,7 @@ object NewPipeHelper {
             preferredQuality = preferredQuality,
             preferVideoOnly = preferVideoOnly,
             allowAdaptiveManifests = allowAdaptiveManifests,
+            hdrSupported = hdrSupported,
         )
     }
 
@@ -369,8 +379,9 @@ object NewPipeHelper {
         targetHeight: Int,
         allowAdaptiveManifests: Boolean,
         preferAdaptiveManifests: Boolean,
+        hdrSupported: Boolean = true,
     ): PlaybackStreams? {
-        val selection = selectPreferredStream(candidates, targetHeight) ?: return null
+        val selection = selectPreferredStream(candidates, targetHeight, hdrSupported) ?: return null
         if (shouldPreferDashManifest(dashUrl, selection, targetHeight, allowAdaptiveManifests, preferAdaptiveManifests)) {
             Log.i(TAG, "STREAM PICKED: DASH manifest preferred for ${targetHeight}p over ${describeStream(selection)}")
             return PlaybackStreams(videoUrl = checkNotNull(dashUrl))
@@ -391,13 +402,21 @@ object NewPipeHelper {
         preferredQuality: String,
         preferVideoOnly: Boolean,
         allowAdaptiveManifests: Boolean,
+        hdrSupported: Boolean = true,
     ): PlaybackStreams? {
+        val progressiveBudget = preferSdrWhenUnsupported(
+            playableProgressiveStreams.filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight },
+            hdrSupported,
+        )
+        val anyBudget = preferSdrWhenUnsupported(
+            playableAnyStreams.filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight },
+            hdrSupported,
+        )
         // Fallbacks stay within budget AND above the bitrate floor: a weak
         // high-res file (e.g. 720p at 140kbps) must not beat a strong lower
         // one. Anything weaker falls through to adaptive DASH (which carries
         // proper-bitrate renditions) or skips the video entirely.
-        return playableProgressiveStreams
-            .filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight }
+        return progressiveBudget
             .filter(::meetsBitrateFloor)
             .sortedWith(streamQualityComparator())
             .firstOrNull()
@@ -405,8 +424,7 @@ object NewPipeHelper {
                 Log.w(TAG, "STREAM FALLBACK 1 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
                 PlaybackStreams(videoUrl = stream.getContent())
             }
-            ?: playableAnyStreams
-                .filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight }
+            ?: anyBudget
                 .filter(::meetsBitrateFloor)
                 .sortedWith(streamQualityComparator())
                 .firstOrNull()
@@ -464,9 +482,10 @@ object NewPipeHelper {
     private fun selectPreferredStream(
         streams: List<VideoStream>,
         targetHeight: Int,
+        hdrSupported: Boolean = true,
     ): VideoStream? =
-        selectBestVideoStream(streams, targetHeight, allowUnsupportedFallback = false)
-            ?: selectBestVideoStream(streams, targetHeight, allowUnsupportedFallback = true)
+        selectBestVideoStream(streams, targetHeight, allowUnsupportedFallback = false, hdrSupported = hdrSupported)
+            ?: selectBestVideoStream(streams, targetHeight, allowUnsupportedFallback = true, hdrSupported = hdrSupported)
 
     private fun shouldPreferDashManifest(
         dashUrl: String?,
@@ -510,11 +529,13 @@ object NewPipeHelper {
         targetHeight: Int,
         allowUnsupportedFallback: Boolean = false,
         supportResolver: (CodecFamily, VideoStream) -> DecoderSupport = ::decoderSupport,
+        hdrSupported: Boolean = true,
     ): VideoStream? {
         val minimumHeight = minimumAllowedHeight(targetHeight)
         val deviceSafeCandidates =
             streams
                 .let(::applyDeviceCodecRestrictions)
+                .let { candidates -> preferSdrWhenUnsupported(candidates, hdrSupported) }
                 .filter { streamHeight(it) > 0 }
                 .filter { streamHeight(it) >= minimumHeight }
                 .filter { streamHeight(it) <= maxTargetHeight(targetHeight) }
@@ -565,11 +586,13 @@ object NewPipeHelper {
         allowUnsupportedFallback: Boolean = false,
         supportedItags: Set<Int> = emptySet(),
         unsupportedItags: Set<Int> = emptySet(),
+        hdrSupported: Boolean = true,
     ): VideoStream? =
         selectBestVideoStream(
             streams = streams,
             targetHeight = targetHeight,
             allowUnsupportedFallback = allowUnsupportedFallback,
+            hdrSupported = hdrSupported,
             supportResolver = { _, stream ->
                 when (stream.getItag()) {
                     in supportedItags -> DecoderSupport.SUPPORTED
@@ -999,26 +1022,89 @@ object NewPipeHelper {
             DEVICE_FINGERPRINT.contains("rango") ||
             DEVICE_FINGERPRINT.contains("mitv")
 
+    private fun resolveDisplay(context: Context): Display? {
+        val displayManager = context.getSystemService(DisplayManager::class.java)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { context.display }.getOrNull() ?: displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        } else {
+            displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        }
+    }
+
+    /** Returns true only when the active display advertises hardware HDR support. */
+    fun displaySupportsHdr(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return false
+        }
+        val display = resolveDisplay(context) ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            display.mode?.supportedHdrTypes?.isNotEmpty() == true || display.isHdr
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            display.isHdr
+        } else {
+            @Suppress("DEPRECATION")
+            display.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true
+        }
+    }
+
+    internal fun isHdrCodec(codec: String?): Boolean {
+        val normalized = codec.orEmpty().trim().lowercase(Locale.US)
+        if (normalized.isBlank()) return false
+        return normalized.contains("vp09.02") ||
+            normalized.contains("vp09.03") ||
+            normalized.contains("vp9.2") ||
+            normalized.contains("hev1.2.") ||
+            normalized.contains("hvc1.2.") ||
+            normalized.contains("dvhe") ||
+            normalized.contains("dvh1") ||
+            (
+                normalized.startsWith("av01") &&
+                    (normalized.contains(".10.") || normalized.contains(".12.") || normalized.contains("10m") || normalized.contains("12m"))
+            )
+    }
+
+    private fun isHdrStream(stream: VideoStream): Boolean =
+        stream.getItag() in HDR_ITAGS || isHdrCodec(stream.getCodec())
+
+    private fun preferSdrWhenUnsupported(
+        streams: List<VideoStream>,
+        hdrSupported: Boolean,
+    ): List<VideoStream> {
+        if (hdrSupported || streams.isEmpty()) {
+            return streams
+        }
+        val sdrStreams = streams.filterNot(::isHdrStream)
+        if (sdrStreams.isEmpty()) {
+            return streams
+        }
+        if (sdrStreams.size != streams.size) {
+            Timber.tag(TAG).i("Filtering HDR streams on SDR display (%d/%d SDR streams remain)", sdrStreams.size, streams.size)
+        }
+        return sdrStreams
+    }
+
+    fun supportsUhdDecoding(): Boolean =
+        listOf(CodecFamily.VP9.mimeType, CodecFamily.AV1.mimeType, CodecFamily.AVC.mimeType, "video/hevc")
+            .filterNotNull()
+            .any { mimeType -> inspectDecoderSupport(mimeType, 3840 to 2160) == DecoderSupport.SUPPORTED }
+
+    @OptIn(UnstableApi::class)
     fun getScreenHeight(context: Context): Int {
         val wm = context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val display = resolveDisplay(context)
+        val displayModeHeight =
+            display?.let { runCatching { Util.getCurrentDisplayModeSize(context, it).y }.getOrNull() } ?: 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val displayManager = context.getSystemService(DisplayManager::class.java)
-            val visualDisplay =
-                runCatching { context.display }
-                    .getOrNull()
-            val display =
-                visualDisplay
-                    ?: displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
             val activeHeight = display?.mode?.physicalHeight ?: 0
             val supportedHeight = display?.supportedModes?.maxOfOrNull { mode -> mode.physicalHeight } ?: 0
             val windowHeight = wm.currentWindowMetrics.bounds.height()
-            return maxOf(activeHeight, supportedHeight, windowHeight).coerceAtLeast(720)
+            return maxOf(displayModeHeight, activeHeight, supportedHeight, windowHeight).coerceAtLeast(720)
         }
 
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         wm.defaultDisplay.getRealMetrics(metrics)
-        return metrics.heightPixels
+        return maxOf(displayModeHeight, metrics.heightPixels).coerceAtLeast(720)
     }
 
     private fun targetHeightForScreen(screenHeight: Int): Int =
@@ -1157,6 +1243,7 @@ object NewPipeHelper {
     private const val MAX_ACCEPTABLE_ASPECT_RATIO = 1.90
     private val RESOLUTION_PRIORITY = listOf(2160, 1440, 1080, 720, 480)
     private val CODEC_PRIORITY = listOf("vp9", "vp09", "avc1", "avc", "av01", "av1")
+    private val HDR_ITAGS = setOf(330, 331, 332, 333, 334, 335, 336, 337, 631, 632, 633, 634, 635, 636, 639, 642, 694, 695, 696, 697, 698, 699, 700, 701, 702)
     private val REJECTED_LOW_QUALITY_ITAGS = setOf(18, 36, 133, 134, 135, 160) // itag 18 is 360p, 133 is 240p, 134 is 360p, 135 is 480p, 160 is 144p. Added 36 (240p).
     private val RESOLUTION_REGEX = Regex("(\\d{3,4})p")
     private val RESOLUTION_PAIR_REGEX = Regex("(\\d{3,4})\\s*[xX]\\s*(\\d{3,4})")

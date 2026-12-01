@@ -72,7 +72,7 @@ object GeneralPrefs : KotprefModel() {
     var weatherLine2Weight by stringPref("300", "weather_line2_weight")
 
     var weatherWind by stringPref("", "weather_wind")
-    var weatherWindUnits by nullableEnumValuePref(WindSpeedUnit.METERS, "weather_temperature_units")
+    var weatherWindUnits by nullableEnumValuePref(WindSpeedUnit.METERS, "weather_wind_units")
     var weatherHumidity by stringPref("", "weather_humidity")
 
     // Metadata

@@ -1,0 +1,137 @@
+[
+  {
+    "channel_id": "UC95bEkaIgwhxSjSsdMFXYGg",
+    "channel": "Scenic Relaxation",
+    "reason": "STATIC_OVERLAY(R3C0)"
+  },
+  {
+    "channel_id": "UC7HKv4DCgHQ8jWiRd2wPUJw",
+    "channel": "My World Circle",
+    "reason": "STATIC_OVERLAY(R3C0)"
+  },
+  {
+    "channel_id": "UCSJh-DZo0R-ZHMvBb3sEZqg",
+    "channel": "The Nurture Nature Channel",
+    "reason": "STATIC_OVERLAY(R3C0)"
+  },
+  {
+    "channel_id": "UCGP9q-k4BTaZOqrQGABvXMA",
+    "channel": "8K Scenic World",
+    "reason": "NOT_4K_LANDSCAPE"
+  },
+  {
+    "channel_id": "UCDmvEp5Rtjw817rMw_Z-S1A",
+    "channel": "Nature Zilla",
+    "reason": "STATIC_OVERLAY(R0C0,R0C1,R0C2)"
+  },
+  {
+    "channel_id": "UCfx6dSxDfegXVHzz-6fVu1w",
+    "channel": "Relaxing Earth Piano",
+    "reason": "CATALOG_WINDOW_UNDER_180S"
+  },
+  {
+    "channel_id": "UCFW1p3UuY76HygdrZr1vd-Q",
+    "channel": "creygelz",
+    "reason": "TOO_SHORT,CATALOG_WINDOW_UNDER_180S,BLACK_BARS,STATIC_OVERLAY(R0C0,R0C1,R0C2)"
+  },
+  {
+    "channel_id": "UCP554b-nJfaIOIiRKsGnY3Q",
+    "channel": "VISUALDON",
+    "reason": "STATIC_OVERLAY(R0C1,R0C2,R1C0)"
+  },
+  {
+    "channel_id": "UCzhtbedoKNAm6_DYy59tqyg",
+    "channel": "Rafael Espirito Santo",
+    "reason": "BLACK_BARS,STATIC_OVERLAY(R0C0,R0C1,R0C2)"
+  },
+  {
+    "channel_id": "UCqRTj-Nu_8to3jIBlXptOtA",
+    "channel": "Nomadic Ambience",
+    "reason": "STATIC_OVERLAY(R0C1,R0C2,R0C3)"
+  },
+  {
+    "channel_id": "UC5A8KUOFtgAzyYPOahUADcQ",
+    "channel": "Stoicism Labs",
+    "reason": "STATIC_OVERLAY(R3C0)"
+  },
+  {
+    "channel_id": "UCxnBaI6OD3TjfrFzBxoNBjw",
+    "channel": "Michael Shainblum",
+    "reason": "BLACK_BARS,STATIC_OVERLAY(R0C0,R0C1,R0C2)"
+  },
+  {
+    "channel_id": "UCFe3eedvbvDWD9xVdmFXn4A",
+    "channel": "I Can See The World Official",
+    "reason": "STATIC_OVERLAY(R3C0)"
+  },
+  {
+    "channel_id": "UCJ1AmQm49v5yZ7zl-RATFFQ",
+    "channel": "Zane Olson",
+    "reason": "TOO_SHORT,CATALOG_WINDOW_UNDER_180S,BLACK_BARS,STATIC_OVERLAY(R0C0,R0C1,R0C2)"
+  },
+  {
+    "channel_id": "UChIL6XuDw_yP-qUih7UrOGg",
+    "channel": "relaxnescape",
+    "reason": "STATIC_OVERLAY(R0C3)"
+  },
+  {
+    "channel_id": "UC5ISB0VMarXLOMRm2B8bN2g",
+    "channel": "Walk China - Driving Channel",
+    "reason": "STATIC_OVERLAY(R0C0,R0C1)"
+  },
+  {
+    "channel_id": "UC4w3SqA_HvNT7I0L1BU3S1A",
+    "channel": "Worldwide Wonders TV",
+    "reason": "STATIC_OVERLAY(R0C0)"
+  },
+  {
+    "channel_id": "UCPy-vsBDyrEu3I3DJRUuvyg",
+    "channel": "Beautiful World 4k",
+    "reason": "STATIC_OVERLAY(R3C0)"
+  },
+  {
+    "channel_id": "UC8SBCAtzorMu7doWx27mMtw",
+    "channel": "Relaxing Nature Music",
+    "reason": "BLOCKED_CHANNEL,CORNER_OVERLAY(BL)"
+  },
+  {
+    "channel_id": null,
+    "channel": "8K VIDEOS HDR",
+    "reason": "DEFAULT_BLOCKED_CHANNELS"
+  },
+  {
+    "channel_id": null,
+    "channel": "Nature Relaxation Films",
+    "reason": "DEFAULT_BLOCKED_CHANNELS"
+  },
+  {
+    "channel_id": null,
+    "channel": "Night Lights Films - Adrien Mauduit",
+    "reason": "DEFAULT_BLOCKED_CHANNELS"
+  },
+  {
+    "channel_id": null,
+    "channel": "Scenic World 4K",
+    "reason": "DEFAULT_BLOCKED_CHANNELS"
+  },
+  {
+    "channel_id": null,
+    "channel": "Timestorm Films",
+    "reason": "DEFAULT_BLOCKED_CHANNELS"
+  },
+  {
+    "channel_id": null,
+    "channel": "Uscenes",
+    "reason": "DEFAULT_BLOCKED_CHANNELS"
+  },
+  {
+    "channel_id": "UCqnF2IJZV9PebNELXoVFjkQ",
+    "channel": "Discover The Impossible",
+    "reason": "STATIC_OVERLAY(R0C0,R0C1,R0C2),CORNER_OVERLAY(TL,TR,BL,BR)"
+  },
+  {
+    "channel_id": "UCNxDaEFXPIlvqFZgvvk-K_Q",
+    "channel": "AstronautiCAST",
+    "reason": "STATIC_OVERLAY(R0C0,R0C1,R0C2),CORNER_OVERLAY(TL,TR)"
+  }
+]

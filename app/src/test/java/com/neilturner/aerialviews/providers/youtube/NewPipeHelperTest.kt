@@ -134,6 +134,73 @@ internal class NewPipeHelperTest {
         assertFalse(NewPipeHelper.hasPreferredAspectRatioForTest("1440x1080"))
     }
 
+    @Test
+    @DisplayName("Should prefer SDR stream over higher-bitrate HDR stream when display lacks HDR")
+    fun testPreferSdrOnSdrDisplay() {
+        val selected =
+            NewPipeHelper.selectBestVideoStreamForTest(
+                streams =
+                    listOf(
+                        videoStream(
+                            itag = 639,
+                            codec = "vp09.02.50.10.01.09.16.09.00",
+                            resolution = "1440p",
+                            height = 1440,
+                            bitrate = 15_000_000,
+                            mediaFormat = MediaFormat.WEBM,
+                        ),
+                        videoStream(
+                            itag = 271,
+                            codec = "vp09.00.50.08",
+                            resolution = "1440p",
+                            height = 1440,
+                            bitrate = 9_500_000,
+                            mediaFormat = MediaFormat.WEBM,
+                        ),
+                    ),
+                targetHeight = 2160,
+                supportedItags = setOf(639, 271),
+                hdrSupported = false,
+            )
+
+        assertEquals(271, selected?.getItag())
+    }
+
+    @Test
+    @DisplayName("Should keep HDR fallback when no SDR stream exists on SDR display")
+    fun testKeepHdrFallbackWhenOnlyHdrExists() {
+        val selected =
+            NewPipeHelper.selectBestVideoStreamForTest(
+                streams =
+                    listOf(
+                        videoStream(
+                            itag = 639,
+                            codec = "vp09.02.50.10.01.09.16.09.00",
+                            resolution = "1440p",
+                            height = 1440,
+                            bitrate = 15_000_000,
+                            mediaFormat = MediaFormat.WEBM,
+                        ),
+                    ),
+                targetHeight = 2160,
+                supportedItags = setOf(639),
+                hdrSupported = false,
+            )
+
+        assertEquals(639, selected?.getItag())
+    }
+
+    @Test
+    @DisplayName("Should not misclassify 8-bit level-1.0 VP9 codec string as HDR")
+    fun testIsHdrCodecClassification() {
+        assertFalse(NewPipeHelper.isHdrCodec("vp09.00.10.08"))
+        assertFalse(NewPipeHelper.isHdrCodec("vp09.00.40.08"))
+        assertFalse(NewPipeHelper.isHdrCodec("av01.0.08M.08"))
+        assertTrue(NewPipeHelper.isHdrCodec("vp09.02.50.10.01.09.16.09.00"))
+        assertTrue(NewPipeHelper.isHdrCodec("av01.0.12M.10.0.110.09.16.09.0"))
+        assertTrue(NewPipeHelper.isHdrCodec("hvc1.2.4.L150.B0"))
+    }
+
     private fun videoStream(
         itag: Int,
         codec: String,

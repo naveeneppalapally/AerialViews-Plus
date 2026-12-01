@@ -1,8 +1,8 @@
 package com.neilturner.aerialviews.providers.curated
 
+import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceManager
-import androidx.preference.SwitchPreference
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -30,7 +30,7 @@ class CatalogCategorySettingsTest {
         CuratedDatabase.get(context).clearAllTables()
         YouTubeInstrumentationFixtures.resetAppState(context, YouTubeCacheDatabase.getInstance(context), preferences)
         YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context, preferences)
-        YouTubeVideoPrefs.approvedTheme = "ALL"
+        YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
     }
 
     // Tests only: stage checksum-valid fixtures, then promote manifest last like the cloud publisher.
@@ -76,7 +76,7 @@ class CatalogCategorySettingsTest {
         assertEquals(expected, actual)
     }
 
-    @Test fun settingsShowsEightSwitchesAndUpdatesOnToggleManifestPromotionAndRecreation() {
+    @Test fun settingsShowsMultiSelectThemesAndUpdatesOnChangeManifestPromotionAndRecreation() {
         reset()
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -84,28 +84,28 @@ class CatalogCategorySettingsTest {
                     activity.supportFragmentManager.beginTransaction()
                         .replace(R.id.container, YouTubeSettingsFragment(), "catalog-settings").commitNow()
                 }
-                awaitSummary(scenario, 11_171_000 / 3_600_000.0, 36, 11_171_000 / 3_600_000.0)
-                val titles = listOf("Nature and Landscapes", "Wildlife and Animals", "Drone and Aerial",
-                    "Ocean and Underwater", "Space and Earth", "Cities and Urban", "Weather and Storms", "Winter and Arctic")
-                val descriptions = listOf("Forests, mountains, rivers, countryside", "Wildlife documentaries, animal footage",
-                    "Aerial footage, drone videos, flyovers", "Ocean waves, underwater, coral reefs",
-                    "Earth from space, aurora, night sky", "City skylines, architecture, streets",
-                    "Storms, clouds, rain, lightning", "Snow, ice, frozen landscapes")
+                awaitSummary(scenario, 18_671_000 / 3_600_000.0, 61, 18_671_000 / 3_600_000.0)
+                val expectedValues = listOf(
+                    "NATURE", "FOREST", "OCEAN_BEACH", "CITIES", "SPACE",
+                    "ANIMALS", "DRONE", "SNOW_MOUNTAINS", "WEATHER", "OTHER",
+                )
                 fragment(scenario) { settings ->
-                    CatalogCategory.entries.forEachIndexed { index, category ->
-                        val preference = requireNotNull(settings.findPreference<SwitchPreference>(category.preferenceKey))
-                        assertEquals(titles[index], preference.title.toString())
-                        assertEquals(descriptions[index], preference.summary.toString())
-                        assertTrue(preference.isChecked)
-                        assertTrue(preference.isEnabled)
-                    }
+                    val preference = requireNotNull(settings.findPreference<MultiSelectListPreference>("approved_themes"))
+                    assertEquals(expectedValues, preference.entryValues.map { it.toString() })
+                    assertEquals(expectedValues.toSet(), preference.values)
+                    assertEquals(context.getString(R.string.all_selected), preference.summary.toString())
+                    assertTrue(preference.isEnabled)
                 }
                 val rows = listOf(StreamingCatalogFixtures.row("CITY1234567", 0, 3_600_000, "CITIES"),
                     StreamingCatalogFixtures.row("OCEAN123456", 0, 7_200_000, "OCEAN_BEACH"),
                     StreamingCatalogFixtures.row("TREES123456", 0, 1_800_000, "FOREST"))
                 promote(rows) // First install into a previously absent directory while Settings stays open.
                 awaitSummary(scenario, 3.5, 3, 3.5)
-                fragment(scenario) { it.findPreference<SwitchPreference>("yt_category_cities")!!.isChecked = false }
+                fragment(scenario) { settings ->
+                    val pref = requireNotNull(settings.findPreference<MultiSelectListPreference>("approved_themes"))
+                    val withoutCities = FootagePolicy.themes - "CITIES"
+                    if (pref.callChangeListener(withoutCities)) pref.values = withoutCities
+                }
                 awaitSummary(scenario, 3.5, 3, 2.5)
                 assertFalse(runBlocking { CuratedRepository.get(context).playlist() }.any { it.metadata.exif.description == "CITY1234567" })
                 val oceanOnly = listOf(rows[1])
@@ -121,34 +121,40 @@ class CatalogCategorySettingsTest {
                 awaitSummary(scenario, 3.5, 3, 2.5)
                 scenario.recreate()
                 awaitSummary(scenario, 3.5, 3, 2.5)
-                fragment(scenario) { assertFalse(it.findPreference<SwitchPreference>("yt_category_cities")!!.isChecked) }
-                fragment(scenario) { settings -> CatalogCategory.entries.forEach { settings.findPreference<SwitchPreference>(it.preferenceKey)!!.isChecked = false } }
+                fragment(scenario) { settings ->
+                    val pref = requireNotNull(settings.findPreference<MultiSelectListPreference>("approved_themes"))
+                    assertFalse("CITIES" in pref.values)
+                    if (pref.callChangeListener(emptySet<String>())) pref.values = emptySet()
+                    assertEquals(context.getString(R.string.none_selected), pref.summary.toString())
+                }
                 awaitSummary(scenario, 3.5, 3, 0.0)
                 assertTrue(runBlocking { CuratedRepository.get(context).playlist() }.isEmpty())
             }
         } finally { reset() }
     }
 
-    @Test fun catalogStatisticsIgnoreWatchedHistoryButPlaylistAndReservationsEnforceCategories() = runBlocking<Unit> {
+    @Test fun catalogStatisticsIgnoreWatchedHistoryButPlaylistAndReservationsEnforceThemes() = runBlocking<Unit> {
         reset()
         try {
-            val rows = CatalogCategory.entries.mapIndexed { index, category ->
-                StreamingCatalogFixtures.row("TEST123456$index", 0, 300_000, category.tags.first())
+            val themes = FootagePolicy.themes.toList()
+            val rows = themes.mapIndexed { index, theme ->
+                StreamingCatalogFixtures.row("TEST12345${index.toString().padStart(2, '0')}", 0, 300_000, theme)
             }
             promote(rows)
             val repo = CuratedRepository.get(context)
             val initial = repo.statistics()
-            assertEquals(8, initial.totalSegments)
-            assertEquals(8, initial.enabledSegments)
-            val city = repo.playlist().single { it.metadata.exif.description == "TEST1234565" }
-            YouTubeVideoPrefs.categoryCities = false
+            assertEquals(themes.size, initial.totalSegments)
+            assertEquals(themes.size, initial.enabledSegments)
+            val cityIndex = themes.indexOf("CITIES").toString().padStart(2, '0')
+            val city = repo.playlist().single { it.metadata.exif.description == "TEST12345$cityIndex" }
+            YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes - "CITIES")
             assertThrows(FootageUnavailable::class.java) { runBlocking { repo.reserve(city) } }
-            assertEquals(7, repo.statistics().enabledSegments)
-            YouTubeVideoPrefs.categoryCities = true
+            assertEquals(themes.size - 1, repo.statistics().enabledSegments)
+            YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
             repo.reserve(city)
-            assertEquals(7, repo.playlist().size)
+            assertEquals(themes.size - 1, repo.playlist().size)
             assertEquals(initial.totalMs, repo.statistics().totalMs)
-            YouTubeVideoPrefs.approvedTheme = "NATURE"
+            YouTubeVideoPrefs.setApprovedThemes(setOf("NATURE"))
             assertEquals(1, repo.playlist().size)
             assertEquals(initial.totalMs, repo.statistics().totalMs)
         } finally { reset() }

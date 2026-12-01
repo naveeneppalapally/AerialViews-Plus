@@ -26,14 +26,10 @@ object FootagePolicy {
 
     fun matchesTheme(segment: ApprovedSegment, theme: String): Boolean = theme == "ALL" || theme in segment.themes.split(',')
 
-    fun matchesCategories(segment: ApprovedSegment): Boolean =
-        matchesCategories(segment, com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs.enabledCategories())
-
-    fun matchesCategories(segment: ApprovedSegment, enabled: Set<CatalogCategory>): Boolean {
-        // All means the complete catalog, including OTHER. Partial selection requires an explicit tag.
-        if (enabled.size == CatalogCategory.entries.size) return true
-        val tags = segment.themes.split(',').toSet()
-        return enabled.any { category -> category.tags.any { it in tags } }
+    fun matchesThemes(segment: ApprovedSegment, selectedThemes: Set<String>): Boolean {
+        if (selectedThemes.isEmpty()) return false
+        val tags = segment.themes.split(',')
+        return tags.any { it in selectedThemes }
     }
 
     fun clippedPosition(segment: ApprovedSegment, positionMs: Long): Long = positionMs.coerceIn(0, segment.endMs - segment.startMs - 1)

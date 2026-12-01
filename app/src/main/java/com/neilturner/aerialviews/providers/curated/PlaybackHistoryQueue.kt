@@ -11,7 +11,8 @@ import timber.log.Timber
 /** One ordered writer per renderer, independent of its cancellable stream-resolution scope. */
 class PlaybackHistoryQueue(private val repository: CuratedRepository) {
     private data class Event(val id: String, val position: Long, val discontinuity: Boolean,
-        val close: Boolean, val rendered: Boolean, val uncertain: Boolean, val done: CompletableDeferred<Unit>)
+        val close: Boolean, val rendered: Boolean, val uncertain: Boolean, val skipped: Boolean,
+        val done: CompletableDeferred<Unit>)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = Channel<Event>(64)
     init {
@@ -19,7 +20,7 @@ class PlaybackHistoryQueue(private val repository: CuratedRepository) {
             for (event in events) {
                 try {
                     if (event.uncertain) repository.abandon(event.id)
-                    else repository.progress(event.id, event.position, event.discontinuity, event.close, event.rendered)
+                    else repository.progress(event.id, event.position, event.discontinuity, event.close, event.rendered, event.skipped)
                     event.done.complete(Unit)
                 } catch (error: Exception) {
                     // Never release a portion after an earlier checkpoint failed.
@@ -32,10 +33,10 @@ class PlaybackHistoryQueue(private val repository: CuratedRepository) {
         }
     }
     fun record(id: String, position: Long, discontinuity: Boolean = false, close: Boolean = false,
-        rendered: Boolean = true, uncertain: Boolean = false): CompletableDeferred<Unit> {
+        rendered: Boolean = true, uncertain: Boolean = false, skipped: Boolean = false): CompletableDeferred<Unit> {
         val done = CompletableDeferred<Unit>()
         if (id.isBlank()) { done.complete(Unit); return done }
-        if (!events.trySend(Event(id, position, discontinuity, close, rendered, uncertain, done)).isSuccess) {
+        if (!events.trySend(Event(id, position, discontinuity, close, rendered, uncertain, skipped, done)).isSuccess) {
             scope.launch { repository.abandon(id) }
             done.completeExceptionally(IllegalStateException("History writer unavailable"))
         }

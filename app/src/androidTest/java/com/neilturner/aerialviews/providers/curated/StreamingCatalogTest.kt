@@ -16,12 +16,12 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class StreamingCatalogTest {
-    @Test fun bundledManifestContains36ReviewedSegments() {
+    @Test fun bundledManifestContainsReviewedSegments() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val catalog = YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
             context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
         }
-        assertEquals(36, catalog.segments.size)
+        assertEquals(61, catalog.segments.size)
         assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" })
         assertTrue(catalog.segments.all { it.endMs - it.startMs in 180_000L..420_000L })
     }
@@ -59,7 +59,7 @@ class StreamingCatalogTest {
         db.clearAllTables()
         try {
             YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context,prefs)
-            YouTubeVideoPrefs.approvedTheme = "ALL"
+            YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
             val rows = listOf(StreamingCatalogFixtures.row(), StreamingCatalogFixtures.row(start=601000,end=901000))
             StreamingCatalogFixtures.install(context, rows)
             db.dao().legacySeen(listOf(LegacySeenSource("ABCDEFGHIJK")))
@@ -75,7 +75,7 @@ class StreamingCatalogTest {
             assertEquals(3500L, db.dao().watched().single().sourceStartMs)
             // Re-theme/re-title and reload the catalog without resetting the same footage history.
             StreamingCatalogFixtures.install(context, rows.map { JSONObject(it.toString()).put("theme", "OCEAN_BEACH").put("title", "SYNTHETIC RETHEME") })
-            YouTubeVideoPrefs.approvedTheme = "OCEAN_BEACH"
+            YouTubeVideoPrefs.setApprovedThemes(setOf("OCEAN_BEACH"))
             val remaining = repo.playlist()
             assertEquals(1, remaining.size)
             assertEquals(601000L, remaining.single().metadata.approvedStartMs)

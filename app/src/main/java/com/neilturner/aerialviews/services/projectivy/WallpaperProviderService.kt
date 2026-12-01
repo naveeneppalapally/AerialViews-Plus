@@ -458,19 +458,8 @@ class WallpaperProviderService : Service() {
             append(YouTubeVideoPrefs.playbackLengthMode)
             append("|ytPlaybackMaxMinutes=")
             append(YouTubeVideoPrefs.playbackMaxMinutes)
-            append("|ytCategories=")
-            append(
-                listOf(
-                    YouTubeVideoPrefs.categoryNature,
-                    YouTubeVideoPrefs.categoryAnimals,
-                    YouTubeVideoPrefs.categoryDrone,
-                    YouTubeVideoPrefs.categoryCities,
-                    YouTubeVideoPrefs.categorySpace,
-                    YouTubeVideoPrefs.categoryOcean,
-                    YouTubeVideoPrefs.categoryWeather,
-                    YouTubeVideoPrefs.categoryWinter,
-                ).joinToString(","),
-            )
+            append("|ytThemes=")
+            append(YouTubeVideoPrefs.approvedThemes.sorted().joinToString(","))
             append("|shuffle=")
             append(ProjectivyPrefs.shuffleVideos)
             append("|appleQuality=")

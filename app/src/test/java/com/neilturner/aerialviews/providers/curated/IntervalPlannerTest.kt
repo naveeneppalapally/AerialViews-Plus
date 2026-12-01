@@ -66,4 +66,28 @@ class IntervalPlannerTest {
         assertTrue(FootagePolicy.eligible(s.copy(auditStatus="REVIEWED_SEGMENT", evidenceIdentity="proof"),true))
         assertFalse(FootagePolicy.eligible(s.copy(auditStatus="REVIEWED_SEGMENT", evidenceIdentity="proof", legacyShort=true),true))
     }
+
+    @Test fun `random selection picks varied spots inside multi-hour spans without leaving unusable scraps`() {
+        val threeHours = 3 * 60 * 60_000L
+        val picks = (0..19).map { seed ->
+            val picked = IntervalPlanner.select(
+                available = listOf(FootageInterval(15_000L, 15_000L + threeHours)),
+                maximumMs = 480_000L,
+                minimumMs = 180_000L,
+                random = kotlin.random.Random(seed),
+            )
+            assertNotNull(picked)
+            picked!!
+        }
+
+        assertTrue(picks.map { it.startMs }.toSet().size > 1)
+        for (picked in picks) {
+            assertEquals(480_000L, picked.durationMs)
+            val left = IntervalPlanner.subtract(
+                FootageInterval(15_000L, 15_000L + threeHours),
+                listOf(picked),
+            )
+            assertTrue(left.all { it.durationMs >= 180_000L })
+        }
+    }
 }

@@ -6,24 +6,6 @@
     <string name="sources_mode_title">Video source mode</string>
     <string name="sources_mode_summary">Choose AerialViews only, YouTube only, or both together</string>
     <string name="youtube_enabled_title">Use YouTube videos</string>
-    <string name="youtube_content_categories_title">Content Categories</string>
-    <string name="youtube_content_categories_summary">Choose which catalog categories can play</string>
-    <string name="youtube_category_nature_title">Nature and Landscapes</string>
-    <string name="youtube_category_nature_summary">Forests, mountains, rivers, countryside</string>
-    <string name="youtube_category_animals_title">Wildlife and Animals</string>
-    <string name="youtube_category_animals_summary">Wildlife documentaries, animal footage</string>
-    <string name="youtube_category_drone_title">Drone and Aerial</string>
-    <string name="youtube_category_drone_summary">Aerial footage, drone videos, flyovers</string>
-    <string name="youtube_category_ocean_title">Ocean and Underwater</string>
-    <string name="youtube_category_ocean_summary">Ocean waves, underwater, coral reefs</string>
-    <string name="youtube_category_space_title">Space and Earth</string>
-    <string name="youtube_category_space_summary">Earth from space, aurora, night sky</string>
-    <string name="youtube_category_cities_title">Cities and Urban</string>
-    <string name="youtube_category_cities_summary">City skylines, architecture, streets</string>
-    <string name="youtube_category_weather_title">Weather and Storms</string>
-    <string name="youtube_category_weather_summary">Storms, clouds, rain, lightning</string>
-    <string name="youtube_category_winter_title">Winter and Arctic</string>
-    <string name="youtube_category_winter_summary">Snow, ice, frozen landscapes</string>
     <string name="youtube_playlist_category_title">Quality &amp; playback</string>
     <string name="youtube_quality_title">Video Quality</string>
     <string name="youtube_quality_reset_notice">Video quality set to %1$s for this display.</string>
@@ -31,10 +13,11 @@
     <string name="youtube_mix_weight_title">YouTube mix level</string>
     <string name="youtube_mix_weight_link_summary">Current: %1$s — change this on the Sources screen</string>
     <string name="youtube_mix_weight_disabled_summary">Used only in AerialViews + YouTube mode</string>
-    <string name="youtube_shuffle_title">Shuffle Playback</string>
+    <string name="youtube_shuffle_title">Shuffle videos</string>
+    <string name="youtube_shuffle_summary">Play unwatched videos in random order and start long videos at random spots (8 min each)</string>
     <string name="youtube_refresh_now_title">Refresh Now</string>
     <string name="youtube_refresh_now_summary">Check for a catalog update from GitHub</string>
-    <string name="youtube_cache_count_title">Curated catalog</string>
+    <string name="youtube_cache_count_title">Video library</string>
     <string name="youtube_playback_length_mode_title">Long-video behavior</string>
     <string name="youtube_playback_length_mode_summary">How YouTube videos longer than the limit should play</string>
     <string name="youtube_playback_max_minutes_title">YouTube play length limit</string>
@@ -49,20 +32,36 @@
 
     <string name="catalog_approved_only_title">Verified segments only</string>
     <string name="catalog_approved_only_summary">Play only segments with verified review evidence.</string>
-    <string name="catalog_review_counts">%1$.1f hours verified • %2$.1f hours awaiting review • %3$.1f hours eligible and unseen</string>
-    <string name="catalog_review_status_title">Verification and unseen footage</string>
     <string name="catalog_strict_no_repeat_title">Strict no-repeat mode</string>
     <string name="catalog_strict_no_repeat_summary">Never replay watched segments even after the whole catalog has been seen</string>
     <string name="catalog_sync_updated">Catalog updated (%1$d segments)</string>
     <string name="catalog_sync_up_to_date">Catalog is already up to date</string>
     <string name="catalog_sync_failed">Catalog update unavailable; keeping current catalog</string>
 
-    <string name="approved_theme_title">Catalog theme</string>
+    <string name="approved_theme_title">Categories</string>
     <string-array name="approved_theme_entries">
-        <item>All footage</item><item>Ocean and beach</item><item>Snow mountains</item><item>Forest</item><item>Nature</item><item>Cities</item><item>Space</item><item>Other</item>
+        <item>Nature</item>
+        <item>Forest</item>
+        <item>Ocean and beach</item>
+        <item>Cities</item>
+        <item>Space</item>
+        <item>Wildlife and animals</item>
+        <item>Drone and aerial</item>
+        <item>Snow mountains</item>
+        <item>Weather and storms</item>
+        <item>Other</item>
     </string-array>
-    <string-array name="approved_theme_values">
-        <item>ALL</item><item>OCEAN_BEACH</item><item>SNOW_MOUNTAINS</item><item>FOREST</item><item>NATURE</item><item>CITIES</item><item>SPACE</item><item>OTHER</item>
+    <string-array name="approved_theme_values" translatable="false">
+        <item>NATURE</item>
+        <item>FOREST</item>
+        <item>OCEAN_BEACH</item>
+        <item>CITIES</item>
+        <item>SPACE</item>
+        <item>ANIMALS</item>
+        <item>DRONE</item>
+        <item>SNOW_MOUNTAINS</item>
+        <item>WEATHER</item>
+        <item>OTHER</item>
     </string-array>
 
     <string-array name="youtube_quality_entries" translatable="false">

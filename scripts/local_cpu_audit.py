@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -26,10 +27,66 @@ DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
 MIN_DURATION_S = 180
 CORNER_STATIC_EDGE_PCT_THRESHOLD = 1.00
+OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD = 0.62
+DEFAULT_BLOCKED_CHANNELS = {
+    "Relaxing Nature Music",
+    "Scenic Relaxation",
+    "Scenic World 4K",
+    "Nature Relaxation Films",
+    "Uscenes",
+    "Timestorm Films",
+    "8K VIDEOS HDR",
+    "Night Lights Films - Adrien Mauduit",
+    # Travel/family/car/gaming/gear vloggers & dashcam channels filtered out during review
+    "Alex & Tina - Family Travel",
+    "Through My Lens",
+    "Trout and Coffee",
+    "SoulDrives",
+    "Pecos Hank",
+    "Traveling Faze",
+    "Drew Simms",
+    "Kyle Kotajarvi",
+    "Lvfree Adventures",
+    "Mark Sojourns",
+    "Matt WhoisMatt Johnson",
+    "Travelspot",
+    "The Pocket Cam Traveller",
+    "devinsupertramp",
+    "Richard Viard",
+    "Cloud Ninja",
+    "Amazing Planet",
+    "Jonna Jinton",
+    "Season Ascent",
+    'Neil "NeilFPV" Camara',
+    "CanCraze",
+    "Raj's World Discovery",
+    "Planet Drive",
+    "4K Relaxation Channel",
+    "Dmitry Pisanko",
+    "Kalyan 4k",
+    "Bobby Campbell",
+    "Dronewerks",
+    "Stuart's TRAVEL VIDEOS",
+    "Drone Travels",
+    "Eric Bartolo",
+    "Storm Chaser Stephen Jones",
+    "Up, into space!",
+    "More Than Just Parks",
+    "Across America",
+    # Text-overlay / watermark / off-topic channels rejected in marathon visual review
+    "4k Films by Adnan",
+    "Topa Travel",
+    "4k Nature by Elekima",
+    "Henthorne Explores",
+    "Astoria Christmas",
+    "Mohammad Arafat",
+    "Josh Lehew",
+    "Apalapse",
+}
 
 
 def _nice_cmd(cmd: list[str]) -> list[str]:
-    return ["nice", "-n", "15", *cmd]
+    return ["nice", "-n", "19", *cmd]
 
 
 def _pick_stream_url(formats: list[dict[str, Any]], target_height: int = 720) -> str | None:
@@ -114,10 +171,10 @@ def _check_black_bars(frames: list[Image.Image]) -> dict[str, Any]:
 
 def _compute_fullframe_watermark_grid(
     frames: list[Image.Image],
-) -> tuple[dict[str, float], Image.Image, list[Image.Image]]:
-    """Measure static-edge persistence across ALL 16 tiles (4x4 grid) of the full frame.
+) -> tuple[dict[str, float], dict[str, float], Image.Image, list[Image.Image]]:
+    """Measure static-edge persistence across 16 tiles (4x4 grid) plus the 4 outer corners.
 
-    Catches watermarks anywhere on screen (corners, center, top/bottom edges), not just corners.
+    Catches full-frame overlays and faint thin corner script/badges (e.g. cursive channel names).
     """
     arrs = [np.asarray(f.convert("L"), dtype=np.float32) for f in frames]
     gxs = [a[:-1, 1:] - a[:-1, :-1] for a in arrs]
@@ -128,6 +185,7 @@ def _compute_fullframe_watermark_grid(
     dgc = np.sqrt(np.mean(ux, axis=0) ** 2 + np.mean(uy, axis=0) ** 2)
     mean_mag = np.mean(mags, axis=0)
     static_mask = (dgc > 0.85) & (mean_mag > 4.0)
+    faint_static_mask = (dgc > 0.86) & (mean_mag > 2.4)
 
     gh, gw = static_mask.shape
     tile_scores: dict[str, float] = {}
@@ -141,15 +199,20 @@ def _compute_fullframe_watermark_grid(
     edge_map = ImageOps.autocontrast(
         Image.fromarray(np.clip(dgc * mean_mag * 8.0, 0, 255).astype(np.uint8))
     )
-    cw, ch = int(gw * 0.28), int(gh * 0.16)
+    cw, ch = int(gw * 0.25), int(gh * 0.14)
     corner_boxes = (
-        (0, 0, cw, ch),
-        (gw - cw, 0, gw, ch),
-        (0, gh - ch, cw, gh),
-        (gw - cw, gh - ch, gw, gh),
+        ("TL", (0, 0, cw, ch)),
+        ("TR", (gw - cw, 0, gw, ch)),
+        ("BL", (0, gh - ch, cw, gh)),
+        ("BR", (gw - cw, gh - ch, gw, gh)),
     )
-    corner_visuals = [edge_map.crop(box) for box in corner_boxes]
-    return tile_scores, edge_map, corner_visuals
+    corner_scores: dict[str, float] = {}
+    corner_visuals: list[Image.Image] = []
+    for label, (x0, y0, x1, y1) in corner_boxes:
+        sub = faint_static_mask[y0:y1, x0:x1]
+        corner_scores[label] = round(100.0 * float(np.sum(sub)) / max(1, sub.size), 2)
+        corner_visuals.append(edge_map.crop((x0, y0, x1, y1)))
+    return tile_scores, corner_scores, edge_map, corner_visuals
 
 
 def _probe_audio(audio_url: str | None, duration_s: float) -> dict[str, Any]:
@@ -229,12 +292,13 @@ def audit_video(
     blocked_channels: set[str],
     previews_dir: Path,
     check_audio: bool,
+    keep_previews: str = "all",
 ) -> dict[str, Any]:
     vid = item["videoId"]
     t0 = time.time()
     flags: list[str] = []
 
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "cachedir": False}
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
@@ -276,6 +340,7 @@ def audit_video(
     stream_url = _pick_stream_url(formats)
     frames_with_ts = _grab_frames(stream_url, duration_s) if stream_url else []
     tile_scores: dict[str, float] = {}
+    corner_scores: dict[str, float] = {}
     bars: dict[str, Any] = {"has_bars": None}
     full_edge_map: Image.Image | None = None
     corner_edges: list[Image.Image] = []
@@ -285,10 +350,13 @@ def audit_video(
         bars = _check_black_bars(raw_imgs)
         if bars.get("has_bars"):
             flags.append("BLACK_BARS")
-        tile_scores, full_edge_map, corner_edges = _compute_fullframe_watermark_grid(raw_imgs)
+        tile_scores, corner_scores, full_edge_map, corner_edges = _compute_fullframe_watermark_grid(raw_imgs)
         bad_tiles = [k for k, v in tile_scores.items() if v >= CORNER_STATIC_EDGE_PCT_THRESHOLD]
         if bad_tiles:
             flags.append(f"STATIC_OVERLAY({','.join(bad_tiles[:3])})")
+        bad_corners = [k for k, v in corner_scores.items() if v >= OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD]
+        if bad_corners:
+            flags.append(f"CORNER_OVERLAY({','.join(bad_corners)})")
     else:
         flags.append("FRAME_DECODE_FAILED")
 
@@ -302,7 +370,10 @@ def audit_video(
 
     status = "PASS_80" if not flags else "FAIL_80"
     header = f"{vid} | {status} | {channel[:22]} | {max_w}x{max_h} | flags={','.join(flags) or 'none'}"
-    if frames_with_ts:
+    save_preview = bool(frames_with_ts) and (
+        keep_previews == "all" or (keep_previews == "pass" and status == "PASS_80")
+    )
+    if save_preview:
         _save_preview(previews_dir / f"{vid}.jpg", vid, header, frames_with_ts, full_edge_map, corner_edges)
 
     return {
@@ -316,10 +387,11 @@ def audit_video(
         "has_4k": has_4k,
         "bars": bars,
         "grid_static_edge_pct": tile_scores,
+        "corner_static_edge_pct": corner_scores,
         "audio": audio_info,
         "status": status,
         "flags": flags,
-        "preview_image": str(previews_dir / f"{vid}.jpg") if frames_with_ts else None,
+        "preview_image": str(previews_dir / f"{vid}.jpg") if save_preview else None,
         "elapsed_s": round(time.time() - t0, 1),
     }
 
@@ -331,6 +403,24 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="Max new videos to process in this run (0 = all)")
     parser.add_argument("--skip-audio", action="store_true", help="Skip audio volumedetect probe")
     parser.add_argument("--block-channel", action="append", default=[], help="Channel name or ID to reject")
+    parser.add_argument(
+        "--keep-previews",
+        choices=("all", "pass", "none"),
+        default="all",
+        help="Save preview JPEGs for all videos, passing videos only, or none",
+    )
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Clear previous audit_results.json and previews/ in --out before running",
+    )
+    parser.add_argument("--delay", type=float, default=0.5, help="Cool-down seconds between videos")
+    parser.add_argument(
+        "--max-consec-errors",
+        type=int,
+        default=3,
+        help="Stop cleanly with exit code 2 after N consecutive EXTRACT_FAILED errors (0 = disable)",
+    )
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
@@ -339,24 +429,37 @@ def main() -> int:
     for row in catalog:
         sources.setdefault(row["videoId"], row)
     catalog = list(sources.values())
-    args.out.mkdir(parents=True, exist_ok=True)
     results_path = args.out / "audit_results.json"
     previews_dir = args.out / "previews"
+    if args.fresh:
+        if results_path.exists():
+            results_path.unlink()
+        if previews_dir.exists():
+            shutil.rmtree(previews_dir, ignore_errors=True)
+    args.out.mkdir(parents=True, exist_ok=True)
 
     existing: dict[str, dict[str, Any]] = {}
     if results_path.exists():
         for row in json.loads(results_path.read_text(encoding="utf-8")):
             existing[row["videoId"]] = row
 
-    blocked = set(args.block_channel)
+    blocked = DEFAULT_BLOCKED_CHANNELS | set(args.block_channel)
     processed_now = 0
+    consec_errors = 0
+    aborted_rate_limit = False
     for idx, item in enumerate(catalog, 1):
         vid = item["videoId"]
         if vid in existing:
             continue
         if args.limit and processed_now >= args.limit:
             break
-        res = audit_video(item, blocked, previews_dir, check_audio=not args.skip_audio)
+        res = audit_video(
+            item,
+            blocked,
+            previews_dir,
+            check_audio=not args.skip_audio,
+            keep_previews=args.keep_previews,
+        )
         existing[vid] = res
         processed_now += 1
         ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
@@ -367,14 +470,22 @@ def main() -> int:
             f"flags={res['flags']} [{res['elapsed_s']}s]",
             flush=True,
         )
-        time.sleep(0.5)
+        if res["status"] == "UNAVAILABLE":
+            consec_errors += 1
+            if args.max_consec_errors and consec_errors >= args.max_consec_errors:
+                print(f"Stopping early after {consec_errors} consecutive extraction failures.", flush=True)
+                aborted_rate_limit = True
+                break
+        else:
+            consec_errors = 0
+        time.sleep(max(0.0, args.delay))
 
     ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
     passed = sum(1 for r in ordered if r["status"] == "PASS_80")
     failed = sum(1 for r in ordered if r["status"] == "FAIL_80")
     unavail = sum(1 for r in ordered if r["status"] == "UNAVAILABLE")
     print(f"\nSummary: total={len(ordered)} PASS_80={passed} FAIL_80={failed} UNAVAILABLE={unavail}")
-    return 0
+    return 2 if aborted_rate_limit else 0
 
 
 if __name__ == "__main__":

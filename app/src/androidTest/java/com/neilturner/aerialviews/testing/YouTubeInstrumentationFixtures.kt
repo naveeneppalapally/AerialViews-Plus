@@ -58,14 +58,7 @@ object YouTubeInstrumentationFixtures {
         prefs.edit {
             putString(KEY_SOURCE_MODE, SOURCE_MODE_YOUTUBE)
             putBoolean(KEY_SHUFFLE_VIDEOS, false)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_NATURE, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_ANIMALS, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_DRONE, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_CITIES, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_SPACE, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_OCEAN, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_WEATHER, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_WINTER, true)
+            putStringSet(YouTubeSourceRepository.KEY_APPROVED_THEMES, com.neilturner.aerialviews.providers.curated.FootagePolicy.themes)
 
             putBoolean(KEY_APPLE_ENABLED, false)
             putBoolean(KEY_AMAZON_ENABLED, false)
@@ -93,14 +86,7 @@ object YouTubeInstrumentationFixtures {
         appPrefs.edit {
             putString(KEY_SOURCE_MODE, SOURCE_MODE_YOUTUBE)
             putBoolean(KEY_SHUFFLE_VIDEOS, false)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_NATURE, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_ANIMALS, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_DRONE, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_CITIES, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_SPACE, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_OCEAN, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_WEATHER, true)
-            putBoolean(YouTubeSourceRepository.KEY_CATEGORY_WINTER, true)
+            putStringSet(YouTubeSourceRepository.KEY_APPROVED_THEMES, com.neilturner.aerialviews.providers.curated.FootagePolicy.themes)
 
             putBoolean(YouTubeSourceRepository.KEY_ENABLED, true)
             putBoolean(YouTubeSourceRepository.KEY_SHUFFLE, false)

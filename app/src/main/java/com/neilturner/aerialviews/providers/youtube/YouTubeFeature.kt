@@ -1,13 +1,22 @@
 package com.neilturner.aerialviews.providers.youtube
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.hardware.display.DisplayManager
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.core.content.edit
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.preference.PreferenceManager
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 import com.neilturner.aerialviews.models.prefs.AmazonVideoPrefs
 import com.neilturner.aerialviews.models.prefs.AppleVideoPrefs
 import com.neilturner.aerialviews.models.prefs.Comm1VideoPrefs
@@ -21,12 +30,15 @@ import com.neilturner.aerialviews.models.prefs.SambaMediaPrefs2
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs2
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
+import com.neilturner.aerialviews.providers.curated.CatalogCategory
+import com.neilturner.aerialviews.providers.curated.FootagePolicy
 
 object YouTubeFeature {
     const val DAILY_REFRESH_WORK_NAME = "youtube_daily_refresh"
     const val STREAM_REFRESH_WORK_NAME = "youtube_stream_refresh"
     const val STARTUP_REFRESH_WORK_NAME = "youtube_startup_refresh"
     const val ON_DEMAND_REFRESH_WORK_NAME = "youtube_on_demand_refresh"
+    const val CATALOG_SYNC_WORK_NAME = "youtube_catalog_periodic_sync"
 
     @Volatile
     private var repository: YouTubeSourceRepository? = null
@@ -92,6 +104,20 @@ object YouTubeFeature {
         // Retire device discovery scheduled by earlier installs. Stream extraction stays on demand.
         listOf(DAILY_REFRESH_WORK_NAME, STREAM_REFRESH_WORK_NAME, STARTUP_REFRESH_WORK_NAME)
             .forEach { workManager.cancelUniqueWork(it) }
+
+        val periodicCatalogSync = PeriodicWorkRequestBuilder<YouTubeRefreshWorker>(6, TimeUnit.HOURS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .addTag(CATALOG_SYNC_WORK_NAME)
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            CATALOG_SYNC_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            periodicCatalogSync,
+        )
         requestImmediateRefresh(context)
     }
 
@@ -134,16 +160,23 @@ object YouTubeFeature {
             }
         }
 
-        prefs.edit {
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_NATURE)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_NATURE, true)
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_ANIMALS)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_ANIMALS, true)
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_DRONE)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_DRONE, true)
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_CITIES)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_CITIES, true)
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_SPACE)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_SPACE, true)
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_OCEAN)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_OCEAN, true)
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_WEATHER)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_WEATHER, true)
-            if (!prefs.contains(YouTubeSourceRepository.KEY_CATEGORY_WINTER)) putBoolean(YouTubeSourceRepository.KEY_CATEGORY_WINTER, true)
+        if (!prefs.contains(YouTubeSourceRepository.KEY_APPROVED_THEMES)) {
+            prefs.edit {
+                putStringSet(YouTubeSourceRepository.KEY_APPROVED_THEMES, migratedApprovedThemes(prefs))
+            }
         }
+    }
+
+    private fun migratedApprovedThemes(prefs: SharedPreferences): Set<String> {
+        val fromCategories = buildSet {
+            for (category in CatalogCategory.entries) {
+                if (prefs.getBoolean(category.preferenceKey, true)) addAll(category.tags)
+            }
+        }.let { selected ->
+            if (selected.size == FootagePolicy.themes.size - 1) FootagePolicy.themes else selected
+        }
+        val legacyTheme = prefs.getString("approved_theme", "ALL") ?: "ALL"
+        return if (legacyTheme == "ALL") fromCategories else fromCategories.intersect(setOf(legacyTheme))
     }
 
     internal fun defaultQualityForDisplay(displayHeight: Int): String {
@@ -157,11 +190,13 @@ object YouTubeFeature {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun maxDisplayHeight(context: Context): Int {
         val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return FULL_HD_HEIGHT
         return displayManager.displays
             .flatMap { display ->
                 buildList {
+                    runCatching { Util.getCurrentDisplayModeSize(context, display).y }.getOrNull()?.let(::add)
                     display.mode?.physicalHeight?.let(::add)
                     addAll(display.supportedModes.map { mode -> mode.physicalHeight })
                 }

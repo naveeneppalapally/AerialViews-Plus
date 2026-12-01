@@ -370,7 +370,7 @@ class VideoPlayerView
             }
         }
 
-        fun stop() {
+        fun stop(skipped: Boolean = false) {
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
             exoPlayer.playWhenReady = false
@@ -378,7 +378,13 @@ class VideoPlayerView
             exoPlayer.stop()
             if (!state.historyClosed && state.reservationId.isNotBlank()) {
                 state.historyClosed = true
-                finalHistoryCommit = historyWriter.record(state.reservationId, position, close = true, rendered = state.rendered)
+                finalHistoryCommit = historyWriter.record(
+                    state.reservationId,
+                    position,
+                    close = true,
+                    rendered = state.rendered,
+                    skipped = skipped,
+                )
             }
         }
 

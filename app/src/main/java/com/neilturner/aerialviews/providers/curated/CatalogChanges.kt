@@ -42,7 +42,14 @@ object CatalogChanges {
             }
         }
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val keys = CatalogCategory.entries.map { it.preferenceKey }.toSet() + setOf("yt_enabled", "yt_approved_only", "yt_strict_no_repeat", "approved_theme", "yt_playback_max_minutes", "yt_playback_length_mode")
+        val keys = setOf(
+            "yt_enabled",
+            "yt_approved_only",
+            "yt_strict_no_repeat",
+            com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository.KEY_APPROVED_THEMES,
+            "yt_playback_max_minutes",
+            "yt_playback_length_mode",
+        )
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key in keys) trySend(Unit)
         }

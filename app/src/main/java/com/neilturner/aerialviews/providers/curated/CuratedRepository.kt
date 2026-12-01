@@ -11,6 +11,8 @@ import com.neilturner.aerialviews.models.videos.AerialMediaMetadata
 import java.io.File
 import java.net.URI
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -31,8 +33,7 @@ class CuratedRepository internal constructor(
     internal data class PrefsSnapshot(
         val enabled: Boolean,
         val approvedOnly: Boolean,
-        val approvedTheme: String,
-        val enabledCategories: Set<CatalogCategory>,
+        val approvedThemes: Set<String>,
         val playbackLengthMode: String,
         val playbackMaxMinutes: Int,
         val shuffle: Boolean,
@@ -53,8 +54,17 @@ class CuratedRepository internal constructor(
         val streams: com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls,
     )
 
+    private data class InFlightPreload(
+        val page: String,
+        val quality: String,
+        val deferred: CompletableDeferred<com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls>,
+    )
+
     @Volatile
     private var preloadedStream: PreloadedStream? = null
+
+    @Volatile
+    private var inFlightPreload: InFlightPreload? = null
 
     @Suppress("UNCHECKED_CAST")
     private suspend fun <T> runInTransaction(block: suspend () -> T): T = transactionRunner { block() } as T
@@ -66,20 +76,28 @@ class CuratedRepository internal constructor(
         segment: ApprovedSegment,
         history: List<FootageReservation>,
         prefs: PrefsSnapshot,
+        random: kotlin.random.Random? = null,
     ): FootageInterval? {
+        val (minimum, maximum) = durationBounds(segment, prefs)
+        return IntervalPlanner.select(IntervalPlanner.available(segment, history), maximum, minimum, random)
+    }
+
+    private fun durationBounds(
+        segment: ApprovedSegment,
+        prefs: PrefsSnapshot,
+    ): Pair<Long, Long> {
         val minimum = if (segment.legacyShort && !prefs.approvedOnly) 1L else FootagePolicy.MIN_MS
         val maximum = if (prefs.playbackLengthMode == "full") {
             segment.endMs - segment.startMs
         } else {
             maxOf(minimum, prefs.playbackMaxMinutes.toLong() * 60_000)
         }
-        return IntervalPlanner.select(IntervalPlanner.available(segment, history), maximum, minimum)
+        return minimum to maximum
     }
 
     private fun eligible(segment: ApprovedSegment, prefs: PrefsSnapshot): Boolean =
         FootagePolicy.eligible(segment, prefs.approvedOnly) &&
-            FootagePolicy.matchesTheme(segment, prefs.approvedTheme) &&
-            FootagePolicy.matchesCategories(segment, prefs.enabledCategories)
+            FootagePolicy.matchesThemes(segment, prefs.approvedThemes)
 
     suspend fun statistics(): CatalogStatistics = withContext(Dispatchers.IO) {
         importCatalog()
@@ -88,10 +106,10 @@ class CuratedRepository internal constructor(
             val now = clockMs()
             val segments = dao.active()
             val history = blockers(now)
-            val base = CatalogStatistics.calculate(segments, prefs.enabledCategories, prefs.enabled)
+            val base = CatalogStatistics.calculate(segments, prefs.approvedThemes, prefs.enabled)
             val enabled = segments.filter {
                 prefs.enabled &&
-                    FootagePolicy.matchesCategories(it, prefs.enabledCategories) &&
+                    FootagePolicy.matchesThemes(it, prefs.approvedThemes) &&
                     FootagePolicy.eligible(it, prefs.approvedOnly)
             }
             base.copy(
@@ -117,16 +135,17 @@ class CuratedRepository internal constructor(
             val ledger = dao.ledger()
             val watched = dao.watched()
             val executions = dao.executions()
+            val selectionRandom = if (prefs.shuffle) kotlin.random.Random.Default else null
             var history = CuratedQueuePlanner.allBlockers(ledger, watched, executions, now)
             var candidates = eligibleSegments.mapNotNull { segment ->
-                selected(segment, history, prefs)?.let { segment to it }
+                selected(segment, history, prefs, selectionRandom)?.let { segment to it }
             }
 
             if (candidates.isEmpty() && !prefs.strictNoRepeat) {
                 wrapCycle(eligibleSegments, ledger, watched, executions, now)
                 history = CuratedQueuePlanner.activeInFlightBlockers(dao.executions(), now)
                 candidates = eligibleSegments.mapNotNull { segment ->
-                    selected(segment, history, prefs)?.let { segment to it }
+                    selected(segment, history, prefs, selectionRandom)?.let { segment to it }
                 }
             }
             if (candidates.isEmpty()) return@runInTransaction emptyList()
@@ -286,23 +305,38 @@ class CuratedRepository internal constructor(
             val watched = dao.watched()
             val executions = dao.executions()
             val history = CuratedQueuePlanner.allBlockers(ledger, watched, executions, now)
-            var interval = selected(segment, history, prefs)
+            val (minimum, maximum) = durationBounds(segment, prefs)
+            val requested =
+                if (media.metadata.approvedEndMs > media.metadata.approvedStartMs &&
+                    media.metadata.approvedStartMs >= segment.startMs &&
+                    media.metadata.approvedEndMs <= segment.endMs
+                ) {
+                    FootageInterval(media.metadata.approvedStartMs, media.metadata.approvedEndMs)
+                } else {
+                    throw FootageUnavailable(FootageFailure.STALE_CATALOG)
+                }
 
-            if (interval == null && !prefs.strictNoRepeat) {
+            var available = IntervalPlanner.available(segment, history)
+            var fitsRequested = requested.durationMs in minimum..maximum &&
+                available.any { it.startMs <= requested.startMs && requested.endMs <= it.endMs }
+
+            if (!fitsRequested && !prefs.strictNoRepeat) {
                 val eligibleSegments = dao.active().filter { eligible(it, prefs) }
                 if (eligibleSegments.none { selected(it, history, prefs) != null }) {
                     wrapCycle(eligibleSegments, ledger, watched, executions, now)
                     val activeHistory = CuratedQueuePlanner.activeInFlightBlockers(dao.executions(), now)
-                    interval = selected(segment, activeHistory, prefs)
+                    available = IntervalPlanner.available(segment, activeHistory)
+                    fitsRequested = requested.durationMs in minimum..maximum &&
+                        available.any { it.startMs <= requested.startMs && requested.endMs <= it.endMs }
                 }
             }
 
-            val chosen = interval ?: throw FootageUnavailable(
-                if (prefs.strictNoRepeat) FootageFailure.EXHAUSTED else FootageFailure.RESERVED,
-            )
-            if (media.metadata.approvedStartMs != chosen.startMs || media.metadata.approvedEndMs != chosen.endMs) {
-                throw FootageUnavailable(FootageFailure.STALE_CATALOG)
+            if (!fitsRequested) {
+                throw FootageUnavailable(
+                    if (prefs.strictNoRepeat) FootageFailure.EXHAUSTED else FootageFailure.RESERVED,
+                )
             }
+            val chosen = requested
             UUID.randomUUID().toString().also { id ->
                 val offset = chosen.startMs - segment.startMs
                 dao.execution(
@@ -393,6 +427,7 @@ class CuratedRepository internal constructor(
         discontinuity: Boolean = false,
         close: Boolean = false,
         rendered: Boolean = true,
+        skipped: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         runInTransaction {
             val row = dao.execution(id) ?: return@runInTransaction
@@ -406,7 +441,11 @@ class CuratedRepository internal constructor(
                 if (close) dao.execution(row.copy(status = "CLOSED", updatedAt = now))
                 return@runInTransaction
             }
-            if (rendered && row.cursorMs >= 0 && position >= row.cursorMs) {
+            if (rendered && close && skipped && duration > 0L) {
+                // Consume the entire reserved segment portion on explicit user skip so pressing Next
+                // does not immediately re-offer the leftover tail of the same segment.
+                recordSpan(row, 0L, duration)
+            } else if (rendered && row.cursorMs >= 0 && position >= row.cursorMs) {
                 val start = row.cursorMs
                 // Conservative 1-second output guard, constrained to this selected portion.
                 val end = minOf(duration, maxOf(start + 1, position + 1000))
@@ -445,26 +484,38 @@ class CuratedRepository internal constructor(
         }
     }
 
-    suspend fun resolvePlayback(
-        media: AerialMedia,
-        extractor: com.neilturner.aerialviews.providers.youtube.StreamExtractor =
-            com.neilturner.aerialviews.providers.youtube.NewPipeStreamExtractor(requireNotNull(context)),
-    ): AerialMedia = withContext(Dispatchers.IO) {
-        if (media.source != AerialMediaSource.YOUTUBE || !isYouTube(media.uri.toString())) return@withContext media
-        val quality = prefsProvider().quality
-        // Match the established screensaver path: adaptive manifests first, then high-bitrate
-        // video-only renditions with separately merged audio. The player enforces the quality cap.
-        val streams = preloadedStream?.takeIf {
-            it.page == media.uri.toString() && it.quality == quality &&
-                android.os.SystemClock.elapsedRealtime() < it.expiresAt
-        }?.streams ?: extractor.extractPlaybackStreams(
-            videoPageUrl = media.uri.toString(),
+    private suspend fun extractStreams(
+        page: String,
+        quality: String,
+        extractor: com.neilturner.aerialviews.providers.youtube.StreamExtractor,
+    ): com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls =
+        extractor.extractPlaybackStreams(
+            videoPageUrl = page,
             preferredQuality = quality,
             preferVideoOnly = true,
             allowAdaptiveManifests = true,
             preferAdaptiveManifests = false,
             preferManifests = true,
         )
+
+    suspend fun resolvePlayback(
+        media: AerialMedia,
+        extractor: com.neilturner.aerialviews.providers.youtube.StreamExtractor =
+            com.neilturner.aerialviews.providers.youtube.NewPipeStreamExtractor(requireNotNull(context)),
+    ): AerialMedia = withContext(Dispatchers.IO) {
+        if (media.source != AerialMediaSource.YOUTUBE || !isYouTube(media.uri.toString())) return@withContext media
+        val page = media.uri.toString()
+        val quality = prefsProvider().quality
+        // Match the established screensaver path: adaptive manifests first, then high-bitrate
+        // video-only renditions with separately merged audio. The player enforces the quality cap.
+        val cached = preloadedStream?.takeIf {
+            it.page == page && it.quality == quality &&
+                android.os.SystemClock.elapsedRealtime() < it.expiresAt
+        }?.streams
+        val streams = cached
+            ?: inFlightPreload?.takeIf { it.page == page && it.quality == quality }
+                ?.let { pending -> runCatching { pending.deferred.await() }.getOrNull() }
+            ?: extractStreams(page, quality, extractor)
         media.copy(uri = uriParser(streams.videoUrl), streamUrl = streams.videoUrl, audioStreamUrl = streams.audioUrl)
     }
 
@@ -474,27 +525,41 @@ class CuratedRepository internal constructor(
             com.neilturner.aerialviews.providers.youtube.NewPipeStreamExtractor(requireNotNull(context)),
     ) {
         if (media.source != AerialMediaSource.YOUTUBE || !isYouTube(media.uri.toString())) return
+        val page = media.uri.toString()
         val quality = prefsProvider().quality
         if (preloadedStream?.let {
-                it.page == media.uri.toString() && it.quality == quality &&
+                it.page == page && it.quality == quality &&
                     android.os.SystemClock.elapsedRealtime() < it.expiresAt
             } == true
         ) {
             return
         }
-        val resolved = resolvePlayback(media, extractor)
-        if (prefsProvider().quality != quality) return
-        // Keep one short-lived rendition, never substitute a stream URL for catalog identity.
-        // Expired preloads and quality changes resolve again at playback; no history is reserved here.
-        preloadedStream = PreloadedStream(
-            page = media.uri.toString(),
-            quality = quality,
-            expiresAt = android.os.SystemClock.elapsedRealtime() + 60_000,
-            streams = com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls(
-                resolved.streamUrl,
-                resolved.audioStreamUrl,
-            ),
-        )
+        val deferred = CompletableDeferred<com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls>()
+        val flight = InFlightPreload(page, quality, deferred)
+        inFlightPreload = flight
+        try {
+            val urls = extractStreams(page, quality, extractor)
+            deferred.complete(urls)
+            if (prefsProvider().quality != quality) return
+            // YouTube stream URLs stay valid for ~5-6 hours; retain across an 8+ minute segment
+            // so pressing Next minutes later does not trigger a cold extraction.
+            preloadedStream = PreloadedStream(
+                page = page,
+                quality = quality,
+                expiresAt = android.os.SystemClock.elapsedRealtime() + PRELOADED_STREAM_TTL_MS,
+                streams = urls,
+            )
+        } catch (cancelled: CancellationException) {
+            deferred.cancel(cancelled)
+            throw cancelled
+        } catch (error: Exception) {
+            deferred.completeExceptionally(error)
+            throw error
+        } finally {
+            if (inFlightPreload === flight) {
+                inFlightPreload = null
+            }
+        }
     }
 
     fun invalidatePlayback(media: AerialMedia) {
@@ -517,6 +582,8 @@ class CuratedRepository internal constructor(
     }
 
     companion object {
+        private const val PRELOADED_STREAM_TTL_MS = 3 * 60 * 60_000L
+
         @Volatile
         private var instance: CuratedRepository? = null
 
@@ -536,8 +603,7 @@ class CuratedRepository internal constructor(
                     PrefsSnapshot(
                         enabled = YouTubeVideoPrefs.enabled,
                         approvedOnly = YouTubeVideoPrefs.approvedOnly,
-                        approvedTheme = YouTubeVideoPrefs.approvedTheme,
-                        enabledCategories = YouTubeVideoPrefs.enabledCategories(),
+                        approvedThemes = YouTubeVideoPrefs.approvedThemes.toSet(),
                         playbackLengthMode = YouTubeVideoPrefs.playbackLengthMode,
                         playbackMaxMinutes = YouTubeVideoPrefs.playbackMaxMinutes,
                         shuffle = YouTubeVideoPrefs.shuffle,
@@ -549,6 +615,7 @@ class CuratedRepository internal constructor(
         }
 
         private fun loadCatalogFromContext(context: Context): ApprovedCatalog {
+            RemoteCatalogUpdater.reconcileBundledCatalogUpgrade(context)
             val local = File(context.filesDir, "youtube_catalog")
             val installedManifest = File(local, "current.json")
             val read: (String) -> ByteArray = if (installedManifest.exists()) {

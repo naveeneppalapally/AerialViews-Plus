@@ -21,7 +21,7 @@ class PlaybackExecutionTest {
         prefs.edit().clear().commit()
         YouTubeVideoPrefs.enabled = true
         YouTubeVideoPrefs.approvedOnly = false
-        YouTubeVideoPrefs.approvedTheme = "ALL"
+        YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
         YouTubeVideoPrefs.playbackLengthMode = "segment"
         YouTubeVideoPrefs.playbackMaxMinutes = 8
         StreamingCatalogFixtures.install(context, listOf(StreamingCatalogFixtures.row(start=3_700_000, end=39_700_000)))

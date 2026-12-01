@@ -210,6 +210,53 @@ internal class MediaServiceTest {
     }
 
     @Test
+    fun `fetchMedia with shuffle preserves curated YouTube unseen-first order`() =
+        runTest {
+            val curatedOrder =
+                listOf("unseen-1", "unseen-2", "unseen-3", "seen-older", "seen-recent")
+                    .mapIndexed { index, name -> testYouTubeMedia(name, approvedSegmentId = "seg-$index") }
+
+            val service =
+                MediaService(
+                    context = context,
+                    providers =
+                        mutableListOf(
+                            FakeMediaProvider(
+                                context = context,
+                                media = curatedOrder,
+                            ),
+                        ),
+                    config = defaultConfig().copy(shuffleVideos = true),
+                    hashFn = { "test-hash" },
+                )
+
+            val result = service.fetchMedia()
+            val actualIds = List(result.mediaPlaylist.size) { result.mediaPlaylist.nextItem().metadata.approvedSegmentId }
+
+            assertEquals(listOf("seg-0", "seg-1", "seg-2", "seg-3", "seg-4"), actualIds)
+        }
+
+    @Test
+    fun `applyYouTubeMixWeight preserves curated YouTube order when mixed with other sources`() {
+        val curatedYouTube =
+            (0..3).map { index -> testYouTubeMedia("yt-$index", approvedSegmentId = "seg-$index") }
+        val appleMedia = (0..3).map { index -> testMedia("apple-$index", AerialMediaSource.APPLE) }
+
+        val mixed =
+            com.neilturner.aerialviews.providers.youtube.applyYouTubeMixWeight(
+                media = curatedYouTube + appleMedia,
+                youtubeWeight = 2,
+                random = Random(42),
+            )
+
+        val actualYouTubeOrder =
+            mixed
+                .filter { it.source == AerialMediaSource.YOUTUBE }
+                .map { it.metadata.approvedSegmentId }
+        assertEquals(listOf("seg-0", "seg-1", "seg-2", "seg-3"), actualYouTubeOrder)
+    }
+
+    @Test
     fun `bounded retries recover transient extraction failures and clear suppression`() =
         runTest {
             var attempts = 0
@@ -513,7 +560,10 @@ internal class MediaServiceTest {
         source: AerialMediaSource,
     ) = AerialMedia(uri = mockk(relaxed = true, name = id), source = source)
 
-    private fun testYouTubeMedia(videoId: String): AerialMedia {
+    private fun testYouTubeMedia(
+        videoId: String,
+        approvedSegmentId: String = "",
+    ): AerialMedia {
         val uri =
             mockk<Uri>(relaxed = true, name = videoId) {
                 every { this@mockk.toString() } returns "https://www.youtube.com/watch?v=$videoId"
@@ -524,6 +574,7 @@ internal class MediaServiceTest {
             metadata =
                 AerialMediaMetadata(
                     shortDescription = "Test $videoId",
+                    approvedSegmentId = approvedSegmentId,
                     exif = AerialExifMetadata(description = videoId),
                 ),
         )

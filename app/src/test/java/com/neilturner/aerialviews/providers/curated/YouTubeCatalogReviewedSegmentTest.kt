@@ -1,6 +1,7 @@
 package com.neilturner.aerialviews.providers.curated
 
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.GZIPOutputStream
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -207,5 +208,22 @@ class YouTubeCatalogReviewedSegmentTest {
         assertThrows(IllegalArgumentException::class.java) {
             YouTubeCatalog.readGeneration(overlapManifest) { overlapFiles.getValue(it) }
         }
+    }
+
+    @Test
+    fun `bundled catalog assets validate generation checksums evidence and reviewed segments`() {
+        val root = listOf(File("src/main/assets/youtube_catalog"), File("app/src/main/assets/youtube_catalog"))
+            .first { it.isDirectory }
+        val manifestBytes = File(root, "current.json").readBytes()
+        val catalog = YouTubeCatalog.readGeneration(manifestBytes) { path -> File(root, path).readBytes() }
+        assertEquals(264, catalog.segments.size)
+        assertEquals(229, catalog.sources.size)
+        assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" && !it.legacyShort })
+        assertTrue(catalog.segments.none { it.sourceId == "youtube:lJ4dl7dKUng" })
+        assertTrue(File(root, "catalog.json").readBytes().contentEquals(
+            File(root, "generations/${YouTubeCatalog.parse(File(root, "catalog.json").readBytes()).let {
+                ApprovedCatalog.sha256(File(root, "catalog.json").readBytes())
+            }}/catalog.json").readBytes(),
+        ))
     }
 }

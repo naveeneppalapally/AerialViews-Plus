@@ -3,6 +3,7 @@ package com.neilturner.aerialviews.providers.curated
 import android.content.Context
 import android.content.SharedPreferences
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
+import com.neilturner.aerialviews.utils.getPackageInfoCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
@@ -46,6 +47,7 @@ class RemoteCatalogUpdater internal constructor(
     private val fetcher: suspend (url: String, headers: Map<String, String>, maxBytes: Int) -> CatalogFetchResponse,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val minSyncIntervalMs: Long = DEFAULT_MIN_SYNC_INTERVAL_MS,
+    private val bundledManifestProvider: () -> ByteArray? = { null },
 ) {
     private val syncMutex = Mutex()
 
@@ -66,8 +68,16 @@ class RemoteCatalogUpdater internal constructor(
             val backupDir = File(filesDir, BACKUP_DIR_NAME)
 
             val localValidManifest = readValidLocalManifest(targetDir)
+            val bundledValidManifest = if (localValidManifest == null) {
+                bundledManifestProvider()?.let { bytes ->
+                    runCatching { parseAndValidateManifest(bytes) }.getOrNull()
+                }
+            } else {
+                null
+            }
+            val effectiveManifest = localValidManifest ?: bundledValidManifest
             val headers = buildMap {
-                if (localValidManifest != null) {
+                if (effectiveManifest != null) {
                     prefs.getString(KEY_MANIFEST_ETAG, null)?.takeIf { it.isNotBlank() }?.let {
                         put("If-None-Match", it)
                     }
@@ -79,7 +89,7 @@ class RemoteCatalogUpdater internal constructor(
 
             try {
                 val manifestResponse = fetcher("${baseUrl}current.json", headers, MAX_MANIFEST_BYTES)
-                if (manifestResponse.code == 304 && localValidManifest != null) {
+                if (manifestResponse.code == 304 && effectiveManifest != null) {
                     prefs.edit().putLong(KEY_LAST_SUCCESS_MS, now).apply()
                     return@withLock CatalogSyncResult.UpToDate
                 }
@@ -89,6 +99,37 @@ class RemoteCatalogUpdater internal constructor(
 
                 val manifestBytes = manifestResponse.bytes
                 val parsedManifest = parseAndValidateManifest(manifestBytes)
+                val superseded = prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty()
+                if (parsedManifest.generation in superseded) {
+                    prefs.edit()
+                        .putLong(KEY_LAST_SUCCESS_MS, now)
+                        .apply {
+                            manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
+                            manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
+                        }
+                        .apply()
+                    return@withLock CatalogSyncResult.UpToDate
+                }
+
+                if (bundledValidManifest != null &&
+                    (parsedManifest == bundledValidManifest || parsedManifest.entries < bundledValidManifest.entries)
+                ) {
+                    val updatedSuperseded = buildSet {
+                        addAll(superseded)
+                        if (parsedManifest.entries < bundledValidManifest.entries) {
+                            add(parsedManifest.generation)
+                        }
+                    }
+                    prefs.edit()
+                        .putLong(KEY_LAST_SUCCESS_MS, now)
+                        .putStringSet(KEY_SUPERSEDED_GENERATIONS, updatedSuperseded)
+                        .apply {
+                            manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
+                            manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
+                        }
+                        .apply()
+                    return@withLock CatalogSyncResult.UpToDate
+                }
 
                 if (localValidManifest != null && localValidManifest == parsedManifest) {
                     prefs.edit()
@@ -306,6 +347,7 @@ class RemoteCatalogUpdater internal constructor(
         private const val KEY_LAST_GENERATION = "last_generation"
         private const val KEY_MANIFEST_ETAG = "manifest_etag"
         private const val KEY_MANIFEST_LAST_MODIFIED = "manifest_last_modified"
+        private const val KEY_SUPERSEDED_GENERATIONS = "superseded_generations"
         private val SHA256_REGEX = Regex("[a-f0-9]{64}")
 
         @Volatile
@@ -321,14 +363,66 @@ class RemoteCatalogUpdater internal constructor(
 
         fun get(context: Context): RemoteCatalogUpdater {
             val appContext = context.applicationContext
+            reconcileBundledCatalogUpgrade(appContext)
             return instance ?: synchronized(this) {
                 instance ?: RemoteCatalogUpdater(
                     filesDir = appContext.filesDir,
                     prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
                     baseUrlProvider = { YouTubeVideoPrefs.catalogUrl },
                     fetcher = ::httpFetch,
+                    bundledManifestProvider = {
+                        runCatching {
+                            appContext.assets.open("youtube_catalog/current.json").use { it.readBytes() }
+                        }.getOrNull()
+                    },
                 ).also { instance = it }
             }
+        }
+
+        /**
+         * When a newer APK is installed over a previously downloaded remote catalog, prefer the
+         * newly bundled catalog and remember the older generation so remote sync does not roll back
+         * before the remote repository catches up.
+         */
+        internal fun reconcileBundledCatalogUpgrade(context: Context) {
+            val catalogDir = File(context.filesDir, CATALOG_DIR_NAME)
+            val installedManifest = File(catalogDir, "current.json")
+            if (!installedManifest.exists()) return
+            val apkUpdatedAt = runCatching {
+                context.packageManager.getPackageInfoCompat(context.packageName).lastUpdateTime
+            }.getOrDefault(0L)
+
+            val installedObj = runCatching {
+                Json.parseToJsonElement(installedManifest.readText()).jsonObject
+            }.getOrNull() ?: return
+            val installedGen = installedObj["generation"]?.jsonPrimitive?.content
+            val installedEntries = installedObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
+
+            val bundledObj = runCatching {
+                context.assets.open("youtube_catalog/current.json").use { input ->
+                    Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject
+                }
+            }.getOrNull() ?: return
+            val bundledGen = bundledObj["generation"]?.jsonPrimitive?.content
+            val bundledEntries = bundledObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
+            if (bundledGen.isNullOrBlank() || installedGen == bundledGen) return
+
+            val apkIsNewer = apkUpdatedAt > 0L && installedManifest.lastModified() < apkUpdatedAt
+            val remoteShrankBelowBundled =
+                installedEntries != null && bundledEntries != null && installedEntries < bundledEntries
+            if (!apkIsNewer && !remoteShrankBelowBundled) return
+
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val updatedSuperseded = buildSet {
+                addAll(prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty())
+                if (!installedGen.isNullOrBlank()) add(installedGen)
+            }
+            prefs.edit()
+                .putStringSet(KEY_SUPERSEDED_GENERATIONS, updatedSuperseded)
+                .remove(KEY_MANIFEST_ETAG)
+                .remove(KEY_MANIFEST_LAST_MODIFIED)
+                .commit()
+            catalogDir.deleteRecursively()
         }
 
         internal fun normalizeHttpsBaseUrl(raw: String): String? {

@@ -131,7 +131,7 @@ object VideoPlayerHelper {
                 .setTunnelingEnabled(true)
         }
 
-        val trackSelector = DefaultTrackSelector(context)
+        val trackSelector = SdrPreferredTrackSelector(context)
         trackSelector.parameters = parametersBuilder.build()
 
         var rendererFactory: DefaultRenderersFactory = DefaultRenderersFactory(context)
@@ -148,10 +148,10 @@ object VideoPlayerHelper {
             DefaultLoadControl
                 .Builder()
                 .setBufferDurationsMs(
-                    if (prefs.reduceBufferMemory) 2_000 else 30_000,
-                    if (prefs.reduceBufferMemory) 10_000 else 180_000,
-                    if (prefs.reduceBufferMemory) 500 else 5_000,
-                    if (prefs.reduceBufferMemory) 1_000 else 10_000,
+                    if (prefs.reduceBufferMemory) 2_000 else 15_000,
+                    if (prefs.reduceBufferMemory) 10_000 else 60_000,
+                    if (prefs.reduceBufferMemory) 500 else 1_500,
+                    if (prefs.reduceBufferMemory) 1_000 else 3_000,
                 ).setTargetBufferBytes(C.LENGTH_UNSET)
                 .build()
 
@@ -239,7 +239,7 @@ object VideoPlayerHelper {
                 .setStartPositionMs(start)
                 .setEndPositionMs(end)
                 .build()
-            player.setSeekParameters(SeekParameters.EXACT)
+            player.setSeekParameters(SeekParameters.NEXT_SYNC)
             player.setMediaSource(clipped, 0L)
         } else {
             setMediaSourceWithOptionalStart(player, mediaSource, startPositionMs)

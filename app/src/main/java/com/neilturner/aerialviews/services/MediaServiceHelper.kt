@@ -1,5 +1,6 @@
 package com.neilturner.aerialviews.services
 
+import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.enums.ProviderSourceType
 import com.neilturner.aerialviews.models.music.MusicTrack
 import com.neilturner.aerialviews.models.videos.AerialMedia
@@ -108,7 +109,18 @@ internal object MediaServiceHelper {
             media
                 .groupBy { it.source }
                 .values
-                .map { items -> items.shuffled(random).toCollection(ArrayDeque()) }
+                .map { items ->
+                    // Preserve CuratedQueuePlanner's unseen-first, source-diverse order for YouTube segments.
+                    val ordered =
+                        if (items.firstOrNull()?.source == AerialMediaSource.YOUTUBE &&
+                            items.any { it.metadata.approvedSegmentId.isNotBlank() }
+                        ) {
+                            items
+                        } else {
+                            items.shuffled(random)
+                        }
+                    ordered.toCollection(ArrayDeque())
+                }
                 .filter { it.isNotEmpty() }
 
         val result = ArrayList<AerialMedia>(media.size)

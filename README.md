@@ -20,7 +20,7 @@ A fork of [AerialViews](https://github.com/theothernt/AerialViews) that adds You
 
 ## New in this fork
 
-- 36 reviewed YouTube segments, each between three and seven minutes
+- Curated YouTube clips with reviewed start and end points
 - Verified-only playback, eight category filters, and a queue that cycles by default
 - Catalog updates from GitHub and on-device stream resolution with NewPipeExtractor v0.27.1
 - Mixed playlists with other enabled sources and Projectivy Launcher integration
@@ -293,7 +293,7 @@ Enable Developer Mode and USB/Network Debugging first. Instructions are above.
 
 ## How YouTube works
 
-The bundled catalog contains 36 segments from 17 videos, totaling 3 hours and 6 minutes. Enable **Verified segments only** to limit playback to reviewed or audit-approved footage. The default queue starts another cycle after the eligible segments have played. Enable **Strict no-repeat mode** to keep watched segments excluded.
+The app includes a catalog of curated YouTube clips. Enable **Verified segments only** to limit playback to reviewed or audit-approved footage. The default queue starts another cycle after the eligible segments have played. Enable **Strict no-repeat mode** to keep watched segments excluded.
 
 The app checks GitHub for catalog updates at startup. **Refresh Now** checks on demand. Each update includes a manifest, segment bounds, and review evidence. The app verifies the hashes before replacing its local catalog. A failed update leaves the current catalog available.
 

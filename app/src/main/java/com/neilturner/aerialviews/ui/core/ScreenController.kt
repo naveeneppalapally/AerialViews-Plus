@@ -648,7 +648,7 @@ class ScreenController(
             playlist.peekNextItem()
         }
 
-    private fun nextPlaylistItem(): AerialMedia {
+    private fun nextPlaylistItem(avoidSameAs: AerialMedia? = null): AerialMedia {
         if (playlist.remainingUntilWrap() == 0) {
             pendingPlaylist?.let { nextPlaylist ->
                 playlist = nextPlaylist
@@ -657,7 +657,23 @@ class ScreenController(
             }
         }
 
-        return playlist.nextItem()
+        var candidate = playlist.nextItem()
+        if (avoidSameAs != null && playlist.size > 1) {
+            val avoidVideoId = avoidSameAs.metadata.exif.description?.takeIf { it.isNotBlank() }
+            val avoidSegmentId = avoidSameAs.metadata.approvedSegmentId.takeIf { it.isNotBlank() }
+            var attempts = 1
+            while (attempts < playlist.size &&
+                (
+                    (avoidSegmentId != null && candidate.metadata.approvedSegmentId == avoidSegmentId) ||
+                        (avoidVideoId != null && candidate.metadata.exif.description == avoidVideoId) ||
+                        candidate.uri == avoidSameAs.uri
+                    )
+            ) {
+                candidate = playlist.nextItem()
+                attempts++
+            }
+        }
+        return candidate
     }
 
     private fun fadeOutLoadingText() {
@@ -790,11 +806,12 @@ class ScreenController(
         }
 
         // Decide the upcoming item up front so it can preload during the fade-out.
+        val wasExplicitSkip = explicitSkip
         val nextMedia =
             when {
-                explicitSkip && previousItem -> playlist.previousItem()
-                !explicitSkip && GeneralPrefs.loopUntilSkipped && currentMedia != null && currentMedia!!.metadata.approvedSegmentId.isBlank() -> currentMedia!!
-                else -> nextPlaylistItem()
+                wasExplicitSkip && previousItem -> playlist.previousItem()
+                !wasExplicitSkip && GeneralPrefs.loopUntilSkipped && currentMedia != null && currentMedia!!.metadata.approvedSegmentId.isBlank() -> currentMedia!!
+                else -> nextPlaylistItem(avoidSameAs = if (wasExplicitSkip) currentMedia else null)
             }
         explicitSkip = false
         previousItem = false
@@ -813,7 +830,7 @@ class ScreenController(
                 if (!blackOutMode) {
                     Timber.i("Preparing next media during fade-out: %s", nextMedia.uri)
                     videoViewBinding.root.visibility = View.INVISIBLE
-                    videoViewBinding.videoPlayer.stop()
+                    videoViewBinding.videoPlayer.stop(skipped = wasExplicitSkip)
 
                     imageViewBinding.root.visibility = View.INVISIBLE
                     imageViewBinding.imagePlayer.stop()

@@ -27,7 +27,7 @@ class VideoPlayerHelperTest {
         val catalog = YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
             context.assets.open("youtube_catalog/$it").use { it.readBytes() }
         }
-        assertEquals(36, catalog.segments.size)
+        assertEquals(61, catalog.segments.size)
         instrumentation.runOnMainSync {
             val player = ExoPlayer.Builder(context).build()
             try {

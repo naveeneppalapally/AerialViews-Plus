@@ -32,14 +32,29 @@ internal fun applyYouTubeMixWeight(
     val normalizedWeight = youtubeWeight.coerceIn(MIN_YOUTUBE_WEIGHT, MAX_YOUTUBE_WEIGHT)
     val hasYouTube = media.any { it.source == AerialMediaSource.YOUTUBE }
     val hasOtherSources = media.any { it.source != AerialMediaSource.YOUTUBE }
+    val hasCuratedYouTube =
+        media.any {
+            it.source == AerialMediaSource.YOUTUBE && it.metadata.approvedSegmentId.isNotBlank()
+        }
     if (!hasYouTube || !hasOtherSources) {
-        return media.shuffled(random)
+        return if (hasCuratedYouTube) media else media.shuffled(random)
     }
 
     val buckets = linkedMapOf<AerialMediaSource, ArrayDeque<AerialMedia>>()
-    media.shuffled(random).forEach { item ->
-        buckets.getOrPut(item.source) { ArrayDeque() }.addLast(item)
-    }
+    media
+        .groupBy { it.source }
+        .forEach { (source, items) ->
+            // Keep CuratedQueuePlanner's unseen-first, source-diverse order intact for curated YouTube items.
+            val ordered =
+                if (source == AerialMediaSource.YOUTUBE &&
+                    items.any { it.metadata.approvedSegmentId.isNotBlank() }
+                ) {
+                    items
+                } else {
+                    items.shuffled(random)
+                }
+            buckets[source] = ArrayDeque(ordered)
+        }
 
     val weightedSources =
         buckets.keys.flatMap { source ->

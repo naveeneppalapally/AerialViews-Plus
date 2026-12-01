@@ -11,7 +11,10 @@ import com.neilturner.aerialviews.models.enums.MetadataType
 import com.neilturner.aerialviews.models.enums.OverlayType
 import com.neilturner.aerialviews.ui.core.VideoPlayerView
 import com.neilturner.aerialviews.ui.overlays.state.MetadataOverlayState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -20,6 +23,8 @@ import kotlin.time.Duration.Companion.milliseconds
 class MetadataOverlay : AppCompatTextView {
     // replace with https://juliensalvi.medium.com/safe-delay-in-android-views-goodbye-handlers-hello-coroutines-cd47f53f0fbf
     private var poiJob: Job? = null
+    private var fallbackScopeJob = SupervisorJob()
+    private var fallbackScope = CoroutineScope(Dispatchers.Main + fallbackScopeJob)
     private val textAlpha = 1f // start + end values?
     private val minVisibleAlphaForPoiFade = 0.95f
     var isFadingOutMedia = false // Stops POI change + fade as video is ending
@@ -33,10 +38,19 @@ class MetadataOverlay : AppCompatTextView {
         TextViewCompat.setTextAppearance(this, R.style.OverlayText)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (fallbackScopeJob.isCancelled) {
+            fallbackScopeJob = SupervisorJob()
+            fallbackScope = CoroutineScope(Dispatchers.Main + fallbackScopeJob)
+        }
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         poiJob?.cancel()
         poiJob = null
+        fallbackScopeJob.cancel()
     }
 
     fun updateLocationData(
@@ -86,8 +100,10 @@ class MetadataOverlay : AppCompatTextView {
         var lastPoi = 0
 
         poiJob?.cancel()
+        // DreamService hosts views without a ViewTreeLifecycleOwner; fall back to the view's attached scope.
+        val scope = findViewTreeLifecycleOwner()?.lifecycleScope ?: fallbackScope
         poiJob =
-            findViewTreeLifecycleOwner()?.lifecycleScope?.launch {
+            scope.launch {
                 delay(1000.milliseconds)
                 while (isActive) {
                     // Find POI string at current position/time
