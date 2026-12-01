@@ -281,4 +281,30 @@ internal class MetadataResolverTest {
             assertEquals("video", result.text)
             assertEquals(MetadataType.STATIC, result.metadataType)
         }
+
+    @Test
+    fun `resolve youtube description title and filename show video name instead of video id`(): Unit =
+        runTest {
+            every { uri.path } returns "/watch"
+            every { uri.lastPathSegment } returns "watch"
+            val media =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    shortDesc = "Aerial Landscapes - 4K Drone Reel",
+                    description = "0IBhz7UCG38",
+                )
+
+            assertEquals(
+                "Aerial Landscapes - 4K Drone Reel",
+                resolver.resolve(context, media, defaultPrefs.copy(videoSelection = "DESCRIPTION")).text,
+            )
+            assertEquals(
+                "Aerial Landscapes - 4K Drone Reel",
+                resolver.resolve(context, media, defaultPrefs.copy(videoSelection = "TITLE")).text,
+            )
+            assertEquals(
+                "Aerial Landscapes - 4K Drone Reel",
+                resolver.resolve(context, media, defaultPrefs.copy(videoSelection = "FILENAME")).text,
+            )
+        }
 }

@@ -265,11 +265,10 @@ object NewPipeHelper {
         hdrSupported: Boolean = true,
     ): PlaybackStreams? {
         // Adaptive-first (like the official YouTube/TizenTube player): a DASH
-        // manifest starts instantly at a low rendition and ramps to the best
-        // sustainable quality, instead of gambling one fixed progressive file
-        // that either stalls (too big) or looks soft (too small).
+        // manifest starts quickly without parsing thousands of multi-hour HLS DVR
+        // segments. Keep HLS as a fallback rather than bypassing direct streams.
         if (preferManifests && allowAdaptiveManifests) {
-            selectAdaptiveManifest(dashUrl, hlsUrl)?.let { return it }
+            selectAdaptiveManifest(dashUrl)?.let { return it }
         }
         val targetHeight = resolveTargetHeight(screenHeight, preferredQuality)
         val minimumFallbackHeight = minimumAllowedHeight(targetHeight)
@@ -332,20 +331,42 @@ object NewPipeHelper {
         )
     }
 
-    private fun selectAdaptiveManifest(
-        dashUrl: String?,
-        hlsUrl: String?,
-    ): PlaybackStreams? {
+    private fun selectAdaptiveManifest(dashUrl: String?): PlaybackStreams? {
         dashUrl?.takeIf { it.isNotBlank() }?.let {
             Log.i(TAG, "STREAM PICKED: DASH manifest (adaptive)")
             return PlaybackStreams(videoUrl = it)
         }
-        hlsUrl?.takeIf { it.isNotBlank() }?.let {
-            Log.i(TAG, "STREAM PICKED: HLS manifest (adaptive)")
-            return PlaybackStreams(videoUrl = it)
-        }
         return null
     }
+
+    internal fun selectBestStreamUrlForTest(
+        progressiveStreams: List<VideoStream> = emptyList(),
+        videoOnlyStreams: List<VideoStream> = emptyList(),
+        audioStreams: List<AudioStream> = emptyList(),
+        dashUrl: String? = null,
+        hlsUrl: String? = null,
+        screenHeight: Int = 1080,
+        preferredQuality: String = "1080p",
+        preferVideoOnly: Boolean = true,
+        allowAdaptiveManifests: Boolean = true,
+        preferAdaptiveManifests: Boolean = false,
+        preferManifests: Boolean = true,
+        hdrSupported: Boolean = true,
+    ): PlaybackStreams? =
+        selectBestStreamUrl(
+            progressiveStreams = progressiveStreams,
+            videoOnlyStreams = videoOnlyStreams,
+            audioStreams = audioStreams,
+            dashUrl = dashUrl,
+            hlsUrl = hlsUrl,
+            screenHeight = screenHeight,
+            preferredQuality = preferredQuality,
+            preferVideoOnly = preferVideoOnly,
+            allowAdaptiveManifests = allowAdaptiveManifests,
+            preferAdaptiveManifests = preferAdaptiveManifests,
+            preferManifests = preferManifests,
+            hdrSupported = hdrSupported,
+        )
 
     private fun resolveTargetHeight(
         screenHeight: Int,

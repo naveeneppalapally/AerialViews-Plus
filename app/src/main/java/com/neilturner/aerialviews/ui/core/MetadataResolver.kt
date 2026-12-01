@@ -77,9 +77,24 @@ internal class MetadataResolver(
                 }
 
                 "TITLE" -> {
-                    media.metadata.title
-                        .trim()
-                        .takeIf { it.isNotBlank() && supportsEmbeddedVideoFileMetadata(media) }
+                    val resolvedTitle =
+                        when {
+                            media.source == AerialMediaSource.YOUTUBE -> {
+                                media.metadata.title
+                                    .trim()
+                                    .ifBlank { media.metadata.shortDescription.trim() }
+                            }
+
+                            supportsEmbeddedVideoFileMetadata(media) -> {
+                                media.metadata.title.trim()
+                            }
+
+                            else -> {
+                                ""
+                            }
+                        }
+                    resolvedTitle
+                        .takeIf { it.isNotBlank() }
                         ?.let {
                             return ResolvedMetadata(
                                 text = it,
@@ -189,9 +204,20 @@ internal class MetadataResolver(
             }
 
             "DESCRIPTION" -> {
-                media.metadata.exif.description
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() }
+                val resolvedDescription =
+                    if (media.source == AerialMediaSource.YOUTUBE) {
+                        // exif.description stores the internal YouTube video ID for deduplication;
+                        // always display the human-readable video title instead.
+                        media.metadata.shortDescription
+                            .trim()
+                            .ifBlank { media.metadata.title.trim() }
+                    } else {
+                        media.metadata.exif.description
+                            ?.trim()
+                            .orEmpty()
+                    }
+                resolvedDescription
+                    .takeIf { it.isNotBlank() }
                     ?.let {
                         ResolvedMetadata(
                             text = it,
@@ -221,6 +247,13 @@ internal class MetadataResolver(
 
             "FILENAME" -> {
                 when (media.source) {
+                    AerialMediaSource.YOUTUBE -> {
+                        media.metadata.shortDescription
+                            .trim()
+                            .ifBlank { media.metadata.title.trim() }
+                            .ifBlank { media.uri.filenameWithoutExtension }
+                    }
+
                     AerialMediaSource.WEBDAV -> {
                         media.metadata.title
                             .takeIf { it.isNotBlank() }

@@ -230,13 +230,20 @@ object VideoPlayerHelper {
                         .setConnectTimeoutMs(TimeUnit.SECONDS.toMillis(30).toInt())
                         .setReadTimeoutMs(TimeUnit.SECONDS.toMillis(30).toInt())
 
+                val shouldMergeAudio = includeSeparateAudio && GeneralPrefs.playsVideoAudio
+                val youtubeMedia =
+                    if (shouldMergeAudio || media.audioStreamUrl.isBlank()) {
+                        media
+                    } else {
+                        media.copy(audioStreamUrl = "")
+                    }
                 Timber.i(
                     "Created YouTube media source (merged=%s, video=%s, audio=%s)",
-                    media.audioStreamUrl.isNotBlank(),
-                    media.uri,
-                    media.audioStreamUrl.ifBlank { "none" },
+                    youtubeMedia.audioStreamUrl.isNotBlank(),
+                    youtubeMedia.uri,
+                    youtubeMedia.audioStreamUrl.ifBlank { "none" },
                 )
-                buildYouTubeMediaSource(media, dataSourceFactory)
+                buildYouTubeMediaSource(youtubeMedia, dataSourceFactory)
             } else {
                 createVideoWithAudio(context, media, includeSeparateAudio)
             }

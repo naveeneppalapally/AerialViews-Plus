@@ -35,11 +35,15 @@ internal object MediaServiceHelper {
         // Approved identity/bounds belong to the catalog, never filename enrichment.
         val approved = media.filter { it.metadata.approvedSegmentId.isNotBlank() }
         var enrichedMedia = media.filter { it.metadata.approvedSegmentId.isBlank() }
-        providers.forEach {
-            try {
-                enrichedMedia = it.fetchMetadata(enrichedMedia)
-            } catch (ex: Exception) {
-                Timber.e(ex, "Exception while fetching metadata")
+        // YouTube items never match Apple/Amazon/Comm feed metadata; skip reading
+        // raw provider JSONs when there are no non-YouTube items to enrich.
+        if (enrichedMedia.any { it.source != AerialMediaSource.YOUTUBE }) {
+            providers.forEach {
+                try {
+                    enrichedMedia = it.fetchMetadata(enrichedMedia)
+                } catch (ex: Exception) {
+                    Timber.e(ex, "Exception while fetching metadata")
+                }
             }
         }
 

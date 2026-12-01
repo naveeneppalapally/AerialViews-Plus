@@ -1,5 +1,9 @@
 package com.neilturner.aerialviews.providers.youtube
 
+import android.util.Log
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -206,6 +210,63 @@ internal class NewPipeHelperTest {
             .assertFalse(NewPipeHelper.isHdrCodec("av01.0.12M.08"))
     }
 
+    @Test
+    @DisplayName("Should prefer DASH over direct streams when preferManifests is enabled, not slow HLS")
+    fun testPreferManifestsPrefersDashButNotHlsOverDirectStream() {
+        mockkStatic(Log::class)
+        every { Log.i(any(), any()) } returns 0
+        every { Log.w(any(), any<String>()) } returns 0
+        every { Log.d(any(), any()) } returns 0
+        every { Log.e(any(), any()) } returns 0
+        try {
+            val progressive1080 =
+                videoStream(
+                    itag = 137,
+                    codec = "avc1.640028",
+                    resolution = "1080p",
+                    height = 1080,
+                    bitrate = 4_000_000,
+                    mediaFormat = MediaFormat.MPEG_4,
+                    isVideoOnly = false,
+                )
+            val dash = "https://manifest.googlevideo.com/api/manifest/dash/playback"
+            val hls = "https://manifest.googlevideo.com/api/manifest/hls_variant/index.m3u8"
+
+            val withDash =
+                NewPipeHelper.selectBestStreamUrlForTest(
+                    progressiveStreams = listOf(progressive1080),
+                    dashUrl = dash,
+                    hlsUrl = hls,
+                    preferVideoOnly = false,
+                    preferManifests = true,
+                )
+            assertEquals(dash, withDash?.videoUrl)
+
+            val withoutDashUsesDirectOverHls =
+                NewPipeHelper.selectBestStreamUrlForTest(
+                    progressiveStreams = listOf(progressive1080),
+                    dashUrl = null,
+                    hlsUrl = hls,
+                    preferVideoOnly = false,
+                    preferManifests = true,
+                )
+            assertEquals("https://example.com/137", withoutDashUsesDirectOverHls?.videoUrl)
+
+            val onlyHlsFallsBackToHls =
+                NewPipeHelper.selectBestStreamUrlForTest(
+                    progressiveStreams = emptyList(),
+                    videoOnlyStreams = emptyList(),
+                    dashUrl = null,
+                    hlsUrl = hls,
+                    preferVideoOnly = true,
+                    preferManifests = true,
+                )
+            assertEquals(hls, onlyHlsFallsBackToHls?.videoUrl)
+        } finally {
+            unmockkStatic(Log::class)
+        }
+    }
+
     private fun videoStream(
         itag: Int,
         codec: String,
@@ -213,8 +274,10 @@ internal class NewPipeHelperTest {
         height: Int,
         bitrate: Int,
         mediaFormat: MediaFormat,
+        isVideoOnly: Boolean = true,
     ): VideoStream {
-        val itagItem = ItagItem(itag, ItagItem.ItagType.VIDEO_ONLY, mediaFormat, resolution)
+        val itagType = if (isVideoOnly) ItagItem.ItagType.VIDEO_ONLY else ItagItem.ItagType.VIDEO
+        val itagItem = ItagItem(itag, itagType, mediaFormat, resolution)
         itagItem.setWidth((height * 16f / 9f).toInt())
         itagItem.setHeight(height)
         itagItem.setBitrate(bitrate)
@@ -226,7 +289,7 @@ internal class NewPipeHelperTest {
             .setId(itag.toString())
             .setContent("https://example.com/$itag", true)
             .setMediaFormat(mediaFormat)
-            .setIsVideoOnly(true)
+            .setIsVideoOnly(isVideoOnly)
             .setResolution(resolution)
             .setItagItem(itagItem)
             .build()

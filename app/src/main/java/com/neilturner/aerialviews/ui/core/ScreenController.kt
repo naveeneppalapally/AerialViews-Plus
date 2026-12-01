@@ -120,6 +120,7 @@ class ScreenController(
     private var pauseStartTime: Long = 0
     private var sleepTimerJob: Job? = null
     private var preloadJob: Job? = null
+    private var upcomingPreloadTriggered = false
     private var playlistRefreshJob: Job? = null
     private var showOverlaysAfterDelayJob: Job? = null
     private var hideOverlaysJob: Job? = null
@@ -486,6 +487,7 @@ class ScreenController(
         // Reset pause state when loading new item
         isPaused = false
         pauseStartTime = 0
+        upcomingPreloadTriggered = false
         currentMedia = mediaToLoad
         overlayStateStore.resetForNextMedia()
 
@@ -543,7 +545,15 @@ class ScreenController(
             GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
         }
 
-        preloadUpcomingMedia()
+        // Defer next-video preload until playback prepares so Video #1 never competes
+        // with a concurrent stream extraction during cold start.
+        if (mediaToLoad.type != AerialMediaType.VIDEO) {
+            upcomingPreloadTriggered = true
+            preloadUpcomingMedia()
+        } else {
+            preloadJob?.cancel()
+            preloadJob = null
+        }
         // Only a video has playback to start here: starting for a photo would resume the video
         // that was suspended above.
         if (mediaToLoad.type == AerialMediaType.VIDEO) {
@@ -1477,6 +1487,11 @@ class ScreenController(
 
     override fun onVideoPrepared() {
         if (blackOutMode || !PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
+
+        if (!upcomingPreloadTriggered) {
+            upcomingPreloadTriggered = true
+            preloadUpcomingMedia()
+        }
 
         if (waitingForTransitionBlackout) {
             pendingFadeInAfterTransition = true
