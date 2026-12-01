@@ -13,8 +13,13 @@ data class CatalogStatistics(
 
     companion object {
         // Theme-filtered capacity, independent of reservations and watch history.
-        fun calculate(segments: List<ApprovedSegment>, selectedThemes: Set<String>, sourceEnabled: Boolean = true): CatalogStatistics {
+        fun calculate(
+            segments: List<ApprovedSegment>,
+            selectedThemes: Set<String>,
+            sourceEnabled: Boolean = true,
+        ): CatalogStatistics {
             val enabled = segments.filter { sourceEnabled && FootagePolicy.matchesThemes(it, selectedThemes) }
+
             fun duration(rows: List<ApprovedSegment>): Long = rows.fold(0L) { sum, row -> Math.addExact(sum, row.endMs - row.startMs) }
             return CatalogStatistics(duration(segments), segments.size, duration(enabled), enabled.size)
         }

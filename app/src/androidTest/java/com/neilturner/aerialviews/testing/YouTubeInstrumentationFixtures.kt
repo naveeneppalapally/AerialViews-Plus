@@ -3,11 +3,11 @@ package com.neilturner.aerialviews.testing
 import android.content.Context
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
-import kotlinx.coroutines.runBlocking
 import androidx.core.content.edit
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
+import kotlinx.coroutines.runBlocking
 
 object YouTubeInstrumentationFixtures {
     private const val KEY_SOURCE_MODE = "source_mode"
@@ -137,25 +137,27 @@ object YouTubeInstrumentationFixtures {
         entryCount: Int,
     ) {
         val now = System.currentTimeMillis()
-        runBlocking { database.youtubeCacheDao().insertAll(
-            (1..entryCount).map { index ->
-                val paddedIndex = index.toString().padStart(4, '0')
-                YouTubeCacheEntity(
-                    videoId = "playable$paddedIndex",
-                    videoPageUrl = "https://www.youtube.com/watch?v=playable$paddedIndex",
-                    streamUrl = "$PLAYABLE_STREAM_URL#video=playable$paddedIndex",
-                    title = "Playable YouTube Video $paddedIndex",
-                    uploaderName = "playable-channel-$paddedIndex",
-                    durationSeconds = 30,
-                    categoryKey = "nature",
-                    streamUrlExpiresAt = now + 86_400_000L,
-                    searchCachedAt = now,
-                    searchQuery = "4K aerial nature ambient",
-                    isBad = false,
-                    lastPlayedAt = 0L,
-                )
-            },
-        ) }
+        runBlocking {
+            database.youtubeCacheDao().insertAll(
+                (1..entryCount).map { index ->
+                    val paddedIndex = index.toString().padStart(4, '0')
+                    YouTubeCacheEntity(
+                        videoId = "playable$paddedIndex",
+                        videoPageUrl = "https://www.youtube.com/watch?v=playable$paddedIndex",
+                        streamUrl = "$PLAYABLE_STREAM_URL#video=playable$paddedIndex",
+                        title = "Playable YouTube Video $paddedIndex",
+                        uploaderName = "playable-channel-$paddedIndex",
+                        durationSeconds = 30,
+                        categoryKey = "nature",
+                        streamUrlExpiresAt = now + 86_400_000L,
+                        searchCachedAt = now,
+                        searchQuery = "4K aerial nature ambient",
+                        isBad = false,
+                        lastPlayedAt = 0L,
+                    )
+                },
+            )
+        }
     }
 
     fun seedProjectivyYouTubeCache(
@@ -167,26 +169,28 @@ object YouTubeInstrumentationFixtures {
     ) {
         val now = System.currentTimeMillis()
         val sanitizedPrefix = videoIdPrefix.trim().ifBlank { "projectivy" }
-        runBlocking { database.youtubeCacheDao().insertAll(
-            (1..entryCount).map { index ->
-                val paddedIndex = index.toString().padStart(4, '0')
-                val videoId = "$sanitizedPrefix$paddedIndex"
-                YouTubeCacheEntity(
-                    videoId = videoId,
-                    videoPageUrl = "https://www.youtube.com/watch?v=$videoId",
-                    streamUrl = "https://$PROJECTIVY_STREAM_HOST/videoplayback?id=$videoId.mp4&itag=$itag&quality_label=$qualityLabel",
-                    title = "Ambient Projectivy Video $paddedIndex",
-                    uploaderName = "$sanitizedPrefix-channel-$paddedIndex",
-                    durationSeconds = 600,
-                    categoryKey = "nature",
-                    streamUrlExpiresAt = now + 86_400_000L,
-                    searchCachedAt = now,
-                    searchQuery = "4K ambient nature $sanitizedPrefix",
-                    isBad = false,
-                    lastPlayedAt = 0L,
-                )
-            },
-        ) }
+        runBlocking {
+            database.youtubeCacheDao().insertAll(
+                (1..entryCount).map { index ->
+                    val paddedIndex = index.toString().padStart(4, '0')
+                    val videoId = "$sanitizedPrefix$paddedIndex"
+                    YouTubeCacheEntity(
+                        videoId = videoId,
+                        videoPageUrl = "https://www.youtube.com/watch?v=$videoId",
+                        streamUrl = "https://$PROJECTIVY_STREAM_HOST/videoplayback?id=$videoId.mp4&itag=$itag&quality_label=$qualityLabel",
+                        title = "Ambient Projectivy Video $paddedIndex",
+                        uploaderName = "$sanitizedPrefix-channel-$paddedIndex",
+                        durationSeconds = 600,
+                        categoryKey = "nature",
+                        streamUrlExpiresAt = now + 86_400_000L,
+                        searchCachedAt = now,
+                        searchQuery = "4K ambient nature $sanitizedPrefix",
+                        isBad = false,
+                        lastPlayedAt = 0L,
+                    )
+                },
+            )
+        }
     }
 
     private fun currentStreamQualitySignature(quality: String): String =

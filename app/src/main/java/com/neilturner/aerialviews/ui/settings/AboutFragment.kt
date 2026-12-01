@@ -15,19 +15,20 @@ import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.utils.AppUpdateHelper
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.getPackageInfoCompat
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.text.DateFormat
+import java.util.Date
 
 class AboutFragment : MenuStateFragment() {
-    private var updateStatus = AppUpdateHelper.UpdateStatus(
-        availability = AppUpdateHelper.Availability.UNCHECKED,
-        currentVersion = BuildConfig.VERSION_NAME,
-        latestVersion = "",
-        releaseUrl = AppUpdateHelper.RELEASES_PAGE_URL,
-        checkedAt = 0L,
-    )
+    private var updateStatus =
+        AppUpdateHelper.UpdateStatus(
+            availability = AppUpdateHelper.Availability.UNCHECKED,
+            currentVersion = BuildConfig.VERSION_NAME,
+            latestVersion = "",
+            releaseUrl = AppUpdateHelper.RELEASES_PAGE_URL,
+            checkedAt = 0L,
+        )
 
     override fun onCreatePreferences(
         savedInstanceState: Bundle?,
@@ -75,7 +76,12 @@ class AboutFragment : MenuStateFragment() {
     private fun refreshUpdateStatus(force: Boolean) {
         val updatesPreference = findPreference<Preference>("about_update") ?: return
         updateStatus = AppUpdateHelper.cachedStatus(requireContext())
-        bindUpdatePreference(updatesPreference, updateStatus, isChecking = updateStatus.availability == AppUpdateHelper.Availability.UNCHECKED)
+        bindUpdatePreference(
+            updatesPreference,
+            updateStatus,
+            isChecking =
+                updateStatus.availability == AppUpdateHelper.Availability.UNCHECKED,
+        )
 
         if (!AppUpdateHelper.isSupportedFlavor()) {
             return
@@ -101,7 +107,9 @@ class AboutFragment : MenuStateFragment() {
                         ToastHelper.show(requireContext(), R.string.about_update_error_summary)
                     }
 
-                    else -> Unit
+                    else -> {
+                        Unit
+                    }
                 }
             }
         }
@@ -142,7 +150,8 @@ class AboutFragment : MenuStateFragment() {
 
             status.availability == AppUpdateHelper.Availability.LOCAL_BUILD -> {
                 updatePreference.title = getString(R.string.about_update_title)
-                updatePreference.summary = getString(R.string.about_update_local_build_summary, status.latestVersion.ifBlank { BuildConfig.VERSION_NAME })
+                updatePreference.summary =
+                    getString(R.string.about_update_local_build_summary, status.latestVersion.ifBlank { BuildConfig.VERSION_NAME })
             }
 
             status.availability == AppUpdateHelper.Availability.NO_RELEASES -> {

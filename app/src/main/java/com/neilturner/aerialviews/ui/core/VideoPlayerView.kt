@@ -4,8 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.Log
-import androidx.core.net.toUri
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -32,21 +32,23 @@ import com.neilturner.aerialviews.ui.helpers.PermissionHelper
 import com.neilturner.aerialviews.ui.helpers.RefreshRateHelper
 import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.ui.helpers.VolumeHelper
+import com.neilturner.aerialviews.utils.DreamTiming
 import com.neilturner.aerialviews.utils.FirebaseHelper
+import com.neilturner.aerialviews.utils.PlaybackTiming
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.kosert.flowbus.GlobalBus
 import timber.log.Timber
 import kotlin.time.Duration.Companion.milliseconds
 
-@Suppress("SameParameterValue", "JoinDeclarationAndAssignment")
+@Suppress("SameParameterValue")
 class VideoPlayerView
     @OptIn(UnstableApi::class)
     @JvmOverloads
@@ -56,16 +58,29 @@ class VideoPlayerView
         defStyleAttr: Int = 0,
     ) : PlayerView(context.applicationContext, attrs, defStyleAttr),
         Player.Listener {
-        private val exoPlayer: ExoPlayer
+        private lateinit var exoPlayer: ExoPlayer
         private var state = VideoState()
-        private val historyWriter by lazy { com.neilturner.aerialviews.providers.curated.PlaybackHistoryQueue(CuratedRepository.get(context)) }
+        private val historyWriter by lazy {
+            com.neilturner.aerialviews.providers.curated.PlaybackHistoryQueue(
+                CuratedRepository.get(context),
+            )
+        }
         private var finalHistoryCommit: kotlinx.coroutines.Deferred<Unit>? = null
 
-        private fun checkpoint(discontinuity: Boolean = false, close: Boolean = false) {
+        private fun checkpoint(
+            discontinuity: Boolean = false,
+            close: Boolean = false,
+        ) {
             val captured = state
             if (captured.reservationId.isBlank() || captured.historyClosed) return
-            val commit = historyWriter.record(captured.reservationId, exoPlayer.currentPosition,
-                discontinuity, close, captured.rendered)
+            val commit =
+                historyWriter.record(
+                    captured.reservationId,
+                    exoPlayer.currentPosition,
+                    discontinuity,
+                    close,
+                    captured.rendered,
+                )
             if (discontinuity) captured.lastHistoryPositionMs = -1
             if (close) {
                 captured.historyClosed = true
@@ -92,6 +107,8 @@ class VideoPlayerView
         private var canChangePlaybackSpeed = true
         private var playbackSpeed = GeneralPrefs.playbackSpeed
         private var pausedTimestamp: Long = 0
+        private var startRequested = false
+        private var sourceInstalled = false
         private var wasPlaying = false
         private var isDestroyed = false
 
@@ -104,19 +121,24 @@ class VideoPlayerView
                 setVolume = { v -> exoPlayer.volume = v },
             )
         private var forcedMuted = false
+        private var separateAudioFailed = false
 
         private var isMuted = !GeneralPrefs.playsVideoAudio
 
         init {
-            exoPlayer = VideoPlayerHelper.buildPlayer(context, GeneralPrefs)
-
-            player = exoPlayer
-            player?.addListener(this)
+            // Use applicationContext to prevent activity context leaks
+            replacePlayer(context)
             mainScope.launch {
                 com.neilturner.aerialviews.providers.curated.CatalogChanges.observe(context).collect {
                     val captured = state
                     if (captured.armed && captured.reservationId.isNotBlank() && !captured.historyClosed) {
-                        val valid = runCatching { CuratedRepository.get(context).executionValid(captured.reservationId) }.getOrDefault(false)
+                        val valid =
+                            runCatching {
+                                CuratedRepository
+                                    .get(
+                                        context,
+                                    ).executionValid(captured.reservationId)
+                            }.getOrDefault(false)
                         if (state === captured && !valid) {
                             stop()
                             listener?.onApprovedFootageExhausted()
@@ -128,22 +150,35 @@ class VideoPlayerView
                 exoPlayer.setVideoFrameMetadataListener { ptsUs, _, _, _ ->
                     post {
                         state.currentMedia?.takeIf { it.metadata.approvedSegmentId.isNotBlank() }?.let { media ->
-                            Timber.d("Approved frame scheduled before rendering id=%s rawPtsUs=%s clippedPositionMs=%s sourceStartMs=%s sourceEndMs=%s",
-                                media.metadata.approvedSegmentId, ptsUs, exoPlayer.currentPosition, media.metadata.approvedStartMs, media.metadata.approvedEndMs)
+                            Timber.d(
+                                "Approved frame scheduled before rendering id=%s rawPtsUs=%s clippedPositionMs=%s sourceStartMs=%s sourceEndMs=%s",
+                                media.metadata.approvedSegmentId,
+                                ptsUs,
+                                exoPlayer.currentPosition,
+                                media.metadata.approvedStartMs,
+                                media.metadata.approvedEndMs,
+                            )
                         }
                     }
                 }
             }
 
-            if (GeneralPrefs.loopUntilSkipped || GeneralPrefs.loopShortVideos) {
-                player?.repeatMode = Player.REPEAT_MODE_ALL // Used for looping short videos
-            } else {
-                player?.repeatMode = Player.REPEAT_MODE_OFF // No looping
-            }
-
             controllerAutoShow = false
             useController = false
             resizeMode = VideoPlayerHelper.getResizeMode(GeneralPrefs.videoScale)
+        }
+
+        private fun replacePlayer(context: Context) {
+            if (::exoPlayer.isInitialized) {
+                player = null
+                exoPlayer.setVideoSurface(null)
+                exoPlayer.release()
+            }
+
+            exoPlayer = VideoPlayerHelper.buildPlayer(context.applicationContext, GeneralPrefs)
+            player = exoPlayer
+            player?.addListener(this)
+            player?.repeatMode = Player.REPEAT_MODE_OFF
         }
 
         fun release() {
@@ -166,34 +201,17 @@ class VideoPlayerView
             removeCallbacks(approvedPollRunnable)
             removeCallbacks(canChangePlaybackSpeedRunnable)
             removeCallbacks(onErrorRunnable)
-
+            state.currentMedia = null
             cancelVolumeFade()
             listener = null
         }
 
-        fun toggleLooping() {
-            if (state.currentMedia?.metadata?.approvedSegmentId?.isNotBlank() == true) return
-            if (player?.repeatMode == Player.REPEAT_MODE_ALL) {
-                player?.repeatMode = Player.REPEAT_MODE_OFF
-                mainScope.launch {
-                    ToastHelper.show(context, "Looping disabled")
-                }
-            } else {
-                player?.repeatMode = Player.REPEAT_MODE_ALL
-                mainScope.launch {
-                    ToastHelper.show(context, "Looping enabled")
-                }
-            }
-        }
-
         fun setVideo(media: AerialMedia) {
-            stop()
-            removeCallbacks(approvedPollRunnable)
+            suspendPlayback()
             state = VideoState() // Reset params for each video
             state.type = media.source
             state.currentMedia = media
-            resolveVideoJob?.cancel()
-            exoPlayer.stop()
+            separateAudioFailed = false
             cancelVolumeFade()
             resetRotation()
 
@@ -217,9 +235,15 @@ class VideoPlayerView
             resolveVideoJob =
                 mainScope.launch {
                     // Capture the execution before suspension; a later setVideo owns another state.
-                    try { previousFinalization?.await() }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { /* Previous portion remains quarantined on commit failure. */ }
+                    try {
+                        previousFinalization?.await()
+                    } catch (
+                        cancelled: kotlinx.coroutines.CancellationException,
+                    ) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Previous portion remains quarantined on commit failure.
+                    }
                     val playableMedia =
                         try {
                             resolveMediaForPlayback(media, selectedState)
@@ -245,12 +269,19 @@ class VideoPlayerView
                         Log.i("VideoPlayerView", "Preparing media source: ${playableMedia.uri}")
                         configureTrackSelection(playableMedia)
                         if (playableMedia.source == AerialMediaSource.YOUTUBE || approved) {
-                            val playbackParams = VideoPlayerHelper.calculatePlaybackParameters(exoPlayer, playableMedia, GeneralPrefs)
+                            val playbackParams =
+                                VideoPlayerHelper.calculatePlaybackParameters(
+                                    exoPlayer,
+                                    playableMedia,
+                                    GeneralPrefs,
+                                    usePlayerDuration = false,
+                                )
                             state.startPosition = playbackParams.first
                             state.endPosition = playbackParams.second
                         }
-                        val isCuratedYouTube = playableMedia.source == AerialMediaSource.YOUTUBE &&
-                            (playableMedia.metadata.startTimeSeconds > 0 || playableMedia.metadata.endTimeSeconds > 0)
+                        val isCuratedYouTube =
+                            playableMedia.source == AerialMediaSource.YOUTUBE &&
+                                (playableMedia.metadata.startTimeSeconds > 0 || playableMedia.metadata.endTimeSeconds > 0)
                         val initialStartPositionMs =
                             if (isCuratedYouTube) {
                                 state.startPosition
@@ -260,7 +291,10 @@ class VideoPlayerView
                                 computeInitialYouTubeStartPosition(playableMedia)
                             }
                         if (initialStartPositionMs > 0L) {
-                            Log.i("VideoPlayerView", "Applying initial YouTube start during prepare: ${initialStartPositionMs.milliseconds}")
+                            Log.i(
+                                "VideoPlayerView",
+                                "Applying initial YouTube start during prepare: ${initialStartPositionMs.milliseconds}",
+                            )
                         }
                         VideoPlayerHelper.setupMediaSource(context, exoPlayer, playableMedia, initialStartPositionMs)
 
@@ -273,6 +307,8 @@ class VideoPlayerView
                             CuratedRepository.get(context).arm(selectedState.reservationId)
                             selectedState.armed = true
                         }
+                        sourceInstalled = true
+                        exoPlayer.playWhenReady = startRequested
                         player?.prepare()
                     } catch (exception: kotlinx.coroutines.CancellationException) {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -281,15 +317,26 @@ class VideoPlayerView
                         throw exception
                     } catch (exception: Exception) {
                         CuratedRepository.get(context).abandon(selectedState.reservationId)
-                        Timber.e(exception, "Failed to prepare media source (source=%s, segment=%s)",
-                            playableMedia.source, playableMedia.metadata.approvedSegmentId)
+                        Timber.e(
+                            exception,
+                            "Failed to prepare media source (source=%s, segment=%s)",
+                            playableMedia.source,
+                            playableMedia.metadata.approvedSegmentId,
+                        )
                         post(onErrorRunnable)
                     }
                 }
         }
 
-        fun setForcedMute(enabled: Boolean) {
-            forcedMuted = enabled
+        val mutedState: Boolean
+            get() = isMuted
+
+        fun setMuteState(
+            forcedMute: Boolean,
+            muted: Boolean,
+        ) {
+            forcedMuted = forcedMute
+            isMuted = muted
             applyMuteState()
         }
 
@@ -308,18 +355,28 @@ class VideoPlayerView
                 return
             }
             if (isMuted) {
-                if (GeneralPrefs.muteDisablesAudioTrack) {
+                if (GeneralPrefs.muteRemovesAudioTrack) {
                     VideoPlayerHelper.toggleAudioTrack(exoPlayer, false)
                 }
                 exoPlayer.volume = GeneralPrefs.videoVolume.toFloat() / 100
                 isMuted = false
             } else {
-                if (GeneralPrefs.muteDisablesAudioTrack) {
+                if (GeneralPrefs.muteRemovesAudioTrack) {
                     VideoPlayerHelper.toggleAudioTrack(exoPlayer, true)
                 }
                 exoPlayer.volume = 0f
                 isMuted = true
             }
+        }
+
+        fun restart() {
+            // Ignore if there is nothing to restart (eg. before the first video, or after it ended)
+            if (exoPlayer.playbackState == Player.STATE_IDLE || exoPlayer.playbackState == Player.STATE_ENDED) return
+            exoPlayer.seekTo(0)
+            // Restart always resumes playback, even if the video was paused
+            exoPlayer.playWhenReady = true
+            // Recalculate remaining time and restart timer
+            setupAlmostFinishedRunnable()
         }
 
         fun fadeOutAudio(duration: Long) {
@@ -330,17 +387,16 @@ class VideoPlayerView
         private fun applyMuteState() {
             val shouldMute = forcedMuted || isMuted
             if (shouldMute) {
-                if (GeneralPrefs.muteDisablesAudioTrack) {
+                if (GeneralPrefs.muteRemovesAudioTrack) {
                     VideoPlayerHelper.toggleAudioTrack(exoPlayer, true)
                 }
                 exoPlayer.volume = 0f
             } else {
-                if (GeneralPrefs.muteDisablesAudioTrack) {
+                if (GeneralPrefs.muteRemovesAudioTrack) {
                     VideoPlayerHelper.toggleAudioTrack(exoPlayer, false)
                 }
                 exoPlayer.volume = GeneralPrefs.videoVolume.toFloat() / 100
             }
-            isMuted = shouldMute && !forcedMuted
         }
 
         fun setOnPlayerListener(listener: OnVideoPlayerEventListener?) {
@@ -348,13 +404,17 @@ class VideoPlayerView
         }
 
         fun start() {
-            checkpoint()
-            exoPlayer.playWhenReady = true
+            startRequested = true
+            if (sourceInstalled) {
+                checkpoint()
+                exoPlayer.playWhenReady = true
+            }
         }
 
         fun pause() {
             checkpoint(discontinuity = true)
-            wasPlaying = exoPlayer.playWhenReady
+            wasPlaying = startRequested
+            startRequested = false
             exoPlayer.playWhenReady = false
             pausedTimestamp = System.currentTimeMillis()
             removeCallbacks(almostFinishedRunnable)
@@ -363,28 +423,36 @@ class VideoPlayerView
 
         fun resume() {
             if (wasPlaying) {
-                checkpoint()
-                exoPlayer.playWhenReady = true
+                start()
                 // Recalculate remaining time and restart timer
-                setupAlmostFinishedRunnable()
+                if (sourceInstalled) setupAlmostFinishedRunnable()
             }
         }
 
-        fun stop(skipped: Boolean = false) {
+        fun stop() {
+            suspendPlayback()
+            exoPlayer.stop()
+        }
+
+        fun suspendPlayback(skipped: Boolean = false) {
+            startRequested = false
+            sourceInstalled = false
+            removeCallbacks(onErrorRunnable)
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
             exoPlayer.playWhenReady = false
+            resolveVideoJob?.cancel()
             val position = exoPlayer.currentPosition
-            exoPlayer.stop()
             if (!state.historyClosed && state.reservationId.isNotBlank()) {
                 state.historyClosed = true
-                finalHistoryCommit = historyWriter.record(
-                    state.reservationId,
-                    position,
-                    close = true,
-                    rendered = state.rendered,
-                    skipped = skipped,
-                )
+                finalHistoryCommit =
+                    historyWriter.record(
+                        state.reservationId,
+                        position,
+                        close = true,
+                        rendered = state.rendered,
+                        skipped = skipped,
+                    )
             }
         }
 
@@ -393,6 +461,7 @@ class VideoPlayerView
 
         @OptIn(UnstableApi::class)
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (!sourceInstalled) return
             when (playbackState) {
                 Player.STATE_IDLE -> {
                     Timber.i("Idle...")
@@ -436,21 +505,24 @@ class VideoPlayerView
                 val maxVideoLength = GeneralPrefs.maxVideoLength.toLong() * 1000
                 val isLengthLimited = maxVideoLength >= 10000
                 val isShortVideo = exoPlayer.duration in 1..<maxVideoLength
-                val isCuratedWithTrims = currentMedia?.source == AerialMediaSource.YOUTUBE &&
-                    ((currentMedia.metadata.startTimeSeconds > 0) || (currentMedia.metadata.endTimeSeconds > 0))
+                val isCuratedWithTrims =
+                    currentMedia?.source == AerialMediaSource.YOUTUBE &&
+                        ((currentMedia.metadata.startTimeSeconds > 0) || (currentMedia.metadata.endTimeSeconds > 0))
                 player?.repeatMode =
-                    if (currentMedia?.metadata?.approvedSegmentId.isNullOrBlank() && !isCuratedWithTrims && (GeneralPrefs.loopUntilSkipped || (isShortVideo && isLengthLimited && GeneralPrefs.loopShortVideos))) {
+                    if (currentMedia?.metadata?.approvedSegmentId.isNullOrBlank() && !isCuratedWithTrims &&
+                        (isShortVideo && isLengthLimited && GeneralPrefs.loopShortVideos)
+                    ) {
                         Player.REPEAT_MODE_ALL
                     } else {
                         Player.REPEAT_MODE_OFF
                     }
-
                 if (state.startPosition > 0) {
                     val currentPosition = player?.currentPosition ?: 0L
                     val needsForwardSeek = currentPosition + START_POSITION_SEEK_TOLERANCE_MS < state.startPosition
                     if (needsForwardSeek) {
                         Timber.i("Seeking to ${state.startPosition.milliseconds}")
                         player?.seekTo(state.startPosition)
+                        return
                     } else {
                         Timber.i(
                             "Skipping correction seek; current=${currentPosition.milliseconds}, target=${state.startPosition.milliseconds}",
@@ -459,8 +531,6 @@ class VideoPlayerView
                         state.startPosition = currentPosition
                     }
                 }
-
-                state.prepared = true
             }
 
             // Video is buffered, ready to play
@@ -478,9 +548,9 @@ class VideoPlayerView
                     }
 
                     if (!state.ready) {
+                        DreamTiming.mark("video.prepared")
                         listener?.onVideoPrepared()
                         state.ready = true
-
                     }
 
                     setupAlmostFinishedRunnable()
@@ -523,6 +593,9 @@ class VideoPlayerView
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
             Log.e("VideoPlayerView", "onPlayerError: ${error.errorCodeName} ${error.localizedMessage}", error)
+
+            if (retryWithoutSeparateAudio()) return
+
             FirebaseHelper.crashlyticsException(error.cause)
             val captured = state
             if (captured.reservationId.isNotBlank() && !captured.historyClosed) {
@@ -561,36 +634,60 @@ class VideoPlayerView
             if (isYouTubePageUrl(failedUrl)) {
                 return false
             }
-            val videoId = failedMedia.metadata.exif.description?.trim().orEmpty()
+            val videoId =
+                failedMedia.metadata.exif.description
+                    ?.trim()
+                    .orEmpty()
             if (videoId.isBlank() || videoId == lastStaleUrlRetryVideoId) {
                 return false
             }
             lastStaleUrlRetryVideoId = videoId
             Log.i("VideoPlayerView", "Retrying stale YouTube direct URL with fresh resolve: $videoId")
-            mainScope.launch {
-                val resolved =
-                    withContext(Dispatchers.IO) {
-                        withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
-                            runCatching {
-                                YouTubeFeature.repository(context).resolveVideoPlayback(
-                                    "https://www.youtube.com/watch?v=$videoId",
-                                )
-                            }.getOrNull()
+            val failedState = state
+            resolveVideoJob =
+                mainScope.launch {
+                    val resolved =
+                        withContext(Dispatchers.IO) {
+                            withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
+                                runCatching {
+                                    YouTubeFeature.repository(context).resolveVideoPlayback(
+                                        "https://www.youtube.com/watch?v=$videoId",
+                                    )
+                                }.getOrNull()
+                            }
                         }
+                    if (state !== failedState || isDestroyed) return@launch
+                    if (resolved == null) {
+                        post(onErrorRunnable)
+                        return@launch
                     }
-                if (resolved == null || isDestroyed) {
-                    post(onErrorRunnable)
-                    return@launch
+                    setVideo(
+                        failedMedia.copy(
+                            uri = resolved.videoUrl.toUri(),
+                            streamUrl = resolved.videoUrl,
+                            audioStreamUrl = resolved.audioUrl,
+                        ),
+                    )
+                    start()
                 }
-                setVideo(
-                    failedMedia.copy(
-                        uri = resolved.videoUrl.toUri(),
-                        streamUrl = resolved.videoUrl,
-                        audioStreamUrl = resolved.audioUrl,
-                    ),
-                )
-                start()
+            return true
+        }
+
+        // A broken audio stream fails the whole merged source, so give the video
+        // one more chance on its own rather than skipping it entirely
+        private fun retryWithoutSeparateAudio(): Boolean {
+            val media = state.currentMedia ?: return false
+            if (separateAudioFailed || media.audioUri == null || !GeneralPrefs.playsVideoAudio) {
+                return false
             }
+
+            Timber.w("Playback failed with a separate audio stream, retrying video only: ${media.audioUri}")
+            separateAudioFailed = true
+            state.prepared = false
+            state.loopCount = 0
+            VideoPlayerHelper.setupMediaSource(context, exoPlayer, media, includeSeparateAudio = false)
+            applyMuteState()
+            exoPlayer.prepare()
             return true
         }
 
@@ -609,51 +706,54 @@ class VideoPlayerView
 
             val w = videoSize.width
             val h = videoSize.height
-            val unapplied = videoSize.unappliedRotationDegrees
-            Timber.i("Video size: ${w}x${h}, unappliedRotationDegrees=$unapplied")
+            Timber.i("Video size: ${w}x$h, unappliedRotationDegrees=${videoSize.unappliedRotationDegrees}")
 
-            if (!GeneralPrefs.portraitVideoRotationEnabled) return
+            // Deferred so the view has been laid out and width/height are measured.
+            post { applyPortraitOrientation(w, h) }
+        }
 
-            if (GeneralPrefs.useTextureViewForVideo) {
-                Timber.i("Portrait rotation fix: skipped (TextureView mode)")
-                return
-            }
+        /**
+         * Applies the "portrait video rotation fix" for a video the firmware renders sideways.
+         *
+         * Media3 applies any container rotation itself, so [Format.rotationDegrees] tells us
+         * whether it has already done so. It is deprecated but remains the only way to reach
+         * that value: `VideoSize.unappliedRotationDegrees` is always 0 because the player
+         * pre-applies the rotation before reporting. If Media3 ever drops this field the fix
+         * will simply stop engaging for rotated files rather than mis-rotating them.
+         */
+        @OptIn(UnstableApi::class)
+        @Suppress("DEPRECATION")
+        private fun applyPortraitOrientation(
+            videoW: Int,
+            videoH: Int,
+        ) {
+            val formatRotation = exoPlayer.videoFormat?.rotationDegrees
+            val fix =
+                PortraitVideoOrientation.resolve(
+                    videoWidth = videoW,
+                    videoHeight = videoH,
+                    containerRotationDegrees = formatRotation,
+                    enabledDegrees =
+                        PortraitVideoOrientation.parseDegrees(GeneralPrefs.portraitVideoRotationDegrees),
+                    videoScale = GeneralPrefs.videoScale,
+                    containerWidth = width.toFloat(),
+                    containerHeight = height.toFloat(),
+                )
 
-            // Portrait detection: taller than wide (before any rotation)
-            val isPortrait = h > w
-            if (!isPortrait) {
-                Timber.i("Portrait rotation fix: skipped (landscape video ${w}x${h})")
+            if (fix == null) {
+                Timber.i("Portrait rotation fix: not applied for ${videoW}x$videoH (formatRotation=$formatRotation)")
                 resetRotation()
                 return
             }
 
-            val degrees = GeneralPrefs.portraitVideoRotationDegrees.toFloatOrNull() ?: return
-            applyRotationFix(degrees)
-        }
+            Timber.i(
+                "Portrait rotation fix: applying ${fix.rotation}° rotation, scale=${fix.scale} " +
+                    "(container ${width}x$height)",
+            )
 
-        private fun applyRotationFix(degrees: Float) {
-            post {
-                val containerW = width.toFloat()
-                val containerH = height.toFloat()
-                if (containerW == 0f || containerH == 0f) return@post
-
-                // After a 90°/270° rotation the view's layout axes are swapped,
-                // so scale by containerH/containerW to fill the screen width.
-                val scale =
-                    when (degrees) {
-                        90f, 270f -> containerH / containerW
-                        else -> 1f // 180° — aspect ratio unchanged, no scale needed
-                    }
-
-                Timber.i(
-                    "Portrait rotation fix: applying ${degrees}° rotation, scale=$scale " +
-                        "(container ${containerW.toInt()}x${containerH.toInt()})",
-                )
-
-                rotation = degrees
-                scaleX = scale
-                scaleY = scale
-            }
+            rotation = fix.rotation
+            scaleX = fix.scale
+            scaleY = fix.scale
         }
 
         private fun resetRotation() {
@@ -663,11 +763,22 @@ class VideoPlayerView
         }
 
         override fun onRenderedFirstFrame() {
+            if (!sourceInstalled) return
+            DreamTiming.mark("video.firstFrame")
             val media = state.currentMedia ?: return
             val format = exoPlayer.videoFormat
-            Timber.i("Rendered first frame: source=%s segment=%s coded=%sx%s mime=%s bitrate=%s view=%sx%s color=%s",
-                media.source, media.metadata.approvedSegmentId, format?.width, format?.height,
-                format?.sampleMimeType, format?.averageBitrate, width, height, format?.colorInfo)
+            Timber.i(
+                "Rendered first frame: source=%s segment=%s coded=%sx%s mime=%s bitrate=%s view=%sx%s color=%s",
+                media.source,
+                media.metadata.approvedSegmentId,
+                format?.width,
+                format?.height,
+                format?.sampleMimeType,
+                format?.averageBitrate,
+                width,
+                height,
+                format?.colorInfo,
+            )
             val id = state.reservationId
             state.rendered = true
             if (id.isNotBlank()) {
@@ -681,14 +792,18 @@ class VideoPlayerView
             listener?.onVideoMetadataExtracted(extractedMetadata)
         }
 
-        private suspend fun resolveMediaForPlayback(media: AerialMedia, selectedState: VideoState = state): AerialMedia =
+        private suspend fun resolveMediaForPlayback(
+            media: AerialMedia,
+            selectedState: VideoState = state,
+        ): AerialMedia =
             withContext(Dispatchers.IO) {
                 if (media.metadata.approvedSegmentId.isNotBlank()) {
                     val curated = CuratedRepository.get(context)
                     if (media.source == AerialMediaSource.YOUTUBE) {
-                        val resolved = withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
-                            curated.resolvePlayback(media)
-                        } ?: throw IllegalStateException("Timed out resolving catalog YouTube stream")
+                        val resolved =
+                            withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
+                                curated.resolvePlayback(media)
+                            } ?: throw IllegalStateException("Timed out resolving catalog YouTube stream")
                         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                             selectedState.reservationId = curated.reserve(media)
                         }
@@ -704,7 +819,9 @@ class VideoPlayerView
                 }
 
                 val repository = YouTubeFeature.repository(context)
-                val youtubeVideoId = media.metadata.exif.description?.takeIf { it.isNotBlank() }
+                val youtubeVideoId =
+                    media.metadata.exif.description
+                        ?.takeIf { it.isNotBlank() }
                 val mediaUrl = media.uri.toString()
                 if (!isYouTubePageUrl(mediaUrl)) {
                     logFirstYouTubeResolveTiming(
@@ -814,7 +931,11 @@ class VideoPlayerView
 
             Timber.i("Seeking to $position/$interval (backward: $backward)")
 
-            val approved = state.currentMedia?.metadata?.approvedSegmentId?.isNotBlank() == true
+            val approved =
+                state.currentMedia
+                    ?.metadata
+                    ?.approvedSegmentId
+                    ?.isNotBlank() == true
             if (approved) {
                 if (backward) return // Strict no-repeat includes manual backward seeking.
                 val target = (position + interval).coerceIn(0, (state.endPosition - 1).coerceAtLeast(0))
@@ -823,7 +944,12 @@ class VideoPlayerView
                 exoPlayer.playWhenReady = false
                 val committed = historyWriter.record(captured.reservationId, position, discontinuity = true, rendered = captured.rendered)
                 mainScope.launch {
-                    try { committed.await() } catch (error: Exception) { post(onErrorRunnable); return@launch }
+                    try {
+                        committed.await()
+                    } catch (error: Exception) {
+                        post(onErrorRunnable)
+                        return@launch
+                    }
                     if (state !== captured || captured.historyClosed) return@launch
                     exoPlayer.seekTo(target)
                     captured.lastHistoryPositionMs = target
@@ -900,15 +1026,30 @@ class VideoPlayerView
             removeCallbacks(approvedPollRunnable)
 
             if (state.startPosition <= 0 && state.endPosition <= 0 && state.type != AerialMediaSource.RTSP) {
-                postDelayed(almostFinishedRunnable, 2 * 1000)
-                if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
+                if (GeneralPrefs.loopUntilSkipped) {
+                    Timber.i("The video will only finish when skipped manually")
+                } else {
+                    postDelayed(almostFinishedRunnable, 2 * 1000)
+                    if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
+                }
                 return
             }
 
-            if (state.currentMedia?.metadata?.approvedSegmentId?.isNotBlank() == true) {
-                val remaining = ((state.endPosition - exoPlayer.currentPosition).coerceAtLeast(0) / exoPlayer.playbackParameters.speed).toLong()
+            if (state.currentMedia
+                    ?.metadata
+                    ?.approvedSegmentId
+                    ?.isNotBlank() == true
+            ) {
+                val remaining =
+                    (
+                        (state.endPosition - exoPlayer.currentPosition).coerceAtLeast(
+                            0,
+                        ) / exoPlayer.playbackParameters.speed
+                    ).toLong()
                 val media = state.currentMedia
-                if (state.rendered && exoPlayer.isPlaying && media != null && exoPlayer.currentPosition - state.lastHistoryPositionMs >= 1000) {
+                if (state.rendered && exoPlayer.isPlaying && media != null &&
+                    exoPlayer.currentPosition - state.lastHistoryPositionMs >= 1000
+                ) {
                     val id = state.reservationId
                     val position = exoPlayer.currentPosition
                     state.lastHistoryPositionMs = position
@@ -938,39 +1079,48 @@ class VideoPlayerView
                     0L
                 }
             val progress = loopDuration + exoPlayer.currentPosition - state.startPosition
-            val fadeDuration = GeneralPrefs.mediaFadeOutDuration.toLong()
-
-            // Duration taking into account...
-            val durationMinusSpeed = (duration / GeneralPrefs.playbackSpeed.toDouble()).toLong()
-            val durationMinusSpeedAndProgress = durationMinusSpeed - progress
-            var durationMinusSpeedAndProgressAndFade = durationMinusSpeedAndProgress - fadeDuration
-
-            if (durationMinusSpeedAndProgressAndFade < 1000) {
-                durationMinusSpeedAndProgressAndFade = 1000
-            }
+            // Progress is media time but the finish delay is wall-clock time, so the remaining
+            // media time has to be converted at the current speed before the fade is removed.
+            val speed = GeneralPrefs.playbackSpeed.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+            val delay =
+                PlaybackTiming.finishDelayMs(
+                    mediaRemainingMs = duration - progress,
+                    speed = speed,
+                    fadeOutMs = GeneralPrefs.mediaFadeOutDuration.toLong(),
+                )
 
             Timber.i(
-                "Duration: ${duration.milliseconds} (at 1x), Delay: ${durationMinusSpeedAndProgressAndFade.milliseconds} (at ${GeneralPrefs.playbackSpeed}x), Curr. position: ${progress.milliseconds}",
+                "Duration: ${duration.milliseconds} (at 1x), Delay: ${delay.milliseconds} (at ${GeneralPrefs.playbackSpeed}x), Curr. position: ${progress.milliseconds}",
             )
 
             if (progressBar) {
                 GlobalBus.post(
                     ProgressBarEvent(
                         ProgressState.START,
-                        progress,
-                        durationMinusSpeed,
+                        PlaybackTiming.mediaToWallClock(progress, speed),
+                        PlaybackTiming.mediaToWallClock(duration, speed),
                     ),
                 )
             }
 
-            val isCuratedWithEndTime = state.type == AerialMediaSource.YOUTUBE &&
-                ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
+            val isCuratedWithEndTime =
+                state.type == AerialMediaSource.YOUTUBE &&
+                    ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
 
-            if ((GeneralPrefs.loopUntilSkipped && !isCuratedWithEndTime) || (state.type == AerialMediaSource.RTSP && state.endPosition == 0L)) {
+            if ((GeneralPrefs.loopUntilSkipped && !isCuratedWithEndTime) ||
+                (state.type == AerialMediaSource.RTSP && state.endPosition == 0L)
+            ) {
                 Timber.i("The video will only finish when skipped manually")
             } else {
-                Timber.i("Video will finish in: ${durationMinusSpeedAndProgressAndFade.milliseconds}")
-                postDelayed(almostFinishedRunnable, durationMinusSpeedAndProgressAndFade)
+                Timber.i("Video will finish in: ${delay.milliseconds}")
+                postDelayed(almostFinishedRunnable, delay)
+            }
+        }
+
+        /** Re-evaluates the finish timer, for example after the loop-until-skipped toggle changes. */
+        fun refreshFinishTimer() {
+            if (exoPlayer.playWhenReady) {
+                setupAlmostFinishedRunnable()
             }
         }
 
@@ -983,8 +1133,9 @@ class VideoPlayerView
             }
 
             // Do not apply generic intro skip to curated videos with explicit AI trims
-            val isCurated = ((state.currentMedia?.metadata?.startTimeSeconds ?: 0) > 0) ||
-                ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
+            val isCurated =
+                ((state.currentMedia?.metadata?.startTimeSeconds ?: 0) > 0) ||
+                    ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
             if (isCurated) {
                 return startPosition
             }
@@ -1036,7 +1187,9 @@ class VideoPlayerView
 
             fun onVideoError()
 
-            fun onApprovedFootageExhausted() { onVideoError() }
+            fun onApprovedFootageExhausted() {
+                onVideoError()
+            }
 
             fun onVideoPrepared()
 

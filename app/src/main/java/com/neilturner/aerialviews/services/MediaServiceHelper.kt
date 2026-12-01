@@ -7,10 +7,10 @@ import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.providers.MediaProvider
 import com.neilturner.aerialviews.providers.ProviderFetchResult
 import com.neilturner.aerialviews.utils.parallelForEach
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.random.Random
 
 internal object MediaServiceHelper {
     internal data class ProviderError(
@@ -72,7 +72,10 @@ internal object MediaServiceHelper {
                 try {
                     provider.prepare()
                     when (val result = provider.fetch()) {
-                        is ProviderFetchResult.Success -> media.addAll(result.media)
+                        is ProviderFetchResult.Success -> {
+                            media.addAll(result.media)
+                        }
+
                         is ProviderFetchResult.Error -> {
                             Timber.w("Provider %s (%s) returned error: %s", providerName, provider.type, result.message)
                             errors.add(ProviderError(provider.type, providerName, result.message))
@@ -120,8 +123,7 @@ internal object MediaServiceHelper {
                             items.shuffled(random)
                         }
                     ordered.toCollection(ArrayDeque())
-                }
-                .filter { it.isNotEmpty() }
+                }.filter { it.isNotEmpty() }
 
         val result = ArrayList<AerialMedia>(media.size)
 

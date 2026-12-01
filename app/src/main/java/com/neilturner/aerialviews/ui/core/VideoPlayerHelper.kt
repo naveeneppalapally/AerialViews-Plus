@@ -1,6 +1,8 @@
 package com.neilturner.aerialviews.ui.core
 
+import android.content.ContentResolver
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -13,11 +15,11 @@ import androidx.media3.effect.HslAdjustment
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ClippingMediaSource
-import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -25,19 +27,18 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector.Parameters
 import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.neilturner.aerialviews.R
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
-import com.neilturner.aerialviews.models.enums.ImmichAuthType
 import com.neilturner.aerialviews.models.enums.LimitLongerVideos
 import com.neilturner.aerialviews.models.enums.SchemeType
 import com.neilturner.aerialviews.models.enums.VideoScale
 import com.neilturner.aerialviews.models.music.MusicTrack
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
-import com.neilturner.aerialviews.models.prefs.ImmichMediaPrefs
-import com.neilturner.aerialviews.models.prefs.NCMemoriesMediaPrefs
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs2
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
+import com.neilturner.aerialviews.providers.immich.ImmichDataSourceFactory
 import com.neilturner.aerialviews.providers.ncmemories.NCMemoriesDataSourceFactory
 import com.neilturner.aerialviews.providers.samba.SambaDataSourceFactory
 import com.neilturner.aerialviews.providers.webdav.WebDavDataSourceFactory
@@ -46,9 +47,9 @@ import com.neilturner.aerialviews.providers.webdav.defaultPortFor
 import com.neilturner.aerialviews.providers.youtube.NewPipeHelper
 import com.neilturner.aerialviews.providers.youtube.SegmentMaskEngine
 import com.neilturner.aerialviews.services.philips.CustomRendererFactory
+import com.neilturner.aerialviews.utils.PlaybackTiming
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
-import kotlin.math.ceil
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -144,6 +145,15 @@ object VideoPlayerHelper {
             rendererFactory = CustomRendererFactory(context)
         }
 
+        // In tunneling mode ExoPlayer's own speed change (audio processors) is switched off, so with an
+        // audio track — which is what lets tunneling engage — every video played at 1x whatever the
+        // speed setting said. The speed then has to go through AudioTrack.setPlaybackParams; with
+        // tunneling the video follows the audio clock (measured on a Philips 65OLED808: 1.8x asked,
+        // 1.79x played, still tunneled).
+        if (prefs.enableTunneling) {
+            rendererFactory.setEnableAudioOutputPlaybackParameters(true)
+        }
+
         val loadControl =
             DefaultLoadControl
                 .Builder()
@@ -206,8 +216,8 @@ object VideoPlayerHelper {
         player: ExoPlayer,
         media: AerialMedia,
         startPositionMs: Long = C.TIME_UNSET,
+        includeSeparateAudio: Boolean = true,
     ) {
-        val mediaItem = MediaItem.fromUri(media.uri)
         val mediaSource =
             if (media.source == AerialMediaSource.YOUTUBE) {
                 val dataSourceFactory =
@@ -226,7 +236,7 @@ object VideoPlayerHelper {
                 )
                 buildYouTubeMediaSource(media, dataSourceFactory)
             } else {
-                createMediaSource(context, mediaItem, media.source)
+                createVideoWithAudio(context, media, includeSeparateAudio)
             }
         if (media.metadata.approvedSegmentId.isNotBlank()) {
             val start = media.metadata.approvedStartMs
@@ -235,15 +245,71 @@ object VideoPlayerHelper {
             // Playback must honor every admitted positive interval, including shorter legacy windows.
             require(start >= 0 && end > start && end <= Long.MAX_VALUE / 1000)
             // Clip AFTER merging: video and audio share the same authoritative timeline.
-            val clipped = ClippingMediaSource.Builder(mediaSource)
-                .setStartPositionMs(start)
-                .setEndPositionMs(end)
-                .build()
+            val clipped =
+                ClippingMediaSource
+                    .Builder(mediaSource)
+                    .setStartPositionMs(start)
+                    .setEndPositionMs(end)
+                    .build()
             player.setSeekParameters(SeekParameters.NEXT_SYNC)
             player.setMediaSource(clipped, 0L)
         } else {
             setMediaSourceWithOptionalStart(player, mediaSource, startPositionMs)
         }
+    }
+
+    private fun createVideoWithAudio(
+        context: Context,
+        media: AerialMedia,
+        includeSeparateAudio: Boolean,
+    ): MediaSource {
+        val video = createMediaSource(context, MediaItem.fromUri(media.uri), media.source)
+        val audioUri = media.audioUri
+
+        return when {
+            // A separate audio stream is used when there is one. Only fetch it when video
+            // audio is the chosen mode, as the muted and background music modes would
+            // download it just to silence it
+            audioUri != null && includeSeparateAudio && GeneralPrefs.playsVideoAudio -> {
+                Timber.i("Using MergingMediaSource to combine video and audio streams: $audioUri")
+                val audio = createMediaSource(context, MediaItem.fromUri(audioUri), media.source)
+                MergingMediaSource(video, audio)
+            }
+
+            // No usable audio stream, so merge in silence instead
+            GeneralPrefs.alwaysProvideAudioTrack -> {
+                withSilentAudioTrack(context, video)
+            }
+
+            else -> {
+                video
+            }
+        }
+    }
+
+    // Most aerial footage ships without an audio track, and the track selector only turns on
+    // tunneling when a video and an audio track are selected together. Merging in silence keeps
+    // the video on the hardware plane, which some TVs (eg. Philips OLEDs) check before they
+    // decide the screen is static and drop their own burn-in screensaver over the top.
+    @OptIn(UnstableApi::class)
+    private fun withSilentAudioTrack(
+        context: Context,
+        videoSource: MediaSource,
+    ): MediaSource {
+        val silence =
+            ProgressiveMediaSource
+                .Factory(DefaultDataSource.Factory(context))
+                .createMediaSource(
+                    MediaItem.fromUri(
+                        Uri
+                            .Builder()
+                            .scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
+                            .path(R.raw.silent_audio.toString())
+                            .build(),
+                    ),
+                )
+        // Clip to the shorter source, ie. the video - the silence is far longer than any clip
+        return MergingMediaSource(false, true, videoSource, silence)
     }
 
     @OptIn(UnstableApi::class)
@@ -273,37 +339,13 @@ object VideoPlayerHelper {
         }
 
         AerialMediaSource.IMMICH -> {
-            val dataSourceFactory =
-                DefaultHttpDataSource
-                    .Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(TimeUnit.SECONDS.toMillis(30).toInt())
-                    .setReadTimeoutMs(TimeUnit.SECONDS.toMillis(30).toInt())
-
-            // Add necessary headers for Immich
-            if (ImmichMediaPrefs.authType == ImmichAuthType.API_KEY) {
-                dataSourceFactory.setDefaultRequestProperties(
-                    mapOf("X-API-Key" to ImmichMediaPrefs.apiKey),
-                )
-            }
-
-            // If SSL validation is disabled, we need to set the appropriate flags
-            if (!ImmichMediaPrefs.validateSsl) {
-                System.setProperty("javax.net.ssl.trustAll", "true")
-            }
-
             Timber.d("Setting up Immich media source with URI: ${mediaItem.localConfiguration?.uri}")
             ProgressiveMediaSource
-                .Factory(dataSourceFactory)
+                .Factory(ImmichDataSourceFactory())
                 .createMediaSource(mediaItem)
         }
 
         AerialMediaSource.NCMEMORIES -> {
-            // If SSL validation is disabled, we need to set the appropriate flags
-            if (!NCMemoriesMediaPrefs.validateSsl) {
-                System.setProperty("javax.net.ssl.trustAll", "true")
-            }
-
             Timber.d("Setting up Nextcloud Memories media source with URI: ${mediaItem.localConfiguration?.uri}")
             ProgressiveMediaSource
                 .Factory(NCMemoriesDataSourceFactory())
@@ -347,21 +389,24 @@ object VideoPlayerHelper {
 
         return when {
             videoUrl.contains("manifest/dash", ignoreCase = true) ||
-                videoUrl.contains(".mpd", ignoreCase = true) ->
+                videoUrl.contains(".mpd", ignoreCase = true) -> {
                 DashMediaSource
                     .Factory(dataSourceFactory)
                     .createMediaSource(videoItem)
+            }
 
             videoUrl.contains("manifest/hls", ignoreCase = true) ||
-                videoUrl.contains(".m3u8", ignoreCase = true) ->
+                videoUrl.contains(".m3u8", ignoreCase = true) -> {
                 HlsMediaSource
                     .Factory(dataSourceFactory)
                     .createMediaSource(videoItem)
+            }
 
-            else ->
+            else -> {
                 ProgressiveMediaSource
                     .Factory(dataSourceFactory)
                     .createMediaSource(videoItem)
+            }
         }
     }
 
@@ -381,13 +426,17 @@ object VideoPlayerHelper {
         player: ExoPlayer,
         media: AerialMedia,
         prefs: GeneralPrefs,
+        usePlayerDuration: Boolean = true,
     ): Pair<Long, Long> {
         if (media.metadata.approvedSegmentId.isNotBlank()) {
             return Pair(0L, media.metadata.approvedEndMs - media.metadata.approvedStartMs)
         }
         val type = media.source
-        val metadataDurationMs = media.metadata.exif.durationSeconds?.toLong()?.times(1000) ?: 0L
-        val effectiveDuration = if (player.duration > 0) player.duration else metadataDurationMs
+        val metadataDurationMs =
+            media.metadata.exif.durationSeconds
+                ?.toLong()
+                ?.times(1000) ?: 0L
+        val effectiveDuration = if (usePlayerDuration && player.duration > 0) player.duration else metadataDurationMs
 
         val playbackPolicy = resolvePlaybackPolicy(type, prefs)
         val maxVideoLength = playbackPolicy.maxVideoLengthMs
@@ -400,14 +449,16 @@ object VideoPlayerHelper {
         }
 
         // For curated YouTube media with AI trims, respect startTime and endTime
-        val isCurated = media.source == AerialMediaSource.YOUTUBE &&
-            (media.metadata.startTimeSeconds > 0 || media.metadata.endTimeSeconds > 0)
+        val isCurated =
+            media.source == AerialMediaSource.YOUTUBE &&
+                (media.metadata.startTimeSeconds > 0 || media.metadata.endTimeSeconds > 0)
         val curatedStartMs = (media.metadata.startTimeSeconds * 1000L).coerceAtLeast(0L)
-        val curatedEndMs = if (media.metadata.endTimeSeconds > 0) {
-            (media.metadata.endTimeSeconds * 1000L).coerceAtMost(effectiveDuration)
-        } else {
-            effectiveDuration
-        }
+        val curatedEndMs =
+            if (media.metadata.endTimeSeconds > 0) {
+                (media.metadata.endTimeSeconds * 1000L).coerceAtMost(effectiveDuration)
+            } else {
+                effectiveDuration
+            }
 
         val allowedSpan = if (isCurated) (curatedEndMs - curatedStartMs).coerceAtLeast(0L) else effectiveDuration
         val isShortVideo = allowedSpan < maxVideoLength && allowedSpan > 0
@@ -494,24 +545,29 @@ object VideoPlayerHelper {
         val youtubeMode = YouTubeVideoPrefs.playbackLengthMode.trim().lowercase()
         val youtubeMaxLengthMs = YouTubeVideoPrefs.playbackMaxMinutes.toLong() * 60L * 1000L
         return when (youtubeMode) {
-            "full" ->
+            "full" -> {
                 PlaybackPolicy(
                     maxVideoLengthMs = 0L,
                     limitMode = LimitLongerVideos.IGNORE,
                     randomStartEnabled = false,
                 )
-            "segment" ->
+            }
+
+            "segment" -> {
                 PlaybackPolicy(
                     maxVideoLengthMs = youtubeMaxLengthMs,
                     limitMode = LimitLongerVideos.SEGMENT,
                     randomStartEnabled = true,
                 )
-            else ->
+            }
+
+            else -> {
                 PlaybackPolicy(
                     maxVideoLengthMs = youtubeMaxLengthMs,
                     limitMode = LimitLongerVideos.LIMIT,
                     randomStartEnabled = false,
                 )
+            }
         }
     }
 
@@ -536,7 +592,10 @@ object VideoPlayerHelper {
         val randomPosition = startOffset + randomOffset
 
         val percent = ((randomOffset.toFloat() / playableDuration.toFloat()) * 100).toInt()
-        Timber.i("Start at ${randomPosition.milliseconds} ($percent%, from 0%-%$range of valid window [${startOffset.milliseconds}..${duration.milliseconds}])")
+        Timber.i(
+            "Start at ${randomPosition.milliseconds} ($percent%, from 0%-%$range " +
+                "of valid window [${startOffset.milliseconds}..${duration.milliseconds}])",
+        )
 
         return Pair(randomPosition, duration)
     }
@@ -566,7 +625,10 @@ object VideoPlayerHelper {
             )
         val boundedStart = (startOffset + res.startMs).coerceIn(startOffset, duration)
         val boundedEnd = (startOffset + res.endMs).coerceIn(boundedStart, duration)
-        Timber.i("64-bit segment: [${res.segmentIndex}] ${boundedStart.milliseconds} - ${boundedEnd.milliseconds} (mask=0x${res.updatedMask.toString(16)}, rollover=${res.isRollover})")
+        Timber.i(
+            "64-bit segment: [${res.segmentIndex}] ${boundedStart.milliseconds} - ${boundedEnd.milliseconds} " +
+                "(mask=0x${res.updatedMask.toString(16)}, rollover=${res.isRollover})",
+        )
         return Pair(boundedStart, boundedEnd)
     }
 
@@ -603,8 +665,12 @@ object VideoPlayerHelper {
             Timber.e("Invalid duration or video length: duration=$duration, startOffset=$startOffset, maxLength=$maxLength")
             return Pair(startOffset, duration)
         }
-        val loopCount = ceil(maxLength / span.toDouble()).toInt()
-        val targetDuration = startOffset + (span * loopCount)
+        // Only whole loops count: rounding up would play past the user's maximum length.
+        val loopCount = PlaybackTiming.wholeLoops(span, maxLength)
+        if (loopCount <= 0) {
+            return Pair(startOffset, duration)
+        }
+        val targetDuration = startOffset + PlaybackTiming.loopingTargetDuration(span, maxLength)
         Timber.i(
             "Looping $loopCount times (span is ${span.milliseconds}, total is ${targetDuration.milliseconds}, limit is ${maxLength.milliseconds})",
         )

@@ -13,6 +13,7 @@ data class AerialMedia(
     var metadata: AerialMediaMetadata = AerialMediaMetadata(),
     var streamUrl: String = "",
     var audioStreamUrl: String = "",
+    var audioUri: Uri? = null,
 )
 
 data class AerialMediaMetadata(

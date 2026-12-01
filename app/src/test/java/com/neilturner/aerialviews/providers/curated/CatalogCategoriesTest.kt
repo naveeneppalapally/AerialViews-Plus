@@ -1,11 +1,17 @@
 package com.neilturner.aerialviews.providers.curated
 
-import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CatalogCategoriesTest {
-    private fun segment(tags: String, id: String = "one", start: Long = 3_700_000, end: Long = 4_000_000) =
-        ApprovedSegment(id, "source", "revision", start, end, "footage", start, end, tags)
+    private fun segment(
+        tags: String,
+        id: String = "one",
+        start: Long = 3_700_000,
+        end: Long = 4_000_000,
+    ) = ApprovedSegment(id, "source", "revision", start, end, "footage", start, end, tags)
 
     @Test fun `each of ten theme checkboxes matches only its explicit tag`() {
         for (theme in FootagePolicy.themes) {
@@ -41,8 +47,11 @@ class CatalogCategoriesTest {
     }
 
     @Test fun `two islands from one source count bounds not the source length`() {
-        val rows = listOf(segment("CITIES", end = 7_300_000),
-            segment("OCEAN_BEACH", id = "two", start = 8_000_000, end = 15_200_000))
+        val rows =
+            listOf(
+                segment("CITIES", end = 7_300_000),
+                segment("OCEAN_BEACH", id = "two", start = 8_000_000, end = 15_200_000),
+            )
         val counts = CatalogStatistics.calculate(rows, setOf("OCEAN_BEACH"))
         assertEquals(2, counts.totalSegments)
         assertEquals(3.0, counts.totalHours)
@@ -52,7 +61,9 @@ class CatalogCategoriesTest {
 
     @Test fun `empty catalog and disabled source retain truthful totals`() {
         assertEquals(CatalogStatistics(0, 0, 0, 0), CatalogStatistics.calculate(emptyList(), emptySet()))
-        assertEquals(CatalogStatistics(300_000, 1, 0, 0),
-            CatalogStatistics.calculate(listOf(segment("FOREST")), FootagePolicy.themes, sourceEnabled = false))
+        assertEquals(
+            CatalogStatistics(300_000, 1, 0, 0),
+            CatalogStatistics.calculate(listOf(segment("FOREST")), FootagePolicy.themes, sourceEnabled = false),
+        )
     }
 }

@@ -115,8 +115,7 @@ object HomeUpdatePromptHelper {
                         line.startsWith("• ") -> line.trim()
                         else -> "• ${line.trim()}"
                     }
-                }
-                .joinToString("\n")
+                }.joinToString("\n")
                 .trim()
 
         return formatted.ifBlank { context.getString(R.string.home_update_empty_notes) }

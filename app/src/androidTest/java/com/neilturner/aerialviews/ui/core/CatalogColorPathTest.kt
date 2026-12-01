@@ -11,15 +11,18 @@ import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.models.videos.AerialMediaMetadata
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class CatalogColorPathTest {
     @Test fun catalogDoesNotActivateGpuColorProcessingWhenVividIsOff() = checkEffects(false)
+
     @Test fun catalogRetainsExplicitVividPreference() = checkEffects(true)
 
     private fun checkEffects(vivid: Boolean) {
@@ -36,18 +39,33 @@ class CatalogColorPathTest {
                 view = VideoPlayerView(context)
                 created = true
                 val player = view.player as ExoPlayer
-                renderer = (0 until player.rendererCount).map { player.getRenderer(it) }
-                    .filterIsInstance<MediaCodecVideoRenderer>().single()
+                renderer =
+                    (0 until player.rendererCount)
+                        .map { player.getRenderer(it) }
+                        .filterIsInstance<MediaCodecVideoRenderer>()
+                        .single()
                 // Unregistered synthetic media cannot be reserved or published. Exercise setVideo's
                 // synchronous display configuration before its asynchronous catalog lookup fails.
-                view.setVideo(AerialMedia(uri = "https://example.invalid/test.mp4".toUri(),
-                    source = AerialMediaSource.CUSTOM, metadata = AerialMediaMetadata(
-                        approvedSegmentId = "SYNTHETIC_COLOR_TEST_ONLY", approvedStartMs = 0, approvedEndMs = 180000)))
+                view.setVideo(
+                    AerialMedia(
+                        uri = "https://example.invalid/test.mp4".toUri(),
+                        source = AerialMediaSource.CUSTOM,
+                        metadata =
+                            AerialMediaMetadata(
+                                approvedSegmentId = "SYNTHETIC_COLOR_TEST_ONLY",
+                                approvedStartMs = 0,
+                                approvedEndMs = 180000,
+                            ),
+                    ),
+                )
                 player.createMessage { _, _ -> barrier.countDown() }.setType(0).send()
             }
             assertTrue("Renderer message barrier timed out", barrier.await(10, TimeUnit.SECONDS))
             // Regression uses the pinned Media3 renderer's actual state, not a mirrored policy flag.
-            val field = MediaCodecVideoRenderer::class.java.getDeclaredField("videoEffects").apply { isAccessible = true }
+            val field =
+                MediaCodecVideoRenderer::class.java
+                    .getDeclaredField("videoEffects")
+                    .apply { isAccessible = true }
             val effects = field.get(renderer) as List<*>?
             if (vivid) assertEquals(2, effects?.size) else assertNull(effects)
         } finally {

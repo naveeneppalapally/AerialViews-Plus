@@ -27,12 +27,14 @@ import com.neilturner.aerialviews.models.enums.OverlayType
 import com.neilturner.aerialviews.models.enums.ProgressBarLocation
 import com.neilturner.aerialviews.models.music.MusicPlaylist
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
+import com.neilturner.aerialviews.models.prefs.SonosPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.services.KtorServer
 import com.neilturner.aerialviews.services.MediaService
 import com.neilturner.aerialviews.services.MusicPlayer
 import com.neilturner.aerialviews.services.NowPlayingService
+import com.neilturner.aerialviews.services.sonos.SonosService
 import com.neilturner.aerialviews.services.weather.WeatherService
 import com.neilturner.aerialviews.ui.controls.ProgressBar
 import com.neilturner.aerialviews.ui.controls.ProgressBarEvent
@@ -44,6 +46,7 @@ import com.neilturner.aerialviews.ui.helpers.FontHelper
 import com.neilturner.aerialviews.ui.helpers.GradientHelper
 import com.neilturner.aerialviews.ui.helpers.NotificationHelper
 import com.neilturner.aerialviews.ui.helpers.OverlayHelper
+import com.neilturner.aerialviews.ui.helpers.OverlayOpacityHelper
 import com.neilturner.aerialviews.ui.helpers.PermissionHelper
 import com.neilturner.aerialviews.ui.helpers.RefreshRateHelper
 import com.neilturner.aerialviews.ui.helpers.WindowHelper
@@ -56,6 +59,7 @@ import com.neilturner.aerialviews.ui.overlays.state.MessageOverlayState
 import com.neilturner.aerialviews.ui.overlays.state.OverlayEventBridge
 import com.neilturner.aerialviews.ui.overlays.state.OverlayStateStore
 import com.neilturner.aerialviews.ui.overlays.state.OverlayUiState
+import com.neilturner.aerialviews.utils.DreamTiming
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -88,8 +92,8 @@ class ScreenController(
     private var isStopped = false
 
     private var nowPlayingService: NowPlayingService? = null
+    private var sonosService: SonosService? = null
     private var weatherService: WeatherService? = null
-    private var ktorServer: KtorServer? = null
     private var musicPlayer: MusicPlayer? = null
     private val overlayStateStore = OverlayStateStore()
     private val overlayEventBridge = OverlayEventBridge(overlayStateStore)
@@ -103,6 +107,8 @@ class ScreenController(
     private val overlayFadeIn: Long = GeneralPrefs.overlayFadeInDuration.toLong()
     private val mediaFadeIn = GeneralPrefs.mediaFadeInDuration.toLong()
     private val mediaFadeOut = GeneralPrefs.mediaFadeOutDuration.toLong()
+    private val overlayVisibleAlpha = OverlayOpacityHelper.visibleAlpha(context)
+    private val backgroundVideosColour = ColourHelper.colourFromString(GeneralPrefs.backgroundVideos)
 
     private var canShowOverlays = false
     private var alternate = false
@@ -110,6 +116,7 @@ class ScreenController(
     private var explicitSkip = false
     private var canSkip = false
     private var isPaused = false
+    private var loopUntilSkipped = GeneralPrefs.loopUntilSkipped
     private var pauseStartTime: Long = 0
     private var sleepTimerJob: Job? = null
     private var preloadJob: Job? = null
@@ -122,8 +129,10 @@ class ScreenController(
     private var pendingPlaylist: MediaPlaylist? = null
     private var waitingForTransitionBlackout = false
     private var pendingFadeInAfterTransition = false
+    private var forcedMuteVideo = false
+    private var userMutedVideo = !GeneralPrefs.playsVideoAudio
     private val cacheRepository = PlaylistCacheRepository(context)
-    private val videoViewBinding: VideoViewBinding
+    private lateinit var videoViewBinding: VideoViewBinding
     private val imageViewBinding: ImageViewBinding
     private val overlayViewBinding: OverlayViewBinding
     private val loadingView: View
@@ -131,7 +140,7 @@ class ScreenController(
     private var loadingText: TextView
     private var loadingSpinner: View
     private var loadingContainer: View
-    private var videoPlayer: VideoPlayerView
+    private lateinit var videoPlayer: VideoPlayerView
     private var imagePlayer: ImagePlayerView
     private val brightnessView: View
     private val gradientTopView: View
@@ -157,7 +166,6 @@ class ScreenController(
         val binding = AerialActivityBinding.inflate(inflater)
 
         val backgroundLoading = ColourHelper.colourFromString(GeneralPrefs.backgroundLoading)
-        val backgroundVideos = ColourHelper.colourFromString(GeneralPrefs.backgroundVideos)
         val backgroundPhotos = ColourHelper.colourFromString(GeneralPrefs.backgroundPhotos)
 
         // Setup binding for all views and controls
@@ -175,28 +183,22 @@ class ScreenController(
 
         val initialVideoRoot = binding.videoView.root
         val videoParent = initialVideoRoot.parent as? ViewGroup
-        val videoLayoutRes =
-            if (GeneralPrefs.useTextureViewForVideo) {
-                R.layout.video_view_texture
-            } else {
-                R.layout.video_view
-            }
-
-        videoViewBinding =
+        val videoRoot =
             if (videoParent != null) {
                 val index = videoParent.indexOfChild(initialVideoRoot)
+                // The player from the inflated layout is discarded here, so release it. Otherwise its
+                // ExoPlayer is kept alive by the DefaultBandwidthMeter singleton, which retains the
+                // discarded view hierarchy and the Activity for the life of the process.
+                binding.videoView.videoPlayer.release()
                 videoParent.removeView(initialVideoRoot)
-                val inflater = LayoutInflater.from(context)
-                val replacementVideoRoot = inflater.inflate(videoLayoutRes, videoParent, false)
+                val replacementVideoRoot = LayoutInflater.from(context).inflate(R.layout.video_view, videoParent, false)
                 videoParent.addView(replacementVideoRoot, index)
-                VideoViewBinding.bind(replacementVideoRoot)
+                replacementVideoRoot
             } else {
-                binding.videoView
+                initialVideoRoot
             }
 
-        videoViewBinding.root.setBackgroundColor(backgroundVideos)
-        videoPlayer = videoViewBinding.videoPlayer
-        videoPlayer.setOnPlayerListener(this)
+        installVideoView(videoRoot)
 
         imageViewBinding = binding.imageView
         imageViewBinding.root.setBackgroundColor(backgroundPhotos)
@@ -212,6 +214,9 @@ class ScreenController(
             loadingText.apply {
                 textSize = GeneralPrefs.loadingTextSize.toFloat()
                 typeface = FontHelper.getTypeface(context, GeneralPrefs.fontTypeface, GeneralPrefs.loadingTextWeight)
+                includeFontPadding = false
+                val offset = FontHelper.getFontVerticalOffset(context, GeneralPrefs.fontTypeface, textSize)
+                setPadding(0, offset, 0, -offset)
             }
         } else {
             loadingContainer.visibility = View.INVISIBLE
@@ -263,6 +268,8 @@ class ScreenController(
             gradientBottomView.visibility = View.VISIBLE
         }
 
+        DreamTiming.mark("screen.built")
+
         mainScope.launch {
             // Launch if we have permission
             // Used for a) Skip music tracks b) music info widget
@@ -270,13 +277,18 @@ class ScreenController(
                 nowPlayingService = NowPlayingService(context)
             }
 
+            if (SonosPrefs.enabled && SonosPrefs.ipAddress.isNotEmpty()) {
+                if (PermissionHelper.hasLocalNetworkPermission(context)) {
+                    sonosService = SonosService(SonosPrefs.ipAddress, SonosPrefs.pollInterval).also { it.start() }
+                } else {
+                    Timber.w("SonosService not started: ACCESS_LOCAL_NETWORK permission not granted")
+                }
+            }
+
             if (overlayHelper.findOverlay<MessageOverlay>().isNotEmpty() && GeneralPrefs.messageApiEnabled) {
-                ktorServer =
-                    KtorServer(context) { messageEvent ->
-                        GlobalBus.post(messageEvent)
-                    }.apply {
-                        start()
-                    }
+                KtorServer.start(context) { messageEvent ->
+                    GlobalBus.post(messageEvent)
+                }
             }
 
             // Build playlist and start screensaver
@@ -293,10 +305,26 @@ class ScreenController(
                     }
                 }
             playlist = mediaResult.mediaPlaylist
+            DreamTiming.mark("playlist.resolved", "size=${playlist.size};cached=${mediaResult.isFromCache}")
             if (playlist.size > 0) {
                 Timber.i("Playlist size: ${playlist.size}")
-                loadNextItem()
-                scheduleSleepTimer()
+                var startPlayback = true
+                if (mediaResult.isFromCache) {
+                    Timber.i("Playlist restored from cache - delaying ${CACHE_RESUME_DELAY}ms before starting playback")
+                    delay(CACHE_RESUME_DELAY.milliseconds)
+                    // stop() cancels mainScope, so a stopped session cannot be observed here;
+                    // only a blackout entered while waiting should defer playback. Music, weather
+                    // and scheduled blackout must still be set up.
+                    startPlayback = !blackOutMode
+                    if (!startPlayback) {
+                        Timber.i("Blackout entered during cache resume delay, deferring playback start")
+                    }
+                }
+                if (startPlayback) {
+                    DreamTiming.mark("playback.start", "cached=${mediaResult.isFromCache}")
+                    loadNextItem()
+                    scheduleSleepTimer()
+                }
                 scheduleScheduledBlackout()
             } else {
                 showLoadingError()
@@ -399,33 +427,53 @@ class ScreenController(
             null
         }
 
+    private fun setVideoForcedMute(enabled: Boolean) {
+        forcedMuteVideo = enabled
+        videoPlayer.setMuteState(forcedMuteVideo, userMutedVideo)
+    }
+
     private fun setupMusicPlayer(
         musicPlaylist: MusicPlaylist?,
         resumeIndex: Int = 0,
     ) {
         val backgroundMusicSelected = GeneralPrefs.playsBackgroundMusic
-        videoPlayer.setForcedMute(backgroundMusicSelected)
 
         if (!backgroundMusicSelected) {
             Timber.i("MusicPlayer: background music not selected, skipping")
+            setVideoForcedMute(false)
             return
         }
 
         if (musicPlaylist == null || musicPlaylist.size == 0) {
             Timber.i("MusicPlayer: no music playlist available, skipping")
+            setVideoForcedMute(false)
             return
         }
 
+        setVideoForcedMute(true)
+
         musicPlayer = MusicPlayer(context, musicPlaylist)
         musicPlayer?.onMediaItemChanged = { saveMusicTrackPosition() }
+        musicPlayer?.onPlaybackFailed = { handleMusicPlaybackFailed() }
         musicPlayer?.createPlayer()
+        musicPlayer?.load(resumeIndex)
         if (blackOutMode) {
             musicPlayer?.pause()
             Timber.i("MusicPlayer: not starting while blackout is active")
         } else {
-            musicPlayer?.play(resumeIndex)
+            musicPlayer?.play()
             Timber.i("MusicPlayer: playing ${musicPlaylist.size} tracks")
         }
+    }
+
+    /**
+     * Background music could not recover from a playback error. Release it and stay silent: the
+     * user asked for background music, so video audio is not restored over the top of it.
+     */
+    private fun handleMusicPlaybackFailed() {
+        Timber.i("MusicPlayer: playback abandoned, staying silent")
+        musicPlayer?.release()
+        musicPlayer = null
     }
 
     private fun loadItem(media: AerialMedia) {
@@ -478,6 +526,9 @@ class ScreenController(
 
         // Images
         if (mediaToLoad.type == AerialMediaType.IMAGE) {
+            // A video that was skipped, trimmed or looping would otherwise keep playing behind the
+            // photo, and its finish callbacks would advance the photo before its timer elapses.
+            videoPlayer.suspendPlayback()
             imagePlayer.setImage(mediaToLoad)
             imageViewBinding.root.visibility = View.VISIBLE
             videoViewBinding.root.visibility = View.INVISIBLE
@@ -489,7 +540,11 @@ class ScreenController(
         }
 
         preloadUpcomingMedia()
-        videoPlayer.start()
+        // Only a video has playback to start here: starting for a photo would resume the video
+        // that was suspended above.
+        if (mediaToLoad.type == AerialMediaType.VIDEO) {
+            videoPlayer.start()
+        }
         prebuildUpcomingPlaylist()
     }
 
@@ -531,22 +586,25 @@ class ScreenController(
                 peekUpcomingMedia()
             }
 
-        if (upcomingMedia.type != AerialMediaType.VIDEO || upcomingMedia.source != AerialMediaSource.YOUTUBE) {
+        if (upcomingMedia == null || upcomingMedia.type != AerialMediaType.VIDEO || upcomingMedia.source != AerialMediaSource.YOUTUBE) {
             return
         }
 
         if (upcomingMedia.metadata.approvedSegmentId.isNotBlank()) {
-            preloadJob = mainScope.launch {
-                try {
-                    kotlinx.coroutines.withTimeout(25_000) {
-                        com.neilturner.aerialviews.providers.curated.CuratedRepository.get(context).preloadPlayback(upcomingMedia)
+            preloadJob =
+                mainScope.launch {
+                    try {
+                        kotlinx.coroutines.withTimeout(25_000) {
+                            com.neilturner.aerialviews.providers.curated.CuratedRepository
+                                .get(context)
+                                .preloadPlayback(upcomingMedia)
+                        }
+                    } catch (exception: kotlinx.coroutines.CancellationException) {
+                        throw exception
+                    } catch (exception: Exception) {
+                        Timber.w(exception, "Catalog stream preload failed for segment=%s", upcomingMedia.metadata.approvedSegmentId)
                     }
-                } catch (exception: kotlinx.coroutines.CancellationException) {
-                    throw exception
-                } catch (exception: Exception) {
-                    Timber.w(exception, "Catalog stream preload failed for segment=%s", upcomingMedia.metadata.approvedSegmentId)
                 }
-            }
             return
         }
 
@@ -617,38 +675,38 @@ class ScreenController(
         }
 
         playlistRefreshJob =
-            mainScope.launch {
-                val refreshedPlaylist =
-                    withContext(Dispatchers.IO) {
-                        runCatching {
+            mainScope
+                .launch {
+                    val refreshedPlaylist =
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                MediaService(context).fetchMedia().mediaPlaylist
+                            }.onFailure { exception ->
+                                Timber.w(exception, "Failed to prebuild next playlist")
+                            }.getOrNull()
+                        } ?: return@launch
 
-                            MediaService(context).fetchMedia().mediaPlaylist
-                        }.onFailure { exception ->
-                            Timber.w(exception, "Failed to prebuild next playlist")
-                        }.getOrNull()
-                    } ?: return@launch
+                    if (refreshedPlaylist.size == 0) {
+                        return@launch
+                    }
 
-                if (refreshedPlaylist.size == 0) {
-                    return@launch
+                    pendingPlaylist = refreshedPlaylist
+                    Timber.i("Prepared next playlist in background: ${refreshedPlaylist.size} items")
+                }.also { job ->
+                    job.invokeOnCompletion {
+                        playlistRefreshJob = null
+                    }
                 }
-
-                pendingPlaylist = refreshedPlaylist
-                Timber.i("Prepared next playlist in background: ${refreshedPlaylist.size} items")
-            }.also { job ->
-                job.invokeOnCompletion {
-                    playlistRefreshJob = null
-                }
-            }
     }
 
-    private fun peekUpcomingMedia(): AerialMedia =
+    private fun peekUpcomingMedia(): AerialMedia? =
         if (playlist.remainingUntilWrap() == 0 && pendingPlaylist != null) {
             pendingPlaylist!!.peekNextItem()
         } else {
             playlist.peekNextItem()
         }
 
-    private fun nextPlaylistItem(avoidSameAs: AerialMedia? = null): AerialMedia {
+    private fun nextPlaylistItem(avoidSameAs: AerialMedia? = null): AerialMedia? {
         if (playlist.remainingUntilWrap() == 0) {
             pendingPlaylist?.let { nextPlaylist ->
                 playlist = nextPlaylist
@@ -657,9 +715,11 @@ class ScreenController(
             }
         }
 
-        var candidate = playlist.nextItem()
+        var candidate = playlist.nextItem() ?: return null
         if (avoidSameAs != null && playlist.size > 1) {
-            val avoidVideoId = avoidSameAs.metadata.exif.description?.takeIf { it.isNotBlank() }
+            val avoidVideoId =
+                avoidSameAs.metadata.exif.description
+                    ?.takeIf { it.isNotBlank() }
             val avoidSegmentId = avoidSameAs.metadata.approvedSegmentId.takeIf { it.isNotBlank() }
             var attempts = 1
             while (attempts < playlist.size &&
@@ -667,9 +727,9 @@ class ScreenController(
                     (avoidSegmentId != null && candidate.metadata.approvedSegmentId == avoidSegmentId) ||
                         (avoidVideoId != null && candidate.metadata.exif.description == avoidVideoId) ||
                         candidate.uri == avoidSameAs.uri
-                    )
+                )
             ) {
-                candidate = playlist.nextItem()
+                candidate = playlist.nextItem() ?: return null
                 attempts++
             }
         }
@@ -689,6 +749,8 @@ class ScreenController(
 
     private fun fadeInNextItem() {
         if (blackOutMode) return
+
+        savePlaybackPosition()
 
         canShowOverlays = false
         var startDelay: Long = 0
@@ -718,7 +780,7 @@ class ScreenController(
         when (overlayVisibilityMode) {
             "ALWAYS_VISIBLE" -> {
                 // Overlays stay visible, no hiding
-                overlayHelper.getOverlaysToFade().forEach { it.alpha = 1f }
+                overlayHelper.getOverlaysToFade().forEach { it.alpha = overlayVisibleAlpha }
                 if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade()) {
                     gradientTopView.alpha = 1f
                 }
@@ -744,7 +806,7 @@ class ScreenController(
 
             "HIDE_AFTER_DELAY" -> {
                 // Show overlays, then hide after delay
-                overlayHelper.getOverlaysToFade().forEach { it.alpha = 1f }
+                overlayHelper.getOverlaysToFade().forEach { it.alpha = overlayVisibleAlpha }
                 if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade()) {
                     gradientTopView.alpha = 1f
                 }
@@ -767,14 +829,35 @@ class ScreenController(
                 }
                 mainScope.launch {
                     delay(overlayDelay.milliseconds)
-                    overlayHelper.getOverlaysToFade().forEach { it.alpha = 1f }
+                    val overlaysToFade = overlayHelper.getOverlaysToFade()
+                    overlaysToFade.forEachIndexed { index, view ->
+                        val animator =
+                            view
+                                .animate()
+                                .alpha(overlayVisibleAlpha)
+                                .setStartDelay(0)
+                                .setDuration(overlayFadeIn)
+                        if (index == overlaysToFade.lastIndex) {
+                            animator.withEndAction { canShowOverlays = true }
+                        }
+                        animator.start()
+                    }
                     if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade()) {
-                        gradientTopView.alpha = 1f
+                        gradientTopView
+                            .animate()
+                            .alpha(1f)
+                            .setStartDelay(0)
+                            .setDuration(overlayFadeIn)
+                            .start()
                     }
                     if (GeneralPrefs.showBottomGradient && overlayHelper.hasBottomOverlaysToFade()) {
-                        gradientBottomView.alpha = 1f
+                        gradientBottomView
+                            .animate()
+                            .alpha(1f)
+                            .setStartDelay(0)
+                            .setDuration(overlayFadeIn)
+                            .start()
                     }
-                    canShowOverlays = true
                 }
             }
         }
@@ -810,8 +893,14 @@ class ScreenController(
         val nextMedia =
             when {
                 wasExplicitSkip && previousItem -> playlist.previousItem()
-                !wasExplicitSkip && GeneralPrefs.loopUntilSkipped && currentMedia != null && currentMedia!!.metadata.approvedSegmentId.isBlank() -> currentMedia!!
+
+                !wasExplicitSkip && GeneralPrefs.loopUntilSkipped && currentMedia != null &&
+                    currentMedia!!.metadata.approvedSegmentId.isBlank() -> currentMedia!!
+
                 else -> nextPlaylistItem(avoidSameAs = if (wasExplicitSkip) currentMedia else null)
+            } ?: run {
+                showLoadingError()
+                return
             }
         explicitSkip = false
         previousItem = false
@@ -830,7 +919,7 @@ class ScreenController(
                 if (!blackOutMode) {
                     Timber.i("Preparing next media during fade-out: %s", nextMedia.uri)
                     videoViewBinding.root.visibility = View.INVISIBLE
-                    videoViewBinding.videoPlayer.stop(skipped = wasExplicitSkip)
+                    videoViewBinding.videoPlayer.suspendPlayback(skipped = wasExplicitSkip)
 
                     imageViewBinding.root.visibility = View.INVISIBLE
                     imageViewBinding.imagePlayer.stop()
@@ -860,12 +949,15 @@ class ScreenController(
         loadingText.text = resources.getString(R.string.loading_error)
         if (YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
             mainScope.launch {
-                loadingText.text = runCatching { com.neilturner.aerialviews.providers.curated.CuratedRepository.get(context).unavailableMessage() }
-                    .getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
+                loadingText.text =
+                    runCatching {
+                        com.neilturner.aerialviews.providers.curated.CuratedRepository
+                            .get(context)
+                            .unavailableMessage()
+                    }.getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
             }
         }
         loadingSpinner.visibility = View.GONE
-
     }
 
     private fun hideOverlays(delay: Long = 0L) {
@@ -920,6 +1012,12 @@ class ScreenController(
         overlayHelper.findOverlay<WeatherForecastOverlay>().forEach { it.isHidden = hidden }
     }
 
+    private fun renderMetadataOverlays(state: OverlayUiState) {
+        overlayHelper.findOverlay<MetadataOverlay>().forEach { overlay ->
+            state.metadata[overlay.type]?.let { overlay.render(it, videoPlayer) }
+        }
+    }
+
     fun showOverlays() {
         // Only allow reveal when overlays can be hidden
         if (overlayVisibilityMode == "ALWAYS_VISIBLE") return
@@ -945,7 +1043,7 @@ class ScreenController(
             val animator =
                 view
                     .animate()
-                    .alpha(1f)
+                    .alpha(overlayVisibleAlpha)
                     .setStartDelay(0)
                     .setDuration(overlayFadeIn)
 
@@ -976,19 +1074,32 @@ class ScreenController(
     }
 
     private fun loadNextItem(previous: Boolean = false) {
+        if (!this::playlist.isInitialized || playlist.size == 0) {
+            Timber.w("ScreenController: Cannot load an item from an empty playlist")
+            showLoadingError()
+            return
+        }
+
         val media =
             if (previous) {
                 playlist.previousItem()
             } else {
                 playlist.nextItem()
             }
+
+        if (media == null) {
+            Timber.e("ScreenController: Playlist could not supply an item")
+            showLoadingError()
+            return
+        }
+
         loadItem(media)
-        savePlaybackPosition()
     }
 
     private fun savePlaybackPosition() {
         if (this::playlist.isInitialized && GeneralPrefs.playlistCache) {
             mainScope.launch {
+                Timber.d("PlaylistCache: Saving playback position: ${playlist.currentPosition}")
                 cacheRepository.saveMediaPosition(playlist.currentPosition)
             }
         }
@@ -1017,13 +1128,16 @@ class ScreenController(
         }
         RefreshRateHelper.restoreOriginalMode(context)
         overlayEventBridge.stop()
+        // Release before detaching: View.removeCallbacks() does nothing once mAttachInfo is null,
+        // which would leave pending delayed messages holding the view and the Activity alive.
+        videoPlayer.release()
         // Remove video view from parent to break context reference chain
         val videoParent = videoViewBinding.root.parent as? ViewGroup
         videoParent?.removeView(videoViewBinding.root)
-        videoPlayer.release()
         imagePlayer.release()
-        ktorServer?.stop()
+        KtorServer.stop()
         nowPlayingService?.stop()
+        sonosService?.stop()
         weatherService?.stop()
         musicPlayer?.pause()
         musicPlayer?.release()
@@ -1158,9 +1272,27 @@ class ScreenController(
     }
 
     fun toggleLooping() {
-        GeneralPrefs.loopUntilSkipped = !GeneralPrefs.loopUntilSkipped
-        val message = if (GeneralPrefs.loopUntilSkipped) "Looping enabled" else "Looping disabled"
+        loopUntilSkipped = !loopUntilSkipped
+        // Persist the toggle so the player and the next launch agree on the current state
+        GeneralPrefs.loopUntilSkipped = loopUntilSkipped
+        videoPlayer.refreshFinishTimer()
+        val message =
+            if (loopUntilSkipped) {
+                resources.getString(
+                    R.string.playlist_loop_enabled,
+                )
+            } else {
+                resources.getString(R.string.playlist_loop_disabled)
+            }
         NotificationHelper.show(notificationContainer, message)
+    }
+
+    fun restartVideo() {
+        if (blackOutMode) return
+        if (currentMedia?.type != AerialMediaType.VIDEO) return
+        // Restart resumes playback, so clear any paused state
+        if (isPaused) resumeMedia()
+        videoPlayer.restart()
     }
 
     fun increaseBrightness() = changeBrightness(true)
@@ -1195,11 +1327,12 @@ class ScreenController(
         }
 
         // Show notification
-        NotificationHelper.show(notificationContainer, "Brightness: $newBrightness%")
+        NotificationHelper.show(notificationContainer, resources.getString(R.string.brightness_notification, newBrightness))
     }
 
     fun toggleMute() {
         videoPlayer.toggleMute()
+        userMutedVideo = videoPlayer.mutedState
     }
 
     private fun pauseMedia() {
@@ -1249,6 +1382,8 @@ class ScreenController(
     private fun handleError() {
         if (blackOutMode) return
 
+        recreateVideoPlayer()
+
         mainScope.launch {
             delay(ERROR_DELAY.milliseconds)
             if (loadingView.isVisible) {
@@ -1260,6 +1395,34 @@ class ScreenController(
         }
     }
 
+    private fun installVideoView(
+        root: View,
+        visibility: Int = View.VISIBLE,
+    ) {
+        videoViewBinding = VideoViewBinding.bind(root)
+        videoViewBinding.root.setBackgroundColor(backgroundVideosColour)
+        videoViewBinding.root.visibility = visibility
+        videoPlayer = videoViewBinding.videoPlayer
+        videoPlayer.setOnPlayerListener(this)
+        videoPlayer.setMuteState(forcedMuteVideo, userMutedVideo)
+    }
+
+    private fun recreateVideoPlayer() {
+        val oldRoot = videoViewBinding.root
+        val videoParent = oldRoot.parent as? ViewGroup ?: return
+        val index = videoParent.indexOfChild(oldRoot)
+        val previousVisibility = oldRoot.visibility
+        videoPlayer.release()
+        videoParent.removeView(oldRoot)
+
+        val replacement = LayoutInflater.from(context).inflate(R.layout.video_view, videoParent, false)
+        videoParent.addView(replacement, index)
+        installVideoView(replacement, previousVisibility)
+
+        // The metadata overlays hold a reference to the old player for POI timings.
+        renderMetadataOverlays(overlayStateStore.uiState.value)
+    }
+
     private fun handlePlaybackSpeedChanged() {
         val message = resources.getString(R.string.playlist_playback_speed_changed, GeneralPrefs.playbackSpeed + "x")
         NotificationHelper.show(notificationContainer, message)
@@ -1267,10 +1430,14 @@ class ScreenController(
 
     override fun onVideoPlaybackSpeedChanged() = handlePlaybackSpeedChanged()
 
-    override fun onVideoAlmostFinished() = fadeOutCurrentItem()
+    override fun onVideoAlmostFinished() {
+        // A video can still report a finish after the screen has moved on to a photo.
+        if (!PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
+        fadeOutCurrentItem()
+    }
 
     override fun onVideoPrepared() {
-        if (blackOutMode) return
+        if (blackOutMode || !PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
 
         if (waitingForTransitionBlackout) {
             pendingFadeInAfterTransition = true
@@ -1286,22 +1453,31 @@ class ScreenController(
             val result = withContext(Dispatchers.IO) { MediaService(context).fetchMedia() }
             if (result.mediaPlaylist.size > 0) {
                 playlist = result.mediaPlaylist
-                loadItem(playlist.nextItem())
+                loadNextItem()
             } else {
                 videoPlayer.stop()
                 videoViewBinding.root.visibility = View.INVISIBLE
                 loadingView.visibility = View.VISIBLE
-                loadingText.text = runCatching { com.neilturner.aerialviews.providers.curated.CuratedRepository.get(context).unavailableMessage() }
-                    .getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
+                loadingText.text =
+                    runCatching {
+                        com.neilturner.aerialviews.providers.curated.CuratedRepository
+                            .get(context)
+                            .unavailableMessage()
+                    }.getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
                 loadingSpinner.visibility = View.GONE
             }
         }
     }
 
-    override fun onVideoError() = handleError()
+    override fun onVideoError() {
+        // A late error from a video must not skip the photo that replaced it.
+        if (!PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
+        handleError()
+    }
 
     override fun onVideoMetadataExtracted(metadata: ExtractedVideoMetadata) {
-        val media = currentMedia ?: return
+        // A late metadata report from the previous video must not overwrite the photo's details.
+        val media = currentMedia?.takeIf { PlaybackCallbacks.videoEventAppliesTo(it.type) } ?: return
         Timber.i("Video metadata: %s", formatVideoMetadataForLog(metadata))
         val changed = applyVideoMetadataToMedia(media, metadata)
 
@@ -1349,12 +1525,16 @@ class ScreenController(
                     videoSelection = GeneralPrefs.overlayMetadata1Videos,
                     videoFolderDepth = GeneralPrefs.overlayMetadata1VideosFolderLevel.toIntOrNull() ?: 1,
                     videoLocationType =
-                        GeneralPrefs.overlayMetadata1VideosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                        GeneralPrefs.overlayMetadata1VideosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
                     photoSelection = GeneralPrefs.overlayMetadata1Photos,
                     photoFolderDepth = GeneralPrefs.overlayMetadata1PhotosFolderLevel.toIntOrNull() ?: 1,
                     photoLocationType =
-                        GeneralPrefs.overlayMetadata1PhotosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
-                    photoDateType = GeneralPrefs.overlayMetadata1PhotosDateType ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
+                        GeneralPrefs.overlayMetadata1PhotosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                    photoDateType =
+                        GeneralPrefs.overlayMetadata1PhotosDateType
+                            ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
                     photoDateCustom = GeneralPrefs.overlayMetadata1PhotosDateCustom,
                 )
             }
@@ -1364,12 +1544,16 @@ class ScreenController(
                     videoSelection = GeneralPrefs.overlayMetadata2Videos,
                     videoFolderDepth = GeneralPrefs.overlayMetadata2VideosFolderLevel.toIntOrNull() ?: 1,
                     videoLocationType =
-                        GeneralPrefs.overlayMetadata2VideosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                        GeneralPrefs.overlayMetadata2VideosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
                     photoSelection = GeneralPrefs.overlayMetadata2Photos,
                     photoFolderDepth = GeneralPrefs.overlayMetadata2PhotosFolderLevel.toIntOrNull() ?: 1,
                     photoLocationType =
-                        GeneralPrefs.overlayMetadata2PhotosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
-                    photoDateType = GeneralPrefs.overlayMetadata2PhotosDateType ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
+                        GeneralPrefs.overlayMetadata2PhotosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                    photoDateType =
+                        GeneralPrefs.overlayMetadata2PhotosDateType
+                            ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
                     photoDateCustom = GeneralPrefs.overlayMetadata2PhotosDateCustom,
                 )
             }
@@ -1379,12 +1563,16 @@ class ScreenController(
                     videoSelection = GeneralPrefs.overlayMetadata3Videos,
                     videoFolderDepth = GeneralPrefs.overlayMetadata3VideosFolderLevel.toIntOrNull() ?: 1,
                     videoLocationType =
-                        GeneralPrefs.overlayMetadata3VideosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                        GeneralPrefs.overlayMetadata3VideosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
                     photoSelection = GeneralPrefs.overlayMetadata3Photos,
                     photoFolderDepth = GeneralPrefs.overlayMetadata3PhotosFolderLevel.toIntOrNull() ?: 1,
                     photoLocationType =
-                        GeneralPrefs.overlayMetadata3PhotosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
-                    photoDateType = GeneralPrefs.overlayMetadata3PhotosDateType ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
+                        GeneralPrefs.overlayMetadata3PhotosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                    photoDateType =
+                        GeneralPrefs.overlayMetadata3PhotosDateType
+                            ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
                     photoDateCustom = GeneralPrefs.overlayMetadata3PhotosDateCustom,
                 )
             }
@@ -1394,12 +1582,16 @@ class ScreenController(
                     videoSelection = GeneralPrefs.overlayMetadata4Videos,
                     videoFolderDepth = GeneralPrefs.overlayMetadata4VideosFolderLevel.toIntOrNull() ?: 1,
                     videoLocationType =
-                        GeneralPrefs.overlayMetadata4VideosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                        GeneralPrefs.overlayMetadata4VideosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
                     photoSelection = GeneralPrefs.overlayMetadata4Photos,
                     photoFolderDepth = GeneralPrefs.overlayMetadata4PhotosFolderLevel.toIntOrNull() ?: 1,
                     photoLocationType =
-                        GeneralPrefs.overlayMetadata4PhotosLocationType ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
-                    photoDateType = GeneralPrefs.overlayMetadata4PhotosDateType ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
+                        GeneralPrefs.overlayMetadata4PhotosLocationType
+                            ?: com.neilturner.aerialviews.models.enums.LocationType.CITY_COUNTRY,
+                    photoDateType =
+                        GeneralPrefs.overlayMetadata4PhotosDateType
+                            ?: com.neilturner.aerialviews.models.enums.DateType.COMPACT,
                     photoDateCustom = GeneralPrefs.overlayMetadata4PhotosDateCustom,
                 )
             }
@@ -1423,12 +1615,7 @@ class ScreenController(
     }
 
     private fun renderOverlayState(state: OverlayUiState) {
-        overlayHelper.findOverlay<MetadataOverlay>().forEach { overlay ->
-            val locationState = state.metadata[overlay.type]
-            if (locationState != null) {
-                overlay.render(locationState, videoPlayer)
-            }
-        }
+        renderMetadataOverlays(state)
 
         overlayHelper.findOverlay<NowPlayingOverlay>().forEach {
             it.render(state.nowPlaying)
@@ -1455,6 +1642,7 @@ class ScreenController(
         const val TINY_PLAYLIST_PREBUILD_COOLDOWN_MS: Long = 60_000
         const val LOADING_FADE_OUT: Long = 300 // Fade out loading text
         const val LOADING_DELAY: Long = 100 // Delay before fading out loading view
-        const val ERROR_DELAY: Long = 2000 // Delay before loading next item, after error
+        const val ERROR_DELAY: Long = 1000 // Delay before loading next item, after error
+        const val CACHE_RESUME_DELAY: Long = 1000 // Delay before starting playback when restoring from cache
     }
 }

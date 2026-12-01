@@ -1,8 +1,5 @@
 package com.neilturner.aerialviews.providers.curated
 
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.util.zip.GZIPOutputStream
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,11 +11,16 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.GZIPOutputStream
 
 class YouTubeCatalogReviewedSegmentTest {
-    private fun gzip(bytes: ByteArray): ByteArray = ByteArrayOutputStream().apply {
-        GZIPOutputStream(this).use { it.write(bytes) }
-    }.toByteArray()
+    private fun gzip(bytes: ByteArray): ByteArray =
+        ByteArrayOutputStream()
+            .apply {
+                GZIPOutputStream(this).use { it.write(bytes) }
+            }.toByteArray()
 
     private fun buildGeneration(
         rows: List<JsonObject>,
@@ -28,26 +30,29 @@ class YouTubeCatalogReviewedSegmentTest {
         val gzipBytes = gzip(catalogBytes)
         val generation = ApprovedCatalog.sha256(catalogBytes)
         val gzipHash = ApprovedCatalog.sha256(gzipBytes)
-        val evidenceObj = buildJsonObject {
-            put("segments", JsonObject(evidenceEntries))
-            put("revocations", buildJsonArray { })
-        }
+        val evidenceObj =
+            buildJsonObject {
+                put("segments", JsonObject(evidenceEntries))
+                put("revocations", buildJsonArray { })
+            }
         val evidenceBytes = evidenceObj.toString().toByteArray()
         val evidenceHash = ApprovedCatalog.sha256(evidenceBytes)
         val evidenceFile = "evidence/$evidenceHash.json"
-        val manifestBytes = buildJsonObject {
-            put("generation", generation)
-            put("catalog_sha256", generation)
-            put("gzip_sha256", gzipHash)
-            put("evidence_sha256", evidenceHash)
-            put("evidence_file", evidenceFile)
-            put("entries", rows.size)
-        }.toString().toByteArray()
-        val files = mapOf(
-            "generations/$generation/catalog.json" to catalogBytes,
-            "generations/$generation/catalog.gzip" to gzipBytes,
-            evidenceFile to evidenceBytes,
-        )
+        val manifestBytes =
+            buildJsonObject {
+                put("generation", generation)
+                put("catalog_sha256", generation)
+                put("gzip_sha256", gzipHash)
+                put("evidence_sha256", evidenceHash)
+                put("evidence_file", evidenceFile)
+                put("entries", rows.size)
+            }.toString().toByteArray()
+        val files =
+            mapOf(
+                "generations/$generation/catalog.json" to catalogBytes,
+                "generations/$generation/catalog.gzip" to gzipBytes,
+                evidenceFile to evidenceBytes,
+            )
         return manifestBytes to files
     }
 
@@ -59,48 +64,53 @@ class YouTubeCatalogReviewedSegmentTest {
         freezeClean: Boolean = true,
         montageClean: Boolean = true,
         reviewMethod: String = "local_audit+ffmpeg_window_check",
-    ): JsonObject = buildJsonObject {
-        put("status", "REVIEWED_SEGMENT")
-        put("videoId", videoId)
-        put("startMs", startMs)
-        put("endMs", endMs)
-        put("themes", JsonArray(themes.map { JsonPrimitive(it) }))
-        put("review_method", reviewMethod)
-        put(
-            "checks",
-            buildJsonObject {
-                put("freeze_clean", freezeClean)
-                put("montage_clean", montageClean)
-                put("speech_free", true)
-            },
-        )
-    }
+    ): JsonObject =
+        buildJsonObject {
+            put("status", "REVIEWED_SEGMENT")
+            put("videoId", videoId)
+            put("startMs", startMs)
+            put("endMs", endMs)
+            put("themes", JsonArray(themes.map { JsonPrimitive(it) }))
+            put("review_method", reviewMethod)
+            put(
+                "checks",
+                buildJsonObject {
+                    put("freeze_clean", freezeClean)
+                    put("montage_clean", montageClean)
+                    put("speech_free", true)
+                },
+            )
+        }
 
     @Test
     fun `reviewed segments are admitted when yt_approved_only is enabled while legacy rows are excluded`() {
-        val reviewedRow = buildJsonObject {
-            put("videoId", "EColTNIbOko")
-            put("title", "Forests from Above")
-            put("theme", "FOREST,DRONE")
-            put("startMs", 30_000L)
-            put("endMs", 330_000L)
-        }
-        val legacyRow = buildJsonObject {
-            put("videoId", "5MtaQzFseho")
-            put("title", "Legacy Norway")
-            put("theme", "NATURE")
-            put("startMs", 0L)
-            put("endMs", 300_000L)
-        }
+        val reviewedRow =
+            buildJsonObject {
+                put("videoId", "EColTNIbOko")
+                put("title", "Forests from Above")
+                put("theme", "FOREST,DRONE")
+                put("startMs", 30_000L)
+                put("endMs", 330_000L)
+            }
+        val legacyRow =
+            buildJsonObject {
+                put("videoId", "5MtaQzFseho")
+                put("title", "Legacy Norway")
+                put("theme", "NATURE")
+                put("startMs", 0L)
+                put("endMs", 300_000L)
+            }
         val reviewedId = YouTubeCatalog.segmentId("EColTNIbOko", 30_000L, 330_000L)
         val legacyId = YouTubeCatalog.segmentId("5MtaQzFseho", 0L, 300_000L)
-        val (manifestBytes, files) = buildGeneration(
-            rows = listOf(reviewedRow, legacyRow),
-            evidenceEntries = mapOf(
-                reviewedId to reviewedProof("EColTNIbOko", 30_000L, 330_000L, listOf("FOREST", "DRONE")),
-                legacyId to buildJsonObject { put("status", "LEGACY_REVIEW_REQUIRED") },
-            ),
-        )
+        val (manifestBytes, files) =
+            buildGeneration(
+                rows = listOf(reviewedRow, legacyRow),
+                evidenceEntries =
+                    mapOf(
+                        reviewedId to reviewedProof("EColTNIbOko", 30_000L, 330_000L, listOf("FOREST", "DRONE")),
+                        legacyId to buildJsonObject { put("status", "LEGACY_REVIEW_REQUIRED") },
+                    ),
+            )
 
         val catalog = YouTubeCatalog.readGeneration(manifestBytes) { files.getValue(it) }
         assertEquals(2, catalog.segments.size)
@@ -115,23 +125,26 @@ class YouTubeCatalogReviewedSegmentTest {
 
     @Test
     fun `catalog parser stays forward compatible with optional future fields like audioLufs and maxSdrHeight`() {
-        val futureRow = buildJsonObject {
-            put("videoId", "hIwyUDzpYfo")
-            put("title", "Earth From Space")
-            put("theme", "SPACE")
-            put("startMs", 15_000L)
-            put("endMs", 255_000L)
-            put("audioLufs", -24.0)
-            put("maxSdrHeight", 2160)
-            put("futureObject", buildJsonObject { put("nested", true) })
-        }
+        val futureRow =
+            buildJsonObject {
+                put("videoId", "hIwyUDzpYfo")
+                put("title", "Earth From Space")
+                put("theme", "SPACE")
+                put("startMs", 15_000L)
+                put("endMs", 255_000L)
+                put("audioLufs", -24.0)
+                put("maxSdrHeight", 2160)
+                put("futureObject", buildJsonObject { put("nested", true) })
+            }
         val segId = YouTubeCatalog.segmentId("hIwyUDzpYfo", 15_000L, 255_000L)
-        val (manifestBytes, files) = buildGeneration(
-            rows = listOf(futureRow),
-            evidenceEntries = mapOf(
-                segId to reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE")),
-            ),
-        )
+        val (manifestBytes, files) =
+            buildGeneration(
+                rows = listOf(futureRow),
+                evidenceEntries =
+                    mapOf(
+                        segId to reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE")),
+                    ),
+            )
 
         val catalog = YouTubeCatalog.readGeneration(manifestBytes) { files.getValue(it) }
         assertEquals(1, catalog.segments.size)
@@ -140,23 +153,25 @@ class YouTubeCatalogReviewedSegmentTest {
 
     @Test
     fun `reviewed segment proof rejects failed freeze or montage check, mismatched bounds, or invalid themes`() {
-        val row = buildJsonObject {
-            put("videoId", "hIwyUDzpYfo")
-            put("title", "Earth From Space")
-            put("theme", "SPACE")
-            put("startMs", 15_000L)
-            put("endMs", 255_000L)
-        }
+        val row =
+            buildJsonObject {
+                put("videoId", "hIwyUDzpYfo")
+                put("title", "Earth From Space")
+                put("theme", "SPACE")
+                put("startMs", 15_000L)
+                put("endMs", 255_000L)
+            }
         val segId = YouTubeCatalog.segmentId("hIwyUDzpYfo", 15_000L, 255_000L)
 
-        val badProofs = listOf(
-            reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE"), freezeClean = false),
-            reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE"), montageClean = false),
-            reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE"), reviewMethod = "  "),
-            reviewedProof("hIwyUDzpYfo", 16_000L, 255_000L, listOf("SPACE")),
-            reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("NATURE")),
-            reviewedProof("OTHER123456", 15_000L, 255_000L, listOf("SPACE")),
-        )
+        val badProofs =
+            listOf(
+                reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE"), freezeClean = false),
+                reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE"), montageClean = false),
+                reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE"), reviewMethod = "  "),
+                reviewedProof("hIwyUDzpYfo", 16_000L, 255_000L, listOf("SPACE")),
+                reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("NATURE")),
+                reviewedProof("OTHER123456", 15_000L, 255_000L, listOf("SPACE")),
+            )
 
         for (badProof in badProofs) {
             val (manifestBytes, files) = buildGeneration(listOf(row), mapOf(segId to badProof))
@@ -168,43 +183,49 @@ class YouTubeCatalogReviewedSegmentTest {
 
     @Test
     fun `reviewed segment rejects sub-180s bounds and overlapping segments on same video`() {
-        val shortRow = buildJsonObject {
-            put("videoId", "hIwyUDzpYfo")
-            put("title", "Too Short")
-            put("theme", "SPACE")
-            put("startMs", 0L)
-            put("endMs", 179_999L)
-        }
+        val shortRow =
+            buildJsonObject {
+                put("videoId", "hIwyUDzpYfo")
+                put("title", "Too Short")
+                put("theme", "SPACE")
+                put("startMs", 0L)
+                put("endMs", 179_999L)
+            }
         val shortId = YouTubeCatalog.segmentId("hIwyUDzpYfo", 0L, 179_999L)
-        val (shortManifest, shortFiles) = buildGeneration(
-            listOf(shortRow),
-            mapOf(shortId to reviewedProof("hIwyUDzpYfo", 0L, 179_999L, listOf("SPACE"))),
-        )
+        val (shortManifest, shortFiles) =
+            buildGeneration(
+                listOf(shortRow),
+                mapOf(shortId to reviewedProof("hIwyUDzpYfo", 0L, 179_999L, listOf("SPACE"))),
+            )
         assertThrows(IllegalArgumentException::class.java) {
             YouTubeCatalog.readGeneration(shortManifest) { shortFiles.getValue(it) }
         }
 
-        val overlapA = buildJsonObject {
-            put("videoId", "hIwyUDzpYfo")
-            put("title", "Space A")
-            put("theme", "SPACE")
-            put("startMs", 0L)
-            put("endMs", 300_000L)
-        }
-        val overlapB = buildJsonObject {
-            put("videoId", "hIwyUDzpYfo")
-            put("title", "Space B")
-            put("theme", "SPACE")
-            put("startMs", 250_000L)
-            put("endMs", 550_000L)
-        }
-        val (overlapManifest, overlapFiles) = buildGeneration(
-            listOf(overlapA, overlapB),
-            mapOf(
-                YouTubeCatalog.segmentId("hIwyUDzpYfo", 0L, 300_000L) to reviewedProof("hIwyUDzpYfo", 0L, 300_000L, listOf("SPACE")),
-                YouTubeCatalog.segmentId("hIwyUDzpYfo", 250_000L, 550_000L) to reviewedProof("hIwyUDzpYfo", 250_000L, 550_000L, listOf("SPACE")),
-            ),
-        )
+        val overlapA =
+            buildJsonObject {
+                put("videoId", "hIwyUDzpYfo")
+                put("title", "Space A")
+                put("theme", "SPACE")
+                put("startMs", 0L)
+                put("endMs", 300_000L)
+            }
+        val overlapB =
+            buildJsonObject {
+                put("videoId", "hIwyUDzpYfo")
+                put("title", "Space B")
+                put("theme", "SPACE")
+                put("startMs", 250_000L)
+                put("endMs", 550_000L)
+            }
+        val (overlapManifest, overlapFiles) =
+            buildGeneration(
+                listOf(overlapA, overlapB),
+                mapOf(
+                    YouTubeCatalog.segmentId("hIwyUDzpYfo", 0L, 300_000L) to reviewedProof("hIwyUDzpYfo", 0L, 300_000L, listOf("SPACE")),
+                    YouTubeCatalog.segmentId("hIwyUDzpYfo", 250_000L, 550_000L) to
+                        reviewedProof("hIwyUDzpYfo", 250_000L, 550_000L, listOf("SPACE")),
+                ),
+            )
         assertThrows(IllegalArgumentException::class.java) {
             YouTubeCatalog.readGeneration(overlapManifest) { overlapFiles.getValue(it) }
         }
@@ -212,18 +233,24 @@ class YouTubeCatalogReviewedSegmentTest {
 
     @Test
     fun `bundled catalog assets validate generation checksums evidence and reviewed segments`() {
-        val root = listOf(File("src/main/assets/youtube_catalog"), File("app/src/main/assets/youtube_catalog"))
-            .first { it.isDirectory }
+        val root =
+            listOf(File("src/main/assets/youtube_catalog"), File("app/src/main/assets/youtube_catalog"))
+                .first { it.isDirectory }
         val manifestBytes = File(root, "current.json").readBytes()
         val catalog = YouTubeCatalog.readGeneration(manifestBytes) { path -> File(root, path).readBytes() }
         assertEquals(264, catalog.segments.size)
         assertEquals(229, catalog.sources.size)
         assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" && !it.legacyShort })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:lJ4dl7dKUng" })
-        assertTrue(File(root, "catalog.json").readBytes().contentEquals(
-            File(root, "generations/${YouTubeCatalog.parse(File(root, "catalog.json").readBytes()).let {
-                ApprovedCatalog.sha256(File(root, "catalog.json").readBytes())
-            }}/catalog.json").readBytes(),
-        ))
+        assertTrue(
+            File(root, "catalog.json").readBytes().contentEquals(
+                File(
+                    root,
+                    "generations/${YouTubeCatalog.parse(File(root, "catalog.json").readBytes()).let {
+                        ApprovedCatalog.sha256(File(root, "catalog.json").readBytes())
+                    }}/catalog.json",
+                ).readBytes(),
+            ),
+        )
     }
 }

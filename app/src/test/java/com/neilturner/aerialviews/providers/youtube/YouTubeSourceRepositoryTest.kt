@@ -7,10 +7,10 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -33,75 +33,77 @@ internal class YouTubeSourceRepositoryTest {
 
     @Test
     @DisplayName("Should invalidate cached stream URLs when YouTube quality target changes")
-    fun preloadingInvalidatesStreamUrlsWhenQualityChanges() = runTest {
-        val now = System.currentTimeMillis()
-        val cacheDao = FakeYouTubeCacheDao(buildEntries(now))
-        val watchHistoryDao = FakeYouTubeWatchHistoryDao()
-        val sharedPreferences =
-            InMemorySharedPreferences(
-                mutableMapOf(
-                    YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE to streamSignature("1080p"),
-                    YouTubeSourceRepository.KEY_QUALITY to "2160p",
-                ),
+    fun preloadingInvalidatesStreamUrlsWhenQualityChanges() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val cacheDao = FakeYouTubeCacheDao(buildEntries(now))
+            val watchHistoryDao = FakeYouTubeWatchHistoryDao()
+            val sharedPreferences =
+                InMemorySharedPreferences(
+                    mutableMapOf(
+                        YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE to streamSignature("1080p"),
+                        YouTubeSourceRepository.KEY_QUALITY to "2160p",
+                    ),
+                )
+
+            val context = mockk<Context>()
+
+            val repository =
+                YouTubeSourceRepository(
+                    context = context,
+                    cacheDao = cacheDao,
+                    watchHistoryDao = watchHistoryDao,
+                    sharedPreferences = sharedPreferences,
+                )
+
+            repository.preloadVideoPlayback("invalid")
+            val cachedEntries = cacheDao.getAllGood()
+
+            assertTrue(cachedEntries.isNotEmpty())
+            assertTrue(cachedEntries.all { it.streamUrl.isBlank() })
+            assertEquals(cacheDao.countGoodEntries(), cacheDao.invalidatedStreamUrlCount)
+            assertEquals(
+                streamSignature("2160p"),
+                sharedPreferences.getString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, null),
             )
-
-        val context = mockk<Context>()
-
-        val repository =
-            YouTubeSourceRepository(
-                context = context,
-                cacheDao = cacheDao,
-                watchHistoryDao = watchHistoryDao,
-                sharedPreferences = sharedPreferences,
-            )
-
-        repository.preloadVideoPlayback("invalid")
-        val cachedEntries = cacheDao.getAllGood()
-
-        assertTrue(cachedEntries.isNotEmpty())
-        assertTrue(cachedEntries.all { it.streamUrl.isBlank() })
-        assertEquals(cacheDao.countGoodEntries(), cacheDao.invalidatedStreamUrlCount)
-        assertEquals(
-            streamSignature("2160p"),
-            sharedPreferences.getString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, null),
-        )
-    }
+        }
 
     @Test
     @DisplayName("Should invalidate cached stream URLs when the stream selection strategy changes")
-    fun preloadingInvalidatesStreamUrlsWhenStrategyChanges() = runTest {
-        val now = System.currentTimeMillis()
-        val cacheDao = FakeYouTubeCacheDao(buildEntries(now))
-        val watchHistoryDao = FakeYouTubeWatchHistoryDao()
-        val sharedPreferences =
-            InMemorySharedPreferences(
-                mutableMapOf(
-                    YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE to "2160p|videoOnly=true",
-                    YouTubeSourceRepository.KEY_QUALITY to "2160p",
-                ),
+    fun preloadingInvalidatesStreamUrlsWhenStrategyChanges() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val cacheDao = FakeYouTubeCacheDao(buildEntries(now))
+            val watchHistoryDao = FakeYouTubeWatchHistoryDao()
+            val sharedPreferences =
+                InMemorySharedPreferences(
+                    mutableMapOf(
+                        YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE to "2160p|videoOnly=true",
+                        YouTubeSourceRepository.KEY_QUALITY to "2160p",
+                    ),
+                )
+
+            val context = mockk<Context>()
+
+            val repository =
+                YouTubeSourceRepository(
+                    context = context,
+                    cacheDao = cacheDao,
+                    watchHistoryDao = watchHistoryDao,
+                    sharedPreferences = sharedPreferences,
+                )
+
+            repository.preloadVideoPlayback("invalid")
+            val cachedEntries = cacheDao.getAllGood()
+
+            assertTrue(cachedEntries.isNotEmpty())
+            assertTrue(cachedEntries.all { it.streamUrl.isBlank() })
+            assertEquals(cacheDao.countGoodEntries(), cacheDao.invalidatedStreamUrlCount)
+            assertEquals(
+                streamSignature("2160p"),
+                sharedPreferences.getString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, null),
             )
-
-        val context = mockk<Context>()
-
-        val repository =
-            YouTubeSourceRepository(
-                context = context,
-                cacheDao = cacheDao,
-                watchHistoryDao = watchHistoryDao,
-                sharedPreferences = sharedPreferences,
-            )
-
-        repository.preloadVideoPlayback("invalid")
-        val cachedEntries = cacheDao.getAllGood()
-
-        assertTrue(cachedEntries.isNotEmpty())
-        assertTrue(cachedEntries.all { it.streamUrl.isBlank() })
-        assertEquals(cacheDao.countGoodEntries(), cacheDao.invalidatedStreamUrlCount)
-        assertEquals(
-            streamSignature("2160p"),
-            sharedPreferences.getString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, null),
-        )
-    }
+        }
 
     @Test
     @DisplayName("insertIgnore preserves the stored row on conflict")
@@ -207,22 +209,23 @@ internal class YouTubeSourceRepositoryTest {
         "$quality|videoOnly=true|selector=v${YouTubeSourceRepository.STREAM_SELECTION_STRATEGY_VERSION}"
 
     private fun buildEntries(now: Long): MutableList<YouTubeCacheEntity> =
-        (1..200).map { index ->
-            YouTubeCacheEntity(
-                videoId = "video$index",
-                videoPageUrl = "https://www.youtube.com/watch?v=video$index",
-                streamUrl = "https://cdn.example.com/video$index.mp4",
-                title = "Ambient nature video $index",
-                uploaderName = "channel$index",
-                durationSeconds = 600,
-                categoryKey = "nature",
-                streamUrlExpiresAt = now + 86_400_000L,
-                searchCachedAt = now,
-                searchQuery = "4K aerial nature ambient",
-                isBad = false,
-                lastPlayedAt = 0L,
-            )
-        }.toMutableList()
+        (1..200)
+            .map { index ->
+                YouTubeCacheEntity(
+                    videoId = "video$index",
+                    videoPageUrl = "https://www.youtube.com/watch?v=video$index",
+                    streamUrl = "https://cdn.example.com/video$index.mp4",
+                    title = "Ambient nature video $index",
+                    uploaderName = "channel$index",
+                    durationSeconds = 600,
+                    categoryKey = "nature",
+                    streamUrlExpiresAt = now + 86_400_000L,
+                    searchCachedAt = now,
+                    searchQuery = "4K aerial nature ambient",
+                    isBad = false,
+                    lastPlayedAt = 0L,
+                )
+            }.toMutableList()
 
     private fun freshPrefs(): InMemorySharedPreferences =
         InMemorySharedPreferences(
@@ -249,5 +252,4 @@ internal class YouTubeSourceRepositoryTest {
             return YouTubePlaybackUrls(videoUrl = "https://cdn.example.com/$videoId.mp4")
         }
     }
-
 }

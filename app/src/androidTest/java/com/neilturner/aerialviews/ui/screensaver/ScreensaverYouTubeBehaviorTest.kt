@@ -10,13 +10,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
-import kotlin.math.roundToLong
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import timber.log.Timber
+import kotlin.math.roundToLong
 
 @RunWith(AndroidJUnit4::class)
 class ScreensaverYouTubeBehaviorTest {
@@ -47,12 +47,13 @@ class ScreensaverYouTubeBehaviorTest {
     @Test
     fun dpadRightAdvancesToDifferentYouTubeVideoWithinReasonableTime() {
         ActivityScenario.launch(TestActivity::class.java).use { scenario ->
-            val initialSnapshot = waitForSnapshot(
-                scenario = scenario,
-                timeoutMs = 30_000L,
-            ) { snapshot ->
-                snapshot.canSkip && snapshot.videoId.isNotBlank()
-            }
+            val initialSnapshot =
+                waitForSnapshot(
+                    scenario = scenario,
+                    timeoutMs = 30_000L,
+                ) { snapshot ->
+                    snapshot.canSkip && snapshot.videoId.isNotBlank()
+                }
 
             val latenciesMs = mutableListOf<Long>()
             val transitions = mutableListOf<String>()
@@ -61,12 +62,13 @@ class ScreensaverYouTubeBehaviorTest {
             repeat(10) {
                 val startedAt = SystemClock.elapsedRealtime()
                 dispatchNextKey(scenario)
-                val nextSnapshot = waitForSnapshot(
-                    scenario = scenario,
-                    timeoutMs = 10_000L,
-                ) { snapshot ->
-                    snapshot.canSkip && snapshot.videoId.isNotBlank() && snapshot.videoId != previousVideoId
-                }
+                val nextSnapshot =
+                    waitForSnapshot(
+                        scenario = scenario,
+                        timeoutMs = 10_000L,
+                    ) { snapshot ->
+                        snapshot.canSkip && snapshot.videoId.isNotBlank() && snapshot.videoId != previousVideoId
+                    }
 
                 latenciesMs += SystemClock.elapsedRealtime() - startedAt
                 transitions += "$previousVideoId -> ${nextSnapshot.videoId}"
@@ -135,15 +137,31 @@ class ScreensaverYouTubeBehaviorTest {
 
             val canSkip = runCatching { getFieldValue<Boolean>(controller, "canSkip") }.getOrDefault(false)
             val currentMedia = runCatching { getFieldValue<Any?>(controller, "currentMedia") }.getOrNull()
-            val currentUri = currentMedia?.let { media -> runCatching { media.javaClass.getMethod("getUri").invoke(media)?.toString().orEmpty() }.getOrDefault("") }.orEmpty()
+            val currentUri =
+                currentMedia
+                    ?.let { media ->
+                        runCatching {
+                            media.javaClass
+                                .getMethod("getUri")
+                                .invoke(media)
+                                ?.toString()
+                                .orEmpty()
+                        }.getOrDefault("")
+                    }.orEmpty()
             val videoId =
-                currentMedia?.let { media ->
-                    runCatching {
-                        val metadata = media.javaClass.getMethod("getMetadata").invoke(media)
-                        val exif = metadata?.javaClass?.getMethod("getExif")?.invoke(metadata)
-                        exif?.javaClass?.getMethod("getDescription")?.invoke(exif)?.toString().orEmpty()
-                    }.getOrDefault("")
-                }.orEmpty()
+                currentMedia
+                    ?.let { media ->
+                        runCatching {
+                            val metadata = media.javaClass.getMethod("getMetadata").invoke(media)
+                            val exif = metadata?.javaClass?.getMethod("getExif")?.invoke(metadata)
+                            exif
+                                ?.javaClass
+                                ?.getMethod("getDescription")
+                                ?.invoke(exif)
+                                ?.toString()
+                                .orEmpty()
+                        }.getOrDefault("")
+                    }.orEmpty()
             snapshot = ControllerSnapshot(canSkip = canSkip, videoId = videoId, uri = currentUri)
         }
         return snapshot

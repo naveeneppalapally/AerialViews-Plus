@@ -19,6 +19,7 @@ import com.neilturner.aerialviews.ui.controls.MenuStateFragment
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
 import com.neilturner.aerialviews.ui.helpers.PermissionHelper
 import com.neilturner.aerialviews.ui.helpers.ToastHelper
+import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.UpdateCheckResult
 import com.neilturner.aerialviews.utils.UpdateCheckerHelper
 import kotlinx.coroutines.launch
@@ -40,6 +41,11 @@ class MainFragment :
             resetLocalPermissionIfNeeded()
         }
         hideSystemOptionsIfNeeded()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        FirebaseHelper.analyticsScreenView("Main", this)
     }
 
     private fun hideSystemOptionsIfNeeded() {
@@ -189,7 +195,9 @@ class MainFragment :
 
                 UpdateCheckResult.UpToDate,
                 UpdateCheckResult.Failed,
-                -> Unit
+                -> {
+                    Unit
+                }
             }
         }
     }

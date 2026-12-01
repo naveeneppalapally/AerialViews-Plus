@@ -24,12 +24,13 @@ interface StreamExtractor {
         allowAdaptiveManifests: Boolean = true,
         preferAdaptiveManifests: Boolean = false,
         preferManifests: Boolean = true,
-    ): String = extractPlaybackStreams(
-        videoPageUrl = videoPageUrl,
-        preferredQuality = preferredQuality,
-        preferVideoOnly = preferVideoOnly,
-        allowAdaptiveManifests = allowAdaptiveManifests,
-        preferAdaptiveManifests = preferAdaptiveManifests,
-        preferManifests = preferManifests,
-    ).videoUrl
+    ): String =
+        extractPlaybackStreams(
+            videoPageUrl = videoPageUrl,
+            preferredQuality = preferredQuality,
+            preferVideoOnly = preferVideoOnly,
+            allowAdaptiveManifests = allowAdaptiveManifests,
+            preferAdaptiveManifests = preferAdaptiveManifests,
+            preferManifests = preferManifests,
+        ).videoUrl
 }

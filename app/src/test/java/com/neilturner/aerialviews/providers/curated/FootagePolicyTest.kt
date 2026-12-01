@@ -7,12 +7,17 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class FootagePolicyTest {
-    private val source = ApprovedSource("source", "revision", "https://example.invalid/permitted-original.mp4", "Fixture", "Fixture creator", 9_000_000)
-    private val segment = ApprovedSegment("segment", "source", "revision", 3_700_000, 4_000_000, "canonical", 0, 300_000, "OCEAN_BEACH,FOREST")
+    private val source =
+        ApprovedSource("source", "revision", "https://example.invalid/permitted-original.mp4", "Fixture", "Fixture creator", 9_000_000)
+    private val segment =
+        ApprovedSegment("segment", "source", "revision", 3_700_000, 4_000_000, "canonical", 0, 300_000, "OCEAN_BEACH,FOREST")
 
     @Test fun `two clean islands share one source without sharing segment identity`() {
         FootagePolicy.validate(segment, source)
-        FootagePolicy.validate(segment.copy(segmentId = "second", startMs = 4_300_000, endMs = 4_600_000, footageStartMs = 600_000, footageEndMs = 900_000), source)
+        FootagePolicy.validate(
+            segment.copy(segmentId = "second", startMs = 4_300_000, endMs = 4_600_000, footageStartMs = 600_000, footageEndMs = 900_000),
+            source,
+        )
     }
 
     @Test fun `all themes share the same permanent reservation`() {
@@ -34,8 +39,13 @@ class FootagePolicyTest {
     }
 
     @Test fun `post trim duration stale revisions invalid themes and duplicate themes fail`() {
-        for (invalid in listOf(segment.copy(endMs = segment.startMs + 179_999), segment.copy(sourceRevision = "stale"),
-            segment.copy(themes = "OTHER,FOREST"), segment.copy(themes = "OCEAN_BEACH,OCEAN_BEACH"), segment.copy(footageEndMs = 1))) {
+        for (invalid in listOf(
+            segment.copy(endMs = segment.startMs + 179_999),
+            segment.copy(sourceRevision = "stale"),
+            segment.copy(themes = "OTHER,FOREST"),
+            segment.copy(themes = "OCEAN_BEACH,OCEAN_BEACH"),
+            segment.copy(footageEndMs = 1),
+        )) {
             assertThrows(IllegalArgumentException::class.java) { FootagePolicy.validate(invalid, source) }
         }
     }

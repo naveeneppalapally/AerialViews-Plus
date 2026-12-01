@@ -3,6 +3,7 @@ package com.neilturner.aerialviews.ui.helpers
 import android.content.Context
 import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.constraintlayout.helper.widget.Flow
 import com.neilturner.aerialviews.R
@@ -28,6 +29,30 @@ class OverlayHelper(
     var isHidden = false
 
     inline fun <reified T : View> findOverlay(): List<T> = overlays.filterIsInstance<T>()
+
+    /**
+     * Applies the selected font typeface, disables font padding, and compensates
+     * for inter-font metric differences (e.g. Google Sans vs Open Sans) via
+     * padding so text renders at a consistent vertical position.
+     */
+    private fun applyFontToTextView(
+        view: TextView,
+        textSizeSp: Float,
+        weight: String,
+    ) {
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+        view.typeface = FontHelper.getTypeface(context, prefs.fontTypeface, weight)
+        view.includeFontPadding = false
+        // Must come after setTextAppearance() in the overlay init blocks, which overwrites text colour
+        view.setTextColor(ColourHelper.overlayColour(prefs.overlayColour))
+        val offset =
+            FontHelper.getFontVerticalOffset(
+                context,
+                prefs.fontTypeface,
+                view.textSize,
+            )
+        view.setPadding(0, offset, 0, -offset)
+    }
 
     // Get overlays by corner position
     // Overlay indices: 0-1 = Bottom Left, 2-3 = Bottom Right, 4-5 = Top Left, 6-7 = Top Right
@@ -100,10 +125,50 @@ class OverlayHelper(
         rightFlow.requestLayout()
     }
 
+    // Overrides the screen_border_padding margins set in overlay_view.xml
+    private fun applyScreenPadding(
+        root: OverlayViewBinding,
+        horizontalPx: Int,
+        verticalPx: Int,
+    ) {
+        root.flowTopLeft.updateMargins(startPx = horizontalPx, topPx = verticalPx)
+        root.flowTopRight.updateMargins(endPx = horizontalPx, topPx = verticalPx)
+        root.flowBottomLeft.updateMargins(startPx = horizontalPx, bottomPx = verticalPx)
+        root.flowBottomRight.updateMargins(endPx = horizontalPx, bottomPx = verticalPx)
+    }
+
+    private fun View.updateMargins(
+        startPx: Int? = null,
+        topPx: Int? = null,
+        endPx: Int? = null,
+        bottomPx: Int? = null,
+    ) {
+        val params = layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        startPx?.let { params.marginStart = it }
+        topPx?.let { params.topMargin = it }
+        endPx?.let { params.marginEnd = it }
+        bottomPx?.let { params.bottomMargin = it }
+        layoutParams = params
+    }
+
     // Initialise chosen overlays, add them to the layout then return IDs for later use
     fun buildOverlaysAndIds(root: OverlayViewBinding): OverlayIds {
         // Get a list of slots + selected overlay (or empty)
         val slots = SlotHelper.slotPrefs(context)
+        val visibleAlpha = OverlayOpacityHelper.visibleAlpha(context)
+
+        // User adjustable screen edge padding, overriding the dimens.xml defaults
+        val density = context.resources.displayMetrics.density
+        val paddingHorizontalPx =
+            OverlayPaddingHelper.toPx(OverlayPaddingHelper.horizontalDp(prefs.overlayPaddingHorizontal), density)
+        val paddingVerticalPx =
+            OverlayPaddingHelper.toPx(OverlayPaddingHelper.verticalDp(prefs.overlayPaddingVertical), density)
+
+        applyScreenPadding(
+            root,
+            paddingHorizontalPx,
+            paddingVerticalPx,
+        )
 
         // For each slot type (top left 1, etc) - order matters
         for (type in SlotType.entries) {
@@ -114,14 +179,17 @@ class OverlayHelper(
             // Add ID to overlay for later use
             view?.id = View.generateViewId()
 
+            // Overlays in corners that never fade are not alpha'd by ScreenController
+            view?.alpha = visibleAlpha
+
             // Add overlay to overlays view for later positioning
             overlays.add(view)
             if (view != null) {
                 root.layout.addView(view)
                 if (view is TextView) {
-                    val marginPx = context.resources.getDimensionPixelSize(R.dimen.screen_border_padding)
+                    // Stop text running under the opposite edge
                     val screenWidth = context.resources.displayMetrics.widthPixels
-                    view.maxWidth = screenWidth - marginPx * 2
+                    view.maxWidth = screenWidth - paddingHorizontalPx * 2
                 }
             }
         }
@@ -193,44 +261,39 @@ class OverlayHelper(
         return Pair(leftIds, rightIds)
     }
 
-    private fun getOverlay(overlay: OverlayType): View? {
-        return when (overlay) {
+    private fun getOverlay(overlay: OverlayType): View? =
+        when (overlay) {
             OverlayType.CLOCK -> {
                 ClockOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.clockSize.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.clockWeight)
+                    applyFontToTextView(this, prefs.clockSize.toFloat(), prefs.clockWeight)
                 }
             }
 
             OverlayType.METADATA1 -> {
                 MetadataOverlay(context).apply {
                     type = overlay
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.overlayMetadata1Size.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.overlayMetadata1Weight)
+                    applyFontToTextView(this, prefs.overlayMetadata1Size.toFloat(), prefs.overlayMetadata1Weight)
                 }
             }
 
             OverlayType.METADATA2 -> {
                 MetadataOverlay(context).apply {
                     type = overlay
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.overlayMetadata2Size.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.overlayMetadata2Weight)
+                    applyFontToTextView(this, prefs.overlayMetadata2Size.toFloat(), prefs.overlayMetadata2Weight)
                 }
             }
 
             OverlayType.METADATA3 -> {
                 MetadataOverlay(context).apply {
                     type = overlay
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.overlayMetadata3Size.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.overlayMetadata3Weight)
+                    applyFontToTextView(this, prefs.overlayMetadata3Size.toFloat(), prefs.overlayMetadata3Weight)
                 }
             }
 
             OverlayType.METADATA4 -> {
                 MetadataOverlay(context).apply {
                     type = overlay
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.overlayMetadata4Size.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.overlayMetadata4Weight)
+                    applyFontToTextView(this, prefs.overlayMetadata4Size.toFloat(), prefs.overlayMetadata4Weight)
                 }
             }
 
@@ -258,31 +321,27 @@ class OverlayHelper(
 //                }
             OverlayType.MUSIC1 -> {
                 NowPlayingOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.nowPlayingSize1.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.nowPlayingWeight1)
+                    style(prefs.fontTypeface, prefs.nowPlayingSize1.toFloat(), prefs.nowPlayingWeight1)
                     type = overlay
                 }
             }
 
             OverlayType.MUSIC2 -> {
                 NowPlayingOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.nowPlayingSize2.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.nowPlayingWeight2)
+                    style(prefs.fontTypeface, prefs.nowPlayingSize2.toFloat(), prefs.nowPlayingWeight2)
                     type = overlay
                 }
             }
 
             OverlayType.DATE -> {
                 DateOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.dateSize.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.dateWeight)
+                    applyFontToTextView(this, prefs.dateSize.toFloat(), prefs.dateWeight)
                 }
             }
 
             OverlayType.MESSAGE1 -> {
                 MessageOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.messageSize.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.messageWeight)
+                    applyFontToTextView(this, prefs.messageSize.toFloat(), prefs.messageWeight)
                     type = overlay
                     message(prefs.messageLine1)
                 }
@@ -290,8 +349,7 @@ class OverlayHelper(
 
             OverlayType.MESSAGE2 -> {
                 MessageOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.messageSize.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.messageWeight)
+                    applyFontToTextView(this, prefs.messageSize.toFloat(), prefs.messageWeight)
                     type = overlay
                     message(prefs.messageLine2)
                 }
@@ -299,8 +357,7 @@ class OverlayHelper(
 
             OverlayType.MESSAGE3 -> {
                 MessageOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.messageSize.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.messageWeight)
+                    applyFontToTextView(this, prefs.messageSize.toFloat(), prefs.messageWeight)
                     type = overlay
                     message(prefs.messageLine3)
                 }
@@ -308,8 +365,7 @@ class OverlayHelper(
 
             OverlayType.MESSAGE4 -> {
                 MessageOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.messageSize.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.messageWeight)
+                    applyFontToTextView(this, prefs.messageSize.toFloat(), prefs.messageWeight)
                     type = overlay
                     message(prefs.messageLine4)
                 }
@@ -317,15 +373,13 @@ class OverlayHelper(
 
             OverlayType.COUNTDOWN -> {
                 CountdownOverlay(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.countdownSize.toFloat())
-                    typeface = FontHelper.getTypeface(context, prefs.fontTypeface, prefs.countdownWeight)
+                    applyFontToTextView(this, prefs.countdownSize.toFloat(), prefs.countdownWeight)
                     type = overlay
                 }
             }
 
             else -> {
-	            null
+                null
             }
         }
-    }
 }

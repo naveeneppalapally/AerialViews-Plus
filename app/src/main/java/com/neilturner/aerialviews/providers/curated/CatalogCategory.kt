@@ -1,6 +1,9 @@
 package com.neilturner.aerialviews.providers.curated
 
-enum class CatalogCategory(val preferenceKey: String, val tags: Set<String>) {
+enum class CatalogCategory(
+    val preferenceKey: String,
+    val tags: Set<String>,
+) {
     NATURE("yt_category_nature", setOf("NATURE", "FOREST")),
     ANIMALS("yt_category_animals", setOf("ANIMALS")),
     DRONE("yt_category_drone", setOf("DRONE")),

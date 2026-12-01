@@ -5,17 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.SharedPreferences
-import android.os.IBinder
 import android.net.Uri
+import android.os.IBinder
 import android.util.Log
 import androidx.preference.PreferenceManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.system.measureTimeMillis
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +23,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tv.projectivy.plugin.wallpaperprovider.api.Event
 import tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.system.measureTimeMillis
 
 @RunWith(AndroidJUnit4::class)
 class WallpaperProviderServiceTest {
@@ -76,7 +76,8 @@ class WallpaperProviderServiceTest {
 
     @Test
     fun youtubeLimitModeAppliesPlaybackCapToProjectivyUri() {
-        prefs.edit()
+        prefs
+            .edit()
             .putString("yt_playback_length_mode", "limit")
             .putString("yt_playback_max_minutes", "5")
             .apply()
@@ -100,7 +101,8 @@ class WallpaperProviderServiceTest {
 
     @Test
     fun youtubeFullModeKeepsIntroSkipWithoutPlaybackCap() {
-        prefs.edit()
+        prefs
+            .edit()
             .putString("yt_playback_length_mode", "full")
             .putString("yt_playback_max_minutes", "5")
             .apply()
@@ -124,7 +126,8 @@ class WallpaperProviderServiceTest {
 
     @Test
     fun youtubeSegmentModeReturnsBoundedSegmentWindow() {
-        prefs.edit()
+        prefs
+            .edit()
             .putString("yt_playback_length_mode", "segment")
             .putString("yt_playback_max_minutes", "5")
             .apply()
@@ -236,11 +239,12 @@ class WallpaperProviderServiceTest {
             quality = expectedQualityLabel,
         )
 
-        val firstRoundSummaries = runProjectivyQualityRound(
-            roundLabel = "round1",
-            expectedItag = expectedItag,
-            expectedQualityLabel = expectedQualityLabel,
-        )
+        val firstRoundSummaries =
+            runProjectivyQualityRound(
+                roundLabel = "round1",
+                expectedItag = expectedItag,
+                expectedQualityLabel = expectedQualityLabel,
+            )
 
         unbindWallpaperService()
         stopWallpaperService()
@@ -259,11 +263,12 @@ class WallpaperProviderServiceTest {
             quality = expectedQualityLabel,
         )
 
-        val secondRoundSummaries = runProjectivyQualityRound(
-            roundLabel = "round2",
-            expectedItag = expectedItag,
-            expectedQualityLabel = expectedQualityLabel,
-        )
+        val secondRoundSummaries =
+            runProjectivyQualityRound(
+                roundLabel = "round2",
+                expectedItag = expectedItag,
+                expectedQualityLabel = expectedQualityLabel,
+            )
 
         Log.i(
             TEST_TAG,
@@ -314,9 +319,10 @@ class WallpaperProviderServiceTest {
     @Test
     fun cachedWallpaperResponsesStayFast() {
         val service = bindWallpaperService()
-        val firstDurationMs = measureTimeMillis {
-            assertFalse(service.getWallpapers(Event.TimeElapsed).isEmpty())
-        }
+        val firstDurationMs =
+            measureTimeMillis {
+                assertFalse(service.getWallpapers(Event.TimeElapsed).isEmpty())
+            }
         val cachedDurationsMs =
             buildList {
                 repeat(5) {
@@ -440,7 +446,8 @@ class WallpaperProviderServiceTest {
 
     private fun extractTimeWindow(uri: String): Pair<Long, Long?> {
         val timeFragment =
-            uri.substringAfter('#', missingDelimiterValue = "")
+            uri
+                .substringAfter('#', missingDelimiterValue = "")
                 .split('&')
                 .firstOrNull { fragment -> fragment.startsWith("t=") }
                 ?.removePrefix("t=")
@@ -496,17 +503,23 @@ class WallpaperProviderServiceTest {
         return batchSummaries
     }
 
-    private fun extractStreamQueryParameter(uri: String, key: String): String =
-        Uri.parse(uri.substringBefore('#'))
+    private fun extractStreamQueryParameter(
+        uri: String,
+        key: String,
+    ): String =
+        Uri
+            .parse(uri.substringBefore('#'))
             .getQueryParameter(key)
             ?: error("Expected Projectivy URI to contain $key: $uri")
 
-    private fun extractStreamQueryParameterAsInt(uri: String, key: String): Int =
+    private fun extractStreamQueryParameterAsInt(
+        uri: String,
+        key: String,
+    ): Int =
         extractStreamQueryParameter(uri, key).toIntOrNull()
             ?: error("Expected Projectivy URI query parameter $key to be an integer: $uri")
 
     private fun stopWallpaperService() {
         context.stopService(Intent(context, WallpaperProviderService::class.java))
     }
-
 }

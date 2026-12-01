@@ -20,10 +20,9 @@ import com.neilturner.aerialviews.databinding.MainActivityBinding
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.prefs.UpdatePrefs
 import com.neilturner.aerialviews.ui.helpers.PreferenceHelper
+import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.ui.screensaver.TestActivity
 import com.neilturner.aerialviews.ui.settings.ImportExportFragment
-import com.neilturner.aerialviews.utils.FirebaseHelper
-import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.utils.HomeUpdatePromptHelper
 import com.neilturner.aerialviews.utils.UpdateCheckerHelper
 import com.neilturner.aerialviews.utils.UpdateInfo
@@ -105,7 +104,6 @@ class MainActivity :
 
     override fun onResume() {
         super.onResume()
-        FirebaseHelper.analyticsScreenView("Main", this)
         registerDownloadReceiver()
         lifecycleScope.launch {
             val shouldShowStartupPrompt = handleCustomLaunching()
@@ -196,34 +194,38 @@ class MainActivity :
                 slot,
                 false,
             )
-        banner.findViewById<android.widget.TextView>(
-            com.neilturner.aerialviews.R.id.update_banner_title,
-        ).text =
+        banner
+            .findViewById<android.widget.TextView>(
+                com.neilturner.aerialviews.R.id.update_banner_title,
+            ).text =
             getString(
                 R.string.home_update_banner_title,
                 updateInfo.tagName.removePrefix("v"),
             )
-        banner.findViewById<android.widget.TextView>(
-            com.neilturner.aerialviews.R.id.update_banner_subtitle,
-        ).text = getString(R.string.home_update_banner_subtitle)
-        banner.findViewById<android.widget.Button>(
-            com.neilturner.aerialviews.R.id.update_banner_details,
-        ).apply {
-            text = getString(R.string.home_update_details)
-            setOnClickListener {
-                dismissUpdateBanner()
-                openUpdateDetails(updateInfo)
+        banner
+            .findViewById<android.widget.TextView>(
+                com.neilturner.aerialviews.R.id.update_banner_subtitle,
+            ).text = getString(R.string.home_update_banner_subtitle)
+        banner
+            .findViewById<android.widget.Button>(
+                com.neilturner.aerialviews.R.id.update_banner_details,
+            ).apply {
+                text = getString(R.string.home_update_details)
+                setOnClickListener {
+                    dismissUpdateBanner()
+                    openUpdateDetails(updateInfo)
+                }
             }
-        }
-        banner.findViewById<android.widget.Button>(
-            com.neilturner.aerialviews.R.id.update_banner_dismiss,
-        ).apply {
-            text = getString(R.string.home_update_dismiss)
-            setOnClickListener {
-                UpdatePrefs.homeUpdatePromptDismissedTag = updateInfo.tagName
-                dismissUpdateBanner()
+        banner
+            .findViewById<android.widget.Button>(
+                com.neilturner.aerialviews.R.id.update_banner_dismiss,
+            ).apply {
+                text = getString(R.string.home_update_dismiss)
+                setOnClickListener {
+                    UpdatePrefs.homeUpdatePromptDismissedTag = updateInfo.tagName
+                    dismissUpdateBanner()
+                }
             }
-        }
         slot.addView(banner)
         slot.visibility = android.view.View.VISIBLE
         // Deliberately no requestFocus(): the banner must never steal
@@ -297,6 +299,7 @@ class MainActivity :
                     handle.showDownloaded()
                     break
                 }
+
                 DownloadManager.STATUS_FAILED -> {
                     handle.showFailed()
                     lifecycleScope.launch {
@@ -304,6 +307,7 @@ class MainActivity :
                     }
                     break
                 }
+
                 else -> {
                     if (total > 0) {
                         handle.setProgress(((downloaded * 100) / total).toInt())

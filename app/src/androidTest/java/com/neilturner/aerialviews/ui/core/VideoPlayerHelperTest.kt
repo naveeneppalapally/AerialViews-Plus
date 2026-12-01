@@ -2,8 +2,8 @@ package com.neilturner.aerialviews.ui.core
 
 import androidx.core.net.toUri
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -24,20 +24,31 @@ class VideoPlayerHelperTest {
     @Test fun allBundledReviewedWindowsCanBePrepared() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val catalog = YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
-            context.assets.open("youtube_catalog/$it").use { it.readBytes() }
-        }
+        val catalog =
+            YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
+                context.assets.open("youtube_catalog/$it").use { it.readBytes() }
+            }
         assertEquals(61, catalog.segments.size)
         instrumentation.runOnMainSync {
             val player = ExoPlayer.Builder(context).build()
             try {
                 catalog.segments.forEach { segment ->
-                    val media = AerialMedia("https://example.invalid/SYNTHETIC.mp4".toUri(), source = AerialMediaSource.YOUTUBE,
-                        metadata = AerialMediaMetadata(approvedSegmentId = segment.segmentId,
-                            approvedStartMs = segment.startMs, approvedEndMs = segment.endMs))
+                    val media =
+                        AerialMedia(
+                            "https://example.invalid/SYNTHETIC.mp4".toUri(),
+                            source = AerialMediaSource.YOUTUBE,
+                            metadata =
+                                AerialMediaMetadata(
+                                    approvedSegmentId = segment.segmentId,
+                                    approvedStartMs = segment.startMs,
+                                    approvedEndMs = segment.endMs,
+                                ),
+                        )
                     VideoPlayerHelper.setupMediaSource(context, player, media)
                 }
-            } finally { player.release() }
+            } finally {
+                player.release()
+            }
         }
     }
 
@@ -48,11 +59,24 @@ class VideoPlayerHelperTest {
             val player = ExoPlayer.Builder(context).build()
             try {
                 listOf(-1L to 90_000L, 100L to 100L, 200L to 100L, 0L to Long.MAX_VALUE).forEach { (start, end) ->
-                    val media = AerialMedia("https://example.invalid/SYNTHETIC.mp4".toUri(), source = AerialMediaSource.YOUTUBE,
-                        metadata = AerialMediaMetadata(approvedSegmentId = "SYNTHETIC_ONLY", approvedStartMs = start, approvedEndMs = end))
-                    assertThrows(IllegalArgumentException::class.java) { VideoPlayerHelper.setupMediaSource(context, player, media) }
+                    val media =
+                        AerialMedia(
+                            "https://example.invalid/SYNTHETIC.mp4".toUri(),
+                            source = AerialMediaSource.YOUTUBE,
+                            metadata =
+                                AerialMediaMetadata(
+                                    approvedSegmentId = "SYNTHETIC_ONLY",
+                                    approvedStartMs = start,
+                                    approvedEndMs = end,
+                                ),
+                        )
+                    assertThrows(IllegalArgumentException::class.java) {
+                        VideoPlayerHelper.setupMediaSource(context, player, media)
+                    }
                 }
-            } finally { player.release() }
+            } finally {
+                player.release()
+            }
         }
     }
 
@@ -69,7 +93,8 @@ class VideoPlayerHelperTest {
         val mediaSource = buildYouTubeMediaSource(media)
 
         assertTrue(
-            "Expected YouTube media with separate audioStreamUrl to use MergingMediaSource, got ${mediaSource.javaClass.name}",
+            "Expected YouTube media with separate audioStreamUrl to use MergingMediaSource, " +
+                "got ${mediaSource.javaClass.name}",
             mediaSource is MergingMediaSource,
         )
     }

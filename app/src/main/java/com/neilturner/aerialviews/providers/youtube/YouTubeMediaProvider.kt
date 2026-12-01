@@ -22,8 +22,8 @@ class YouTubeMediaProvider private constructor(
 
     override val type = ProviderSourceType.REMOTE
     override val enabled: Boolean get() = enabledOverride?.invoke() ?: YouTubeVideoPrefs.enabled
-    override fun settingsHash(): String =
-        settingsHashOverride?.invoke() ?: (YouTubeVideoPrefs.settingsHash() + "|youtube-catalog-v1")
+
+    override fun settingsHash(): String = settingsHashOverride?.invoke() ?: (YouTubeVideoPrefs.settingsHash() + "|youtube-catalog-v1")
 
     override suspend fun fetch(): ProviderFetchResult {
         YouTubeThrottling.unavailableReason()?.let { reason ->
@@ -55,7 +55,10 @@ class YouTubeMediaProvider private constructor(
         val availableMedia =
             rawMedia.filterNot { item ->
                 YouTubeThrottling.isVideoSuppressed(item.uri.toString()) ||
-                    YouTubeThrottling.isVideoSuppressed(item.metadata.exif.description.orEmpty())
+                    YouTubeThrottling.isVideoSuppressed(
+                        item.metadata.exif.description
+                            .orEmpty(),
+                    )
             }
 
         if (availableMedia.isEmpty()) {

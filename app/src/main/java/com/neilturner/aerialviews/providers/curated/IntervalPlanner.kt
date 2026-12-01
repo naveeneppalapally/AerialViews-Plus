@@ -1,13 +1,22 @@
 package com.neilturner.aerialviews.providers.curated
 
 /** Half-open intervals. Neither subtraction nor selection joins disconnected islands. */
-data class FootageInterval(val startMs: Long, val endMs: Long) {
-    init { require(startMs >= 0 && endMs > startMs) }
+data class FootageInterval(
+    val startMs: Long,
+    val endMs: Long,
+) {
+    init {
+        require(startMs >= 0 && endMs > startMs)
+    }
+
     val durationMs: Long get() = endMs - startMs
 }
 
 object IntervalPlanner {
-    fun subtract(island: FootageInterval, blocked: List<FootageInterval>): List<FootageInterval> {
+    fun subtract(
+        island: FootageInterval,
+        blocked: List<FootageInterval>,
+    ): List<FootageInterval> {
         var cursor = island.startMs
         val result = mutableListOf<FootageInterval>()
         for (span in blocked.sortedBy { it.startMs }) {
@@ -20,17 +29,29 @@ object IntervalPlanner {
         return result
     }
 
-    fun available(segment: ApprovedSegment, blockers: List<FootageReservation>): List<FootageInterval> {
-        val blocked = blockers.flatMap { h -> buildList {
-            if (h.sourceId == segment.sourceId) add(FootageInterval(h.sourceStartMs, h.sourceEndMs))
-            if (h.footageId == segment.footageId) {
-                // Translate only the intersection; avoid negative offsets and overflow from unrelated ranges.
-                val start = maxOf(h.startMs, segment.footageStartMs)
-                val end = minOf(h.endMs, segment.footageEndMs)
-                if (end > start) add(FootageInterval(segment.startMs + start - segment.footageStartMs,
-                    segment.startMs + end - segment.footageStartMs))
+    fun available(
+        segment: ApprovedSegment,
+        blockers: List<FootageReservation>,
+    ): List<FootageInterval> {
+        val blocked =
+            blockers.flatMap { h ->
+                buildList {
+                    if (h.sourceId == segment.sourceId) add(FootageInterval(h.sourceStartMs, h.sourceEndMs))
+                    if (h.footageId == segment.footageId) {
+                        // Translate only the intersection; avoid negative offsets and overflow from unrelated ranges.
+                        val start = maxOf(h.startMs, segment.footageStartMs)
+                        val end = minOf(h.endMs, segment.footageEndMs)
+                        if (end > start) {
+                            add(
+                                FootageInterval(
+                                    segment.startMs + start - segment.footageStartMs,
+                                    segment.startMs + end - segment.footageStartMs,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
-        } }
         return subtract(FootageInterval(segment.startMs, segment.endMs), blocked)
     }
 
@@ -44,11 +65,12 @@ object IntervalPlanner {
         val eligible = available.filter { it.durationMs >= minimumMs }
         if (eligible.isEmpty()) return null
 
-        val span = if (random == null || eligible.size == 1) {
-            eligible.first()
-        } else {
-            eligible[random.nextInt(eligible.size)]
-        }
+        val span =
+            if (random == null || eligible.size == 1) {
+                eligible.first()
+            } else {
+                eligible[random.nextInt(eligible.size)]
+            }
 
         var length = minOf(span.durationMs, maximumMs)
         val tail = span.durationMs - length
@@ -68,23 +90,24 @@ object IntervalPlanner {
         }
 
         val stepMs = 60_000L
-        val candidateOffsets = buildList {
-            add(0L)
-            if (maxOffset >= minimumMs) {
-                val middleStart = minimumMs
-                val middleEnd = maxOffset - minimumMs
-                if (middleEnd >= middleStart) {
-                    var offset = ((middleStart + stepMs - 1L) / stepMs) * stepMs
-                    while (offset <= middleEnd) {
-                        add(offset)
-                        offset += stepMs
+        val candidateOffsets =
+            buildList {
+                add(0L)
+                if (maxOffset >= minimumMs) {
+                    val middleStart = minimumMs
+                    val middleEnd = maxOffset - minimumMs
+                    if (middleEnd >= middleStart) {
+                        var offset = ((middleStart + stepMs - 1L) / stepMs) * stepMs
+                        while (offset <= middleEnd) {
+                            add(offset)
+                            offset += stepMs
+                        }
+                    }
+                    if (maxOffset !in this) {
+                        add(maxOffset)
                     }
                 }
-                if (maxOffset !in this) {
-                    add(maxOffset)
-                }
             }
-        }
         val chosenOffset = candidateOffsets[random.nextInt(candidateOffsets.size)]
         return FootageInterval(span.startMs + chosenOffset, span.startMs + chosenOffset + length)
     }

@@ -1,7 +1,7 @@
 package com.neilturner.aerialviews.providers.youtube
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
 
 @Entity(tableName = "youtube_cache")
 data class YouTubeCacheEntity(

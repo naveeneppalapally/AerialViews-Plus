@@ -14,23 +14,24 @@ import org.junit.jupiter.api.Test
 
 @DisplayName("YouTube Curated Precision Tests")
 class YouTubeCuratedPrecisionTest {
-
     @Test
     @DisplayName("Curated media metadata carries AI trims and OLED burn-in tags")
     fun testCuratedMediaMetadataFields() {
-        val media = AerialMedia(
-            uri = mockk<Uri>(),
-            type = AerialMediaType.VIDEO,
-            source = AerialMediaSource.YOUTUBE,
-            metadata = AerialMediaMetadata(
-                shortDescription = "Iceland Lava Eruption",
-                startTimeSeconds = 77,
-                endTimeSeconds = 482,
-                consumedSegmentsMask = 0x5L,
-                oledBurnInSafe = true,
-                exif = AerialExifMetadata(durationSeconds = 483),
-            ),
-        )
+        val media =
+            AerialMedia(
+                uri = mockk<Uri>(),
+                type = AerialMediaType.VIDEO,
+                source = AerialMediaSource.YOUTUBE,
+                metadata =
+                    AerialMediaMetadata(
+                        shortDescription = "Iceland Lava Eruption",
+                        startTimeSeconds = 77,
+                        endTimeSeconds = 482,
+                        consumedSegmentsMask = 0x5L,
+                        oledBurnInSafe = true,
+                        exif = AerialExifMetadata(durationSeconds = 483),
+                    ),
+            )
 
         assertEquals(77, media.metadata.startTimeSeconds)
         assertEquals(482, media.metadata.endTimeSeconds)
@@ -41,14 +42,15 @@ class YouTubeCuratedPrecisionTest {
     @Test
     @DisplayName("YouTubeCacheEntity instantiates with default curated fields for backward compatibility")
     fun testYouTubeCacheEntityDefaults() {
-        val entity = YouTubeCacheEntity(
-            videoId = "testVideo",
-            videoPageUrl = "https://www.youtube.com/watch?v=testVideo",
-            streamUrl = "",
-            title = "Test Video",
-            streamUrlExpiresAt = 0L,
-            searchCachedAt = 0L,
-        )
+        val entity =
+            YouTubeCacheEntity(
+                videoId = "testVideo",
+                videoPageUrl = "https://www.youtube.com/watch?v=testVideo",
+                streamUrl = "",
+                title = "Test Video",
+                streamUrlExpiresAt = 0L,
+                searchCachedAt = 0L,
+            )
 
         assertEquals(0, entity.startTime)
         assertEquals(0, entity.endTime)

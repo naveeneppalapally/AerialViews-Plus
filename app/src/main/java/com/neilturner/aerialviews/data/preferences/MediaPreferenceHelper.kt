@@ -5,10 +5,10 @@ import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import com.neilturner.aerialviews.data.network.JsonHelper.parseJson
 import com.neilturner.aerialviews.models.enums.SceneType
 import com.neilturner.aerialviews.models.enums.TimeOfDay
 import com.neilturner.aerialviews.models.videos.AbstractVideo
-import com.neilturner.aerialviews.data.network.JsonHelper.parseJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

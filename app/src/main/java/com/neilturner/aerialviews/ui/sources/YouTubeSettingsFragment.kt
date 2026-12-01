@@ -8,10 +8,10 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.preference.PreferenceManager
 import androidx.preference.ListPreference
 import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceManager
 import com.neilturner.aerialviews.R
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.providers.curated.CatalogSyncResult
@@ -31,7 +31,10 @@ class YouTubeSettingsFragment : MenuStateFragment() {
             }
         }
 
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+    override fun onCreatePreferences(
+        savedInstanceState: Bundle?,
+        rootKey: String?,
+    ) {
         setPreferencesFromResource(R.xml.sources_youtube_settings, rootKey)
         configureThemesPreference()
         configureQualityPreference()
@@ -41,19 +44,35 @@ class YouTubeSettingsFragment : MenuStateFragment() {
         }
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.catalogState.collect { state ->
-                    findPreference<Preference>("yt_cache_count")?.summary = when (state) {
-                        CatalogCountState.Loading -> getString(R.string.youtube_catalog_count_loading)
-                        CatalogCountState.Failed -> getString(R.string.youtube_catalog_count_unavailable)
-                        is CatalogCountState.Ready -> state.statistics.let { statistics ->
-                            getString(R.string.youtube_catalog_hours_summary, statistics.totalHours,
-                                statistics.totalSegments, statistics.enabledHours)
+                    findPreference<Preference>("yt_cache_count")?.summary =
+                        when (state) {
+                            CatalogCountState.Loading -> {
+                                getString(R.string.youtube_catalog_count_loading)
+                            }
+
+                            CatalogCountState.Failed -> {
+                                getString(R.string.youtube_catalog_count_unavailable)
+                            }
+
+                            is CatalogCountState.Ready -> {
+                                state.statistics.let { statistics ->
+                                    getString(
+                                        R.string.youtube_catalog_hours_summary,
+                                        statistics.totalHours,
+                                        statistics.totalSegments,
+                                        statistics.enabledHours,
+                                    )
+                                }
+                            }
                         }
-                    }
                     findPreference<Preference>("yt_refresh_now")?.isEnabled =
                         YouTubeVideoPrefs.enabled && state != CatalogCountState.Loading
                 }
@@ -62,15 +81,24 @@ class YouTubeSettingsFragment : MenuStateFragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.syncEvents.collect { result ->
-                    val message = when (result) {
-                        is CatalogSyncResult.Updated ->
-                            getString(R.string.catalog_sync_updated, result.entries)
-                        CatalogSyncResult.UpToDate ->
-                            getString(R.string.catalog_sync_up_to_date)
-                        CatalogSyncResult.SkippedRateLimited -> null
-                        is CatalogSyncResult.Failed ->
-                            getString(R.string.catalog_sync_failed)
-                    }
+                    val message =
+                        when (result) {
+                            is CatalogSyncResult.Updated -> {
+                                getString(R.string.catalog_sync_updated, result.entries)
+                            }
+
+                            CatalogSyncResult.UpToDate -> {
+                                getString(R.string.catalog_sync_up_to_date)
+                            }
+
+                            CatalogSyncResult.SkippedRateLimited -> {
+                                null
+                            }
+
+                            is CatalogSyncResult.Failed -> {
+                                getString(R.string.catalog_sync_failed)
+                            }
+                        }
                     if (message != null) {
                         ToastHelper.show(requireContext(), message, Toast.LENGTH_SHORT)
                     }
@@ -81,19 +109,22 @@ class YouTubeSettingsFragment : MenuStateFragment() {
 
     override fun onStart() {
         super.onStart()
-        PreferenceManager.getDefaultSharedPreferences(requireContext())
+        PreferenceManager
+            .getDefaultSharedPreferences(requireContext())
             .registerOnSharedPreferenceChangeListener(sharedPreferenceListener)
         updateMixWeightLink()
     }
 
     override fun onStop() {
-        PreferenceManager.getDefaultSharedPreferences(requireContext())
+        PreferenceManager
+            .getDefaultSharedPreferences(requireContext())
             .unregisterOnSharedPreferenceChangeListener(sharedPreferenceListener)
         super.onStop()
     }
 
     private fun configureThemesPreference() {
         val themesPreference = findPreference<MultiSelectListPreference>("approved_themes") ?: return
+
         fun updateSummary(values: Set<String>) {
             val res = context?.resources ?: return
             if (values.isEmpty()) {
@@ -140,18 +171,25 @@ class YouTubeSettingsFragment : MenuStateFragment() {
                     ).maxOrNull() ?: 0
                 }.getOrDefault(0)
         Log.d(TAG, "Quality list capped by panel height: ${panelHeight}p")
-        val uhdCapable = panelHeight >= 2160 ||
-            (panelHeight >= 1080 && com.neilturner.aerialviews.providers.youtube.NewPipeHelper.supportsUhdDecoding())
+        val uhdCapable =
+            panelHeight >= 2160 ||
+                (
+                    panelHeight >= 1080 &&
+                        com.neilturner.aerialviews.providers.youtube.NewPipeHelper
+                            .supportsUhdDecoding()
+                )
 
         when {
             uhdCapable -> {
                 qualityPreference.setEntries(R.array.youtube_quality_entries_uhd)
                 qualityPreference.setEntryValues(R.array.youtube_quality_values_uhd)
             }
+
             panelHeight >= 1440 -> {
                 qualityPreference.setEntries(R.array.youtube_quality_entries)
                 qualityPreference.setEntryValues(R.array.youtube_quality_values)
             }
+
             else -> {
                 qualityPreference.setEntries(R.array.youtube_quality_entries_1080p)
                 qualityPreference.setEntryValues(R.array.youtube_quality_values_1080p)

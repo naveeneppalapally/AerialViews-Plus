@@ -11,6 +11,8 @@ import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request.Builder
@@ -28,15 +30,14 @@ import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.linkhandler.LinkHandler
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.VideoStream
+import timber.log.Timber
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import timber.log.Timber
 
 object NewPipeHelper {
     private const val TAG = "NewPipeHelper"
+
     // Matches NewPipeExtractor v0.27.x Firefox ESR default client header.
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
@@ -148,7 +149,9 @@ object NewPipeHelper {
                 is AgeRestrictedContentException,
                 is GeographicRestrictionException,
                 is ContentNotAvailableException,
-                -> true
+                -> {
+                    true
+                }
 
                 is YouTubeExtractionException -> {
                     val message = error.message.orEmpty().lowercase(Locale.US)
@@ -170,7 +173,9 @@ object NewPipeHelper {
                         message.contains("410")
                 }
 
-                else -> false
+                else -> {
+                    false
+                }
             }
         }
 
@@ -367,7 +372,7 @@ object NewPipeHelper {
             }
         Log.i(
             TAG,
-            "Screen: ${screenHeight}p (effective=${effectiveScreenHeight}p, screenTarget=${screenTargetHeight}p), quality=${preferredQuality}, targeting: ${targetHeight}p",
+            "Screen: ${screenHeight}p (effective=${effectiveScreenHeight}p, screenTarget=${screenTargetHeight}p), quality=$preferredQuality, targeting: ${targetHeight}p",
         )
         return targetHeight
     }
@@ -404,14 +409,16 @@ object NewPipeHelper {
         allowAdaptiveManifests: Boolean,
         hdrSupported: Boolean = true,
     ): PlaybackStreams? {
-        val progressiveBudget = preferSdrWhenUnsupported(
-            playableProgressiveStreams.filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight },
-            hdrSupported,
-        )
-        val anyBudget = preferSdrWhenUnsupported(
-            playableAnyStreams.filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight },
-            hdrSupported,
-        )
+        val progressiveBudget =
+            preferSdrWhenUnsupported(
+                playableProgressiveStreams.filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight },
+                hdrSupported,
+            )
+        val anyBudget =
+            preferSdrWhenUnsupported(
+                playableAnyStreams.filter { stream -> streamHeight(stream) in minimumFallbackHeight..targetHeight },
+                hdrSupported,
+            )
         // Fallbacks stay within budget AND above the bitrate floor: a weak
         // high-res file (e.g. 720p at 140kbps) must not beat a strong lower
         // one. Anything weaker falls through to adaptive DASH (which carries
@@ -509,7 +516,10 @@ object NewPipeHelper {
         val selectedNeedsAdaptiveHelp =
             selectedHeight < targetHeight ||
                 !meetsBitrateFloor(selectedStream) ||
-                (selectedHeight >= 2160 && (selectedCodec.contains("vp9") || selectedCodec.contains("av01") || selectedCodec.contains("av1")))
+                (
+                    selectedHeight >= 2160 &&
+                        (selectedCodec.contains("vp9") || selectedCodec.contains("av01") || selectedCodec.contains("av1"))
+                )
 
         return selectedNeedsAdaptiveHelp
     }
@@ -602,8 +612,7 @@ object NewPipeHelper {
             },
         )
 
-    internal fun selectBestAudioStreamForTest(audioStreams: List<AudioStream>): AudioStream? =
-        selectBestAudioStream(audioStreams)
+    internal fun selectBestAudioStreamForTest(audioStreams: List<AudioStream>): AudioStream? = selectBestAudioStream(audioStreams)
 
     private fun selectBestAudioStream(audioStreams: List<AudioStream>): AudioStream? =
         audioStreams
@@ -625,8 +634,7 @@ object NewPipeHelper {
         }
     }
 
-    private fun audioBitrate(stream: AudioStream): Int =
-        maxOf(stream.getBitrate(), stream.getAverageBitrate())
+    private fun audioBitrate(stream: AudioStream): Int = maxOf(stream.getBitrate(), stream.getAverageBitrate())
 
     private fun pickBestFromSupportTiers(
         candidates: List<VideoStream>,
@@ -661,7 +669,10 @@ object NewPipeHelper {
                 codecFamily(stream) != CodecFamily.AV1
             }
         if (nonAv1Candidates.size != streams.size) {
-            Log.i(TAG, "Applying Amlogic safe codec restriction: removing AV1 streams (${nonAv1Candidates.size}/${streams.size} streams remain)")
+            Log.i(
+                TAG,
+                "Applying Amlogic safe codec restriction: removing AV1 streams (${nonAv1Candidates.size}/${streams.size} streams remain)",
+            )
         }
         return nonAv1Candidates.ifEmpty { streams }
     }
@@ -709,10 +720,14 @@ object NewPipeHelper {
         CODEC_PRIORITY.forEach { codec ->
             candidates
                 .filter { stream ->
-                    stream.getCodec().orEmpty().lowercase(Locale.US).contains(codec)
+                    stream
+                        .getCodec()
+                        .orEmpty()
+                        .lowercase(Locale.US)
+                        .contains(codec)
                 }.sortedWith(streamQualityComparator(supportResolver))
-                    .firstOrNull()
-                    ?.let { return it }
+                .firstOrNull()
+                ?.let { return it }
         }
 
         return candidates.sortedWith(streamQualityComparator(supportResolver)).firstOrNull()
@@ -772,29 +787,37 @@ object NewPipeHelper {
     ): Int {
         val codecFamily = codecFamily(stream)
         return when (supportResolver(codecFamily, stream)) {
-            DecoderSupport.SUPPORTED ->
+            DecoderSupport.SUPPORTED -> {
                 when (codecFamily) {
                     CodecFamily.VP9 -> 0
                     CodecFamily.AVC -> 100
                     CodecFamily.AV1 -> 200
                     CodecFamily.OTHER -> 300
                 }
+            }
 
-            DecoderSupport.UNKNOWN ->
+            DecoderSupport.UNKNOWN -> {
                 when (codecFamily) {
                     CodecFamily.VP9 -> 0
                     CodecFamily.AVC -> 100
                     CodecFamily.AV1 -> 200
                     CodecFamily.OTHER -> 300
                 }
+            }
 
-            DecoderSupport.UNSUPPORTED ->
+            DecoderSupport.UNSUPPORTED -> {
                 when (codecFamily) {
-                    CodecFamily.VP9 -> 2_000 // Heavily penalize but still allow if no other choice
+                    CodecFamily.VP9 -> 2_000
+
+                    // Heavily penalize but still allow if no other choice
                     CodecFamily.AVC -> 2_100
-                    CodecFamily.AV1 -> 5_200 // AV1 is risky on some TV chips, keep high penalty
+
+                    CodecFamily.AV1 -> 5_200
+
+                    // AV1 is risky on some TV chips, keep high penalty
                     CodecFamily.OTHER -> 3_300
                 }
+            }
         }
     }
 
@@ -803,7 +826,12 @@ object NewPipeHelper {
     }
 
     private fun describeStream(stream: VideoStream): String =
-        "${streamHeight(stream)}p codec=${stream.getCodec()} itag=${stream.getItag()} bitrate=${stream.getBitrate()} support=${decoderSupport(codecFamily(stream), stream)}"
+        "${streamHeight(
+            stream,
+        )}p codec=${stream.getCodec()} itag=${stream.getItag()} bitrate=${stream.getBitrate()} support=${decoderSupport(
+            codecFamily(stream),
+            stream,
+        )}"
 
     private fun streamQualityComparator(
         supportResolver: (CodecFamily, VideoStream) -> DecoderSupport = ::decoderSupport,
@@ -985,8 +1013,7 @@ object NewPipeHelper {
         return aspectRatio in MIN_ACCEPTABLE_ASPECT_RATIO..MAX_ACCEPTABLE_ASPECT_RATIO
     }
 
-    private fun actualStreamSize(stream: VideoStream): Pair<Int, Int>? =
-        streamSizeFromResolution(stream.getResolution().orEmpty())
+    private fun actualStreamSize(stream: VideoStream): Pair<Int, Int>? = streamSizeFromResolution(stream.getResolution().orEmpty())
 
     private fun streamSizeFromResolution(resolution: String): Pair<Int, Int>? {
         RESOLUTION_PAIR_REGEX.find(resolution)?.let { match ->
@@ -1063,8 +1090,7 @@ object NewPipeHelper {
             )
     }
 
-    private fun isHdrStream(stream: VideoStream): Boolean =
-        stream.getItag() in HDR_ITAGS || isHdrCodec(stream.getCodec())
+    private fun isHdrStream(stream: VideoStream): Boolean = stream.getItag() in HDR_ITAGS || isHdrCodec(stream.getCodec())
 
     private fun preferSdrWhenUnsupported(
         streams: List<VideoStream>,
@@ -1110,8 +1136,11 @@ object NewPipeHelper {
     private fun targetHeightForScreen(screenHeight: Int): Int =
         when {
             screenHeight >= 2160 -> 2160
+
             screenHeight >= 1440 -> 1440
+
             screenHeight >= 1080 -> 1080
+
             // Deliberately supersample 1080p on 720p screens: 1080p YouTube
             // renditions carry far higher bitrates than 720p ones, and the
             // downscale looks markedly better than native 720p playback.
@@ -1121,11 +1150,17 @@ object NewPipeHelper {
     private fun preferredHeightForQuality(preferredQuality: String): Int {
         val quality = preferredQuality.lowercase(Locale.US)
         return when {
-            quality == "best" -> 2160 // Ceiling only; callers resolve "best" against the screen first
+            quality == "best" -> 2160
+
+            // Ceiling only; callers resolve "best" against the screen first
             quality.contains("2160") || quality.contains("4k") -> 2160
+
             quality.contains("1440") -> 1440
+
             quality.contains("1080") -> 1080
+
             quality.contains("720") -> 720
+
             else -> 1080 // Default to 1080p if not specified
         }
     }
@@ -1198,8 +1233,13 @@ object NewPipeHelper {
                         requestBuilder.post(body).build()
                     }
 
-                    "HEAD" -> requestBuilder.head().build()
-                    else -> requestBuilder.get().build()
+                    "HEAD" -> {
+                        requestBuilder.head().build()
+                    }
+
+                    else -> {
+                        requestBuilder.get().build()
+                    }
                 }
             }
 
@@ -1222,8 +1262,7 @@ object NewPipeHelper {
                     }
                 }
 
-        private fun Request.getHeader(name: String): String? =
-            headers()[name]?.firstOrNull()
+        private fun Request.getHeader(name: String): String? = headers()[name]?.firstOrNull()
     }
 
     private const val MAX_DOWNLOAD_BYTES = 8L * 1024L * 1024L // YouTube pages/manifests are KBs; refuse absurd bodies before OOM
@@ -1243,8 +1282,37 @@ object NewPipeHelper {
     private const val MAX_ACCEPTABLE_ASPECT_RATIO = 1.90
     private val RESOLUTION_PRIORITY = listOf(2160, 1440, 1080, 720, 480)
     private val CODEC_PRIORITY = listOf("vp9", "vp09", "avc1", "avc", "av01", "av1")
-    private val HDR_ITAGS = setOf(330, 331, 332, 333, 334, 335, 336, 337, 631, 632, 633, 634, 635, 636, 639, 642, 694, 695, 696, 697, 698, 699, 700, 701, 702)
-    private val REJECTED_LOW_QUALITY_ITAGS = setOf(18, 36, 133, 134, 135, 160) // itag 18 is 360p, 133 is 240p, 134 is 360p, 135 is 480p, 160 is 144p. Added 36 (240p).
+    private val HDR_ITAGS =
+        setOf(
+            330,
+            331,
+            332,
+            333,
+            334,
+            335,
+            336,
+            337,
+            631,
+            632,
+            633,
+            634,
+            635,
+            636,
+            639,
+            642,
+            694,
+            695,
+            696,
+            697,
+            698,
+            699,
+            700,
+            701,
+            702,
+        )
+
+    // itag 18 is 360p, 133 is 240p, 134 is 360p, 135 is 480p, 160 is 144p, 36 is 240p.
+    private val REJECTED_LOW_QUALITY_ITAGS = setOf(18, 36, 133, 134, 135, 160)
     private val RESOLUTION_REGEX = Regex("(\\d{3,4})p")
     private val RESOLUTION_PAIR_REGEX = Regex("(\\d{3,4})\\s*[xX]\\s*(\\d{3,4})")
     private val decoderSupportCache = mutableMapOf<DecoderSupportKey, DecoderSupport>()

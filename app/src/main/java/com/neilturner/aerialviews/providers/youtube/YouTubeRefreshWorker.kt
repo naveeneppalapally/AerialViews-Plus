@@ -21,19 +21,27 @@ class YouTubeRefreshWorker(
             return Result.success()
         }
 
-        val forceSync = inputData.getBoolean(KEY_FORCE_CATALOG_SYNC, false) ||
-            inputData.getBoolean(KEY_FORCE_SEARCH_REFRESH, false)
+        val forceSync =
+            inputData.getBoolean(KEY_FORCE_CATALOG_SYNC, false) ||
+                inputData.getBoolean(KEY_FORCE_SEARCH_REFRESH, false)
 
         return try {
             when (val syncResult = RemoteCatalogUpdater.get(applicationContext).sync(force = forceSync)) {
-                is CatalogSyncResult.Updated ->
+                is CatalogSyncResult.Updated -> {
                     Timber.tag(TAG).i("Installed remote catalog generation=${syncResult.generation} entries=${syncResult.entries}")
-                CatalogSyncResult.UpToDate ->
+                }
+
+                CatalogSyncResult.UpToDate -> {
                     Timber.tag(TAG).d("Remote catalog is already up to date")
-                CatalogSyncResult.SkippedRateLimited ->
+                }
+
+                CatalogSyncResult.SkippedRateLimited -> {
                     Timber.tag(TAG).d("Skipped remote catalog sync due to rate limit")
-                is CatalogSyncResult.Failed ->
+                }
+
+                is CatalogSyncResult.Failed -> {
                     Timber.tag(TAG).w(syncResult.cause, "Remote catalog sync failed (%s); using local snapshot", syncResult.reason)
+                }
             }
             CuratedRepository.get(applicationContext).playlist()
             Result.success()

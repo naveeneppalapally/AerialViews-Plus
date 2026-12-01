@@ -2,6 +2,8 @@
 <resources>
   <string name="about_date_title">Date de construction</string>
   <string name="about_version_title">Version</string>
+  <string name="advanced_always_provide_audio_track_summary">Ajoute une piste audio muette aux vidéos qui en sont dépourvues, permettant ainsi l\'utilisation du tunneling. Peut réduire la charge du processeur sur certains téléviseurs.</string>
+  <string name="advanced_always_provide_audio_track_title">Fournissez toujours une piste audio.</string>
   <string name="advanced_application_overlay_permission_summary">Une autorisation est requise pour que cette application puisse afficher une fenêtre cachée spéciale permettant de modifier le taux de rafraîchissement lors de la lecture de vidéos</string>
   <string name="advanced_application_overlay_permission_title">Activer l\'autorisation de superposition d\'applications</string>
   <string name="advanced_enable_tunneling_summary">Utiliser l\'accélération matérielle, plus importante pour le 4K/HDR</string>
@@ -20,14 +22,22 @@
   <string name="advanced_log_capture_saved_title">Journaux enregistrés</string>
   <string name="advanced_log_capture_summary">Capture de tous les journaux d\'application via un service en arrière-plan. Les journaux sont enregistrés à l\'arrêt de l\'application.</string>
   <string name="advanced_log_capture_title">Activer la capture des journaux</string>
+  <string name="advanced_mute_disables_audio_track_summary">Supprime complètement la piste audio lorsqu\'elle est mise en sourdine, afin d\'assurer la compatibilité avec les barres de son et les équipements externes qui ne tiennent pas compte du réglage du volume effectué par le logiciel</string>
+  <string name="advanced_mute_disables_audio_track_title">Désactiver la piste audio lorsqu\'elle est mise en sourdine</string>
   <string name="advanced_philips_dolby_vision_fix_summary">Correction de la lecture Dolby Vision sur certains anciens téléviseurs Philips</string>
   <string name="advanced_philips_dolby_vision_fix_title">Utiliser une autre analyse MediaCodec</string>
+  <string name="advanced_portrait_rotation_summary">Faites pivoter manuellement les vidéos au format portrait pour corriger leur orientation. Cette fonction ne s\'applique que lorsque vous utilisez SurfaceView. Utile pour les appareils présentant des bogues de micrologiciel.</string>
+  <string name="advanced_portrait_rotation_title">Correction de la rotation des vidéos en mode portrait</string>
+  <string name="advanced_reduce_buffer_memory_summary">Utilise des tampons de lecture plus petits, ce qui peut réduire l\'utilisation de la mémoire mais peut également augmenter le temps de mise en mémoire tampon sur les réseaux plus lents</string>
+  <string name="advanced_reduce_buffer_memory_title">Réduire la taille des tampons de lecture et l\'utilisation de la mémoire</string>
   <string name="advanced_refresh_rate_switching_summary">Modifier la fréquence de rafraîchissement de l\'écran pour qu\'elle corresponde à la fréquence d\'images vidéo</string>
   <string name="advanced_refresh_rate_switching_title">Commutation automatique de la fréquence de rafraîchissement</string>
+  <string name="advanced_run_as_activity_summary">Lance la lecture dans une fenêtre normale au démarrage de l\'économiseur d\'écran. Utile sur les téléviseurs Philips.</string>
+  <string name="advanced_run_as_activity_title">À utiliser comme une application, et non comme un économiseur d\'écran.</string>
   <string name="advanced_save_logs_summary">Arrêtez la capture et enregistrez le fichier journal dans le dossier Documents.</string>
   <string name="advanced_save_logs_title">Sauvegarder les journaux</string>
-  <string name="advanced_use_texture_view_summary">Utilisez TextureView au lieu de SurfaceView pour le rendu vidéo</string>
-  <string name="advanced_use_texture_view_title">Utilisez TextureView pour la vidéo</string>
+  <string name="advanced_wifi_only_summary">Ne diffusez des vidéos provenant de sources distantes (Apple, Amazon, etc.) que lorsque vous êtes connecté au Wi-Fi ou à un réseau Ethernet. Les sources locales et celles du réseau local ne sont pas concernées.</string>
+  <string name="advanced_wifi_only_title">Diffuser des contenus multimédias uniquement via le Wi-Fi</string>
   <string name="advanced_wol_enable_summary">Envoyer un paquet Wake on LAN avant de récupérer le média</string>
   <string name="advanced_wol_enable_title">Activer le Wake on LAN</string>
   <string name="advanced_wol_mac_error">Format d\'adresse MAC invalide</string>
@@ -64,6 +74,8 @@
   <string name="appearance_clock_size_title">Taille</string>
   <string name="appearance_clock_summary">Afficher l\'heure actuelle</string>
   <string name="appearance_clock_title">Horloge</string>
+  <string name="appearance_countdown_label_summary">Texte optionnel affiché avant le compte à rebours, par exemple « Temps restant avant le Nouvel An : »</string>
+  <string name="appearance_countdown_label_title">Étiquette de compte à rebours</string>
   <string name="appearance_countdown_summary">Afficher un compte à rebours jusqu\'à une heure précise</string>
   <string name="appearance_countdown_target_message_summary">Message à afficher lorsque le compte à rebours atteint zéro (par exemple, \"Bonne année !\")</string>
   <string name="appearance_countdown_target_message_title">Message d\'achèvement</string>
@@ -117,6 +129,10 @@
   <string name="appearance_metadata_title">Métadonnées</string>
   <string name="appearance_music_summary">Affichage de la chanson en cours de lecture</string>
   <string name="appearance_music_title">Musique</string>
+  <string name="appearance_overlay_colour_title">Couleur de superposition</string>
+  <string name="appearance_overlay_opacity_title">Opacité de la superposition</string>
+  <string name="appearance_overlay_padding_horizontal_title">Marge intérieure de superposition (gauche/droite)</string>
+  <string name="appearance_overlay_padding_vertical_title">Rembourrage de superposition (haut/bas)</string>
   <string name="appearance_photo_background_blur_intensity_summary">Ajuste le rayon de flou pour les flous modernes et anciens.</string>
   <string name="appearance_photo_background_blur_intensity_title">Intensité du flou</string>
   <string name="appearance_photo_background_blur_opacity_title">Opacité du flou</string>
@@ -156,6 +172,7 @@
   <string name="apple_videos_enabled">Utiliser les vidéos Apple</string>
   <string name="apple_videos_scene_type_title">Types de scènes</string>
   <string name="apple_videos_time_of_day_title">Heure de la journée</string>
+  <string name="brightness_notification">Luminosité : %1$s%%</string>
   <string name="button_cancel">Annuler</string>
   <string name="button_export">Exportation</string>
   <string name="button_import">Importation</string>
@@ -178,6 +195,7 @@
   <string name="capabilities_permission_denied">Refusé</string>
   <string name="capabilities_permission_granted">Accordé</string>
   <string name="capabilities_permission_internet">Internet : %1$s</string>
+  <string name="capabilities_permission_local_network">Accès au réseau local (Samba, WebDAV, Immich) : %1$s</string>
   <string name="capabilities_permission_media_images">Accès local (Images) : %1$s</string>
   <string name="capabilities_permission_media_video">Accès local (vidéo) : %1$s</string>
   <string name="capabilities_permission_notification_access">Accès aux notifications (informations sur le jeu en cours) : %1$s</string>
@@ -254,11 +272,14 @@
   <string name="category_remote_streaming">diffusion à distance</string>
   <string name="category_samba_options">Options Samba/SMB</string>
   <string name="category_scaling">Mise à l\'échelle</string>
+  <string name="category_scheduled_blackout">Coupure de courant programmée</string>
   <string name="category_server_details">Détails du serveur et informations d\'identification</string>
   <string name="category_server_details_and_credentials">Détails du serveur et informations d\'identification</string>
   <string name="category_settings">Paramètres</string>
   <string name="category_slots">Slots</string>
+  <string name="category_sonos">Sonos (réseau local)</string>
   <string name="category_sound_background_music">Musique de fond et son</string>
+  <string name="category_specific_tv_and_device_options">Options spécifiques pour téléviseurs et appareils</string>
   <string name="category_startup">Démarrage</string>
   <string name="category_swipe_gestures">gestes de balayage</string>
   <string name="category_tap_gestures">Gestes de tapotement</string>
@@ -277,6 +298,25 @@
   <string name="comm1_videos_enabled">Utiliser les vidéos de la communauté</string>
   <string name="comm2_videos_enabled">Utiliser les vidéos de la communauté</string>
   <string name="common_default">(par défaut)</string>
+  <string name="countdown_error">Erreur</string>
+  <string name="countdown_invalid_time_format">Format d\'heure invalide</string>
+  <string name="countdown_time_is_up">Le temps est écoulé !</string>
+  <plurals name="countdown_unit_days">
+    <item quantity="one">%1$dd</item>
+    <item quantity="other">%1$dd</item>
+  </plurals>
+  <plurals name="countdown_unit_hours">
+    <item quantity="one">%1$dh</item>
+    <item quantity="other">%1$dh</item>
+  </plurals>
+  <plurals name="countdown_unit_minutes">
+    <item quantity="one">%1$dm</item>
+    <item quantity="other">%1$dm</item>
+  </plurals>
+  <plurals name="countdown_unit_seconds">
+    <item quantity="one">%1$ds</item>
+    <item quantity="other">%1$ds</item>
+  </plurals>
   <string name="custom_media_enabled">Utiliser des flux personnalisés</string>
   <string name="custom_media_feeds_notice">Ajoutez les URL des modules d\'extension Jetson Creative, des flux personnalisés (entries.json) et des flux RTSP.</string>
   <string name="custom_media_urls_invalid">Une ou plusieurs URL sont invalides</string>
@@ -298,6 +338,8 @@
   <string name="dpad_button_right_title">La bonne direction</string>
   <string name="dpad_button_up_title">Direction vers le haut</string>
   <string name="dpad_double_tap_title">Appuyez deux fois</string>
+  <string name="dpad_exit_on_mouse_movement_summary">Quitte l\'économiseur d\'écran lorsqu\'une souris connectée est déplacée</string>
+  <string name="dpad_exit_on_mouse_movement_title">Quitter lorsque la souris est déplacée</string>
   <string name="dpad_long_press_title">Presse longue</string>
   <string name="dpad_music_permission_summary">Une autorisation supplémentaire est nécessaire pour passer à la piste suivante/précédente</string>
   <string name="dpad_music_permission_title">Autorisation de contrôle de la musique</string>
@@ -401,7 +443,34 @@
   <string name="location_selection_title">Sélectionner l\'emplacement</string>
   <string name="location_unknown">Inconnu</string>
   <string name="message_media_searching">Recherche de médias..</string>
+  <string name="ncmemories_media_enabled_title">Utiliser les fichiers multimédias de Nextcloud Memories</string>
+  <string name="ncmemories_media_favorites_name">Favoris</string>
+  <string name="ncmemories_media_fetch_albums_error">Erreur dans l\'extraction des albums</string>
+  <string name="ncmemories_media_include_favorites_title">Ajoutez vos photos et vidéos préférées</string>
+  <string name="ncmemories_media_include_recent_title">Ajoutez des photos et des vidéos récentes</string>
+  <string name="ncmemories_media_no_albums">Aucun album trouvé</string>
+  <string name="ncmemories_media_no_albums_message">Aucun album n\'a été trouvé dans votre compte Nextcloud Memories. Veuillez vous assurer d\'avoir créé au moins un album.</string>
+  <string name="ncmemories_media_password_summary">Mot de passe de l\'application (recommandé) ou mot de passe utilisateur (non recommandé)</string>
+  <string name="ncmemories_media_password_title">Mot de passe</string>
+  <string name="ncmemories_media_recent_name">Récents</string>
+  <string name="ncmemories_media_select_album">Sélectionner un album</string>
+  <string name="ncmemories_media_select_albums">Sélectionner les albums</string>
+  <string name="ncmemories_media_select_albums_summary">Aucun album sélectionné</string>
+  <string name="ncmemories_media_selected_album">Album sélectionné : %1$s</string>
+  <string name="ncmemories_media_selected_albums">%1$d albums sélectionnés</string>
+  <string name="ncmemories_media_test_connection">Tester les paramètres de connexion</string>
+  <string name="ncmemories_media_test_results">Résultats des tests</string>
+  <string name="ncmemories_media_type_title">Choisir le type de support</string>
+  <string name="ncmemories_media_url_invalid">URL du serveur non valide</string>
+  <string name="ncmemories_media_url_summary">Saisissez l\'URL du serveur (par exemple, https://192.168.1.2)</string>
+  <string name="ncmemories_media_url_title">URL du serveur</string>
+  <string name="ncmemories_media_username_summary">Nom d\'utilisateur ou adresse e-mail</string>
+  <string name="ncmemories_media_username_title">Nom d\'utilisateur</string>
+  <string name="ncmemories_media_validate_ssl_summary">Désactiver uniquement en cas d\'utilisation de certificats auto-signés</string>
+  <string name="ncmemories_media_validate_ssl_title">Valider les certificats SSL</string>
   <string name="none_selected">Aucun sélectionné</string>
+  <string name="nowplaying_keep_screen_on_summary">Empêcher l\'écran de veille de s\'assombrir ou de se mettre en veille lorsque la musique de fond est activée</string>
+  <string name="nowplaying_keep_screen_on_title">Empêcher l\'appareil de passer en mode veille pendant la lecture de musique</string>
   <string name="nowplaying_line1_title">Ligne 1</string>
   <string name="nowplaying_line2_title">Ligne 2</string>
   <string name="nowplaying_permission_legacy_notice_summary">Cette fonction n\'est pas disponible sur les anciennes versions d\'Android TV.</string>
@@ -411,6 +480,8 @@
   <string name="nowplaying_shorten_track_name_summary">Supprimer les suffixes courants tels que \"- Original Mix\" ou \"(Remastered)\"</string>
   <string name="nowplaying_shorten_track_name_title">Raccourcir les noms des pistes</string>
   <string name="nowplaying_toast_text">Veuillez activer les Vues aériennes dans : Accès aux applications spéciales &gt; Accès aux notifications</string>
+  <string name="overlay_colour_dialog_hex_hint">Couleur hexadécimale, par exemple #FFC107</string>
+  <string name="overlay_colour_dialog_invalid">Saisissez une couleur telle que #FFC107</string>
   <string name="overlay_metadata_folder_levels_title">Niveaux de dossiers à afficher</string>
   <string name="overlay_metadata_photo_date_format_summary">Spécifiez un format de date personnalisé pour les dates EXIF ​​des photos.</string>
   <string name="overlay_metadata_photo_date_format_title">Format de la date de prise de vue</string>
@@ -422,6 +493,8 @@
   <string name="overlay_metadata_video_location_title">Format de localisation</string>
   <string name="overlay_metadata_videos_summary">Sélectionnez et réorganisez les métadonnées affichées pour les vidéos</string>
   <string name="overlay_metadata_videos_title">Métadonnées vidéo</string>
+  <string name="overlay_visibility_delay_title">Retard</string>
+  <string name="overlay_visibility_title">Visibilité des superpositions</string>
   <string name="playlist_audio_mode_summary">Choisissez si vous souhaitez couper le son des vidéos, lire l\'audio des vidéos ou diffuser de la musique de fond.</string>
   <string name="playlist_audio_mode_title">Mode audio</string>
   <string name="playlist_auto_time_of_day_summary">Ne lire que les vidéos correspondant à l\'heure actuelle (matin/journée ou nuit/coucher de soleil).</string>
@@ -435,7 +508,9 @@
   <string name="playlist_cache_expired">(Expiré)</string>
   <string name="playlist_cache_expires">Expire :</string>
   <string name="playlist_cache_interval_title">Intervalle de rafraîchissement</string>
+  <string name="playlist_cache_resume_title">Reprendre le comportement</string>
   <string name="playlist_cache_status_active">%1$d les éléments multimédias, %2$d les pistes musicales,</string>
+  <string name="playlist_cache_status_active_filtered">%1$d de %2$d Éléments médiatiques pour l\'heure actuelle, %3$d pistes musicales,</string>
   <string name="playlist_cache_status_empty">Aucune donnée en cache</string>
   <string name="playlist_cache_status_expiry_d">%1$d jour(s)</string>
   <string name="playlist_cache_status_expiry_d_h">%1$d jour(s), %2$d heure(s)</string>
@@ -448,12 +523,16 @@
   <string name="playlist_ignore_unmatched_videos_summary">Ignorer les vidéos qui ne sont pas listées dans les manifestes vidéo Apple</string>
   <string name="playlist_ignore_unmatched_videos_title">Ignorer les vidéos non Apple sur le stockage local et le réseau</string>
   <string name="playlist_limit_longer_videos_title">Vidéos plus longues</string>
+  <string name="playlist_loop_disabled">Boucle désactivée</string>
+  <string name="playlist_loop_enabled">Boucle activée</string>
   <string name="playlist_loop_short_videos_summary">Les vidéos courtes seront diffusées en boucle pour respecter la limite de temps, si elle est fixée
 (par exemple, une vidéo de 30 secondes avec une limite de 2 minutes sera diffusée en boucle 4 fois).</string>
   <string name="playlist_loop_short_videos_title">Vidéos courtes</string>
   <string name="playlist_loop_until_skipped_summary">La vidéo tourne en boucle jusqu\'à ce qu\'elle soit sautée manuellement par une pression sur un pavé numérique ou un bouton</string>
   <string name="playlist_loop_until_skipped_title">Vidéo en boucle jusqu\'à ce qu\'elle soit sautée</string>
   <string name="playlist_max_video_length_title">Limiter la durée de la vidéo</string>
+  <string name="playlist_music_repeat_summary">Répétez la playlist de musique de fond lorsqu\'elle se termine.</string>
+  <string name="playlist_music_repeat_title">musique de fond en boucle</string>
   <string name="playlist_mute_videos_summary">Couper le son de toutes les vidéos</string>
   <string name="playlist_mute_videos_title">Vidéos muettes</string>
   <string name="playlist_playback_speed_changed">La vitesse de lecture est passée à : %1$s</string>
@@ -465,6 +544,10 @@
   <string name="playlist_random_start_position_title">Position de départ aléatoire</string>
   <string name="playlist_remove_duplicates_summary">Supprimer les vidéos avec le même nom de fichier de la playlist</string>
   <string name="playlist_remove_duplicates_title">Supprimer les vidéos dupliquées</string>
+  <string name="playlist_scheduled_blackout_enabled_summary">Mettre automatiquement l\'écran en noir entre l\'heure de début et l\'heure de fin</string>
+  <string name="playlist_scheduled_blackout_enabled_title">Activer la coupure de courant programmée</string>
+  <string name="playlist_scheduled_blackout_end_title">Heure de fin</string>
+  <string name="playlist_scheduled_blackout_start_title">Heure de début</string>
   <string name="playlist_set_location_summary">Emplacement actuel: %1$s</string>
   <string name="playlist_set_location_title">Définir l\'emplacement</string>
   <string name="playlist_shuffle_summary">L\'ordre des vidéos et des images est aléatoire.</string>
@@ -502,6 +585,7 @@
   <string name="samba_media_test_summary3">Vidéos trouvées : %1$s</string>
   <string name="samba_media_test_summary4">Images trouvées : %1$s</string>
   <string name="samba_media_test_summary5">Sélectionné pour la lecture : %1$s</string>
+  <string name="samba_media_test_summary6">Sélectionné pour la lecture : %1$s</string>
   <string name="samba_media_type_title">Choisir le type de support</string>
   <string name="samba_media_wol_summary">Réveillez le serveur lors de la tentative de récupération des médias.</string>
   <string name="samba_media_wol_title">Paramètres Wake on LAN</string>
@@ -570,6 +654,26 @@
 Pour plus d\'informations, veuillez consulter le site web Aerial Views.</string>
   <string name="show_media_error_toasts_summary">Affichage de messages de toast en cas d\'erreurs de lecture des médias</string>
   <string name="show_media_error_toasts_title">Tartines d\'erreurs dans les médias</string>
+  <string name="sonos_discover_dialog_title">Des enceintes Sonos trouvées</string>
+  <string name="sonos_discover_no_devices">Aucun haut-parleur Sonos détecté</string>
+  <string name="sonos_discover_no_permission">Autorisation d\'accès au réseau local refusée</string>
+  <string name="sonos_discover_searching">Recherche en cours… (jusqu\'à 4 secondes)</string>
+  <string name="sonos_discover_selected">Choisi: %s</string>
+  <string name="sonos_discover_summary">Recherchez les enceintes Sonos sur le réseau local</string>
+  <string name="sonos_discover_title">Découvrez les haut-parleurs</string>
+  <string name="sonos_enabled_summary">Affichez le morceau en cours de lecture sur vos enceintes Sonos.</string>
+  <string name="sonos_enabled_title">Activer Sonos</string>
+  <string name="sonos_ip_not_set">Non configuré</string>
+  <string name="sonos_ip_title">Adresse IP du locuteur</string>
+  <string name="sonos_test_default">Appuyez pour tester la connexion</string>
+  <string name="sonos_test_no_ip">Saisissez d\'abord une adresse IP</string>
+  <string name="sonos_test_no_local_network_permission">L\'autorisation d\'accès au réseau local n\'est pas accordée. Accédez à Paramètres &gt; Applications &gt; Aerial Views &gt; Autorisations et activez l\'accès au réseau local.</string>
+  <string name="sonos_test_not_sonos">Le port 1400 a répondu, mais cela ne ressemble pas à un appareil Sonos.</string>
+  <string name="sonos_test_nothing_playing">Rien ne joue</string>
+  <string name="sonos_test_paused">En pause</string>
+  <string name="sonos_test_stopped">Arrêté</string>
+  <string name="sonos_test_testing">Essai…</string>
+  <string name="sonos_test_title">Test de connexion</string>
   <string name="sources_amazon_summary">Regardez des vidéos d\'ambiance Amazon en streaming via votre connexion Internet.</string>
   <string name="sources_amazon_title">Vidéos d\'Amazon</string>
   <string name="sources_apple_summary">Diffusion en continu de vidéos Apple à l\'aide de votre connexion Internet</string>
@@ -584,6 +688,8 @@ Pour plus d\'informations, veuillez consulter le site web Aerial Views.</string>
   <string name="sources_immich_title">Serveur Immich</string>
   <string name="sources_local_summary">Lecture de vidéos et d\'images directement à partir de votre appareil ou d\'une clé USB connectée</string>
   <string name="sources_local_title">Stockage local ou USB</string>
+  <string name="sources_ncmemories_summary">Lire des vidéos et des photos depuis un serveur Nextcloud Memories</string>
+  <string name="sources_ncmemories_title">Serveur Nextcloud Memories</string>
   <string name="sources_samba_summary">Lire des vidéos et des images à partir d\'un réseau local partagé sur un PC ou un périphérique NAS</string>
   <string name="sources_samba_title">Partage SMB/Samba</string>
   <string name="sources_webdav_summary">Lecture de vidéos et d\'images stockées sur un serveur WebDAV, localement ou à distance</string>
@@ -634,4 +740,6 @@ Pour plus d\'informations, veuillez consulter le site web Aerial Views.</string>
   <string name="webdav_media_type_title">Choisir le type de support</string>
   <string name="webdav_media_username_summary">Non défini. Optionnel</string>
   <string name="webdav_media_username_title">Nom d\'utilisateur</string>
+  <string name="webdav_media_validate_ssl_summary">Désactiver uniquement en cas d\'utilisation de certificats auto-signés</string>
+  <string name="webdav_media_validate_ssl_title">Valider les certificats SSL</string>
 </resources>

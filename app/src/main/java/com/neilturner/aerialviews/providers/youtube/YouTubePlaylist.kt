@@ -16,7 +16,10 @@ internal fun filterAvailableYouTubeMedia(media: List<AerialMedia>): List<AerialM
         }
         youtubeUnavailable ||
             YouTubeThrottling.isVideoSuppressed(item.uri.toString()) ||
-            YouTubeThrottling.isVideoSuppressed(item.metadata.exif.description.orEmpty())
+            YouTubeThrottling.isVideoSuppressed(
+                item.metadata.exif.description
+                    .orEmpty(),
+            )
     }
 }
 

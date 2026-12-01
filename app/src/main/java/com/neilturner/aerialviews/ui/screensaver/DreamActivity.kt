@@ -1,34 +1,61 @@
 package com.neilturner.aerialviews.ui.screensaver
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.service.dreams.DreamService
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.WindowManager
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
-import com.neilturner.aerialviews.services.MusicEvent
 import com.neilturner.aerialviews.ui.core.ScreenController
 import com.neilturner.aerialviews.ui.helpers.InputHelper
 import com.neilturner.aerialviews.ui.helpers.LocaleHelper
 import com.neilturner.aerialviews.ui.helpers.WindowHelper.hideSystemUI
+import com.neilturner.aerialviews.utils.DreamTiming
 import com.neilturner.aerialviews.utils.FirebaseHelper
-import me.kosert.flowbus.EventsReceiver
-import me.kosert.flowbus.subscribe
 import timber.log.Timber
 
 class DreamActivity : DreamService() {
+    companion object {
+        // The dream that handed playback over to an activity and is still holding the screen on,
+        // so the activity can dismiss it when the viewer exits
+        private var activeHandoffDream: DreamActivity? = null
+
+        fun dismissHandoffDream() {
+            val dream = activeHandoffDream ?: return
+            activeHandoffDream = null
+            try {
+                dream.wakeUp()
+            } catch (e: Exception) {
+                Timber.d(e, "Dream already gone when dismissing after handoff")
+            }
+        }
+    }
+
     private lateinit var screenController: ScreenController
-    private val eventsReceiver = EventsReceiver()
 
     @SuppressLint("AppBundleLocaleChanges")
     override fun onAttachedToWindow() {
+        DreamTiming.mark("dream.attach")
         super.onAttachedToWindow()
         // Setup
         isFullscreen = true
         isInteractive = true
 
+        // Some TVs (eg. Philips OLEDs) classify any 3rd-party dream as an on-screen display and
+        // drop their own burn-in screensaver over it after a few minutes, whatever the dream shows.
+        // Handing off to a normal activity makes them treat it as video playback instead.
+        if (GeneralPrefs.runAsActivity) {
+            Timber.i("Handing off to an activity instead of playing in the dream")
+            return
+        }
+
         // Hide system UI on phones
         hideSystemUI(window)
+
+        if (this::screenController.isInitialized) {
+            Timber.d("onAttachedToWindow called again with an active screenController — releasing it first")
+            screenController.stop()
+        }
 
         // Start playback, etc
         screenController =
@@ -39,6 +66,7 @@ class DreamActivity : DreamService() {
                 ScreenController(altContext)
             }
         setContentView(screenController.view)
+        DreamTiming.mark("dream.contentView")
 
         InputHelper.setupGestureListener(
             context = this,
@@ -57,10 +85,25 @@ class DreamActivity : DreamService() {
 
     override fun onDreamingStarted() {
         super.onDreamingStarted()
-        FirebaseHelper.analyticsScreenView("Screensaver", this)
-        eventsReceiver.subscribe<MusicEvent> { event ->
-            updateKeepScreenOn(event.isPlaying)
+
+        // Launched from here rather than onAttachedToWindow, so the dream's window is already
+        // showing - an app without a visible window is not allowed to start an activity
+        if (GeneralPrefs.runAsActivity) {
+            startActivity(
+                Intent(this, TestActivity::class.java).apply {
+                    putExtra(TestActivity.EXTRA_FROM_DREAM, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                },
+            )
+            // The dream deliberately stays alive underneath, holding the screen on. Ending it here
+            // would let the system apply the idle timeout that has already expired and sleep the
+            // screen, and the activity cannot hold the screen itself until its window is visible,
+            // which it is not while the dream is on top. The activity dismisses it on exit.
+            activeHandoffDream = this
+            return
         }
+
+        FirebaseHelper.analyticsScreenView("Screensaver", this)
         // Start playback, etc
     }
 
@@ -95,31 +138,37 @@ class DreamActivity : DreamService() {
         }
     }
 
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-        try {
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (InputHelper.handleGenericMotionEvent(event, ::altWakeUp)) {
+            return true
+        }
+
+        return try {
             super.dispatchGenericMotionEvent(event)
         } catch (e: SecurityException) {
             // Ignore the restricted setting access error
             false
         }
+    }
 
     override fun onDreamingStopped() {
-        super.onDreamingStopped()
-        eventsReceiver.unsubscribe()
-        window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        DreamTiming.mark("dream.stop")
+        Timber.d("onDreamingStopped")
+        if (activeHandoffDream === this) {
+            activeHandoffDream = null
+        }
         // Stop playback, animations, etc
         if (this::screenController.isInitialized) {
             screenController.stop()
         }
+        super.onDreamingStopped()
     }
 
-    private fun updateKeepScreenOn(isMusicPlaying: Boolean) {
-        if (GeneralPrefs.keepScreenOnWhileMusicPlaying && isMusicPlaying) {
-            Timber.i("Keep screen on")
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            Timber.i("DON'T Keep screen on")
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    override fun onDetachedFromWindow() {
+        Timber.d("onDetachedFromWindow")
+        if (this::screenController.isInitialized) {
+            screenController.stop()
         }
+        super.onDetachedFromWindow()
     }
 }

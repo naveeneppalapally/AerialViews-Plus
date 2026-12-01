@@ -5,10 +5,10 @@ import android.content.SharedPreferences
 import android.os.StrictMode
 import android.os.StrictMode.VmPolicy
 import androidx.preference.PreferenceManager
-import com.neilturner.aerialviews.models.prefs.AmazonVideoPrefs
 import com.neilturner.aerialviews.BuildConfig
 import com.neilturner.aerialviews.models.enums.OverlayType
 import com.neilturner.aerialviews.models.enums.VideoQuality
+import com.neilturner.aerialviews.models.prefs.AmazonVideoPrefs
 import com.neilturner.aerialviews.models.prefs.AppleVideoPrefs
 import com.neilturner.aerialviews.models.prefs.Comm1VideoPrefs
 import com.neilturner.aerialviews.models.prefs.Comm2VideoPrefs
@@ -21,11 +21,13 @@ import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
 import com.neilturner.aerialviews.utils.AppUpdateHelper
+import com.neilturner.aerialviews.utils.DreamTiming
 import com.neilturner.aerialviews.utils.LogcatCapture
 import timber.log.Timber
 
 class AerialApp : Application() {
     override fun onCreate() {
+        DreamTiming.mark("app.create")
         super.onCreate()
         configureLogging()
 
@@ -142,17 +144,18 @@ class AerialApp : Application() {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         val rawProviders = prefs.getStringSet(KEY_PROJECTIVY_SHARED_PROVIDERS, null)?.toSet() ?: return
         val normalizedProviders =
-            rawProviders.mapNotNull { provider ->
-                when (provider.trim().lowercase()) {
-                    "apple" -> "APPLE"
-                    "amazon" -> "AMAZON"
-                    "comm1" -> "COMM1"
-                    "comm2" -> "COMM2"
-                    "local" -> "LOCAL"
-                    "youtube" -> "youtube"
-                    else -> null
-                }
-            }.toSet()
+            rawProviders
+                .mapNotNull { provider ->
+                    when (provider.trim().lowercase()) {
+                        "apple" -> "APPLE"
+                        "amazon" -> "AMAZON"
+                        "comm1" -> "COMM1"
+                        "comm2" -> "COMM2"
+                        "local" -> "LOCAL"
+                        "youtube" -> "youtube"
+                        else -> null
+                    }
+                }.toSet()
 
         if (normalizedProviders.isEmpty()) {
             return

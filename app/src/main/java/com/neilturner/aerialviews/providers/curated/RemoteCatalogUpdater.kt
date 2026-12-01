@@ -4,11 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.utils.getPackageInfoCompat
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.net.URI
-import java.util.concurrent.TimeUnit
-import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -21,12 +16,26 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 sealed interface CatalogSyncResult {
-    data class Updated(val generation: String, val entries: Int) : CatalogSyncResult
+    data class Updated(
+        val generation: String,
+        val entries: Int,
+    ) : CatalogSyncResult
+
     data object UpToDate : CatalogSyncResult
+
     data object SkippedRateLimited : CatalogSyncResult
-    data class Failed(val reason: String, val cause: Throwable? = null) : CatalogSyncResult
+
+    data class Failed(
+        val reason: String,
+        val cause: Throwable? = null,
+    ) : CatalogSyncResult
 }
 
 data class CatalogFetchResponse(
@@ -51,175 +60,183 @@ class RemoteCatalogUpdater internal constructor(
 ) {
     private val syncMutex = Mutex()
 
-    suspend fun sync(force: Boolean = false): CatalogSyncResult = withContext(Dispatchers.IO) {
-        syncMutex.withLock {
-            val now = clockMs()
-            val lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT_MS, 0L)
-            if (!force && lastAttempt > 0L && now - lastAttempt in 0 until minSyncIntervalMs) {
-                return@withLock CatalogSyncResult.SkippedRateLimited
-            }
-            prefs.edit().putLong(KEY_LAST_ATTEMPT_MS, now).apply()
-
-            val baseUrl = normalizeHttpsBaseUrl(baseUrlProvider())
-                ?: return@withLock CatalogSyncResult.Failed("Invalid catalog URL; HTTPS without credentials required")
-
-            val targetDir = File(filesDir, CATALOG_DIR_NAME)
-            val stagedDir = File(filesDir, STAGING_DIR_NAME)
-            val backupDir = File(filesDir, BACKUP_DIR_NAME)
-
-            val localValidManifest = readValidLocalManifest(targetDir)
-            val bundledValidManifest = if (localValidManifest == null) {
-                bundledManifestProvider()?.let { bytes ->
-                    runCatching { parseAndValidateManifest(bytes) }.getOrNull()
+    suspend fun sync(force: Boolean = false): CatalogSyncResult =
+        withContext(Dispatchers.IO) {
+            syncMutex.withLock {
+                val now = clockMs()
+                val lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT_MS, 0L)
+                if (!force && lastAttempt > 0L && now - lastAttempt in 0 until minSyncIntervalMs) {
+                    return@withLock CatalogSyncResult.SkippedRateLimited
                 }
-            } else {
-                null
-            }
-            val effectiveManifest = localValidManifest ?: bundledValidManifest
-            val headers = buildMap {
-                if (effectiveManifest != null) {
-                    prefs.getString(KEY_MANIFEST_ETAG, null)?.takeIf { it.isNotBlank() }?.let {
-                        put("If-None-Match", it)
-                    }
-                    prefs.getString(KEY_MANIFEST_LAST_MODIFIED, null)?.takeIf { it.isNotBlank() }?.let {
-                        put("If-Modified-Since", it)
-                    }
-                }
-            }
+                prefs.edit().putLong(KEY_LAST_ATTEMPT_MS, now).apply()
 
-            try {
-                val manifestResponse = fetcher("${baseUrl}current.json", headers, MAX_MANIFEST_BYTES)
-                if (manifestResponse.code == 304 && effectiveManifest != null) {
-                    prefs.edit().putLong(KEY_LAST_SUCCESS_MS, now).apply()
-                    return@withLock CatalogSyncResult.UpToDate
-                }
-                if (manifestResponse.code != 200) {
-                    return@withLock CatalogSyncResult.Failed("HTTP ${manifestResponse.code} fetching manifest")
-                }
+                val baseUrl =
+                    normalizeHttpsBaseUrl(baseUrlProvider())
+                        ?: return@withLock CatalogSyncResult.Failed("Invalid catalog URL; HTTPS without credentials required")
 
-                val manifestBytes = manifestResponse.bytes
-                val parsedManifest = parseAndValidateManifest(manifestBytes)
-                val superseded = prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty()
-                if (parsedManifest.generation in superseded) {
-                    prefs.edit()
-                        .putLong(KEY_LAST_SUCCESS_MS, now)
-                        .apply {
-                            manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
-                            manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
+                val targetDir = File(filesDir, CATALOG_DIR_NAME)
+                val stagedDir = File(filesDir, STAGING_DIR_NAME)
+                val backupDir = File(filesDir, BACKUP_DIR_NAME)
+
+                val localValidManifest = readValidLocalManifest(targetDir)
+                val bundledValidManifest =
+                    if (localValidManifest == null) {
+                        bundledManifestProvider()?.let { bytes ->
+                            runCatching { parseAndValidateManifest(bytes) }.getOrNull()
                         }
-                        .apply()
-                    return@withLock CatalogSyncResult.UpToDate
-                }
-
-                if (bundledValidManifest != null &&
-                    (parsedManifest == bundledValidManifest || parsedManifest.entries < bundledValidManifest.entries)
-                ) {
-                    val updatedSuperseded = buildSet {
-                        addAll(superseded)
-                        if (parsedManifest.entries < bundledValidManifest.entries) {
-                            add(parsedManifest.generation)
+                    } else {
+                        null
+                    }
+                val effectiveManifest = localValidManifest ?: bundledValidManifest
+                val headers =
+                    buildMap {
+                        if (effectiveManifest != null) {
+                            prefs.getString(KEY_MANIFEST_ETAG, null)?.takeIf { it.isNotBlank() }?.let {
+                                put("If-None-Match", it)
+                            }
+                            prefs.getString(KEY_MANIFEST_LAST_MODIFIED, null)?.takeIf { it.isNotBlank() }?.let {
+                                put("If-Modified-Since", it)
+                            }
                         }
                     }
-                    prefs.edit()
-                        .putLong(KEY_LAST_SUCCESS_MS, now)
-                        .putStringSet(KEY_SUPERSEDED_GENERATIONS, updatedSuperseded)
-                        .apply {
-                            manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
-                            manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
-                        }
-                        .apply()
-                    return@withLock CatalogSyncResult.UpToDate
-                }
 
-                if (localValidManifest != null && localValidManifest == parsedManifest) {
-                    prefs.edit()
+                try {
+                    val manifestResponse = fetcher("${baseUrl}current.json", headers, MAX_MANIFEST_BYTES)
+                    if (manifestResponse.code == 304 && effectiveManifest != null) {
+                        prefs.edit().putLong(KEY_LAST_SUCCESS_MS, now).apply()
+                        return@withLock CatalogSyncResult.UpToDate
+                    }
+                    if (manifestResponse.code != 200) {
+                        return@withLock CatalogSyncResult.Failed("HTTP ${manifestResponse.code} fetching manifest")
+                    }
+
+                    val manifestBytes = manifestResponse.bytes
+                    val parsedManifest = parseAndValidateManifest(manifestBytes)
+                    val superseded = prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty()
+                    if (parsedManifest.generation in superseded) {
+                        prefs
+                            .edit()
+                            .putLong(KEY_LAST_SUCCESS_MS, now)
+                            .apply {
+                                manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
+                                manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
+                            }.apply()
+                        return@withLock CatalogSyncResult.UpToDate
+                    }
+
+                    if (bundledValidManifest != null &&
+                        (parsedManifest == bundledValidManifest || parsedManifest.entries < bundledValidManifest.entries)
+                    ) {
+                        val updatedSuperseded =
+                            buildSet {
+                                addAll(superseded)
+                                if (parsedManifest.entries < bundledValidManifest.entries) {
+                                    add(parsedManifest.generation)
+                                }
+                            }
+                        prefs
+                            .edit()
+                            .putLong(KEY_LAST_SUCCESS_MS, now)
+                            .putStringSet(KEY_SUPERSEDED_GENERATIONS, updatedSuperseded)
+                            .apply {
+                                manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
+                                manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
+                            }.apply()
+                        return@withLock CatalogSyncResult.UpToDate
+                    }
+
+                    if (localValidManifest != null && localValidManifest == parsedManifest) {
+                        prefs
+                            .edit()
+                            .putLong(KEY_LAST_SUCCESS_MS, now)
+                            .putString(KEY_LAST_GENERATION, parsedManifest.generation)
+                            .apply {
+                                manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
+                                manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
+                            }.apply()
+                        return@withLock CatalogSyncResult.UpToDate
+                    }
+
+                    val catalogPath = "generations/${parsedManifest.generation}/catalog.json"
+                    val gzipPath = "generations/${parsedManifest.generation}/catalog.gzip"
+                    val evidencePath = parsedManifest.evidenceFile
+
+                    val catalogResponse = fetcher("$baseUrl$catalogPath", emptyMap(), MAX_ARTIFACT_BYTES)
+                    if (catalogResponse.code != 200) {
+                        return@withLock CatalogSyncResult.Failed("HTTP ${catalogResponse.code} fetching catalog.json")
+                    }
+                    val gzipResponse = fetcher("$baseUrl$gzipPath", emptyMap(), MAX_ARTIFACT_BYTES)
+                    if (gzipResponse.code != 200) {
+                        return@withLock CatalogSyncResult.Failed("HTTP ${gzipResponse.code} fetching catalog.gzip")
+                    }
+                    val evidenceResponse = fetcher("$baseUrl$evidencePath", emptyMap(), MAX_ARTIFACT_BYTES)
+                    if (evidenceResponse.code != 200) {
+                        return@withLock CatalogSyncResult.Failed("HTTP ${evidenceResponse.code} fetching evidence")
+                    }
+
+                    val catalogBytes = catalogResponse.bytes
+                    val gzipBytes = gzipResponse.bytes
+                    val evidenceBytes = evidenceResponse.bytes
+
+                    require(ApprovedCatalog.sha256(catalogBytes) == parsedManifest.generation) {
+                        "catalog.json SHA-256 mismatch"
+                    }
+                    require(ApprovedCatalog.sha256(gzipBytes) == parsedManifest.gzipSha256) {
+                        "catalog.gzip SHA-256 mismatch"
+                    }
+                    require(ApprovedCatalog.sha256(evidenceBytes) == parsedManifest.evidenceSha256) {
+                        "evidence SHA-256 mismatch"
+                    }
+                    val decompressed = GZIPInputStream(gzipBytes.inputStream()).use { it.readBytes() }
+                    require(decompressed.contentEquals(catalogBytes)) {
+                        "catalog.gzip decompression mismatch"
+                    }
+
+                    val artifacts =
+                        mapOf(
+                            catalogPath to catalogBytes,
+                            gzipPath to gzipBytes,
+                            evidencePath to evidenceBytes,
+                        )
+                    val approvedCatalog =
+                        YouTubeCatalog.readGeneration(manifestBytes) { path ->
+                            artifacts[path] ?: throw IllegalArgumentException("Unexpected manifest path: $path")
+                        }
+                    require(approvedCatalog.segments.size == parsedManifest.entries) {
+                        "Entry count mismatch"
+                    }
+
+                    writeStagingDirectory(
+                        stagedDir = stagedDir,
+                        manifest = parsedManifest,
+                        manifestBytes = manifestBytes,
+                        catalogBytes = catalogBytes,
+                        gzipBytes = gzipBytes,
+                        evidenceBytes = evidenceBytes,
+                    )
+                    promoteAtomically(stagedDir, targetDir, backupDir)
+
+                    prefs
+                        .edit()
                         .putLong(KEY_LAST_SUCCESS_MS, now)
                         .putString(KEY_LAST_GENERATION, parsedManifest.generation)
-                        .apply {
-                            manifestResponse.etag?.let { putString(KEY_MANIFEST_ETAG, it) }
-                            manifestResponse.lastModified?.let { putString(KEY_MANIFEST_LAST_MODIFIED, it) }
-                        }
+                        .putString(KEY_MANIFEST_ETAG, manifestResponse.etag)
+                        .putString(KEY_MANIFEST_LAST_MODIFIED, manifestResponse.lastModified)
                         .apply()
-                    return@withLock CatalogSyncResult.UpToDate
-                }
 
-                val catalogPath = "generations/${parsedManifest.generation}/catalog.json"
-                val gzipPath = "generations/${parsedManifest.generation}/catalog.gzip"
-                val evidencePath = parsedManifest.evidenceFile
-
-                val catalogResponse = fetcher("$baseUrl$catalogPath", emptyMap(), MAX_ARTIFACT_BYTES)
-                if (catalogResponse.code != 200) {
-                    return@withLock CatalogSyncResult.Failed("HTTP ${catalogResponse.code} fetching catalog.json")
-                }
-                val gzipResponse = fetcher("$baseUrl$gzipPath", emptyMap(), MAX_ARTIFACT_BYTES)
-                if (gzipResponse.code != 200) {
-                    return@withLock CatalogSyncResult.Failed("HTTP ${gzipResponse.code} fetching catalog.gzip")
-                }
-                val evidenceResponse = fetcher("$baseUrl$evidencePath", emptyMap(), MAX_ARTIFACT_BYTES)
-                if (evidenceResponse.code != 200) {
-                    return@withLock CatalogSyncResult.Failed("HTTP ${evidenceResponse.code} fetching evidence")
-                }
-
-                val catalogBytes = catalogResponse.bytes
-                val gzipBytes = gzipResponse.bytes
-                val evidenceBytes = evidenceResponse.bytes
-
-                require(ApprovedCatalog.sha256(catalogBytes) == parsedManifest.generation) {
-                    "catalog.json SHA-256 mismatch"
-                }
-                require(ApprovedCatalog.sha256(gzipBytes) == parsedManifest.gzipSha256) {
-                    "catalog.gzip SHA-256 mismatch"
-                }
-                require(ApprovedCatalog.sha256(evidenceBytes) == parsedManifest.evidenceSha256) {
-                    "evidence SHA-256 mismatch"
-                }
-                val decompressed = GZIPInputStream(gzipBytes.inputStream()).use { it.readBytes() }
-                require(decompressed.contentEquals(catalogBytes)) {
-                    "catalog.gzip decompression mismatch"
-                }
-
-                val artifacts = mapOf(
-                    catalogPath to catalogBytes,
-                    gzipPath to gzipBytes,
-                    evidencePath to evidenceBytes,
-                )
-                val approvedCatalog = YouTubeCatalog.readGeneration(manifestBytes) { path ->
-                    artifacts[path] ?: throw IllegalArgumentException("Unexpected manifest path: $path")
-                }
-                require(approvedCatalog.segments.size == parsedManifest.entries) {
-                    "Entry count mismatch"
-                }
-
-                writeStagingDirectory(
-                    stagedDir = stagedDir,
-                    manifest = parsedManifest,
-                    manifestBytes = manifestBytes,
-                    catalogBytes = catalogBytes,
-                    gzipBytes = gzipBytes,
-                    evidenceBytes = evidenceBytes,
-                )
-                promoteAtomically(stagedDir, targetDir, backupDir)
-
-                prefs.edit()
-                    .putLong(KEY_LAST_SUCCESS_MS, now)
-                    .putString(KEY_LAST_GENERATION, parsedManifest.generation)
-                    .putString(KEY_MANIFEST_ETAG, manifestResponse.etag)
-                    .putString(KEY_MANIFEST_LAST_MODIFIED, manifestResponse.lastModified)
-                    .apply()
-
-                CatalogSyncResult.Updated(parsedManifest.generation, approvedCatalog.segments.size)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Timber.tag(TAG).w(error, "Remote catalog update rejected; keeping existing snapshot")
-                CatalogSyncResult.Failed(error.message ?: error.javaClass.simpleName, error)
-            } finally {
-                if (stagedDir.exists()) {
-                    stagedDir.deleteRecursively()
+                    CatalogSyncResult.Updated(parsedManifest.generation, approvedCatalog.segments.size)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.tag(TAG).w(error, "Remote catalog update rejected; keeping existing snapshot")
+                    CatalogSyncResult.Failed(error.message ?: error.javaClass.simpleName, error)
+                } finally {
+                    if (stagedDir.exists()) {
+                        stagedDir.deleteRecursively()
+                    }
                 }
             }
         }
-    }
 
     private data class ManifestSummary(
         val generation: String,
@@ -282,7 +299,10 @@ class RemoteCatalogUpdater internal constructor(
         }
         check(stagedDir.mkdirs()) { "Could not create catalog staging directory" }
 
-        fun writeFile(relativePath: String, bytes: ByteArray) {
+        fun writeFile(
+            relativePath: String,
+            bytes: ByteArray,
+        ) {
             val file = File(stagedDir, relativePath)
             file.parentFile?.mkdirs()
             file.writeBytes(bytes)
@@ -299,7 +319,11 @@ class RemoteCatalogUpdater internal constructor(
         check(tempManifest.renameTo(stagedManifest)) { "Could not finalize staged current.json" }
     }
 
-    private fun promoteAtomically(stagedDir: File, targetDir: File, backupDir: File) {
+    private fun promoteAtomically(
+        stagedDir: File,
+        targetDir: File,
+        backupDir: File,
+    ) {
         if (backupDir.exists()) {
             check(backupDir.deleteRecursively()) { "Could not clear stale catalog backup" }
         }
@@ -315,13 +339,19 @@ class RemoteCatalogUpdater internal constructor(
         }
     }
 
-    private fun requireString(obj: JsonObject, key: String): String {
+    private fun requireString(
+        obj: JsonObject,
+        key: String,
+    ): String {
         val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
         require(primitive.isString) { "Expected string for $key" }
         return primitive.content
     }
 
-    private fun requireInt(obj: JsonObject, key: String): Int {
+    private fun requireInt(
+        obj: JsonObject,
+        key: String,
+    ): Int {
         val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
         require(!primitive.isString) { "Expected integer for $key" }
         val value = primitive.content.toLongOrNull() ?: throw IllegalArgumentException("Expected integer for $key")
@@ -354,7 +384,8 @@ class RemoteCatalogUpdater internal constructor(
         private var instance: RemoteCatalogUpdater? = null
 
         private val defaultHttpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
+            OkHttpClient
+                .Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .callTimeout(45, TimeUnit.SECONDS)
@@ -388,21 +419,24 @@ class RemoteCatalogUpdater internal constructor(
             val catalogDir = File(context.filesDir, CATALOG_DIR_NAME)
             val installedManifest = File(catalogDir, "current.json")
             if (!installedManifest.exists()) return
-            val apkUpdatedAt = runCatching {
-                context.packageManager.getPackageInfoCompat(context.packageName).lastUpdateTime
-            }.getOrDefault(0L)
+            val apkUpdatedAt =
+                runCatching {
+                    context.packageManager.getPackageInfoCompat(context.packageName).lastUpdateTime
+                }.getOrDefault(0L)
 
-            val installedObj = runCatching {
-                Json.parseToJsonElement(installedManifest.readText()).jsonObject
-            }.getOrNull() ?: return
+            val installedObj =
+                runCatching {
+                    Json.parseToJsonElement(installedManifest.readText()).jsonObject
+                }.getOrNull() ?: return
             val installedGen = installedObj["generation"]?.jsonPrimitive?.content
             val installedEntries = installedObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
 
-            val bundledObj = runCatching {
-                context.assets.open("youtube_catalog/current.json").use { input ->
-                    Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject
-                }
-            }.getOrNull() ?: return
+            val bundledObj =
+                runCatching {
+                    context.assets.open("youtube_catalog/current.json").use { input ->
+                        Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject
+                    }
+                }.getOrNull() ?: return
             val bundledGen = bundledObj["generation"]?.jsonPrimitive?.content
             val bundledEntries = bundledObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
             if (bundledGen.isNullOrBlank() || installedGen == bundledGen) return
@@ -413,11 +447,13 @@ class RemoteCatalogUpdater internal constructor(
             if (!apkIsNewer && !remoteShrankBelowBundled) return
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val updatedSuperseded = buildSet {
-                addAll(prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty())
-                if (!installedGen.isNullOrBlank()) add(installedGen)
-            }
-            prefs.edit()
+            val updatedSuperseded =
+                buildSet {
+                    addAll(prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty())
+                    if (!installedGen.isNullOrBlank()) add(installedGen)
+                }
+            prefs
+                .edit()
                 .putStringSet(KEY_SUPERSEDED_GENERATIONS, updatedSuperseded)
                 .remove(KEY_MANIFEST_ETAG)
                 .remove(KEY_MANIFEST_LAST_MODIFIED)
@@ -434,10 +470,16 @@ class RemoteCatalogUpdater internal constructor(
             return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
         }
 
-        private fun httpFetch(url: String, headers: Map<String, String>, maxBytes: Int): CatalogFetchResponse {
-            val requestBuilder = Request.Builder()
-                .url(url)
-                .header("Accept", "application/json, application/gzip, */*")
+        private fun httpFetch(
+            url: String,
+            headers: Map<String, String>,
+            maxBytes: Int,
+        ): CatalogFetchResponse {
+            val requestBuilder =
+                Request
+                    .Builder()
+                    .url(url)
+                    .header("Accept", "application/json, application/gzip, */*")
             headers.forEach { (name, value) -> requestBuilder.header(name, value) }
 
             defaultHttpClient.newCall(requestBuilder.build()).execute().use { response ->

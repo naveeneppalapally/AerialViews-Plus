@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
@@ -20,6 +21,7 @@ import com.neilturner.aerialviews.ui.controls.MenuStateFragment
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
 import com.neilturner.aerialviews.ui.helpers.DialogHelper
 import com.neilturner.aerialviews.ui.helpers.PermissionHelper
+import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.setSummaryFromValues
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -71,6 +73,11 @@ class ProjectivyLocalVideosFragment :
         }
 
         checkForMediaPermission()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        FirebaseHelper.analyticsScreenView("Projectivy Local Videos", this)
     }
 
     override fun onDestroy() {
@@ -152,9 +159,9 @@ class ProjectivyLocalVideosFragment :
         if (MediaSelection.MUSIC in current) {
             val updated = (current - MediaSelection.MUSIC).toMutableSet()
             ProjectivyLocalMediaPrefs.preferences
-                .edit()
-                .putStringSet("projectivy_local_media_selection", updated)
-                .apply()
+                .edit {
+                    putStringSet("projectivy_local_media_selection", updated)
+                }
             updateMediaSelectionSummary()
         }
     }

@@ -1,8 +1,8 @@
 package com.neilturner.aerialviews.data
 
-import androidx.room.Entity
-import androidx.room.Index
-import androidx.room.PrimaryKey
+import androidx.room3.Entity
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
 
 @Entity(tableName = "cached_media", indices = [Index("playlistOrder")])
 data class CachedMediaEntity(
@@ -26,4 +26,5 @@ data class CachedMediaEntity(
     val exifState: String?,
     val exifCountry: String?,
     val exifDescription: String?,
+    val audioUri: String? = null,
 )

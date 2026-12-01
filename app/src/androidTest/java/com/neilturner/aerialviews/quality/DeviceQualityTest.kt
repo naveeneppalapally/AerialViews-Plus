@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
-import android.media.MediaFormat as AndroidMediaFormat
 import android.os.Build
 import android.util.Log
 import androidx.core.net.toUri
@@ -26,11 +25,6 @@ import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.ui.core.VideoPlayerHelper
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,6 +32,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import android.media.MediaFormat as AndroidMediaFormat
 
 /**
  * Device-level quality verification suite for 4K TV playback.
@@ -90,12 +90,13 @@ class DeviceQualityTest {
             "Device must support at least one HD video decoder (VP9, AVC, HEVC, or AV1)",
             codecs.any { codec ->
                 codec.supportedTypes.any { mime ->
-                    mime in setOf(
-                        MimeTypes.VIDEO_VP9,
-                        MimeTypes.VIDEO_H264,
-                        MimeTypes.VIDEO_H265,
-                        MimeTypes.VIDEO_AV1,
-                    )
+                    mime in
+                        setOf(
+                            MimeTypes.VIDEO_VP9,
+                            MimeTypes.VIDEO_H264,
+                            MimeTypes.VIDEO_H265,
+                            MimeTypes.VIDEO_AV1,
+                        )
                 }
             },
         )
@@ -137,14 +138,15 @@ class DeviceQualityTest {
             return
         }
 
-        val supports4k = vp9Decoders.any { codec ->
-            runCatching {
-                val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_VP9)
-                capabilities?.videoCapabilities?.let { video ->
-                    video.supportedWidths.upper >= 3840 && video.supportedHeights.upper >= 2160
-                } ?: false
-            }.getOrDefault(false)
-        }
+        val supports4k =
+            vp9Decoders.any { codec ->
+                runCatching {
+                    val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_VP9)
+                    capabilities?.videoCapabilities?.let { video ->
+                        video.supportedWidths.upper >= 3840 && video.supportedHeights.upper >= 2160
+                    } ?: false
+                }.getOrDefault(false)
+            }
 
         Log.i(TAG, "VP9 4K support: $supports4k")
         assertTrue(
@@ -158,14 +160,15 @@ class DeviceQualityTest {
         val avcDecoders = findDecodersForMime(MimeTypes.VIDEO_H264)
         assertTrue("Must have AVC decoder", avcDecoders.isNotEmpty())
 
-        val supports1080p = avcDecoders.any { codec ->
-            runCatching {
-                val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_H264)
-                capabilities?.videoCapabilities?.let { video ->
-                    video.supportedWidths.upper >= 1920 && video.supportedHeights.upper >= 1080
-                } ?: false
-            }.getOrDefault(false)
-        }
+        val supports1080p =
+            avcDecoders.any { codec ->
+                runCatching {
+                    val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_H264)
+                    capabilities?.videoCapabilities?.let { video ->
+                        video.supportedWidths.upper >= 1920 && video.supportedHeights.upper >= 1080
+                    } ?: false
+                }.getOrDefault(false)
+            }
 
         Log.i(TAG, "AVC 1080p support: $supports1080p")
         assertTrue("AVC decoder must support at least 1080p for HD fallback quality", supports1080p)
@@ -199,14 +202,15 @@ class DeviceQualityTest {
         if (av1Decoders.isEmpty()) {
             Log.i(TAG, "AV1 not available — VP9 will be used for YouTube 4K instead")
         } else {
-            val supports4k = av1Decoders.any { codec ->
-                runCatching {
-                    val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_AV1)
-                    capabilities?.videoCapabilities?.let { video ->
-                        video.supportedWidths.upper >= 3840 && video.supportedHeights.upper >= 2160
-                    } ?: false
-                }.getOrDefault(false)
-            }
+            val supports4k =
+                av1Decoders.any { codec ->
+                    runCatching {
+                        val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_AV1)
+                        capabilities?.videoCapabilities?.let { video ->
+                            video.supportedWidths.upper >= 3840 && video.supportedHeights.upper >= 2160
+                        } ?: false
+                    }.getOrDefault(false)
+                }
             Log.i(TAG, "AV1 4K support: $supports4k")
         }
     }
@@ -266,8 +270,11 @@ class DeviceQualityTest {
         Log.i(TAG, "HDR profiles detected: $hdrProfiles")
 
         if (hdrProfiles.isEmpty()) {
-            Log.i(TAG, "No hardware HDR support detected — SDR playback will be used. " +
-                "This is acceptable for emulators and low-end TV devices.")
+            Log.i(
+                TAG,
+                "No hardware HDR support detected — SDR playback will be used. " +
+                    "This is acceptable for emulators and low-end TV devices.",
+            )
         } else {
             Log.i(TAG, "HDR-capable device: ${hdrProfiles.size} HDR profiles available for premium playback")
         }
@@ -360,25 +367,30 @@ class DeviceQualityTest {
     fun reportTunnelingSupport() {
         // Tunneling is a hardware decode pipeline optimization for TV devices
         // that reduces CPU load and latency for video playback
-        val supportsTunneling = runCatching {
-            findDecodersForMime(MimeTypes.VIDEO_VP9).any { codec ->
-                val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_VP9)
-                capabilities?.isFeatureSupported(
-                    MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback,
-                ) ?: false
-            } || findDecodersForMime(MimeTypes.VIDEO_H265).any { codec ->
-                val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_H265)
-                capabilities?.isFeatureSupported(
-                    MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback,
-                ) ?: false
-            }
-        }.getOrDefault(false)
+        val supportsTunneling =
+            runCatching {
+                findDecodersForMime(MimeTypes.VIDEO_VP9).any { codec ->
+                    val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_VP9)
+                    capabilities?.isFeatureSupported(
+                        MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback,
+                    ) ?: false
+                } ||
+                    findDecodersForMime(MimeTypes.VIDEO_H265).any { codec ->
+                        val capabilities = codec.getCapabilitiesForType(MimeTypes.VIDEO_H265)
+                        capabilities?.isFeatureSupported(
+                            MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback,
+                        ) ?: false
+                    }
+            }.getOrDefault(false)
 
         Log.i(TAG, "Tunneled playback support: $supportsTunneling")
 
         if (!supportsTunneling) {
-            Log.i(TAG, "No tunneling support — using standard decode pipeline. " +
-                "This may increase CPU usage during 4K playback.")
+            Log.i(
+                TAG,
+                "No tunneling support — using standard decode pipeline. " +
+                    "This may increase CPU usage during 4K playback.",
+            )
         }
     }
 
@@ -388,12 +400,13 @@ class DeviceQualityTest {
 
     @Test
     fun youTubeMergedSourceCreatesCorrectType() {
-        val media = AerialMedia(
-            uri = "https://example.com/video.mp4".toUri(),
-            source = AerialMediaSource.YOUTUBE,
-            streamUrl = "https://example.com/video.mp4",
-            audioStreamUrl = "https://example.com/audio.m4a",
-        )
+        val media =
+            AerialMedia(
+                uri = "https://example.com/video.mp4".toUri(),
+                source = AerialMediaSource.YOUTUBE,
+                streamUrl = "https://example.com/video.mp4",
+                audioStreamUrl = "https://example.com/audio.m4a",
+            )
 
         val mediaSource = buildYouTubeMediaSourceViaReflection(media)
 
@@ -406,10 +419,11 @@ class DeviceQualityTest {
 
     @Test
     fun youTubeVideoOnlySourceUsesProgressive() {
-        val media = AerialMedia(
-            uri = "https://example.com/video.mp4".toUri(),
-            source = AerialMediaSource.YOUTUBE,
-        )
+        val media =
+            AerialMedia(
+                uri = "https://example.com/video.mp4".toUri(),
+                source = AerialMediaSource.YOUTUBE,
+            )
 
         val mediaSource = buildYouTubeMediaSourceViaReflection(media)
 
@@ -432,33 +446,42 @@ class DeviceQualityTest {
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                player.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        when (playbackState) {
-                            Player.STATE_READY -> readyLatch.countDown()
-                            Player.STATE_ENDED -> readyLatch.countDown()
+                player.addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            when (playbackState) {
+                                Player.STATE_READY -> readyLatch.countDown()
+                                Player.STATE_ENDED -> readyLatch.countDown()
+                            }
                         }
-                    }
 
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        errorRef.set("Playback error: ${error.errorCodeName} — ${error.message}")
-                        readyLatch.countDown()
-                    }
-                })
-
-                val media = AerialMedia(
-                    uri = TEST_VIDEO_URL.toUri(),
-                    source = AerialMediaSource.UNKNOWN,
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            errorRef.set("Playback error: ${error.errorCodeName} — ${error.message}")
+                            readyLatch.countDown()
+                        }
+                    },
                 )
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(media.uri))
+
+                val media =
+                    AerialMedia(
+                        uri = TEST_VIDEO_URL.toUri(),
+                        source = AerialMediaSource.UNKNOWN,
+                    )
+                player.setMediaItem(
+                    androidx.media3.common.MediaItem
+                        .fromUri(media.uri),
+                )
                 player.prepare()
             }
 
             val reached = readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 
             if (!reached) {
-                Log.w(TAG, "Playback did not reach READY state within ${PLAYBACK_TIMEOUT_SECONDS}s — " +
-                    "test video may not be reachable on emulator")
+                Log.w(
+                    TAG,
+                    "Playback did not reach READY state within ${PLAYBACK_TIMEOUT_SECONDS}s — " +
+                        "test video may not be reachable on emulator",
+                )
             }
 
             val error = errorRef.get()
@@ -483,36 +506,43 @@ class DeviceQualityTest {
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                player.addAnalyticsListener(object : AnalyticsListener {
-                    override fun onDroppedVideoFrames(
-                        eventTime: AnalyticsListener.EventTime,
-                        droppedFramesCount: Int,
-                        elapsedMs: Long,
-                    ) {
-                        droppedFrames.addAndGet(droppedFramesCount)
-                        Log.i(TAG, "Dropped $droppedFramesCount frames in ${elapsedMs}ms")
-                    }
+                player.addAnalyticsListener(
+                    object : AnalyticsListener {
+                        override fun onDroppedVideoFrames(
+                            eventTime: AnalyticsListener.EventTime,
+                            droppedFramesCount: Int,
+                            elapsedMs: Long,
+                        ) {
+                            droppedFrames.addAndGet(droppedFramesCount)
+                            Log.i(TAG, "Dropped $droppedFramesCount frames in ${elapsedMs}ms")
+                        }
 
-                    override fun onRenderedFirstFrame(
-                        eventTime: AnalyticsListener.EventTime,
-                        output: Any,
-                        renderTimeMs: Long,
-                    ) {
-                        renderedFrames.incrementAndGet()
-                    }
-                })
+                        override fun onRenderedFirstFrame(
+                            eventTime: AnalyticsListener.EventTime,
+                            output: Any,
+                            renderTimeMs: Long,
+                        ) {
+                            renderedFrames.incrementAndGet()
+                        }
+                    },
+                )
 
-                player.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_READY) readyLatch.countDown()
-                    }
+                player.addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_READY) readyLatch.countDown()
+                        }
 
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        readyLatch.countDown()
-                    }
-                })
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            readyLatch.countDown()
+                        }
+                    },
+                )
 
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(TEST_VIDEO_URL))
+                player.setMediaItem(
+                    androidx.media3.common.MediaItem
+                        .fromUri(TEST_VIDEO_URL),
+                )
                 player.prepare()
                 player.play()
             }
@@ -556,33 +586,40 @@ class DeviceQualityTest {
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                player.addAnalyticsListener(object : AnalyticsListener {
-                    override fun onRenderedFirstFrame(
-                        eventTime: AnalyticsListener.EventTime,
-                        output: Any,
-                        renderTimeMs: Long,
-                    ) {
-                        firstFrameTimeMs.set(System.currentTimeMillis())
-                        firstFrameLatch.countDown()
-                    }
-                })
-
-                player.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_READY) {
-                            prepareTimeMs.set(System.currentTimeMillis())
-                            readyLatch.countDown()
+                player.addAnalyticsListener(
+                    object : AnalyticsListener {
+                        override fun onRenderedFirstFrame(
+                            eventTime: AnalyticsListener.EventTime,
+                            output: Any,
+                            renderTimeMs: Long,
+                        ) {
+                            firstFrameTimeMs.set(System.currentTimeMillis())
+                            firstFrameLatch.countDown()
                         }
-                    }
+                    },
+                )
 
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        readyLatch.countDown()
-                        firstFrameLatch.countDown()
-                    }
-                })
+                player.addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_READY) {
+                                prepareTimeMs.set(System.currentTimeMillis())
+                                readyLatch.countDown()
+                            }
+                        }
+
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            readyLatch.countDown()
+                            firstFrameLatch.countDown()
+                        }
+                    },
+                )
 
                 startTimeMs.set(System.currentTimeMillis())
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(TEST_VIDEO_URL))
+                player.setMediaItem(
+                    androidx.media3.common.MediaItem
+                        .fromUri(TEST_VIDEO_URL),
+                )
                 player.prepare()
                 player.play()
             }
@@ -602,8 +639,11 @@ class DeviceQualityTest {
                     timeToFirstFrame < 10_000,
                 )
             } else {
-                Log.w(TAG, "Startup latency test: playback did not reach ready/first-frame — " +
-                    "test video may not be reachable")
+                Log.w(
+                    TAG,
+                    "Startup latency test: playback did not reach ready/first-frame — " +
+                        "test video may not be reachable",
+                )
             }
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -621,28 +661,34 @@ class DeviceQualityTest {
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                player.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        when (playbackState) {
-                            Player.STATE_READY -> {
-                                readyLatch.countDown()
-                                wasPlaying = true
-                            }
-                            Player.STATE_BUFFERING -> {
-                                if (wasPlaying) {
-                                    rebufferCount.incrementAndGet()
-                                    Log.i(TAG, "Rebuffer event #${rebufferCount.get()}")
+                player.addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            when (playbackState) {
+                                Player.STATE_READY -> {
+                                    readyLatch.countDown()
+                                    wasPlaying = true
+                                }
+
+                                Player.STATE_BUFFERING -> {
+                                    if (wasPlaying) {
+                                        rebufferCount.incrementAndGet()
+                                        Log.i(TAG, "Rebuffer event #${rebufferCount.get()}")
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        readyLatch.countDown()
-                    }
-                })
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            readyLatch.countDown()
+                        }
+                    },
+                )
 
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(TEST_VIDEO_URL))
+                player.setMediaItem(
+                    androidx.media3.common.MediaItem
+                        .fromUri(TEST_VIDEO_URL),
+                )
                 player.prepare()
                 player.play()
             }
@@ -678,33 +724,41 @@ class DeviceQualityTest {
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                player.addAnalyticsListener(object : AnalyticsListener {
-                    override fun onVideoInputFormatChanged(
-                        eventTime: AnalyticsListener.EventTime,
-                        format: androidx.media3.common.Format,
-                        decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
-                    ) {
-                        val summary = "codec=${format.codecs} " +
-                            "res=${format.width}x${format.height} " +
-                            "bitrate=${format.bitrate} " +
-                            "fps=${format.frameRate} " +
-                            "mime=${format.sampleMimeType}"
-                        detectedFormat.set(summary)
-                        Log.i(TAG, "Video format detected: $summary")
-                    }
-                })
+                player.addAnalyticsListener(
+                    object : AnalyticsListener {
+                        override fun onVideoInputFormatChanged(
+                            eventTime: AnalyticsListener.EventTime,
+                            format: androidx.media3.common.Format,
+                            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+                        ) {
+                            val summary =
+                                "codec=${format.codecs} " +
+                                    "res=${format.width}x${format.height} " +
+                                    "bitrate=${format.bitrate} " +
+                                    "fps=${format.frameRate} " +
+                                    "mime=${format.sampleMimeType}"
+                            detectedFormat.set(summary)
+                            Log.i(TAG, "Video format detected: $summary")
+                        }
+                    },
+                )
 
-                player.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_READY) readyLatch.countDown()
-                    }
+                player.addListener(
+                    object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_READY) readyLatch.countDown()
+                        }
 
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        readyLatch.countDown()
-                    }
-                })
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            readyLatch.countDown()
+                        }
+                    },
+                )
 
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(TEST_VIDEO_URL))
+                player.setMediaItem(
+                    androidx.media3.common.MediaItem
+                        .fromUri(TEST_VIDEO_URL),
+                )
                 player.prepare()
                 player.play()
             }
@@ -734,54 +788,58 @@ class DeviceQualityTest {
 
     @Test
     fun deviceQualitySummaryReport() {
-        val report = buildList {
-            add("=== DEVICE QUALITY REPORT ===")
-            add("Device: ${DeviceHelper.deviceName()}")
-            add("Android: ${DeviceHelper.androidVersion()} (API ${Build.VERSION.SDK_INT})")
-            add("Emulator: ${DeviceHelper.isEmulator()}")
-            add("UHD output: ${DeviceHelper.supportsUltraHdOutput(context)}")
-            add("HEVC support: ${DeviceHelper.hasHevcSupport()}")
-            add("AVIF support: ${DeviceHelper.hasAvifSupport()}")
+        val report =
+            buildList {
+                add("=== DEVICE QUALITY REPORT ===")
+                add("Device: ${DeviceHelper.deviceName()}")
+                add("Android: ${DeviceHelper.androidVersion()} (API ${Build.VERSION.SDK_INT})")
+                add("Emulator: ${DeviceHelper.isEmulator()}")
+                add("UHD output: ${DeviceHelper.supportsUltraHdOutput(context)}")
+                add("HEVC support: ${DeviceHelper.hasHevcSupport()}")
+                add("AVIF support: ${DeviceHelper.hasAvifSupport()}")
 
-            add("--- Video Decoders ---")
-            val decoders = enumerateVideoDecoders()
-            decoders.forEach { codec ->
-                val hw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && codec.isHardwareAccelerated) "HW" else "SW"
-                add("  [$hw] ${codec.name}: ${codec.supportedTypes.joinToString()}")
-            }
-
-            add("--- Codec 4K Capability ---")
-            listOf(
-                MimeTypes.VIDEO_VP9 to "VP9",
-                MimeTypes.VIDEO_H264 to "AVC/H.264",
-                MimeTypes.VIDEO_H265 to "HEVC/H.265",
-                MimeTypes.VIDEO_AV1 to "AV1",
-            ).forEach { (mime, name) ->
-                val supports4k = findDecodersForMime(mime).any { codec ->
-                    runCatching {
-                        val capabilities = codec.getCapabilitiesForType(mime)
-                        capabilities?.videoCapabilities?.let { video ->
-                            video.supportedWidths.upper >= 3840 && video.supportedHeights.upper >= 2160
-                        } ?: false
-                    }.getOrDefault(false)
+                add("--- Video Decoders ---")
+                val decoders = enumerateVideoDecoders()
+                decoders.forEach { codec ->
+                    val hw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && codec.isHardwareAccelerated) "HW" else "SW"
+                    add("  [$hw] ${codec.name}: ${codec.supportedTypes.joinToString()}")
                 }
-                add("  $name 4K: $supports4k")
-            }
 
-            add("--- Tunneling Support ---")
-            listOf(MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_H265).forEach { mime ->
-                val tunneling = findDecodersForMime(mime).any { codec ->
-                    runCatching {
-                        codec.getCapabilitiesForType(mime)
-                            ?.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback)
-                            ?: false
-                    }.getOrDefault(false)
+                add("--- Codec 4K Capability ---")
+                listOf(
+                    MimeTypes.VIDEO_VP9 to "VP9",
+                    MimeTypes.VIDEO_H264 to "AVC/H.264",
+                    MimeTypes.VIDEO_H265 to "HEVC/H.265",
+                    MimeTypes.VIDEO_AV1 to "AV1",
+                ).forEach { (mime, name) ->
+                    val supports4k =
+                        findDecodersForMime(mime).any { codec ->
+                            runCatching {
+                                val capabilities = codec.getCapabilitiesForType(mime)
+                                capabilities?.videoCapabilities?.let { video ->
+                                    video.supportedWidths.upper >= 3840 && video.supportedHeights.upper >= 2160
+                                } ?: false
+                            }.getOrDefault(false)
+                        }
+                    add("  $name 4K: $supports4k")
                 }
-                add("  $mime tunneling: $tunneling")
-            }
 
-            add("=== END REPORT ===")
-        }
+                add("--- Tunneling Support ---")
+                listOf(MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_H265).forEach { mime ->
+                    val tunneling =
+                        findDecodersForMime(mime).any { codec ->
+                            runCatching {
+                                codec
+                                    .getCapabilitiesForType(mime)
+                                    ?.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback)
+                                    ?: false
+                            }.getOrDefault(false)
+                        }
+                    add("  $mime tunneling: $tunneling")
+                }
+
+                add("=== END REPORT ===")
+            }
 
         report.forEach { line -> Log.i(TAG, line) }
     }
@@ -834,11 +892,12 @@ class DeviceQualityTest {
             }
 
     private fun buildYouTubeMediaSourceViaReflection(media: AerialMedia): Any {
-        val method = VideoPlayerHelper::class.java.getDeclaredMethod(
-            "buildYouTubeMediaSource",
-            AerialMedia::class.java,
-            DefaultHttpDataSource.Factory::class.java,
-        )
+        val method =
+            VideoPlayerHelper::class.java.getDeclaredMethod(
+                "buildYouTubeMediaSource",
+                AerialMedia::class.java,
+                DefaultHttpDataSource.Factory::class.java,
+            )
         method.isAccessible = true
         return method.invoke(VideoPlayerHelper, media, DefaultHttpDataSource.Factory())!!
     }

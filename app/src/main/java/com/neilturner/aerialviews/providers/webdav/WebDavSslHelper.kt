@@ -1,7 +1,7 @@
 package com.neilturner.aerialviews.providers.webdav
 
+import com.neilturner.aerialviews.data.network.HttpLogging
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import timber.log.Timber
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -18,11 +18,7 @@ internal object WebDavSslHelper {
                 createTrustAllClientBuilder()
             }
 
-        val logging =
-            HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.HEADERS
-            }
-        builder.addInterceptor(logging)
+        HttpLogging.interceptor()?.let { builder.addInterceptor(it) }
 
         return builder.build()
     }
@@ -50,6 +46,9 @@ internal object WebDavSslHelper {
         return try {
             val sslContext =
                 SSLContext.getInstance("TLS").apply {
+                    // Deliberate, user-initiated bypass: this builder is only used when "Validate SSL
+                    // Certificates" is switched off for a WebDAV server using a self-signed certificate.
+                    // codeql[java/insecure-trustmanager]
                     init(null, trustAllCerts, SecureRandom())
                 }
 

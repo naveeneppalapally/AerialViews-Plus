@@ -12,6 +12,7 @@ import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.ui.controls.MenuStateFragment
+import com.neilturner.aerialviews.utils.FirebaseHelper
 
 class SourcesFragment : MenuStateFragment() {
     override fun onCreatePreferences(
@@ -27,6 +28,7 @@ class SourcesFragment : MenuStateFragment() {
 
     override fun onResume() {
         super.onResume()
+        FirebaseHelper.analyticsScreenView("Sources", this)
         synchronizeSourceModePreference()
         configureYouTubeMixWeightPreference()
         restoreSourceSummaries()
@@ -39,7 +41,10 @@ class SourcesFragment : MenuStateFragment() {
         restoreSourceSummary("source_comm2", R.string.sources_comm2_summary)
     }
 
-    private fun restoreSourceSummary(prefKey: String, summaryId: Int) {
+    private fun restoreSourceSummary(
+        prefKey: String,
+        summaryId: Int,
+    ) {
         val preference = findPreference<Preference>(prefKey) ?: return
         preference.summary = getString(summaryId)
     }
@@ -83,7 +88,8 @@ class SourcesFragment : MenuStateFragment() {
 
     private fun inferSourceMode(): String {
         val defaultAerialEnabled = AppleVideoPrefs.enabled && AmazonVideoPrefs.enabled && Comm1VideoPrefs.enabled && Comm2VideoPrefs.enabled
-        val defaultAerialDisabled = !AppleVideoPrefs.enabled && !AmazonVideoPrefs.enabled && !Comm1VideoPrefs.enabled && !Comm2VideoPrefs.enabled
+        val defaultAerialDisabled =
+            !AppleVideoPrefs.enabled && !AmazonVideoPrefs.enabled && !Comm1VideoPrefs.enabled && !Comm2VideoPrefs.enabled
         return when {
             !YouTubeVideoPrefs.enabled && defaultAerialEnabled -> SOURCE_MODE_AERIAL
             YouTubeVideoPrefs.enabled && defaultAerialDisabled -> SOURCE_MODE_YOUTUBE

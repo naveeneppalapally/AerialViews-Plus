@@ -10,7 +10,10 @@ import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -18,9 +21,10 @@ import org.junit.runner.RunWith
 class StreamingCatalogTest {
     @Test fun bundledManifestContainsReviewedSegments() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val catalog = YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
-            context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
-        }
+        val catalog =
+            YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
+                context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
+            }
         assertEquals(61, catalog.segments.size)
         assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" })
         assertTrue(catalog.segments.all { it.endMs - it.startMs in 180_000L..420_000L })
@@ -29,63 +33,102 @@ class StreamingCatalogTest {
     @Test fun checksumAndGzipEqualityRejectCorruptOrMixedGenerations() {
         val files = StreamingCatalogFixtures.generation(listOf(StreamingCatalogFixtures.row()))
         assertEquals(1, YouTubeCatalog.readGeneration(files.getValue("current.json"), files::getValue).segments.size)
-        val badGeneration = JSONObject(files.getValue("current.json").toString(Charsets.UTF_8)).put("generation", "a".repeat(64)).toString().toByteArray()
-        assertThrows(Exception::class.java) { YouTubeCatalog.readGeneration(badGeneration) { files.getValue(it.replace("a".repeat(64), JSONObject(files.getValue("current.json").toString(Charsets.UTF_8)).getString("generation"))) } }
+        val badGeneration =
+            JSONObject(
+                files.getValue("current.json").toString(Charsets.UTF_8),
+            ).put("generation", "a".repeat(64)).toString().toByteArray()
+        assertThrows(Exception::class.java) {
+            YouTubeCatalog.readGeneration(badGeneration) {
+                files.getValue(
+                    it.replace("a".repeat(64), JSONObject(files.getValue("current.json").toString(Charsets.UTF_8)).getString("generation")),
+                )
+            }
+        }
         val zipName = files.keys.single { it.endsWith("catalog.gzip") }
-        val mixed = files.toMutableMap().also { it[zipName] = StreamingCatalogFixtures.generation(emptyList()).values.first { value -> value.size > 1 && value[0] == 31.toByte() } }
+        val mixed =
+            files.toMutableMap().also {
+                it[zipName] =
+                    StreamingCatalogFixtures.generation(emptyList()).values.first { value -> value.size > 1 && value[0] == 31.toByte() }
+            }
         // Matching compressed hash alone must not allow a different decompressed payload.
-        val manifest = JSONObject(files.getValue("current.json").toString(Charsets.UTF_8)).put("gzip_sha256", ApprovedCatalog.sha256(mixed.getValue(zipName)))
-        assertThrows(IllegalArgumentException::class.java) { YouTubeCatalog.readGeneration(manifest.toString().toByteArray(), mixed::getValue) }
+        val manifest =
+            JSONObject(
+                files.getValue("current.json").toString(Charsets.UTF_8),
+            ).put("gzip_sha256", ApprovedCatalog.sha256(mixed.getValue(zipName)))
+        assertThrows(
+            IllegalArgumentException::class.java,
+        ) { YouTubeCatalog.readGeneration(manifest.toString().toByteArray(), mixed::getValue) }
     }
 
     @Test fun parserRequiresExactFieldsIntegerBoundsAndThreeMinuteNewWindows() {
-        for (row in listOf(StreamingCatalogFixtures.row(end=180000), StreamingCatalogFixtures.row().put("startMs", 1000.5),
-            StreamingCatalogFixtures.row().put("mp4", "not a catalog field"), StreamingCatalogFixtures.row().put("theme", "INVALID"))) {
+        for (row in listOf(
+            StreamingCatalogFixtures.row(end = 180000),
+            StreamingCatalogFixtures.row().put("startMs", 1000.5),
+            StreamingCatalogFixtures.row().put("mp4", "not a catalog field"),
+            StreamingCatalogFixtures.row().put("theme", "INVALID"),
+        )) {
             assertThrows(Exception::class.java) { YouTubeCatalog.parse(JSONArray(listOf(row)).toString().toByteArray()) }
         }
-        val rows = listOf(StreamingCatalogFixtures.row(start=3700000,end=4000000), StreamingCatalogFixtures.row(start=4300000,end=4600000,theme="OCEAN_BEACH"))
+        val rows =
+            listOf(
+                StreamingCatalogFixtures.row(start = 3700000, end = 4000000),
+                StreamingCatalogFixtures.row(start = 4300000, end = 4600000, theme = "OCEAN_BEACH"),
+            )
         val catalog = YouTubeCatalog.parse(JSONArray(rows).toString().toByteArray())
         assertEquals(1, catalog.sources.size)
         assertEquals(2, catalog.segments.size)
         assertNotEquals(catalog.segments[0].segmentId, catalog.segments[1].segmentId)
     }
 
-    @Test fun youtubeIdentityAndSiblingIntervalRemainPlayableDespiteLegacySeenId() = runBlocking<Unit> {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val db = CuratedDatabase.get(context)
-        val old = YouTubeCacheDatabase.getInstance(context)
-        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        YouTubeInstrumentationFixtures.resetAppState(context, old, prefs)
-        db.clearAllTables()
-        try {
-            YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context,prefs)
-            YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
-            val rows = listOf(StreamingCatalogFixtures.row(), StreamingCatalogFixtures.row(start=601000,end=901000))
-            StreamingCatalogFixtures.install(context, rows)
-            db.dao().legacySeen(listOf(LegacySeenSource("ABCDEFGHIJK")))
-            val repo = CuratedRepository.get(context)
-            YouTubeVideoPrefs.playbackMaxMinutes = 8
-            val playlist = repo.playlist().sortedBy { it.metadata.approvedStartMs }
-            assertEquals(2, playlist.size)
-            assertTrue(playlist.all { it.source == AerialMediaSource.YOUTUBE && it.metadata.exif.description == "ABCDEFGHIJK" })
-            YouTubeVideoPrefs.playbackMaxMinutes = 8
-            val reservation = repo.reserve(playlist.first())
-            repo.arm(reservation)
-            repo.rendered(reservation, playlist.first(), 2500)
-            assertEquals(3500L, db.dao().watched().single().sourceStartMs)
-            // Re-theme/re-title and reload the catalog without resetting the same footage history.
-            StreamingCatalogFixtures.install(context, rows.map { JSONObject(it.toString()).put("theme", "OCEAN_BEACH").put("title", "SYNTHETIC RETHEME") })
-            YouTubeVideoPrefs.setApprovedThemes(setOf("OCEAN_BEACH"))
-            val remaining = repo.playlist()
-            assertEquals(1, remaining.size)
-            assertEquals(601000L, remaining.single().metadata.approvedStartMs)
-            assertThrows(FootageUnavailable::class.java) { runBlocking { repo.reserve(playlist.first()) } }
-            repo.reserve(remaining.single())
-            assertTrue(repo.playlist().isEmpty())
-        } finally {
-            StreamingCatalogFixtures.remove(context)
+    @Test fun youtubeIdentityAndSiblingIntervalRemainPlayableDespiteLegacySeenId() =
+        runBlocking<Unit> {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val db = CuratedDatabase.get(context)
+            val old = YouTubeCacheDatabase.getInstance(context)
+            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+            YouTubeInstrumentationFixtures.resetAppState(context, old, prefs)
             db.clearAllTables()
-            YouTubeInstrumentationFixtures.resetAppState(context,old,prefs)
+            try {
+                YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context, prefs)
+                YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
+                val rows = listOf(StreamingCatalogFixtures.row(), StreamingCatalogFixtures.row(start = 601000, end = 901000))
+                StreamingCatalogFixtures.install(context, rows)
+                db.dao().legacySeen(listOf(LegacySeenSource("ABCDEFGHIJK")))
+                val repo = CuratedRepository.get(context)
+                YouTubeVideoPrefs.playbackMaxMinutes = 8
+                val playlist = repo.playlist().sortedBy { it.metadata.approvedStartMs }
+                assertEquals(2, playlist.size)
+                assertTrue(playlist.all { it.source == AerialMediaSource.YOUTUBE && it.metadata.exif.description == "ABCDEFGHIJK" })
+                YouTubeVideoPrefs.playbackMaxMinutes = 8
+                val reservation = repo.reserve(playlist.first())
+                repo.arm(reservation)
+                repo.rendered(reservation, playlist.first(), 2500)
+                assertEquals(
+                    3500L,
+                    db
+                        .dao()
+                        .watched()
+                        .single()
+                        .sourceStartMs,
+                )
+                // Re-theme/re-title and reload the catalog without resetting the same footage history.
+                StreamingCatalogFixtures.install(
+                    context,
+                    rows.map {
+                        JSONObject(it.toString()).put("theme", "OCEAN_BEACH").put("title", "SYNTHETIC RETHEME")
+                    },
+                )
+                YouTubeVideoPrefs.setApprovedThemes(setOf("OCEAN_BEACH"))
+                val remaining = repo.playlist()
+                assertEquals(1, remaining.size)
+                assertEquals(601000L, remaining.single().metadata.approvedStartMs)
+                assertThrows(FootageUnavailable::class.java) { runBlocking { repo.reserve(playlist.first()) } }
+                repo.reserve(remaining.single())
+                assertTrue(repo.playlist().isEmpty())
+            } finally {
+                StreamingCatalogFixtures.remove(context)
+                db.clearAllTables()
+                YouTubeInstrumentationFixtures.resetAppState(context, old, prefs)
+            }
         }
-    }
 }

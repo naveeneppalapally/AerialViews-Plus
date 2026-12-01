@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- Read videos+images -->
     <uses-permission
@@ -39,6 +41,7 @@
     <uses-permission
         android:name="android.permission.ACTION_MANAGE_OVERLAY_PERMISSION" />
 
+    <!-- Used to create system overlay to change screen frame rate -->
     <uses-permission
         android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
@@ -50,6 +53,11 @@
             <action android:name="android.settings.SETTINGS" />
         </intent>
     </queries>
+
+    <!-- Needed so that CHANGE_WIFI_MULTICAST_STATE doesn't require wifi-only devices -->
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
 
     <uses-feature
         android:name="android.hardware.touchscreen"
@@ -222,5 +230,19 @@
         <meta-data
             android:name="google_analytics_automatic_screen_reporting_enabled"
             android:value="false" />
+
+        <!--
+            Runtime test configuration. Disabled unless the build enables it with -PtestConfig=true,
+            so it is inert in normal builds. The receiver also only accepts requests from the shell.
+            See docs/testing/README.md
+        -->
+        <receiver
+            android:name=".testconfig.TestConfigReceiver"
+            android:enabled="${testConfigReceiverEnabled}"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.neilturner.aerialviews.testconfig.APPLY" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

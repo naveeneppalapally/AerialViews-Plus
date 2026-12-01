@@ -2,8 +2,8 @@ package com.neilturner.aerialviews.providers.youtube
 
 import android.content.SharedPreferences
 import androidx.core.content.edit
-import java.util.Locale
 import timber.log.Timber
+import java.util.Locale
 
 /**
  * Circuit breaker & suppression tracker for YouTube stream extraction.
@@ -181,29 +181,31 @@ object YouTubeThrottling {
 
     fun isBlocked(): Boolean = clock() < blockedUntilMs
 
-    fun remainingCooldownMs(): Long =
-        (blockedUntilMs - clock()).coerceAtLeast(0L)
+    fun remainingCooldownMs(): Long = (blockedUntilMs - clock()).coerceAtLeast(0L)
 
-    fun remainingCooldownMinutes(): Long =
-        (remainingCooldownMs() + 59_999L) / 60_000L
+    fun remainingCooldownMinutes(): Long = (remainingCooldownMs() + 59_999L) / 60_000L
 
     fun isIncidentCooldownActive(): Boolean = clock() < incidentBlockedUntilMs
 
-    fun remainingIncidentCooldownMs(): Long =
-        (incidentBlockedUntilMs - clock()).coerceAtLeast(0L)
+    fun remainingIncidentCooldownMs(): Long = (incidentBlockedUntilMs - clock()).coerceAtLeast(0L)
 
-    fun remainingIncidentCooldownMinutes(): Long =
-        (remainingIncidentCooldownMs() + 59_999L) / 60_000L
+    fun remainingIncidentCooldownMinutes(): Long = (remainingIncidentCooldownMs() + 59_999L) / 60_000L
 
     fun isYouTubeUnavailable(): Boolean = isBlocked() || isIncidentCooldownActive()
 
     fun unavailableReason(): String? =
         when {
-            isBlocked() ->
+            isBlocked() -> {
                 "YouTube is temporarily rate-limiting this network; retry in ~${remainingCooldownMinutes()} min"
-            isIncidentCooldownActive() ->
+            }
+
+            isIncidentCooldownActive() -> {
                 "YouTube extractions failed consecutively; pausing YouTube for ~${remainingIncidentCooldownMinutes()} min"
-            else -> null
+            }
+
+            else -> {
+                null
+            }
         }
 
     @Synchronized
@@ -276,15 +278,14 @@ object YouTubeThrottling {
     private fun videoCooldownFor(
         failureCount: Int,
         permanent: Boolean,
-    ): Long {
-        return if (permanent) {
+    ): Long =
+        if (permanent) {
             val shift = (failureCount - 1).coerceIn(0, 2)
             (PERMANENT_VIDEO_COOLDOWN_MS * (1L shl shift)).coerceAtMost(MAX_VIDEO_COOLDOWN_MS)
         } else {
             val shift = (failureCount - 1).coerceIn(0, 4)
             (TRANSIENT_VIDEO_BASE_COOLDOWN_MS * (1L shl shift)).coerceAtMost(PERMANENT_VIDEO_COOLDOWN_MS)
         }
-    }
 
     private fun pruneSuppressedVideosLocked(now: Long) {
         val iterator = suppressedVideos.entries.iterator()

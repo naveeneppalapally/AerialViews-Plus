@@ -12,12 +12,15 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import com.neilturner.aerialviews.ui.MainActivity
 import com.neilturner.aerialviews.ui.sources.YouTubeSettingsFragment
-import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class CatalogCategorySettingsTest {
@@ -34,7 +37,10 @@ class CatalogCategorySettingsTest {
     }
 
     // Tests only: stage checksum-valid fixtures, then promote manifest last like the cloud publisher.
-    private fun promote(rows: List<JSONObject>, replaceDirectory: Boolean = false) {
+    private fun promote(
+        rows: List<JSONObject>,
+        replaceDirectory: Boolean = false,
+    ) {
         val target = File(context.filesDir, "youtube_catalog")
         val root = if (replaceDirectory) File(context.filesDir, "youtube_catalog.staged") else target
         if (replaceDirectory) root.deleteRecursively()
@@ -54,18 +60,29 @@ class CatalogCategorySettingsTest {
         }
     }
 
-    private fun fragment(scenario: ActivityScenario<MainActivity>, action: (YouTubeSettingsFragment) -> Unit) {
+    private fun fragment(
+        scenario: ActivityScenario<MainActivity>,
+        action: (YouTubeSettingsFragment) -> Unit,
+    ) {
         scenario.onActivity { activity ->
             action(activity.supportFragmentManager.findFragmentByTag("catalog-settings") as YouTubeSettingsFragment)
         }
     }
 
-    private fun awaitSummary(scenario: ActivityScenario<MainActivity>, hours: Double, count: Int, enabled: Double) {
+    private fun awaitSummary(
+        scenario: ActivityScenario<MainActivity>,
+        hours: Double,
+        count: Int,
+        enabled: Double,
+    ) {
         val expected = context.getString(R.string.youtube_catalog_hours_summary, hours, count, enabled)
         awaitText(scenario, expected)
     }
 
-    private fun awaitText(scenario: ActivityScenario<MainActivity>, expected: String) {
+    private fun awaitText(
+        scenario: ActivityScenario<MainActivity>,
+        expected: String,
+    ) {
         var actual: String? = null
         val deadline = System.nanoTime() + 8_000_000_000L
         while (System.nanoTime() < deadline) {
@@ -81,14 +98,25 @@ class CatalogCategorySettingsTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    activity.supportFragmentManager.beginTransaction()
-                        .replace(R.id.container, YouTubeSettingsFragment(), "catalog-settings").commitNow()
+                    activity.supportFragmentManager
+                        .beginTransaction()
+                        .replace(R.id.container, YouTubeSettingsFragment(), "catalog-settings")
+                        .commitNow()
                 }
                 awaitSummary(scenario, 18_671_000 / 3_600_000.0, 61, 18_671_000 / 3_600_000.0)
-                val expectedValues = listOf(
-                    "NATURE", "FOREST", "OCEAN_BEACH", "CITIES", "SPACE",
-                    "ANIMALS", "DRONE", "SNOW_MOUNTAINS", "WEATHER", "OTHER",
-                )
+                val expectedValues =
+                    listOf(
+                        "NATURE",
+                        "FOREST",
+                        "OCEAN_BEACH",
+                        "CITIES",
+                        "SPACE",
+                        "ANIMALS",
+                        "DRONE",
+                        "SNOW_MOUNTAINS",
+                        "WEATHER",
+                        "OTHER",
+                    )
                 fragment(scenario) { settings ->
                     val preference = requireNotNull(settings.findPreference<MultiSelectListPreference>("approved_themes"))
                     assertEquals(expectedValues, preference.entryValues.map { it.toString() })
@@ -96,9 +124,12 @@ class CatalogCategorySettingsTest {
                     assertEquals(context.getString(R.string.all_selected), preference.summary.toString())
                     assertTrue(preference.isEnabled)
                 }
-                val rows = listOf(StreamingCatalogFixtures.row("CITY1234567", 0, 3_600_000, "CITIES"),
-                    StreamingCatalogFixtures.row("OCEAN123456", 0, 7_200_000, "OCEAN_BEACH"),
-                    StreamingCatalogFixtures.row("TREES123456", 0, 1_800_000, "FOREST"))
+                val rows =
+                    listOf(
+                        StreamingCatalogFixtures.row("CITY1234567", 0, 3_600_000, "CITIES"),
+                        StreamingCatalogFixtures.row("OCEAN123456", 0, 7_200_000, "OCEAN_BEACH"),
+                        StreamingCatalogFixtures.row("TREES123456", 0, 1_800_000, "FOREST"),
+                    )
                 promote(rows) // First install into a previously absent directory while Settings stays open.
                 awaitSummary(scenario, 3.5, 3, 3.5)
                 fragment(scenario) { settings ->
@@ -130,33 +161,39 @@ class CatalogCategorySettingsTest {
                 awaitSummary(scenario, 3.5, 3, 0.0)
                 assertTrue(runBlocking { CuratedRepository.get(context).playlist() }.isEmpty())
             }
-        } finally { reset() }
+        } finally {
+            reset()
+        }
     }
 
-    @Test fun catalogStatisticsIgnoreWatchedHistoryButPlaylistAndReservationsEnforceThemes() = runBlocking<Unit> {
-        reset()
-        try {
-            val themes = FootagePolicy.themes.toList()
-            val rows = themes.mapIndexed { index, theme ->
-                StreamingCatalogFixtures.row("TEST12345${index.toString().padStart(2, '0')}", 0, 300_000, theme)
+    @Test fun catalogStatisticsIgnoreWatchedHistoryButPlaylistAndReservationsEnforceThemes() =
+        runBlocking<Unit> {
+            reset()
+            try {
+                val themes = FootagePolicy.themes.toList()
+                val rows =
+                    themes.mapIndexed { index, theme ->
+                        StreamingCatalogFixtures.row("TEST12345${index.toString().padStart(2, '0')}", 0, 300_000, theme)
+                    }
+                promote(rows)
+                val repo = CuratedRepository.get(context)
+                val initial = repo.statistics()
+                assertEquals(themes.size, initial.totalSegments)
+                assertEquals(themes.size, initial.enabledSegments)
+                val cityIndex = themes.indexOf("CITIES").toString().padStart(2, '0')
+                val city = repo.playlist().single { it.metadata.exif.description == "TEST12345$cityIndex" }
+                YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes - "CITIES")
+                assertThrows(FootageUnavailable::class.java) { runBlocking { repo.reserve(city) } }
+                assertEquals(themes.size - 1, repo.statistics().enabledSegments)
+                YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
+                repo.reserve(city)
+                assertEquals(themes.size - 1, repo.playlist().size)
+                assertEquals(initial.totalMs, repo.statistics().totalMs)
+                YouTubeVideoPrefs.setApprovedThemes(setOf("NATURE"))
+                assertEquals(1, repo.playlist().size)
+                assertEquals(initial.totalMs, repo.statistics().totalMs)
+            } finally {
+                reset()
             }
-            promote(rows)
-            val repo = CuratedRepository.get(context)
-            val initial = repo.statistics()
-            assertEquals(themes.size, initial.totalSegments)
-            assertEquals(themes.size, initial.enabledSegments)
-            val cityIndex = themes.indexOf("CITIES").toString().padStart(2, '0')
-            val city = repo.playlist().single { it.metadata.exif.description == "TEST12345$cityIndex" }
-            YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes - "CITIES")
-            assertThrows(FootageUnavailable::class.java) { runBlocking { repo.reserve(city) } }
-            assertEquals(themes.size - 1, repo.statistics().enabledSegments)
-            YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
-            repo.reserve(city)
-            assertEquals(themes.size - 1, repo.playlist().size)
-            assertEquals(initial.totalMs, repo.statistics().totalMs)
-            YouTubeVideoPrefs.setApprovedThemes(setOf("NATURE"))
-            assertEquals(1, repo.playlist().size)
-            assertEquals(initial.totalMs, repo.statistics().totalMs)
-        } finally { reset() }
-    }
+        }
 }

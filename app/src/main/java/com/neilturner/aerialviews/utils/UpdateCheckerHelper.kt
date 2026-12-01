@@ -18,7 +18,9 @@ data class UpdateInfo(
 )
 
 sealed interface UpdateCheckResult {
-    data class Available(val updateInfo: UpdateInfo) : UpdateCheckResult
+    data class Available(
+        val updateInfo: UpdateInfo,
+    ) : UpdateCheckResult
 
     data object UpToDate : UpdateCheckResult
 
@@ -152,8 +154,7 @@ object UpdateCheckerHelper {
                     line.startsWith("# ") -> line.removePrefix("# ").trim()
                     else -> line.trimEnd()
                 }
-            }
-            .joinToString("\n")
+            }.joinToString("\n")
             .trim()
 
     fun enqueueDownload(
@@ -162,7 +163,8 @@ object UpdateCheckerHelper {
     ): Long {
         val fileName = "AerialViews-${updateInfo.tagName}.apk"
         val request =
-            DownloadManager.Request(Uri.parse(updateInfo.downloadUrl))
+            DownloadManager
+                .Request(Uri.parse(updateInfo.downloadUrl))
                 .setTitle("AerialViews ${updateInfo.tagName}")
                 .setDescription("Downloading update…")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -182,12 +184,13 @@ object UpdateCheckerHelper {
             Timber.e("UpdateChecker: downloaded file URI null for id=$downloadId")
             return false
         }
-        val intent = android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE).apply {
-            data = uri
-            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            putExtra(android.content.Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-            putExtra(android.content.Intent.EXTRA_RETURN_RESULT, true)
-        }
+        val intent =
+            android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = uri
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                putExtra(android.content.Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                putExtra(android.content.Intent.EXTRA_RETURN_RESULT, true)
+            }
         context.startActivity(intent)
         return true
     }

@@ -216,7 +216,8 @@ internal class NewPipeHelperTest {
         itagItem.setQuality(resolution)
         itagItem.setCodec(codec)
 
-        return VideoStream.Builder()
+        return VideoStream
+            .Builder()
             .setId(itag.toString())
             .setContent("https://example.com/$itag", true)
             .setMediaFormat(mediaFormat)

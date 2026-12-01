@@ -1,10 +1,6 @@
 package com.neilturner.aerialviews.providers.curated
 
 import android.content.SharedPreferences
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.nio.file.Files
-import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -16,6 +12,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.GZIPOutputStream
 
 class RemoteCatalogUpdaterTest {
     private data class RemoteBundle(
@@ -26,344 +26,436 @@ class RemoteCatalogUpdaterTest {
         val evidenceBytes: ByteArray,
         val evidenceFile: String,
     ) {
-        fun asUrlMap(baseUrl: String): MutableMap<String, CatalogFetchResponse> = mutableMapOf(
-            "${baseUrl}current.json" to CatalogFetchResponse(200, manifestBytes, etag = "\"$generation\"", lastModified = "Mon, 30 Nov 2026 00:00:00 GMT"),
-            "${baseUrl}generations/$generation/catalog.json" to CatalogFetchResponse(200, catalogBytes),
-            "${baseUrl}generations/$generation/catalog.gzip" to CatalogFetchResponse(200, gzipBytes),
-            "${baseUrl}$evidenceFile" to CatalogFetchResponse(200, evidenceBytes),
-        )
-    }
-
-    private fun gzip(bytes: ByteArray): ByteArray = ByteArrayOutputStream().apply {
-        GZIPOutputStream(this).use { it.write(bytes) }
-    }.toByteArray()
-
-    private fun createBundle(videoId: String, title: String, startMs: Long = 10_000L, endMs: Long = 250_000L): RemoteBundle {
-        val row = buildJsonObject {
-            put("videoId", videoId)
-            put("title", title)
-            put("theme", "NATURE")
-            put("startMs", startMs)
-            put("endMs", endMs)
-        }
-        val catalogBytes = JsonArray(listOf(row)).toString().toByteArray()
-        val gzipBytes = gzip(catalogBytes)
-        val generation = ApprovedCatalog.sha256(catalogBytes)
-        val segId = YouTubeCatalog.segmentId(videoId, startMs, endMs)
-        val proof = buildJsonObject {
-            put("status", "REVIEWED_SEGMENT")
-            put("videoId", videoId)
-            put("startMs", startMs)
-            put("endMs", endMs)
-            put("themes", JsonArray(listOf(JsonPrimitive("NATURE"))))
-            put("review_method", "local_audit+ffmpeg_window_check")
-            put(
-                "checks",
-                buildJsonObject {
-                    put("freeze_clean", true)
-                    put("montage_clean", true)
-                },
+        fun asUrlMap(baseUrl: String): MutableMap<String, CatalogFetchResponse> =
+            mutableMapOf(
+                "${baseUrl}current.json" to
+                    CatalogFetchResponse(200, manifestBytes, etag = "\"$generation\"", lastModified = "Mon, 30 Nov 2026 00:00:00 GMT"),
+                "${baseUrl}generations/$generation/catalog.json" to CatalogFetchResponse(200, catalogBytes),
+                "${baseUrl}generations/$generation/catalog.gzip" to CatalogFetchResponse(200, gzipBytes),
+                "${baseUrl}$evidenceFile" to CatalogFetchResponse(200, evidenceBytes),
             )
-        }
-        val evidenceBytes = buildJsonObject {
-            put("segments", buildJsonObject { put(segId, proof) })
-            put("revocations", buildJsonArray { })
-        }.toString().toByteArray()
-        val evidenceHash = ApprovedCatalog.sha256(evidenceBytes)
-        val evidenceFile = "evidence/$evidenceHash.json"
-        val manifestBytes = buildJsonObject {
-            put("generation", generation)
-            put("catalog_sha256", generation)
-            put("gzip_sha256", ApprovedCatalog.sha256(gzipBytes))
-            put("evidence_sha256", evidenceHash)
-            put("evidence_file", evidenceFile)
-            put("entries", 1)
-        }.toString().toByteArray()
-        return RemoteBundle(generation, manifestBytes, catalogBytes, gzipBytes, evidenceBytes, evidenceFile)
     }
 
-    @Test
-    fun `atomic remote catalog installs valid generation, caches ETag, and respects rate limit`() = runTest {
-        val filesDir = Files.createTempDirectory("remote_catalog_test").toFile()
-        try {
-            val baseUrl = "https://example.invalid/catalog/"
-            val bundle1 = createBundle("EColTNIbOko", "Forest V1")
-            val responses = bundle1.asUrlMap(baseUrl)
-            val fetchedUrls = mutableListOf<String>()
-            var now = 1_000_000L
-            val prefs = LocalTestSharedPreferences()
+    private fun gzip(bytes: ByteArray): ByteArray =
+        ByteArrayOutputStream()
+            .apply {
+                GZIPOutputStream(this).use { it.write(bytes) }
+            }.toByteArray()
 
-            val updater = RemoteCatalogUpdater(
-                filesDir = filesDir,
-                prefs = prefs,
-                baseUrlProvider = { baseUrl },
-                fetcher = { url, headers, _ ->
-                    fetchedUrls += url
-                    if (url == "${baseUrl}current.json" && headers["If-None-Match"] == "\"${bundle1.generation}\"") {
-                        CatalogFetchResponse(304)
-                    } else {
-                        responses[url] ?: CatalogFetchResponse(404)
-                    }
-                },
-                clockMs = { now },
-                minSyncIntervalMs = 60_000L,
-            )
-
-            // First sync installs generation atomically.
-            val first = updater.sync(force = false)
-            assertEquals(CatalogSyncResult.Updated(bundle1.generation, 1), first)
-            val installedDir = File(filesDir, "youtube_catalog")
-            assertTrue(File(installedDir, "current.json").exists())
-            assertFalse(File(filesDir, "youtube_catalog.staged").exists())
-            assertFalse(File(filesDir, "youtube_catalog.backup").exists())
-            val loaded = YouTubeCatalog.readGeneration(File(installedDir, "current.json").readBytes()) {
-                File(installedDir, it).readBytes()
-            }
-            assertEquals("Forest V1", loaded.sources.single().title)
-
-            // Subsequent non-forced sync within interval is rate-limited without network calls.
-            val beforeCount = fetchedUrls.size
-            now += 10_000L
-            assertEquals(CatalogSyncResult.SkippedRateLimited, updater.sync(force = false))
-            assertEquals(beforeCount, fetchedUrls.size)
-
-            // Forced sync sends If-None-Match and handles 304 cleanly.
-            val forced = updater.sync(force = true)
-            assertEquals(CatalogSyncResult.UpToDate, forced)
-            assertEquals(beforeCount + 1, fetchedUrls.size)
-        } finally {
-            filesDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `failed validation or network error keeps previous working snapshot intact`() = runTest {
-        val filesDir = Files.createTempDirectory("remote_catalog_rollback_test").toFile()
-        try {
-            val baseUrl = "https://example.invalid/catalog/"
-            val goodBundle = createBundle("EColTNIbOko", "Good Snapshot")
-            var activeResponses = goodBundle.asUrlMap(baseUrl)
-            var now = 1_000_000L
-            val prefs = LocalTestSharedPreferences()
-
-            val updater = RemoteCatalogUpdater(
-                filesDir = filesDir,
-                prefs = prefs,
-                baseUrlProvider = { baseUrl },
-                fetcher = { url, _, _ -> activeResponses[url] ?: CatalogFetchResponse(500) },
-                clockMs = { now },
-            )
-
-            assertTrue(updater.sync(force = true) is CatalogSyncResult.Updated)
-
-            // Case 1: Bad gzip SHA-256 / corrupt gzip bytes -> rejected, previous snapshot preserved.
-            val v2 = createBundle("hIwyUDzpYfo", "Bad Gzip")
-            activeResponses = v2.asUrlMap(baseUrl).apply {
-                put("${baseUrl}generations/${v2.generation}/catalog.gzip", CatalogFetchResponse(200, byteArrayOf(1, 2, 3)))
-            }
-            val badGzipResult = updater.sync(force = true)
-            assertTrue(badGzipResult is CatalogSyncResult.Failed)
-
-            // Case 2: Sub-180s invalid segment bounds -> rejected, previous snapshot preserved.
-            val shortBundle = createBundle("hIwyUDzpYfo", "Too Short", startMs = 0L, endMs = 120_000L)
-            activeResponses = shortBundle.asUrlMap(baseUrl)
-            val shortResult = updater.sync(force = true)
-            assertTrue(shortResult is CatalogSyncResult.Failed)
-
-            // Case 3: HTTP 500 fetching evidence -> rejected, previous snapshot preserved.
-            val missingEvidence = createBundle("hIwyUDzpYfo", "Missing Evidence")
-            activeResponses = missingEvidence.asUrlMap(baseUrl).apply {
-                remove("${baseUrl}${missingEvidence.evidenceFile}")
-            }
-            val httpErrResult = updater.sync(force = true)
-            assertTrue(httpErrResult is CatalogSyncResult.Failed)
-
-            // Previous working snapshot must still be intact and readable!
-            val installedDir = File(filesDir, "youtube_catalog")
-            val surviving = YouTubeCatalog.readGeneration(File(installedDir, "current.json").readBytes()) {
-                File(installedDir, it).readBytes()
-            }
-            assertEquals("Good Snapshot", surviving.sources.single().title)
-            assertFalse(File(filesDir, "youtube_catalog.staged").exists())
-            assertFalse(File(filesDir, "youtube_catalog.backup").exists())
-        } finally {
-            filesDir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `non-https or credentialed catalog URL is rejected without touching snapshot`() = runTest {
-        val filesDir = Files.createTempDirectory("remote_catalog_url_test").toFile()
-        try {
-            val prefs = LocalTestSharedPreferences()
-            var configuredUrl = "http://insecure.example.invalid/catalog/"
-            val updater = RemoteCatalogUpdater(
-                filesDir = filesDir,
-                prefs = prefs,
-                baseUrlProvider = { configuredUrl },
-                fetcher = { _, _, _ -> error("Fetcher should not be called for invalid URL") },
-            )
-
-            assertTrue(updater.sync(force = true) is CatalogSyncResult.Failed)
-
-            configuredUrl = "https://user:pass@example.invalid/catalog/"
-            assertTrue(updater.sync(force = true) is CatalogSyncResult.Failed)
-        } finally {
-            filesDir.deleteRecursively()
-        }
-    }
-
-    private fun createMultiEntryBundle(videos: List<Pair<String, String>>): RemoteBundle {
-        val rows = videos.map { (videoId, title) ->
+    private fun createBundle(
+        videoId: String,
+        title: String,
+        startMs: Long = 10_000L,
+        endMs: Long = 250_000L,
+    ): RemoteBundle {
+        val row =
             buildJsonObject {
                 put("videoId", videoId)
                 put("title", title)
                 put("theme", "NATURE")
-                put("startMs", 10_000L)
-                put("endMs", 250_000L)
+                put("startMs", startMs)
+                put("endMs", endMs)
             }
-        }
-        val catalogBytes = JsonArray(rows).toString().toByteArray()
+        val catalogBytes = JsonArray(listOf(row)).toString().toByteArray()
         val gzipBytes = gzip(catalogBytes)
         val generation = ApprovedCatalog.sha256(catalogBytes)
-        val segmentsObj = buildJsonObject {
-            videos.forEach { (videoId, _) ->
-                val segId = YouTubeCatalog.segmentId(videoId, 10_000L, 250_000L)
+        val segId = YouTubeCatalog.segmentId(videoId, startMs, endMs)
+        val proof =
+            buildJsonObject {
+                put("status", "REVIEWED_SEGMENT")
+                put("videoId", videoId)
+                put("startMs", startMs)
+                put("endMs", endMs)
+                put("themes", JsonArray(listOf(JsonPrimitive("NATURE"))))
+                put("review_method", "local_audit+ffmpeg_window_check")
                 put(
-                    segId,
+                    "checks",
                     buildJsonObject {
-                        put("status", "REVIEWED_SEGMENT")
-                        put("videoId", videoId)
-                        put("startMs", 10_000L)
-                        put("endMs", 250_000L)
-                        put("themes", JsonArray(listOf(JsonPrimitive("NATURE"))))
-                        put("review_method", "local_audit+ffmpeg_window_check")
-                        put(
-                            "checks",
-                            buildJsonObject {
-                                put("freeze_clean", true)
-                                put("montage_clean", true)
-                            },
-                        )
+                        put("freeze_clean", true)
+                        put("montage_clean", true)
                     },
                 )
             }
-        }
-        val evidenceBytes = buildJsonObject {
-            put("segments", segmentsObj)
-            put("revocations", buildJsonArray { })
-        }.toString().toByteArray()
+        val evidenceBytes =
+            buildJsonObject {
+                put("segments", buildJsonObject { put(segId, proof) })
+                put("revocations", buildJsonArray { })
+            }.toString().toByteArray()
         val evidenceHash = ApprovedCatalog.sha256(evidenceBytes)
         val evidenceFile = "evidence/$evidenceHash.json"
-        val manifestBytes = buildJsonObject {
-            put("generation", generation)
-            put("catalog_sha256", generation)
-            put("gzip_sha256", ApprovedCatalog.sha256(gzipBytes))
-            put("evidence_sha256", evidenceHash)
-            put("evidence_file", evidenceFile)
-            put("entries", videos.size)
-        }.toString().toByteArray()
+        val manifestBytes =
+            buildJsonObject {
+                put("generation", generation)
+                put("catalog_sha256", generation)
+                put("gzip_sha256", ApprovedCatalog.sha256(gzipBytes))
+                put("evidence_sha256", evidenceHash)
+                put("evidence_file", evidenceFile)
+                put("entries", 1)
+            }.toString().toByteArray()
         return RemoteBundle(generation, manifestBytes, catalogBytes, gzipBytes, evidenceBytes, evidenceFile)
     }
 
     @Test
-    fun `sync skips smaller unpushed remote catalog when bundled APK has more entries`() = runTest {
-        val filesDir = Files.createTempDirectory("catalog_bundled_guard_test").toFile()
-        val prefs = LocalTestSharedPreferences()
-        val olderRemote = createMultiEntryBundle(listOf("AAAAAAAAAAA" to "Old 1"))
-        val bundled = createMultiEntryBundle(listOf("AAAAAAAAAAA" to "New 1", "BBBBBBBBBBB" to "New 2"))
-        val newerRemote = createMultiEntryBundle(
-            listOf("AAAAAAAAAAA" to "New 1", "BBBBBBBBBBB" to "New 2", "CCCCCCCCCCC" to "New 3"),
-        )
-        val baseUrl = "https://example.invalid/catalog/"
-        var activeMap = olderRemote.asUrlMap(baseUrl)
+    fun `atomic remote catalog installs valid generation, caches ETag, and respects rate limit`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("remote_catalog_test").toFile()
+            try {
+                val baseUrl = "https://example.invalid/catalog/"
+                val bundle1 = createBundle("EColTNIbOko", "Forest V1")
+                val responses = bundle1.asUrlMap(baseUrl)
+                val fetchedUrls = mutableListOf<String>()
+                var now = 1_000_000L
+                val prefs = LocalTestSharedPreferences()
 
-        try {
-            val updater = RemoteCatalogUpdater(
-                filesDir = filesDir,
-                prefs = prefs,
-                baseUrlProvider = { baseUrl },
-                fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
-                clockMs = { 10_000L },
-                minSyncIntervalMs = 0L,
-                bundledManifestProvider = { bundled.manifestBytes },
-            )
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, headers, _ ->
+                            fetchedUrls += url
+                            if (url == "${baseUrl}current.json" && headers["If-None-Match"] == "\"${bundle1.generation}\"") {
+                                CatalogFetchResponse(304)
+                            } else {
+                                responses[url] ?: CatalogFetchResponse(404)
+                            }
+                        },
+                        clockMs = { now },
+                        minSyncIntervalMs = 60_000L,
+                    )
 
-            assertEquals(CatalogSyncResult.UpToDate, updater.sync(force = true))
-            assertFalse(File(filesDir, "youtube_catalog/current.json").exists())
+                // First sync installs generation atomically.
+                val first = updater.sync(force = false)
+                assertEquals(CatalogSyncResult.Updated(bundle1.generation, 1), first)
+                val installedDir = File(filesDir, "youtube_catalog")
+                assertTrue(File(installedDir, "current.json").exists())
+                assertFalse(File(filesDir, "youtube_catalog.staged").exists())
+                assertFalse(File(filesDir, "youtube_catalog.backup").exists())
+                val loaded =
+                    YouTubeCatalog.readGeneration(File(installedDir, "current.json").readBytes()) {
+                        File(installedDir, it).readBytes()
+                    }
+                assertEquals("Forest V1", loaded.sources.single().title)
 
-            activeMap = newerRemote.asUrlMap(baseUrl)
-            assertEquals(CatalogSyncResult.Updated(newerRemote.generation, 3), updater.sync(force = true))
-            assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
-        } finally {
-            filesDir.deleteRecursively()
+                // Subsequent non-forced sync within interval is rate-limited without network calls.
+                val beforeCount = fetchedUrls.size
+                now += 10_000L
+                assertEquals(CatalogSyncResult.SkippedRateLimited, updater.sync(force = false))
+                assertEquals(beforeCount, fetchedUrls.size)
+
+                // Forced sync sends If-None-Match and handles 304 cleanly.
+                val forced = updater.sync(force = true)
+                assertEquals(CatalogSyncResult.UpToDate, forced)
+                assertEquals(beforeCount + 1, fetchedUrls.size)
+            } finally {
+                filesDir.deleteRecursively()
+            }
         }
+
+    @Test
+    fun `failed validation or network error keeps previous working snapshot intact`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("remote_catalog_rollback_test").toFile()
+            try {
+                val baseUrl = "https://example.invalid/catalog/"
+                val goodBundle = createBundle("EColTNIbOko", "Good Snapshot")
+                var activeResponses = goodBundle.asUrlMap(baseUrl)
+                var now = 1_000_000L
+                val prefs = LocalTestSharedPreferences()
+
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ -> activeResponses[url] ?: CatalogFetchResponse(500) },
+                        clockMs = { now },
+                    )
+
+                assertTrue(updater.sync(force = true) is CatalogSyncResult.Updated)
+
+                // Case 1: Bad gzip SHA-256 / corrupt gzip bytes -> rejected, previous snapshot preserved.
+                val v2 = createBundle("hIwyUDzpYfo", "Bad Gzip")
+                activeResponses =
+                    v2.asUrlMap(baseUrl).apply {
+                        put("${baseUrl}generations/${v2.generation}/catalog.gzip", CatalogFetchResponse(200, byteArrayOf(1, 2, 3)))
+                    }
+                val badGzipResult = updater.sync(force = true)
+                assertTrue(badGzipResult is CatalogSyncResult.Failed)
+
+                // Case 2: Sub-180s invalid segment bounds -> rejected, previous snapshot preserved.
+                val shortBundle = createBundle("hIwyUDzpYfo", "Too Short", startMs = 0L, endMs = 120_000L)
+                activeResponses = shortBundle.asUrlMap(baseUrl)
+                val shortResult = updater.sync(force = true)
+                assertTrue(shortResult is CatalogSyncResult.Failed)
+
+                // Case 3: HTTP 500 fetching evidence -> rejected, previous snapshot preserved.
+                val missingEvidence = createBundle("hIwyUDzpYfo", "Missing Evidence")
+                activeResponses =
+                    missingEvidence.asUrlMap(baseUrl).apply {
+                        remove("${baseUrl}${missingEvidence.evidenceFile}")
+                    }
+                val httpErrResult = updater.sync(force = true)
+                assertTrue(httpErrResult is CatalogSyncResult.Failed)
+
+                // Previous working snapshot must still be intact and readable!
+                val installedDir = File(filesDir, "youtube_catalog")
+                val surviving =
+                    YouTubeCatalog.readGeneration(File(installedDir, "current.json").readBytes()) {
+                        File(installedDir, it).readBytes()
+                    }
+                assertEquals("Good Snapshot", surviving.sources.single().title)
+                assertFalse(File(filesDir, "youtube_catalog.staged").exists())
+                assertFalse(File(filesDir, "youtube_catalog.backup").exists())
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `non-https or credentialed catalog URL is rejected without touching snapshot`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("remote_catalog_url_test").toFile()
+            try {
+                val prefs = LocalTestSharedPreferences()
+                var configuredUrl = "http://insecure.example.invalid/catalog/"
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        baseUrlProvider = { configuredUrl },
+                        fetcher = { _, _, _ -> error("Fetcher should not be called for invalid URL") },
+                    )
+
+                assertTrue(updater.sync(force = true) is CatalogSyncResult.Failed)
+
+                configuredUrl = "https://user:pass@example.invalid/catalog/"
+                assertTrue(updater.sync(force = true) is CatalogSyncResult.Failed)
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
+    private fun createMultiEntryBundle(videos: List<Pair<String, String>>): RemoteBundle {
+        val rows =
+            videos.map { (videoId, title) ->
+                buildJsonObject {
+                    put("videoId", videoId)
+                    put("title", title)
+                    put("theme", "NATURE")
+                    put("startMs", 10_000L)
+                    put("endMs", 250_000L)
+                }
+            }
+        val catalogBytes = JsonArray(rows).toString().toByteArray()
+        val gzipBytes = gzip(catalogBytes)
+        val generation = ApprovedCatalog.sha256(catalogBytes)
+        val segmentsObj =
+            buildJsonObject {
+                videos.forEach { (videoId, _) ->
+                    val segId = YouTubeCatalog.segmentId(videoId, 10_000L, 250_000L)
+                    put(
+                        segId,
+                        buildJsonObject {
+                            put("status", "REVIEWED_SEGMENT")
+                            put("videoId", videoId)
+                            put("startMs", 10_000L)
+                            put("endMs", 250_000L)
+                            put("themes", JsonArray(listOf(JsonPrimitive("NATURE"))))
+                            put("review_method", "local_audit+ffmpeg_window_check")
+                            put(
+                                "checks",
+                                buildJsonObject {
+                                    put("freeze_clean", true)
+                                    put("montage_clean", true)
+                                },
+                            )
+                        },
+                    )
+                }
+            }
+        val evidenceBytes =
+            buildJsonObject {
+                put("segments", segmentsObj)
+                put("revocations", buildJsonArray { })
+            }.toString().toByteArray()
+        val evidenceHash = ApprovedCatalog.sha256(evidenceBytes)
+        val evidenceFile = "evidence/$evidenceHash.json"
+        val manifestBytes =
+            buildJsonObject {
+                put("generation", generation)
+                put("catalog_sha256", generation)
+                put("gzip_sha256", ApprovedCatalog.sha256(gzipBytes))
+                put("evidence_sha256", evidenceHash)
+                put("evidence_file", evidenceFile)
+                put("entries", videos.size)
+            }.toString().toByteArray()
+        return RemoteBundle(generation, manifestBytes, catalogBytes, gzipBytes, evidenceBytes, evidenceFile)
     }
 
     @Test
-    fun `sync skips superseded older generation without overwriting bundled catalog`() = runTest {
-        val filesDir = Files.createTempDirectory("catalog_superseded_test").toFile()
-        val prefs = LocalTestSharedPreferences()
-        val olderBundle = createBundle("AAAAAAAAAAA", "Older Remote")
-        val newerBundle = createBundle("BBBBBBBBBBB", "Newer Remote")
-        prefs.edit().putStringSet("superseded_generations", setOf(olderBundle.generation)).commit()
-        val baseUrl = "https://example.invalid/catalog/"
-        var activeMap = olderBundle.asUrlMap(baseUrl)
+    fun `sync skips smaller unpushed remote catalog when bundled APK has more entries`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("catalog_bundled_guard_test").toFile()
+            val prefs = LocalTestSharedPreferences()
+            val olderRemote = createMultiEntryBundle(listOf("AAAAAAAAAAA" to "Old 1"))
+            val bundled = createMultiEntryBundle(listOf("AAAAAAAAAAA" to "New 1", "BBBBBBBBBBB" to "New 2"))
+            val newerRemote =
+                createMultiEntryBundle(
+                    listOf("AAAAAAAAAAA" to "New 1", "BBBBBBBBBBB" to "New 2", "CCCCCCCCCCC" to "New 3"),
+                )
+            val baseUrl = "https://example.invalid/catalog/"
+            var activeMap = olderRemote.asUrlMap(baseUrl)
 
-        try {
-            val updater = RemoteCatalogUpdater(
-                filesDir = filesDir,
-                prefs = prefs,
-                baseUrlProvider = { baseUrl },
-                fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
-                clockMs = { 10_000L },
-                minSyncIntervalMs = 0L,
-            )
+            try {
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
+                        clockMs = { 10_000L },
+                        minSyncIntervalMs = 0L,
+                        bundledManifestProvider = { bundled.manifestBytes },
+                    )
 
-            assertEquals(CatalogSyncResult.UpToDate, updater.sync(force = true))
-            assertFalse(File(filesDir, "youtube_catalog/current.json").exists())
+                assertEquals(CatalogSyncResult.UpToDate, updater.sync(force = true))
+                assertFalse(File(filesDir, "youtube_catalog/current.json").exists())
 
-            activeMap = newerBundle.asUrlMap(baseUrl)
-            val result = updater.sync(force = true)
-            assertEquals(CatalogSyncResult.Updated(newerBundle.generation, 1), result)
-            assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
-        } finally {
-            filesDir.deleteRecursively()
+                activeMap = newerRemote.asUrlMap(baseUrl)
+                assertEquals(CatalogSyncResult.Updated(newerRemote.generation, 3), updater.sync(force = true))
+                assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
+            } finally {
+                filesDir.deleteRecursively()
+            }
         }
-    }
+
+    @Test
+    fun `sync skips superseded older generation without overwriting bundled catalog`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("catalog_superseded_test").toFile()
+            val prefs = LocalTestSharedPreferences()
+            val olderBundle = createBundle("AAAAAAAAAAA", "Older Remote")
+            val newerBundle = createBundle("BBBBBBBBBBB", "Newer Remote")
+            prefs.edit().putStringSet("superseded_generations", setOf(olderBundle.generation)).commit()
+            val baseUrl = "https://example.invalid/catalog/"
+            var activeMap = olderBundle.asUrlMap(baseUrl)
+
+            try {
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
+                        clockMs = { 10_000L },
+                        minSyncIntervalMs = 0L,
+                    )
+
+                assertEquals(CatalogSyncResult.UpToDate, updater.sync(force = true))
+                assertFalse(File(filesDir, "youtube_catalog/current.json").exists())
+
+                activeMap = newerBundle.asUrlMap(baseUrl)
+                val result = updater.sync(force = true)
+                assertEquals(CatalogSyncResult.Updated(newerBundle.generation, 1), result)
+                assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
 
     private class LocalTestSharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any?>()
+
         override fun getAll(): MutableMap<String, *> = data.toMutableMap()
-        override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+
+        override fun getString(
+            key: String?,
+            defValue: String?,
+        ): String? = data[key] as? String ?: defValue
+
         @Suppress("UNCHECKED_CAST")
-        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
-            (data[key] as? Set<*>)?.filterIsInstance<String>()?.toMutableSet() ?: defValues
-        override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
-        override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
-        override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
-        override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+        override fun getStringSet(
+            key: String?,
+            defValues: MutableSet<String>?,
+        ): MutableSet<String>? = (data[key] as? Set<*>)?.filterIsInstance<String>()?.toMutableSet() ?: defValues
+
+        override fun getInt(
+            key: String?,
+            defValue: Int,
+        ): Int = data[key] as? Int ?: defValue
+
+        override fun getLong(
+            key: String?,
+            defValue: Long,
+        ): Long = data[key] as? Long ?: defValue
+
+        override fun getFloat(
+            key: String?,
+            defValue: Float,
+        ): Float = data[key] as? Float ?: defValue
+
+        override fun getBoolean(
+            key: String?,
+            defValue: Boolean,
+        ): Boolean = data[key] as? Boolean ?: defValue
+
         override fun contains(key: String?): Boolean = key != null && data.containsKey(key)
-        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
-            private val updates = mutableMapOf<String, Any?>()
-            private val removals = mutableSetOf<String>()
-            private var clear = false
-            override fun putString(key: String?, value: String?) = apply { if (key != null) updates[key] = value }
-            override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) updates[key] = values?.toSet() }
-            override fun putInt(key: String?, value: Int) = apply { if (key != null) updates[key] = value }
-            override fun putLong(key: String?, value: Long) = apply { if (key != null) updates[key] = value }
-            override fun putFloat(key: String?, value: Float) = apply { if (key != null) updates[key] = value }
-            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) updates[key] = value }
-            override fun remove(key: String?) = apply { if (key != null) removals += key }
-            override fun clear() = apply { clear = true }
-            override fun commit(): Boolean { apply(); return true }
-            override fun apply() {
-                if (clear) data.clear()
-                removals.forEach { data.remove(it) }
-                data.putAll(updates)
+
+        override fun edit(): SharedPreferences.Editor =
+            object : SharedPreferences.Editor {
+                private val updates = mutableMapOf<String, Any?>()
+                private val removals = mutableSetOf<String>()
+                private var clear = false
+
+                override fun putString(
+                    key: String?,
+                    value: String?,
+                ) = apply { if (key != null) updates[key] = value }
+
+                override fun putStringSet(
+                    key: String?,
+                    values: MutableSet<String>?,
+                ) = apply { if (key != null) updates[key] = values?.toSet() }
+
+                override fun putInt(
+                    key: String?,
+                    value: Int,
+                ) = apply { if (key != null) updates[key] = value }
+
+                override fun putLong(
+                    key: String?,
+                    value: Long,
+                ) = apply { if (key != null) updates[key] = value }
+
+                override fun putFloat(
+                    key: String?,
+                    value: Float,
+                ) = apply { if (key != null) updates[key] = value }
+
+                override fun putBoolean(
+                    key: String?,
+                    value: Boolean,
+                ) = apply { if (key != null) updates[key] = value }
+
+                override fun remove(key: String?) = apply { if (key != null) removals += key }
+
+                override fun clear() = apply { clear = true }
+
+                override fun commit(): Boolean {
+                    apply()
+                    return true
+                }
+
+                override fun apply() {
+                    if (clear) data.clear()
+                    removals.forEach { data.remove(it) }
+                    data.putAll(updates)
+                }
             }
-        }
+
         override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+
         override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
     }
 }

@@ -2,7 +2,6 @@ package com.neilturner.aerialviews.services.weather
 
 import android.content.Context
 import android.os.Bundle
-import com.google.firebase.analytics.FirebaseAnalytics
 import com.neilturner.aerialviews.BuildConfig
 import com.neilturner.aerialviews.R
 import com.neilturner.aerialviews.data.network.JsonHelper.buildSerializer
@@ -160,7 +159,8 @@ class WeatherService(
         lat: Double,
         lon: Double,
     ): List<LocationResponse> =
-        GeocoderHelper.reverseGeocode(context, lat, lon)
+        GeocoderHelper
+            .reverseGeocode(context, lat, lon)
             ?.let { geocodedLocation ->
                 listOf(
                     LocationResponse(
@@ -220,7 +220,12 @@ class WeatherService(
         val units = GeneralPrefs.weatherTemperatureUnits?.toString()?.lowercase() ?: "metric"
         val language = WeatherLanguage.getLanguageCode(context)
 
-        if (key.isEmpty() || lat == null || lon == null) {
+        if (key.isEmpty()) {
+            Timber.e("OpenWeather API key is missing")
+            return null
+        }
+
+        if (lat == null || lon == null) {
             Timber.e("Invalid location coordinates")
             return null
         }
@@ -238,7 +243,7 @@ class WeatherService(
         WeatherDisplayConfig(
             currentWeatherCity = GeneralPrefs.weatherLocationCustomName,
             forecastCity = GeneralPrefs.weatherLocationCustomName,
-            forecastDays = GeneralPrefs.weatherLine2Days.toIntOrNull() ?: 5,
+            forecastDays = GeneralPrefs.weatherLine2Days.toIntOrNull() ?: 3,
         )
 
     internal suspend fun fetchWeatherData(
@@ -520,7 +525,7 @@ class WeatherService(
         FirebaseHelper.analyticsEvent(
             "weather_updates",
             Bundle().apply {
-                putDouble(FirebaseAnalytics.Param.VALUE, totalUpdates.toDouble())
+                putDouble("value", totalUpdates.toDouble())
             },
         )
         Timber.i("Weather updates stopped, total updates for session: $totalUpdates")
@@ -570,5 +575,5 @@ data class WeatherRequestConfig(
 data class WeatherDisplayConfig(
     val currentWeatherCity: String = "",
     val forecastCity: String = "",
-    val forecastDays: Int = 5,
+    val forecastDays: Int = 3,
 )

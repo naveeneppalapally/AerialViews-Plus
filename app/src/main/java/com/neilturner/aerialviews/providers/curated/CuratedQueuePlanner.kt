@@ -20,7 +20,10 @@ object CuratedQueuePlanner {
         val lastPlayedAt: Long,
     )
 
-    fun isBlockingExecution(row: PlaybackExecution, nowMs: Long): Boolean {
+    fun isBlockingExecution(
+        row: PlaybackExecution,
+        nowMs: Long,
+    ): Boolean {
         val ageMs = (nowMs - row.updatedAt).coerceAtLeast(0L)
         return when (row.status) {
             "RESERVED", "ARMED" -> ageMs < ARMED_RESERVATION_TTL_MS
@@ -30,8 +33,10 @@ object CuratedQueuePlanner {
         }
     }
 
-    fun isInFlightExecution(row: PlaybackExecution, nowMs: Long): Boolean =
-        row.status in IN_FLIGHT_STATUSES && isBlockingExecution(row, nowMs)
+    fun isInFlightExecution(
+        row: PlaybackExecution,
+        nowMs: Long,
+    ): Boolean = row.status in IN_FLIGHT_STATUSES && isBlockingExecution(row, nowMs)
 
     fun allBlockers(
         ledger: List<FootageReservation>,
@@ -46,8 +51,7 @@ object CuratedQueuePlanner {
     fun activeInFlightBlockers(
         executions: List<PlaybackExecution>,
         nowMs: Long,
-    ): List<FootageReservation> =
-        executions.filter { isInFlightExecution(it, nowMs) }.map { it.blocker() }
+    ): List<FootageReservation> = executions.filter { isInFlightExecution(it, nowMs) }.map { it.blocker() }
 
     fun overlapsAny(
         sourceId: String,
@@ -57,10 +61,11 @@ object CuratedQueuePlanner {
         footageStartMs: Long,
         footageEndMs: Long,
         segments: List<ApprovedSegment>,
-    ): Boolean = segments.any { segment ->
-        (sourceId == segment.sourceId && sourceStartMs < segment.endMs && segment.startMs < sourceEndMs) ||
-            (footageId == segment.footageId && footageStartMs < segment.footageEndMs && segment.footageStartMs < footageEndMs)
-    }
+    ): Boolean =
+        segments.any { segment ->
+            (sourceId == segment.sourceId && sourceStartMs < segment.endMs && segment.startMs < sourceEndMs) ||
+                (footageId == segment.footageId && footageStartMs < segment.footageEndMs && segment.footageStartMs < footageEndMs)
+        }
 
     fun orderWithSourceDiversity(
         candidates: List<Pair<ApprovedSegment, FootageInterval>>,
@@ -71,55 +76,60 @@ object CuratedQueuePlanner {
     ): List<PlannedSegment> {
         if (candidates.isEmpty()) return emptyList()
 
-        val planned = candidates.map { (segment, interval) ->
-            val history = historyBySegmentId[segment.segmentId]
-            PlannedSegment(
-                segment = segment,
-                interval = interval,
-                playCount = history?.playCount ?: 0,
-                lastPlayedAt = history?.lastPlayedAt ?: 0L,
-            )
-        }
-
-        val grouped = planned.groupBy { it.segment.sourceId }.map { (sourceId, items) ->
-            val orderedItems = if (shuffle) {
-                items.shuffled(random).sortedWith(compareBy<PlannedSegment> { it.playCount }.thenBy { it.lastPlayedAt })
-            } else {
-                items.sortedWith(
-                    compareBy<PlannedSegment> { it.playCount }
-                        .thenBy { it.lastPlayedAt }
-                        .thenBy { it.segment.startMs },
+        val planned =
+            candidates.map { (segment, interval) ->
+                val history = historyBySegmentId[segment.segmentId]
+                PlannedSegment(
+                    segment = segment,
+                    interval = interval,
+                    playCount = history?.playCount ?: 0,
+                    lastPlayedAt = history?.lastPlayedAt ?: 0L,
                 )
             }
-            val minPlayCount = orderedItems.minOf { it.playCount }
-            val minLastPlayed = orderedItems.minOf { it.lastPlayedAt }
-            val sourceMaxLastPlayed = maxOf(
-                allHistoryBySourceId[sourceId] ?: 0L,
-                orderedItems.maxOf { it.lastPlayedAt },
-            )
-            SourceGroup(
-                sourceId = sourceId,
-                minPlayCount = minPlayCount,
-                minLastPlayedAt = minLastPlayed,
-                sourceLastPlayedAt = sourceMaxLastPlayed,
-                items = orderedItems,
-            )
-        }
 
-        val orderedGroups = if (shuffle) {
-            grouped.shuffled(random).sortedWith(
-                compareBy<SourceGroup> { it.minPlayCount }
-                    .thenBy { it.minLastPlayedAt }
-                    .thenBy { it.sourceLastPlayedAt },
-            )
-        } else {
-            grouped.sortedWith(
-                compareBy<SourceGroup> { it.minPlayCount }
-                    .thenBy { it.minLastPlayedAt }
-                    .thenBy { it.sourceLastPlayedAt }
-                    .thenBy { it.sourceId },
-            )
-        }
+        val grouped =
+            planned.groupBy { it.segment.sourceId }.map { (sourceId, items) ->
+                val orderedItems =
+                    if (shuffle) {
+                        items.shuffled(random).sortedWith(compareBy<PlannedSegment> { it.playCount }.thenBy { it.lastPlayedAt })
+                    } else {
+                        items.sortedWith(
+                            compareBy<PlannedSegment> { it.playCount }
+                                .thenBy { it.lastPlayedAt }
+                                .thenBy { it.segment.startMs },
+                        )
+                    }
+                val minPlayCount = orderedItems.minOf { it.playCount }
+                val minLastPlayed = orderedItems.minOf { it.lastPlayedAt }
+                val sourceMaxLastPlayed =
+                    maxOf(
+                        allHistoryBySourceId[sourceId] ?: 0L,
+                        orderedItems.maxOf { it.lastPlayedAt },
+                    )
+                SourceGroup(
+                    sourceId = sourceId,
+                    minPlayCount = minPlayCount,
+                    minLastPlayedAt = minLastPlayed,
+                    sourceLastPlayedAt = sourceMaxLastPlayed,
+                    items = orderedItems,
+                )
+            }
+
+        val orderedGroups =
+            if (shuffle) {
+                grouped.shuffled(random).sortedWith(
+                    compareBy<SourceGroup> { it.minPlayCount }
+                        .thenBy { it.minLastPlayedAt }
+                        .thenBy { it.sourceLastPlayedAt },
+                )
+            } else {
+                grouped.sortedWith(
+                    compareBy<SourceGroup> { it.minPlayCount }
+                        .thenBy { it.minLastPlayedAt }
+                        .thenBy { it.sourceLastPlayedAt }
+                        .thenBy { it.sourceId },
+                )
+            }
 
         val queues = orderedGroups.map { ArrayDeque(it.items) }
         val result = ArrayList<PlannedSegment>(planned.size)

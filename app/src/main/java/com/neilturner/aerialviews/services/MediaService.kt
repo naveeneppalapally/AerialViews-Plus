@@ -3,10 +3,12 @@ package com.neilturner.aerialviews.services
 import android.content.Context
 import android.os.Bundle
 import androidx.preference.PreferenceManager
+import com.neilturner.aerialviews.data.PlaylistCacheRepository
 import com.neilturner.aerialviews.data.network.NetworkHelper
 import com.neilturner.aerialviews.models.LoadingStatus
 import com.neilturner.aerialviews.models.MediaFetchResult
 import com.neilturner.aerialviews.models.MediaPlaylist
+import com.neilturner.aerialviews.models.TimeOfDayFilter
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.enums.AerialMediaType
 import com.neilturner.aerialviews.models.enums.ProviderSourceType
@@ -42,10 +44,10 @@ import com.neilturner.aerialviews.providers.samba.SambaMediaProvider
 import com.neilturner.aerialviews.providers.webdav.WebDavMediaProvider
 import com.neilturner.aerialviews.providers.youtube.YouTubeMediaProvider
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
-import com.neilturner.aerialviews.services.MediaServiceHelper.addMetadataToManifestVideos
-import com.neilturner.aerialviews.services.MediaServiceHelper.buildProviderContentWithErrors
 import com.neilturner.aerialviews.providers.youtube.applyYouTubeMixWeight
 import com.neilturner.aerialviews.providers.youtube.filterAvailableYouTubeMedia
+import com.neilturner.aerialviews.services.MediaServiceHelper.addMetadataToManifestVideos
+import com.neilturner.aerialviews.services.MediaServiceHelper.buildProviderContentWithErrors
 import com.neilturner.aerialviews.services.MediaServiceHelper.weightedInterleavedShuffle
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.filename
@@ -58,6 +60,7 @@ class MediaService(
     private val providers: MutableList<MediaProvider> = mutableListOf(),
     private val config: Config = Config.fromPreferences(),
     private val hashFn: (() -> String)? = null,
+    private val periodProvider: () -> TimeOfDay = { TimeOfDayHelper.getCurrentTimePeriod() },
 ) {
     @Volatile
     var lastFetchErrorSummary: String? = null
@@ -92,25 +95,19 @@ class MediaService(
         }
     }
 
-    private fun buildCompositeHash(): String {
-        val generalParts =
-            buildList {
-                add(GeneralPrefs.removeDuplicates.toString())
-                add(GeneralPrefs.ignoreNonManifestVideos.toString())
-                add(GeneralPrefs.autoTimeOfDay.toString())
-                if (GeneralPrefs.autoTimeOfDay) add(TimeOfDayHelper.getCurrentTimePeriod().name)
-                add(GeneralPrefs.playlistTimeOfDayDayIncludes.sorted().joinToString(","))
-                add(GeneralPrefs.playlistTimeOfDayNightIncludes.sorted().joinToString(","))
-                add(GeneralPrefs.playlistCache.toString())
-                add(GeneralPrefs.shuffleVideos.toString())
-                add(MusicPrefs.shuffle.toString())
-                add(MusicPrefs.repeat.toString())
-            }
-        val generalHash = generalParts.joinToString("|")
-
-        val providerHashes = providers.map { "${it.type}:${it.settingsHash()}" }
-        return (listOf(generalHash) + providerHashes).joinToString("||").hashCode().toString()
-    }
+    private fun buildCompositeHash(filterRemote: Boolean): String =
+        PlaylistSettingsHash.build(
+            settings =
+                PlaylistSettingsHash.Settings(
+                    removeDuplicates = GeneralPrefs.removeDuplicates,
+                    ignoreNonManifestVideos = GeneralPrefs.ignoreNonManifestVideos,
+                    shuffleVideos = GeneralPrefs.shuffleVideos,
+                    shuffleMusic = MusicPrefs.shuffle,
+                    repeatMusic = MusicPrefs.repeat,
+                    filterRemote = filterRemote,
+                ),
+            providerHashes = providers.map { "${it.type}:${it.settingsHash()}" },
+        )
 
     init {
         if (providers.isEmpty()) {
@@ -134,23 +131,35 @@ class MediaService(
     suspend fun fetchMedia(onStatus: (status: LoadingStatus) -> Unit = {}): MediaFetchResult =
         withContext(Dispatchers.IO) {
             normalizeYouTubeSourceModeIfNeeded()
-
-            val settingsHash = hashFn?.invoke() ?: buildCompositeHash()
+            val youtubeEnabled = isYouTubeEnabledSafely()
             val networkType = NetworkHelper.getNetworkType(context)
             val filterRemote = config.wifiOnly && !NetworkHelper.isOnWifiOrEthernet(context)
             Timber.i("MediaService: Network: $networkType | WiFi-only mode: ${config.wifiOnly} | Filtering remote sources: $filterRemote")
-            val youtubeEnabled = isYouTubeEnabledSafely()
+
+            val settingsHash = hashFn?.invoke() ?: buildCompositeHash(filterRemote)
             val cacheRepo =
                 if (config.playlistCache && !youtubeEnabled) {
-                    com.neilturner.aerialviews.data
-                        .PlaylistCacheRepository(context)
+                    PlaylistCacheRepository(context)
                 } else {
                     null
                 }
 
-            if (config.playlistCache && !youtubeEnabled) {
-                if (cacheRepo != null && cacheRepo.isCacheValid(settingsHash)) {
-                    val cached = cacheRepo.getCachedPlaylist(filterRemote = filterRemote)
+            // Resolve the period once: the same filter drives the cache lookup, the fallback read
+            // and, when caching is off, the in-memory list.
+            val filter =
+                if (config.autoTimeOfDay) {
+                    TimeOfDayFilter.forPeriod(
+                        period = periodProvider(),
+                        dayIncludes = config.playlistTimeOfDayDayIncludes,
+                        nightIncludes = config.playlistTimeOfDayNightIncludes,
+                    )
+                } else {
+                    TimeOfDayFilter.ALL
+                }
+
+            if (config.playlistCache) {
+                if (cacheRepo != null && cacheRepo.isCacheValid(settingsHash, filter)) {
+                    val cached = cacheRepo.getCachedPlaylist(filter)
                     if (cached != null) {
                         lastFetchErrorSummary = null
                         onStatus(LoadingStatus.RESUMING)
@@ -168,7 +177,18 @@ class MediaService(
                 onStatus(LoadingStatus.LOADING)
             }
 
-            val providerContent = buildProviderContentWithErrors(providers)
+            // Excluded before anything is fetched, so remote providers are never contacted over
+            // cellular. The cache is written after this filter, so its size, chunk offsets and
+            // saved position all stay in a single index space.
+            val activeProviders =
+                if (filterRemote) {
+                    Timber.i("MediaService: WiFi-only mode enabled, excluding REMOTE providers (not on WiFi/Ethernet)")
+                    providers.filter { it.type != ProviderSourceType.REMOTE }
+                } else {
+                    providers
+                }
+
+            val providerContent = buildProviderContentWithErrors(activeProviders)
             val providerErrors = providerContent.errors.toMutableList()
             var media = filterAvailableYouTubeMedia(providerContent.media)
             val tracks = providerContent.tracks
@@ -187,7 +207,7 @@ class MediaService(
                 }
             }
 
-            if (media.isEmpty() && shouldTryDirectYouTubeFallback()) {
+            if (!filterRemote && media.isEmpty() && shouldTryDirectYouTubeFallback()) {
                 val youtubeOnlyMedia = filterAvailableYouTubeMedia(tryYouTubeFallback())
                 if (youtubeOnlyMedia.isNotEmpty()) {
                     Timber.i("Recovered empty playlist using direct YouTube fallback (%s items)", youtubeOnlyMedia.size)
@@ -206,29 +226,50 @@ class MediaService(
                 videos =
                     videos.distinctBy { videos ->
                         when {
-                            videos.metadata.approvedSegmentId.isNotBlank() -> videos.metadata.approvedSegmentId
-                            videos.source == AerialMediaSource.IMMICH -> videos.uri.toString().lowercase()
-                            videos.source == AerialMediaSource.YOUTUBE -> videos.metadata.exif.description?.lowercase()?.takeIf { it.isNotBlank() } ?: videos.uri.toString().lowercase()
-                            else -> videos.uri.filename.lowercase()
-                        }
+                            videos.metadata.approvedSegmentId.isNotBlank() -> {
+                                videos.metadata.approvedSegmentId
+                            }
 
+                            videos.source == AerialMediaSource.IMMICH -> {
+                                videos.uri.toString().lowercase()
+                            }
+
+                            videos.source == AerialMediaSource.YOUTUBE -> {
+                                videos.metadata.exif.description
+                                    ?.lowercase()
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: videos.uri.toString().lowercase()
+                            }
+
+                            else -> {
+                                videos.uri.filename.lowercase()
+                            }
+                        }
                     }
                 photos =
                     photos.distinctBy { photo ->
                         when (photo.source) {
-                            AerialMediaSource.IMMICH -> photo.uri.toString().lowercase()
-                            AerialMediaSource.YOUTUBE ->
-                                photo.metadata.exif.description?.lowercase()?.takeIf { it.isNotBlank() }
-                                    ?: photo.uri.toString().lowercase()
+                            AerialMediaSource.IMMICH -> {
+                                photo.uri.toString().lowercase()
+                            }
 
-                            else -> photo.uri.filename.lowercase()
+                            AerialMediaSource.YOUTUBE -> {
+                                photo.metadata.exif.description
+                                    ?.lowercase()
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: photo.uri.toString().lowercase()
+                            }
+
+                            else -> {
+                                photo.uri.filename.lowercase()
+                            }
                         }
                     }
                 Timber.i("Duplicates removed: videos ${numVideos - videos.size}, photos ${numPhotos - photos.size}")
             }
 
             // Try to match videos with Apple, Community metadata for location/description
-            var (matchedVideos, unmatchedVideos) = addMetadataToManifestVideos(videos, providers)
+            var (matchedVideos, unmatchedVideos) = addMetadataToManifestVideos(videos, activeProviders)
             Timber.i("FeedManifests Videos: matched ${matchedVideos.size}, unmatched ${unmatchedVideos.size}")
 
             // Split photos in those with metadata and those without
@@ -252,49 +293,14 @@ class MediaService(
 
             var filteredMedia = unmatchedVideos + matchedVideos + unmatchedPhotos + matchedPhotos
 
-            if (config.autoTimeOfDay) {
-                val currentTimePeriod = TimeOfDayHelper.getCurrentTimePeriod()
-                val dayIncludes = config.playlistTimeOfDayDayIncludes
-                val nightIncludes = config.playlistTimeOfDayNightIncludes
-                val dayIncludesSunrise = dayIncludes.contains("SUNRISE")
-                val dayIncludesSunset = dayIncludes.contains("SUNSET")
-                val nightIncludesSunrise = nightIncludes.contains("SUNRISE")
-                val nightIncludesSunset = nightIncludes.contains("SUNSET")
-                Timber.i("Applying auto time-of-day filtering for period: $currentTimePeriod")
-                val originalMedia = filteredMedia
-                filteredMedia =
-                    filteredMedia.filter { media ->
-                        if (media.type == AerialMediaType.VIDEO) {
-                            when (currentTimePeriod) {
-                                TimeOfDay.DAY -> {
-                                    media.metadata.timeOfDay == TimeOfDay.DAY ||
-                                        (dayIncludesSunrise && media.metadata.timeOfDay == TimeOfDay.SUNRISE) ||
-                                        (dayIncludesSunset && media.metadata.timeOfDay == TimeOfDay.SUNSET) ||
-                                        media.metadata.timeOfDay == TimeOfDay.UNKNOWN
-                                }
-
-                                TimeOfDay.NIGHT -> {
-                                    (nightIncludesSunrise && media.metadata.timeOfDay == TimeOfDay.SUNRISE) ||
-                                        (nightIncludesSunset && media.metadata.timeOfDay == TimeOfDay.SUNSET) ||
-                                        media.metadata.timeOfDay == TimeOfDay.NIGHT ||
-                                        media.metadata.timeOfDay == TimeOfDay.UNKNOWN
-                                }
-
-                                else -> {
-                                    true
-                                }
-                            }
-                        } else {
-                            true
-                        }
-                    }
-
-                val remainingVideos = filteredMedia.count { it.type == AerialMediaType.VIDEO }
-                if (remainingVideos == 0) {
-                    Timber.w("Auto time-of-day filtering removed all videos; falling back to unfiltered media")
-                    filteredMedia = originalMedia
-                }
-                Timber.i("Media items after time filtering: ${filteredMedia.size}")
+            // With caching on, the full list is stored and the filter is applied at read time, so
+            // the cache survives day/night cycles. Without a cache the filter is applied here,
+            // before shuffling, exactly as it always was.
+            if (cacheRepo == null && filter.enabled) {
+                Timber.i("Applying auto time-of-day filtering for period: ${filter.period}")
+                val before = filteredMedia.size
+                filteredMedia = filter.apply(filteredMedia)
+                Timber.i("Media items after time filtering: ${filteredMedia.size} (was $before)")
             }
 
             if (config.shuffleVideos) {
@@ -302,6 +308,14 @@ class MediaService(
                 val youtubeMixWeight = youtubeMixWeightSafely()
                 filteredMedia = applyYouTubeMixWeight(filteredMedia, youtubeMixWeight)
                 Timber.i("Shuffling media items with weighted source interleaving (YouTube mix weight %s)", youtubeMixWeight)
+            }
+
+            // Defence in depth for a provider that emits a network source despite being typed
+            // local. Applied before caching so the cached list only ever holds playable items.
+            if (filterRemote) {
+                val before = filteredMedia.size
+                filteredMedia = filteredMedia.filterNot { it.source.requiresNetwork }
+                Timber.i("MediaService: WiFi-only filter removed ${before - filteredMedia.size} remote items")
             }
 
             val musicPlaylist =
@@ -318,11 +332,13 @@ class MediaService(
 
             Timber.i("Total media items: ${filteredMedia.size}")
 
-            // Track enabled media sources and media counts
-            trackMediaUsage(filteredMedia)
+            // Track enabled media sources and media counts. With caching on, analytics should
+            // still reflect what would be played now rather than the full cached library.
+            trackMediaUsage(filter.apply(filteredMedia))
 
-            if (config.playlistCache && cacheRepo != null && !youtubeEnabled) {
-                // Cache enabled: save to DB, return windowed playlist that streams from DB
+            if (config.playlistCache && cacheRepo != null) {
+                // Cache enabled: store the full list, then return a windowed playlist that reads
+                // back through the current time-of-day filter.
                 cacheRepo.cachePlaylist(
                     media = filteredMedia,
                     musicPlaylist = musicPlaylist,
@@ -330,7 +346,7 @@ class MediaService(
                     shuffleEnabled = config.shuffleVideos,
                 )
 
-                val cachedResult = cacheRepo.getCachedPlaylist(filterRemote = filterRemote)
+                val cachedResult = cacheRepo.getCachedPlaylist(filter)
                 if (cachedResult != null) {
                     Timber.i("MediaService: Fresh playlist cached and loaded from DB (${filteredMedia.size} items)")
                     return@withContext cachedResult
@@ -340,17 +356,9 @@ class MediaService(
                 Timber.i("MediaService: Cache disabled, using full in-memory playlist (${filteredMedia.size} items)")
             }
 
-            // Cache disabled or cache read-back failed: all items in memory, no DB
-            if (filterRemote) {
-                val before = filteredMedia.size
-                filteredMedia = filteredMedia.filter { it.source !in remoteSources }
-                Timber.i("MediaService: WiFi-only filter removed ${before - filteredMedia.size} remote items (in-memory path)")
-            }
-
             updateFetchErrorSummary(filteredMedia, providerErrors)
-
-            MediaFetchResult(
-                mediaPlaylist = MediaPlaylist(filteredMedia),
+            return@withContext MediaFetchResult(
+                mediaPlaylist = MediaPlaylist(filter.apply(filteredMedia)),
                 musicPlaylist = musicPlaylist,
             )
         }
@@ -434,11 +442,9 @@ class MediaService(
             isYouTubeEnabledSafely() &&
             !YouTubeThrottling.isYouTubeUnavailable()
 
-    private fun isYouTubeEnabledSafely(): Boolean =
-        runCatching { YouTubeVideoPrefs.enabled }.getOrDefault(false)
+    private fun isYouTubeEnabledSafely(): Boolean = runCatching { YouTubeVideoPrefs.enabled }.getOrDefault(false)
 
-    private fun youtubeMixWeightSafely(): Int =
-        runCatching { YouTubeVideoPrefs.mixWeight.toIntOrNull() }.getOrNull() ?: 1
+    private fun youtubeMixWeightSafely(): Int = runCatching { YouTubeVideoPrefs.mixWeight.toIntOrNull() }.getOrNull() ?: 1
 
     private fun updateFetchErrorSummary(
         filteredMedia: List<AerialMedia>,
@@ -478,20 +484,6 @@ class MediaService(
         }.getOrDefault(emptyList())
 
     companion object {
-        private val remoteSources =
-            setOf(
-                AerialMediaSource.APPLE,
-                AerialMediaSource.AMAZON,
-                AerialMediaSource.COMM1,
-                AerialMediaSource.COMM2,
-                AerialMediaSource.CUSTOM,
-                AerialMediaSource.RTSP,
-                AerialMediaSource.HLS,
-                AerialMediaSource.IMMICH,
-                AerialMediaSource.NCMEMORIES,
-                AerialMediaSource.YOUTUBE,
-            )
-
         private const val KEY_SOURCE_MODE = "source_mode"
         private const val SOURCE_MODE_YOUTUBE = "youtube"
     }

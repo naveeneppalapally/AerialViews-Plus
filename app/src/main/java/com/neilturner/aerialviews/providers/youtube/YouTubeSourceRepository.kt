@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.edit
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,6 +13,7 @@ import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import timber.log.Timber
+import java.util.Locale
 
 class YouTubeSourceRepository(
     private val context: Context,
@@ -51,12 +51,13 @@ class YouTubeSourceRepository(
         }
 
     suspend fun resolveVideoPlayback(videoPageUrl: String): YouTubePlaybackUrls {
-        val playback = preloadVideoPlayback(videoPageUrl)
-            ?: throw if (YouTubeThrottling.isBlocked()) {
-                YouTubeBotBlockedException(YouTubeThrottling.remainingCooldownMinutes())
-            } else {
-                YouTubeSourceException("No videos available")
-            }
+        val playback =
+            preloadVideoPlayback(videoPageUrl)
+                ?: throw if (YouTubeThrottling.isBlocked()) {
+                    YouTubeBotBlockedException(YouTubeThrottling.remainingCooldownMinutes())
+                } else {
+                    YouTubeSourceException("No videos available")
+                }
         extractVideoId(videoPageUrl)?.let { markAsPlayed(it) }
         return playback
     }
@@ -277,16 +278,17 @@ class YouTubeSourceRepository(
         }
     }
 
-    private fun isPermanentFailure(exception: Throwable): Boolean =
-        !exception.isNetworkError() && shouldSilentlySkip(exception)
+    private fun isPermanentFailure(exception: Throwable): Boolean = !exception.isNetworkError() && shouldSilentlySkip(exception)
 
-    private suspend fun markEntryAsBad(entry: YouTubeCacheEntity, exception: Throwable? = null) {
+    private suspend fun markEntryAsBad(
+        entry: YouTubeCacheEntity,
+        exception: Throwable? = null,
+    ) {
         cacheDao.markAsBad(entry.videoId)
         Timber.tag(TAG).w(exception, "Marking broken YouTube cache entry as bad: %s", entry.videoId)
     }
 
-    private fun isUsableStreamUrl(url: String): Boolean =
-        url.isNotBlank() && url.startsWith("http", ignoreCase = true)
+    private fun isUsableStreamUrl(url: String): Boolean = url.isNotBlank() && url.startsWith("http", ignoreCase = true)
 
     private fun isProjectivyUsableStreamUrl(url: String): Boolean {
         if (!isUsableStreamUrl(url)) {
@@ -360,8 +362,11 @@ class YouTubeSourceRepository(
             -> 2160
 
             "1440p" -> 1440
+
             "1080p" -> 1080
+
             "720p" -> 720
+
             else -> 2160
         }
 
@@ -394,6 +399,7 @@ class YouTubeSourceRepository(
             -> 1440
 
             "1440p" -> 1080
+
             else -> MIN_ACCEPTABLE_CACHED_STREAM_HEIGHT
         }
 
@@ -413,7 +419,12 @@ class YouTubeSourceRepository(
             return null
         }
 
-        HEIGHT_HINT_REGEX.find(normalized)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        HEIGHT_HINT_REGEX
+            .find(normalized)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?.let { return it }
         return QUALITY_LABEL_HEIGHT_HINTS[normalized]
     }
 
@@ -457,7 +468,9 @@ class YouTubeSourceRepository(
             -> true
 
             is ExtractionException -> skipMessage(exception.message)
+
             is YouTubeExtractionException -> skipMessage(exception.message) || exception.cause?.let(::shouldSilentlySkip) == true
+
             else -> skipMessage(exception.message)
         }
 
@@ -487,7 +500,11 @@ class YouTubeSourceRepository(
     }
 
     private fun preferredQuality(): String =
-        sharedPreferences.getString(KEY_QUALITY, DEFAULT_QUALITY)?.trim().orEmpty().ifBlank { DEFAULT_QUALITY }
+        sharedPreferences
+            .getString(KEY_QUALITY, DEFAULT_QUALITY)
+            ?.trim()
+            .orEmpty()
+            .ifBlank { DEFAULT_QUALITY }
 
     private fun projectivyPlaybackResolutionQuality(): String = projectivyPlaybackResolutionQualityFor(preferredQuality())
 

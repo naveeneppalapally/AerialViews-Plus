@@ -6,7 +6,10 @@ object FootagePolicy {
     val themes = setOf("OCEAN_BEACH", "SNOW_MOUNTAINS", "FOREST", "NATURE", "CITIES", "SPACE", "ANIMALS", "DRONE", "WEATHER", "OTHER")
     val verifiedStatuses = setOf("AUTOMATED_AUDIT_APPROVED", "REVIEWED_SEGMENT")
 
-    fun validate(segment: ApprovedSegment, source: ApprovedSource) {
+    fun validate(
+        segment: ApprovedSegment,
+        source: ApprovedSource,
+    ) {
         require(segment.segmentId.isNotBlank() && segment.sourceId == source.sourceId && segment.sourceRevision == source.revision)
         require(segment.startMs >= 0 && segment.endMs <= source.durationMs && segment.endMs > segment.startMs)
         require(segment.legacyShort || segment.endMs - segment.startMs >= MIN_MS)
@@ -17,24 +20,48 @@ object FootagePolicy {
         require("OTHER" !in tags || tags.size == 1)
     }
 
-    fun overlaps(segment: ApprovedSegment, reservation: FootageReservation): Boolean =
-        (segment.footageId == reservation.footageId && segment.footageStartMs < reservation.endMs && reservation.startMs < segment.footageEndMs) ||
-            (segment.sourceId == reservation.sourceId && segment.startMs < reservation.sourceEndMs && reservation.sourceStartMs < segment.endMs)
+    fun overlaps(
+        segment: ApprovedSegment,
+        reservation: FootageReservation,
+    ): Boolean =
+        (
+            segment.footageId == reservation.footageId && segment.footageStartMs < reservation.endMs &&
+                reservation.startMs < segment.footageEndMs
+        ) ||
+            (
+                segment.sourceId == reservation.sourceId && segment.startMs < reservation.sourceEndMs &&
+                    reservation.sourceStartMs < segment.endMs
+            )
 
-    fun eligible(segment: ApprovedSegment, approvedOnly: Boolean): Boolean = !approvedOnly ||
-        (segment.auditStatus in verifiedStatuses && segment.evidenceIdentity.isNotBlank() && !segment.legacyShort)
+    fun eligible(
+        segment: ApprovedSegment,
+        approvedOnly: Boolean,
+    ): Boolean =
+        !approvedOnly ||
+            (segment.auditStatus in verifiedStatuses && segment.evidenceIdentity.isNotBlank() && !segment.legacyShort)
 
-    fun matchesTheme(segment: ApprovedSegment, theme: String): Boolean = theme == "ALL" || theme in segment.themes.split(',')
+    fun matchesTheme(
+        segment: ApprovedSegment,
+        theme: String,
+    ): Boolean = theme == "ALL" || theme in segment.themes.split(',')
 
-    fun matchesThemes(segment: ApprovedSegment, selectedThemes: Set<String>): Boolean {
+    fun matchesThemes(
+        segment: ApprovedSegment,
+        selectedThemes: Set<String>,
+    ): Boolean {
         if (selectedThemes.isEmpty()) return false
         val tags = segment.themes.split(',')
         return tags.any { it in selectedThemes }
     }
 
-    fun clippedPosition(segment: ApprovedSegment, positionMs: Long): Long = positionMs.coerceIn(0, segment.endMs - segment.startMs - 1)
+    fun clippedPosition(
+        segment: ApprovedSegment,
+        positionMs: Long,
+    ): Long = positionMs.coerceIn(0, segment.endMs - segment.startMs - 1)
 }
 
 enum class FootageFailure { STALE_CATALOG, FILTERED, RESERVED, EXHAUSTED }
-class FootageUnavailable(val reason: FootageFailure = FootageFailure.EXHAUSTED) :
-    IllegalStateException("Footage unavailable: $reason")
+
+class FootageUnavailable(
+    val reason: FootageFailure = FootageFailure.EXHAUSTED,
+) : IllegalStateException("Footage unavailable: $reason")

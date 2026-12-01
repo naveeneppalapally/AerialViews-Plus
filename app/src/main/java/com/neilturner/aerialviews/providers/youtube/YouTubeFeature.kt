@@ -16,7 +16,6 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import java.util.concurrent.TimeUnit
 import com.neilturner.aerialviews.models.prefs.AmazonVideoPrefs
 import com.neilturner.aerialviews.models.prefs.AppleVideoPrefs
 import com.neilturner.aerialviews.models.prefs.Comm1VideoPrefs
@@ -32,6 +31,7 @@ import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs2
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.providers.curated.CatalogCategory
 import com.neilturner.aerialviews.providers.curated.FootagePolicy
+import java.util.concurrent.TimeUnit
 
 object YouTubeFeature {
     const val DAILY_REFRESH_WORK_NAME = "youtube_daily_refresh"
@@ -71,11 +71,14 @@ object YouTubeFeature {
     }
 
     fun requestImmediateRefresh(context: Context) {
-        val request = OneTimeWorkRequestBuilder<YouTubeRefreshWorker>()
-            .addTag(ON_DEMAND_REFRESH_WORK_NAME)
-            .build()
-        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-            ON_DEMAND_REFRESH_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+        val request =
+            OneTimeWorkRequestBuilder<YouTubeRefreshWorker>()
+                .addTag(ON_DEMAND_REFRESH_WORK_NAME)
+                .build()
+        WorkManager
+            .getInstance(
+                context.applicationContext,
+            ).enqueueUniqueWork(ON_DEMAND_REFRESH_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
     }
 
     fun markQualitySelectionExplicit(context: Context) {
@@ -105,14 +108,15 @@ object YouTubeFeature {
         listOf(DAILY_REFRESH_WORK_NAME, STREAM_REFRESH_WORK_NAME, STARTUP_REFRESH_WORK_NAME)
             .forEach { workManager.cancelUniqueWork(it) }
 
-        val periodicCatalogSync = PeriodicWorkRequestBuilder<YouTubeRefreshWorker>(6, TimeUnit.HOURS)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build(),
-            )
-            .addTag(CATALOG_SYNC_WORK_NAME)
-            .build()
+        val periodicCatalogSync =
+            PeriodicWorkRequestBuilder<YouTubeRefreshWorker>(6, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints
+                        .Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                ).addTag(CATALOG_SYNC_WORK_NAME)
+                .build()
         workManager.enqueueUniquePeriodicWork(
             CATALOG_SYNC_WORK_NAME,
             ExistingPeriodicWorkPolicy.KEEP,
@@ -168,27 +172,29 @@ object YouTubeFeature {
     }
 
     private fun migratedApprovedThemes(prefs: SharedPreferences): Set<String> {
-        val fromCategories = buildSet {
-            for (category in CatalogCategory.entries) {
-                if (prefs.getBoolean(category.preferenceKey, true)) addAll(category.tags)
+        val fromCategories =
+            buildSet {
+                for (category in CatalogCategory.entries) {
+                    if (prefs.getBoolean(category.preferenceKey, true)) addAll(category.tags)
+                }
+            }.let { selected ->
+                if (selected.size == FootagePolicy.themes.size - 1) FootagePolicy.themes else selected
             }
-        }.let { selected ->
-            if (selected.size == FootagePolicy.themes.size - 1) FootagePolicy.themes else selected
-        }
         val legacyTheme = prefs.getString("approved_theme", "ALL") ?: "ALL"
         return if (legacyTheme == "ALL") fromCategories else fromCategories.intersect(setOf(legacyTheme))
     }
 
-    internal fun defaultQualityForDisplay(displayHeight: Int): String {
-        return when {
+    internal fun defaultQualityForDisplay(displayHeight: Int): String =
+        when {
             displayHeight >= UHD_HEIGHT -> UHD_QUALITY
+
             displayHeight >= QHD_HEIGHT -> QHD_QUALITY
+
             // 720p-and-below screens still default to 1080p: native 720p
             // YouTube renditions are low-bitrate and look soft; 1080p
             // downscaled is visibly better and always available.
             else -> FULL_HD_QUALITY
         }
-    }
 
     @OptIn(UnstableApi::class)
     private fun maxDisplayHeight(context: Context): Int {

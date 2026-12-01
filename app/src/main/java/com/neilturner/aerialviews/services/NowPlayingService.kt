@@ -2,6 +2,7 @@ package com.neilturner.aerialviews.services
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -57,14 +58,13 @@ class NowPlayingService(
         updateActiveSession(controllers)
     }
 
-    private fun safeGetActiveSessions(): MutableList<MediaController>? {
-        return try {
+    private fun safeGetActiveSessions(): MutableList<MediaController>? =
+        try {
             sessionManager?.getActiveSessions(notificationListener)
         } catch (e: SecurityException) {
             Timber.w(e, "Missing permission to access media sessions")
             null
         }
-    }
 
     private fun updateActiveSession(controllers: MutableList<MediaController>?) {
         val selectedController = pickController(controllers)
@@ -276,6 +276,7 @@ class NowPlayingService(
 data class MusicEvent(
     val artist: String = "",
     val song: String = "",
+    val albumArt: Bitmap? = null,
 ) {
     val isPlaying: Boolean
         get() = artist.isNotBlank() || song.isNotBlank()

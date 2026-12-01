@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.neilturner.aerialviews.BuildConfig
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +13,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import timber.log.Timber
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 object AppUpdateHelper {
     enum class Availability {
@@ -61,7 +61,8 @@ object AppUpdateHelper {
 
         val prefs = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
         val availability =
-            prefs.getString(KEY_UPDATE_AVAILABILITY, Availability.UNCHECKED.name)
+            prefs
+                .getString(KEY_UPDATE_AVAILABILITY, Availability.UNCHECKED.name)
                 ?.let { stored ->
                     Availability.entries.firstOrNull { availability -> availability.name == stored }
                 } ?: Availability.UNCHECKED
@@ -305,7 +306,8 @@ object AppUpdateHelper {
     }
 
     private fun tokenizePrerelease(value: String): List<String> =
-        VERSION_TOKEN_REGEX.findAll(value.lowercase())
+        VERSION_TOKEN_REGEX
+            .findAll(value.lowercase())
             .map { match -> match.value }
             .toList()
 

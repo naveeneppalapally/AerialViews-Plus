@@ -1,3 +1,4 @@
+import com.android.build.api.variant.HostTestBuilder
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -10,7 +11,7 @@ plugins {
     alias(libs.plugins.android.junit5)
     alias(libs.plugins.firebase.crashlytics)
     alias(libs.plugins.firebase.perf)
-    alias(libs.plugins.kotlinter.gradle)
+    alias(libs.plugins.spotless)
     alias(libs.plugins.baselineprofile)
 }
 
@@ -36,7 +37,7 @@ android {
         ).firstOrNull { !it.isNullOrBlank() } ?: ""
     defaultConfig {
         applicationId = "com.naveen.aerialviewsplus"
-        minSdk = 23 // Android v6
+        minSdk = 24 // Android v7
         targetSdk = 37
         versionCode = 106
         versionName = "1.4"
@@ -47,6 +48,15 @@ android {
         manifestPlaceholders["analyticsCollectionEnabled"] = false
         manifestPlaceholders["crashlyticsCollectionEnabled"] = false
         manifestPlaceholders["performanceCollectionEnabled"] = false
+
+        // The runtime test config receiver is disabled unless the build opts in with -PtestConfig=true.
+        // This keeps it out of distributed builds while still allowing a local release build to be
+        // driven from adb, for example when verifying R8 shrunk builds against a real server.
+        val testConfigEnabled = (project.findProperty("testConfig") as String?)?.toBooleanStrictOrNull() ?: false
+        manifestPlaceholders["testConfigReceiverEnabled"] = testConfigEnabled
+        // Lets on-device benchmarks collect their timing marks from release builds, which are the
+        // only builds worth measuring. Distributed builds never set -PtestConfig=true.
+        buildConfigField("boolean", "TEST_CONFIG", testConfigEnabled.toString())
 
         buildConfigField("String", "OPEN_WEATHER", "\"$openWeatherDebug\"")
         buildConfigField("String", "BUILD_TIME", "\"${System.currentTimeMillis()}\"")
@@ -89,6 +99,13 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             // isPseudoLocalesEnabled = true
+
+            // The performance plugin instruments every OkHttp call in the app, which turns the
+            // unit tests into a minefield of unmocked Android calls. Debug builds do not need
+            // the automatic network metrics, and skipping them also speeds up the build.
+            extensions.configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
+                setInstrumentationEnabled(false)
+            }
         }
         create("nonMinifiedRelease") {
             initWith(getByName("release"))
@@ -99,10 +116,10 @@ android {
             matchingFallbacks += listOf("release")
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            optimization {
+                enable = true
+            }
             // isDebuggable = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-newpipe.pro")
 
             buildConfigField("String", "OPEN_WEATHER", "\"$openWeatherRelease\"")
 
@@ -185,6 +202,12 @@ android {
         create("fdroid") {
             signingConfig = signingConfigs.getByName("release")
             dimension = "version"
+
+            // The F-Droid flavor leaves the Firebase libraries out (see firebaseFlavors below), so
+            // the performance plugin must not rewrite network calls to classes that aren't there.
+            extensions.configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
+                setInstrumentationEnabled(false)
+            }
         }
     }
 
@@ -203,8 +226,29 @@ android {
     }
 }
 
+androidComponents {
+    // AGP enables unit tests for debug by default. The fork also runs the GitHub release suite in CI.
+    beforeVariants(selector().withName("githubRelease")) { variant ->
+        variant.hostTests.getValue(HostTestBuilder.UNIT_TEST_TYPE).enable = true
+    }
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+spotless {
+    kotlin {
+        target("src/**/*.kt")
+        ktlint()
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+    format("misc") {
+        target("**/*.md", "**/.gitignore")
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
 }
 
 dependencies {
@@ -225,12 +269,12 @@ dependencies {
     implementation(libs.bundles.retrofit)
 
     implementation(libs.bundles.ktor)
-    implementation(libs.bundles.room)
-    ksp(libs.room.compiler)
+    implementation(libs.room3.runtime)
+    ksp(libs.room3.compiler)
+    implementation(libs.sqlite.framework)
     implementation(libs.bundles.exoplayer)
     implementation(libs.media3.dash)
     implementation(libs.media3.container)
-    implementation(libs.sardine.android)
     implementation(libs.smbj)
     implementation(libs.timber)
     implementation(libs.slf4j.simple)
@@ -243,7 +287,11 @@ dependencies {
 
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.mockk)
+    testImplementation(libs.mockwebserver)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.sqlite.bundled.jvm)
+    testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.ktor.client.content.negotiation)
     testRuntimeOnly(libs.junit.jupiter.engine)
     androidTestImplementation(libs.runner)
     androidTestImplementation(libs.junit)

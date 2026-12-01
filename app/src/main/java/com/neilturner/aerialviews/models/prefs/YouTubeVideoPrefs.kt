@@ -22,7 +22,9 @@ object YouTubeVideoPrefs : KotprefModel() {
     var playbackMaxMinutesStr by stringPref("8", "yt_playback_max_minutes")
     var playbackMaxMinutes: Int
         get() = playbackMaxMinutesStr.toIntOrNull()?.coerceAtLeast(1) ?: 8
-        set(value) { playbackMaxMinutesStr = value.coerceAtLeast(1).toString() }
+        set(value) {
+            playbackMaxMinutesStr = value.coerceAtLeast(1).toString()
+        }
 
     fun setApprovedThemes(values: Set<String>) {
         preferences.edit().putStringSet(YouTubeSourceRepository.KEY_APPROVED_THEMES, values).commit()
