@@ -1,6 +1,7 @@
 package com.neilturner.aerialviews.ui.overlays
 
 import android.content.Context
+import android.text.TextUtils
 import android.util.AttributeSet
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.widget.TextViewCompat
@@ -37,6 +38,8 @@ class MetadataOverlay : AppCompatTextView {
 
     init {
         TextViewCompat.setTextAppearance(this, R.style.OverlayText)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
     }
 
     override fun onAttachedToWindow() {

@@ -1,9 +1,12 @@
 package com.neilturner.aerialviews.ui.helpers
 
 import android.content.Context
+import android.text.Layout
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.TextView
 import androidx.constraintlayout.helper.widget.Flow
 import com.neilturner.aerialviews.R
@@ -20,6 +23,7 @@ import com.neilturner.aerialviews.ui.overlays.MetadataOverlay
 import com.neilturner.aerialviews.ui.overlays.NowPlayingOverlay
 import com.neilturner.aerialviews.ui.overlays.WeatherForecastOverlay
 import com.neilturner.aerialviews.ui.overlays.WeatherNowOverlay
+import kotlin.math.ceil
 
 class OverlayHelper(
     private val context: Context,
@@ -27,6 +31,18 @@ class OverlayHelper(
 ) {
     var overlays = mutableListOf<View?>()
     var isHidden = false
+
+    private var emptyViewIds: Set<Int> = emptySet()
+    private var overlaysById: Map<Int, View> = emptyMap()
+    private var usableRowWidthPx: Int = 0
+    private var cornerGapPx: Int = 0
+    private var bottomRowLeftIds: List<Int> = emptyList()
+    private var bottomRowRightIds: List<Int> = emptyList()
+    private var topRowLeftIds: List<Int> = emptyList()
+    private var topRowRightIds: List<Int> = emptyList()
+    private var overlayRootView: ViewGroup? = null
+    private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+    private var preDrawAdjustedOnce = false
 
     inline fun <reified T : View> findOverlay(): List<T> = overlays.filterIsInstance<T>()
 
@@ -114,15 +130,37 @@ class OverlayHelper(
         rightIds: List<Int>,
         alternateOverlays: Boolean,
     ) {
-        if (!alternateOverlays) {
-            leftFlow.referencedIds = leftIds.toIntArray()
-            rightFlow.referencedIds = rightIds.toIntArray()
-        } else {
-            leftFlow.referencedIds = rightIds.toIntArray()
-            rightFlow.referencedIds = leftIds.toIntArray()
+        val activeLeftIds = if (!alternateOverlays) leftIds else rightIds
+        val activeRightIds = if (!alternateOverlays) rightIds else leftIds
+
+        leftFlow.referencedIds = activeLeftIds.toIntArray()
+        rightFlow.referencedIds = activeRightIds.toIntArray()
+
+        if (leftFlow.id == R.id.flowBottomLeft) {
+            bottomRowLeftIds = activeLeftIds
+            bottomRowRightIds = activeRightIds
+        } else if (leftFlow.id == R.id.flowTopLeft) {
+            topRowLeftIds = activeLeftIds
+            topRowRightIds = activeRightIds
         }
+
+        applyRowGravity(activeLeftIds, Gravity.START)
+        applyRowGravity(activeRightIds, Gravity.END)
+        rebalanceRows()
+
         leftFlow.requestLayout()
         rightFlow.requestLayout()
+    }
+
+    private fun applyRowGravity(
+        ids: List<Int>,
+        horizontalGravity: Int,
+    ) {
+        ids.forEach { id ->
+            val view = overlaysById[id] as? TextView ?: return@forEach
+            val verticalGravity = view.gravity and Gravity.VERTICAL_GRAVITY_MASK
+            view.gravity = horizontalGravity or verticalGravity
+        }
     }
 
     // Overrides the screen_border_padding margins set in overlay_view.xml
@@ -170,6 +208,11 @@ class OverlayHelper(
             paddingVerticalPx,
         )
 
+        val screenWidth = context.resources.displayMetrics.widthPixels
+        usableRowWidthPx = (screenWidth - paddingHorizontalPx * 2).coerceAtLeast(0)
+        cornerGapPx = (16f * density).toInt().coerceAtLeast(0)
+        emptyViewIds = setOf(root.emptyView1.id, root.emptyView2.id, root.emptyView3.id, root.emptyView4.id)
+
         // For each slot type (top left 1, etc) - order matters
         for (type in SlotType.entries) {
             // For each slot, find a matching overlay, init then return it
@@ -188,11 +231,12 @@ class OverlayHelper(
                 root.layout.addView(view)
                 if (view is TextView) {
                     // Stop text running under the opposite edge
-                    val screenWidth = context.resources.displayMetrics.widthPixels
-                    view.maxWidth = screenWidth - paddingHorizontalPx * 2
+                    view.maxWidth = usableRowWidthPx
                 }
             }
         }
+        overlaysById = overlays.filterNotNull().associateBy { it.id }
+        attachRowRebalanceListener(root.layout)
 
         // For each overlay loaded, update its prefs
         findOverlay<ClockOverlay>().forEach {
@@ -382,4 +426,112 @@ class OverlayHelper(
                 null
             }
         }
+
+    private fun attachRowRebalanceListener(rootLayout: ViewGroup) {
+        preDrawListener?.let { old ->
+            overlayRootView?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(old)
+        }
+        overlayRootView = rootLayout
+        val listener =
+            ViewTreeObserver.OnPreDrawListener {
+                val changed = rebalanceRows()
+                if (changed && !preDrawAdjustedOnce) {
+                    preDrawAdjustedOnce = true
+                    rootLayout.requestLayout()
+                    false
+                } else {
+                    preDrawAdjustedOnce = false
+                    true
+                }
+            }
+        preDrawListener = listener
+        rootLayout.viewTreeObserver.addOnPreDrawListener(listener)
+    }
+
+    private fun rebalanceRows(): Boolean {
+        if (usableRowWidthPx <= 0) return false
+        val bottomChanged = rebalanceRow(bottomRowLeftIds, bottomRowRightIds)
+        val topChanged = rebalanceRow(topRowLeftIds, topRowRightIds)
+        return bottomChanged || topChanged
+    }
+
+    private fun rebalanceRow(
+        leftIds: List<Int>,
+        rightIds: List<Int>,
+    ): Boolean {
+        val leftViews =
+            leftIds
+                .filterNot { it in emptyViewIds }
+                .mapNotNull { overlaysById[it] }
+                .filter { it.visibility == View.VISIBLE }
+        val rightViews =
+            rightIds
+                .filterNot { it in emptyViewIds }
+                .mapNotNull { overlaysById[it] }
+                .filter { it.visibility == View.VISIBLE }
+
+        val leftWidths = leftViews.map(::intrinsicWidthPx)
+        val rightWidths = rightViews.map(::intrinsicWidthPx)
+        val (leftMaxPx, rightMaxPx) = computeCornerMaxWidths(leftWidths, rightWidths, usableRowWidthPx, cornerGapPx)
+
+        var changed = false
+        leftViews.filterIsInstance<TextView>().forEach { tv ->
+            if (tv.maxWidth != leftMaxPx) {
+                tv.maxWidth = leftMaxPx
+                changed = true
+            }
+        }
+        rightViews.filterIsInstance<TextView>().forEach { tv ->
+            if (tv.maxWidth != rightMaxPx) {
+                tv.maxWidth = rightMaxPx
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun intrinsicWidthPx(view: View): Int =
+        if (view is TextView) {
+            val text = view.text
+            if (text.isNullOrBlank()) {
+                0
+            } else {
+                ceil(Layout.getDesiredWidth(text, view.paint)).toInt() + view.paddingStart + view.paddingEnd
+            }
+        } else {
+            val widthSpec = View.MeasureSpec.makeMeasureSpec(usableRowWidthPx, View.MeasureSpec.AT_MOST)
+            val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            view.measure(widthSpec, heightSpec)
+            view.measuredWidth.coerceAtLeast(0)
+        }
+
+    companion object {
+        /**
+         * Splits horizontal max-width budgets across left/right corners of one overlay row so
+         * long text in opposite corners wraps/ellipsizes instead of overlapping in the middle.
+         */
+        internal fun computeCornerMaxWidths(
+            leftWidths: List<Int>,
+            rightWidths: List<Int>,
+            usableWidth: Int,
+            gapPx: Int,
+        ): Pair<Int, Int> {
+            if (usableWidth <= 0) return 0 to 0
+            val maxLeft = (leftWidths.maxOrNull() ?: 0).coerceAtLeast(0)
+            val maxRight = (rightWidths.maxOrNull() ?: 0).coerceAtLeast(0)
+            if (maxLeft == 0 || maxRight == 0) {
+                return usableWidth to usableWidth
+            }
+            if (maxLeft + gapPx + maxRight <= usableWidth) {
+                return usableWidth to usableWidth
+            }
+            val available = (usableWidth - gapPx).coerceAtLeast(0)
+            val half = available / 2
+            return when {
+                maxLeft <= half -> maxLeft to (available - maxLeft).coerceAtLeast(half)
+                maxRight <= half -> (available - maxRight).coerceAtLeast(half) to maxRight
+                else -> half to (available - half)
+            }
+        }
+    }
 }
