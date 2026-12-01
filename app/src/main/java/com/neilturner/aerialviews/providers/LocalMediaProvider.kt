@@ -243,8 +243,10 @@ class LocalMediaProvider(
                     FileHelper.findLocalImages(context)
 
             return@withContext files
-                .filter { item -> !FileHelper.isDotOrHiddenFile(item) }
-                .map { File(it) }
+                .filter { item ->
+                    val name = File(item).name
+                    !FileHelper.isDotOrHiddenFile(name) && !item.split('/').any { FileHelper.isDotOrHiddenFile(it) }
+                }.map { File(it) }
                 .sortedByDescending { it.lastModified() }
                 .map { it.absolutePath }
         }
@@ -265,7 +267,7 @@ class LocalMediaProvider(
                         val dataIndex = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Audio.Media.DATA)
 
                         while (cursor.moveToNext()) {
-                            val filePath = cursor.getString(dataIndex)
+                            val filePath = cursor.getString(dataIndex) ?: continue
                             if (!FileHelper.isSupportedAudioType(filePath)) {
                                 continue
                             }

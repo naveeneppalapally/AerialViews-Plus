@@ -198,7 +198,12 @@ internal class NewPipeHelperTest {
         assertFalse(NewPipeHelper.isHdrCodec("av01.0.08M.08"))
         assertTrue(NewPipeHelper.isHdrCodec("vp09.02.50.10.01.09.16.09.00"))
         assertTrue(NewPipeHelper.isHdrCodec("av01.0.12M.10.0.110.09.16.09.0"))
+        assertTrue(NewPipeHelper.isHdrCodec("av01.0.08M.10"))
         assertTrue(NewPipeHelper.isHdrCodec("hvc1.2.4.L150.B0"))
+        org.junit.jupiter.api.Assertions
+            .assertFalse(NewPipeHelper.isHdrCodec("av01.0.10M.08"))
+        org.junit.jupiter.api.Assertions
+            .assertFalse(NewPipeHelper.isHdrCodec("av01.0.12M.08"))
     }
 
     private fun videoStream(

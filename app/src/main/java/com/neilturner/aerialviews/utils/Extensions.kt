@@ -51,7 +51,11 @@ fun PackageManager.getPackageInfoCompat(
 
 // https://stackoverflow.com/a/53428355/247257
 fun MultiSelectListPreference.setSummaryFromValues(values: Set<String>) {
-    summary = values.joinToString(", ") { entries[findIndexOfValue(it)] }
+    summary =
+        values
+            .mapNotNull { value ->
+                findIndexOfValue(value).takeIf { it in entries.indices }?.let { entries[it] }
+            }.joinToString(", ")
 }
 
 // https://stackoverflow.com/a/64913206/247257

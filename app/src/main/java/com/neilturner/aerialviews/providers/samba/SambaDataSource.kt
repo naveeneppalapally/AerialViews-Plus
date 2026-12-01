@@ -40,6 +40,7 @@ class SambaDataSource : BaseDataSource(true) {
 
     private var smbClient: SMBClient? = null
     private var inputStream: InputStream? = null
+    private var opened = false
 
     private var bytesRead: Long = 0
     private var bytesToRead: Long = 0
@@ -59,26 +60,64 @@ class SambaDataSource : BaseDataSource(true) {
             val connectionTime = System.currentTimeMillis() - startTime
             Timber.i("SMB connection established in ${connectionTime}ms")
         } catch (e: TransportException) {
+            runCatching { smbClient?.close() }
+            smbClient = null
             Timber.e(e, "SMB transport error opening file")
             throw IOException("SMB transport failed", e)
         } catch (e: SMBRuntimeException) {
+            runCatching { smbClient?.close() }
+            smbClient = null
             Timber.e(e, "SMB runtime error opening file")
             throw IOException("SMB connection failed", e)
         } catch (ex: Exception) {
+            runCatching { smbClient?.close() }
+            smbClient = null
             Timber.e(ex, "Failed to open SMB file")
             throw IOException("Could not open SMB file", ex)
         }
 
-        inputStream = remoteFile.inputStream
-
-        val skipped = inputStream?.skip(bytesRead) ?: 0
-        if (skipped < dataSpec.position) {
-            throw EOFException()
+        val stream = remoteFile.inputStream
+        inputStream = stream
+        try {
+            skipFully(stream, bytesRead)
+        } catch (e: IOException) {
+            runCatching { stream.close() }
+            runCatching { smbClient?.close() }
+            inputStream = null
+            smbClient = null
+            throw e
         }
 
-        bytesToRead = remoteFile.fileInformation.standardInformation.endOfFile
+        val totalEnd = remoteFile.fileInformation.standardInformation.endOfFile
+        val availableFromOffset = (totalEnd - dataSpec.position).coerceAtLeast(0L)
+        val remainingToDeliver =
+            if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                min(availableFromOffset, dataSpec.length)
+            } else {
+                availableFromOffset
+            }
+        bytesToRead = dataSpec.position + remainingToDeliver
+        opened = true
         transferStarted(dataSpec)
-        return bytesToRead
+        return remainingToDeliver
+    }
+
+    private fun skipFully(
+        stream: InputStream,
+        bytesToSkip: Long,
+    ) {
+        var remaining = bytesToSkip
+        while (remaining > 0L) {
+            val skipped = stream.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                if (stream.read() == -1) {
+                    throw EOFException()
+                }
+                remaining--
+            }
+        }
     }
 
     @SuppressLint("UnsafeOptInUsageError")
@@ -105,15 +144,22 @@ class SambaDataSource : BaseDataSource(true) {
 
     @SuppressLint("UnsafeOptInUsageError")
     override fun close() {
+        var streamError: IOException? = null
         try {
             inputStream?.close()
-            smbClient?.close()
         } catch (e: IOException) {
-            throw IOException(e)
+            streamError = e
         } finally {
-            transferEnded()
             inputStream = null
+            runCatching { smbClient?.close() }
             smbClient = null
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
+        }
+        if (streamError != null) {
+            throw streamError
         }
     }
 

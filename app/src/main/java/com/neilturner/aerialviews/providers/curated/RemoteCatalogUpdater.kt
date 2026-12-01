@@ -324,18 +324,20 @@ class RemoteCatalogUpdater internal constructor(
         targetDir: File,
         backupDir: File,
     ) {
-        if (backupDir.exists()) {
-            check(backupDir.deleteRecursively()) { "Could not clear stale catalog backup" }
-        }
-        if (targetDir.exists()) {
-            check(targetDir.renameTo(backupDir)) { "Could not move previous catalog to backup" }
-            if (!stagedDir.renameTo(targetDir)) {
-                backupDir.renameTo(targetDir)
-                throw IllegalStateException("Could not promote staged catalog into place")
+        synchronized(CATALOG_FILE_LOCK) {
+            if (backupDir.exists()) {
+                check(backupDir.deleteRecursively()) { "Could not clear stale catalog backup" }
             }
-            backupDir.deleteRecursively()
-        } else {
-            check(stagedDir.renameTo(targetDir)) { "Could not promote staged catalog into place" }
+            if (targetDir.exists()) {
+                check(targetDir.renameTo(backupDir)) { "Could not move previous catalog to backup" }
+                if (!stagedDir.renameTo(targetDir)) {
+                    backupDir.renameTo(targetDir)
+                    throw IllegalStateException("Could not promote staged catalog into place")
+                }
+                backupDir.deleteRecursively()
+            } else {
+                check(stagedDir.renameTo(targetDir)) { "Could not promote staged catalog into place" }
+            }
         }
     }
 
@@ -379,6 +381,7 @@ class RemoteCatalogUpdater internal constructor(
         private const val KEY_MANIFEST_LAST_MODIFIED = "manifest_last_modified"
         private const val KEY_SUPERSEDED_GENERATIONS = "superseded_generations"
         private val SHA256_REGEX = Regex("[a-f0-9]{64}")
+        internal val CATALOG_FILE_LOCK = Any()
 
         @Volatile
         private var instance: RemoteCatalogUpdater? = null
@@ -416,49 +419,51 @@ class RemoteCatalogUpdater internal constructor(
          * before the remote repository catches up.
          */
         internal fun reconcileBundledCatalogUpgrade(context: Context) {
-            val catalogDir = File(context.filesDir, CATALOG_DIR_NAME)
-            val installedManifest = File(catalogDir, "current.json")
-            if (!installedManifest.exists()) return
-            val apkUpdatedAt =
-                runCatching {
-                    context.packageManager.getPackageInfoCompat(context.packageName).lastUpdateTime
-                }.getOrDefault(0L)
+            synchronized(CATALOG_FILE_LOCK) {
+                val catalogDir = File(context.filesDir, CATALOG_DIR_NAME)
+                val installedManifest = File(catalogDir, "current.json")
+                if (!installedManifest.exists()) return
+                val apkUpdatedAt =
+                    runCatching {
+                        context.packageManager.getPackageInfoCompat(context.packageName).lastUpdateTime
+                    }.getOrDefault(0L)
 
-            val installedObj =
-                runCatching {
-                    Json.parseToJsonElement(installedManifest.readText()).jsonObject
-                }.getOrNull() ?: return
-            val installedGen = installedObj["generation"]?.jsonPrimitive?.content
-            val installedEntries = installedObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
+                val installedObj =
+                    runCatching {
+                        Json.parseToJsonElement(installedManifest.readText()).jsonObject
+                    }.getOrNull() ?: return
+                val installedGen = installedObj["generation"]?.jsonPrimitive?.content
+                val installedEntries = installedObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
 
-            val bundledObj =
-                runCatching {
-                    context.assets.open("youtube_catalog/current.json").use { input ->
-                        Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject
+                val bundledObj =
+                    runCatching {
+                        context.assets.open("youtube_catalog/current.json").use { input ->
+                            Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8)).jsonObject
+                        }
+                    }.getOrNull() ?: return
+                val bundledGen = bundledObj["generation"]?.jsonPrimitive?.content
+                val bundledEntries = bundledObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
+                if (bundledGen.isNullOrBlank() || installedGen == bundledGen) return
+
+                val apkIsNewer = apkUpdatedAt > 0L && installedManifest.lastModified() < apkUpdatedAt
+                val remoteShrankBelowBundled =
+                    installedEntries != null && bundledEntries != null && installedEntries < bundledEntries
+                if (!apkIsNewer && !remoteShrankBelowBundled) return
+
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val updatedSuperseded =
+                    buildSet {
+                        addAll(prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty())
+                        if (!installedGen.isNullOrBlank()) add(installedGen)
                     }
-                }.getOrNull() ?: return
-            val bundledGen = bundledObj["generation"]?.jsonPrimitive?.content
-            val bundledEntries = bundledObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
-            if (bundledGen.isNullOrBlank() || installedGen == bundledGen) return
-
-            val apkIsNewer = apkUpdatedAt > 0L && installedManifest.lastModified() < apkUpdatedAt
-            val remoteShrankBelowBundled =
-                installedEntries != null && bundledEntries != null && installedEntries < bundledEntries
-            if (!apkIsNewer && !remoteShrankBelowBundled) return
-
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val updatedSuperseded =
-                buildSet {
-                    addAll(prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty())
-                    if (!installedGen.isNullOrBlank()) add(installedGen)
-                }
-            prefs
-                .edit()
-                .putStringSet(KEY_SUPERSEDED_GENERATIONS, updatedSuperseded)
-                .remove(KEY_MANIFEST_ETAG)
-                .remove(KEY_MANIFEST_LAST_MODIFIED)
-                .commit()
-            catalogDir.deleteRecursively()
+                prefs
+                    .edit()
+                    .putStringSet(KEY_SUPERSEDED_GENERATIONS, updatedSuperseded)
+                    .remove(KEY_MANIFEST_ETAG)
+                    .remove(KEY_MANIFEST_LAST_MODIFIED)
+                    .commit()
+                catalogDir.deleteRecursively()
+            }
         }
 
         internal fun normalizeHttpsBaseUrl(raw: String): String? {

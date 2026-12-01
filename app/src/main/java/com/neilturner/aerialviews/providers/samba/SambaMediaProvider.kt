@@ -73,10 +73,7 @@ class SambaMediaProvider(
         }
     }
 
-    override suspend fun fetch(): ProviderFetchResult {
-        val result = fetchSambaMedia()
-        return ProviderFetchResult.Success(media = result.first, summary = result.second)
-    }
+    override suspend fun fetch(): ProviderFetchResult = fetchSambaMedia()
 
     override suspend fun fetchMusic(): List<MusicTrack> {
         if (!prefs.musicEnabled || prefs.hostName.isEmpty() || prefs.shareName.isEmpty()) {
@@ -170,27 +167,19 @@ class SambaMediaProvider(
 
     override suspend fun fetchMetadata(media: List<AerialMedia>): List<AerialMedia> = media
 
-    private suspend fun fetchSambaMedia(): Pair<List<AerialMedia>, String> {
+    private suspend fun fetchSambaMedia(): ProviderFetchResult {
         val media = mutableListOf<AerialMedia>()
 
-        // TODO
-        // Break into a) validate b) get list of files c) create/sort media objects
-
         // Check hostname
-        // Validate IP address or hostname?
         if (prefs.hostName.isEmpty()) {
-            return Pair(media, "Hostname not specified")
+            return ProviderFetchResult.Error("Hostname not specified")
         }
-
-        // Check domain name - can be empty?
-        // prefs.domainName.isEmpty()
 
         // Check share name
         if (prefs.shareName.isEmpty()) {
-            return Pair(media, "Share name not specified")
+            return ProviderFetchResult.Error("Share name not specified")
         }
 
-        //  Check share name
         val shareName: String
         val path: String
         try {
@@ -200,7 +189,7 @@ class SambaMediaProvider(
             path = shareNameAndPath.second
         } catch (ex: Exception) {
             Timber.e(ex)
-            return Pair(media, "Failed to parse share name")
+            return ProviderFetchResult.Error("Failed to parse share name")
         }
 
         val sambaMedia =
@@ -211,8 +200,17 @@ class SambaMediaProvider(
                 )
             } catch (ex: Exception) {
                 Timber.e(ex)
-                return Pair(emptyList(), ex.message.toString())
+                return ProviderFetchResult.Error(ex.message.toString())
             }
+        if (sambaMedia.first.isEmpty() &&
+            (
+                sambaMedia.second.startsWith("Failed") ||
+                    sambaMedia.second.startsWith("Authentication failed") ||
+                    sambaMedia.second.startsWith("Unable to connect")
+            )
+        ) {
+            return ProviderFetchResult.Error(sambaMedia.second)
+        }
 
         // Create samba URL, add to media list, adding media type
         val sortedFiles = sambaMedia.first.sortedByDescending { it.second }
@@ -251,7 +249,7 @@ class SambaMediaProvider(
         }
 
         Timber.i("Videos found: ${media.size}")
-        return Pair(media, sambaMedia.second)
+        return ProviderFetchResult.Success(media = media, summary = sambaMedia.second)
     }
 
     private suspend fun findSambaFiles(
@@ -278,6 +276,7 @@ class SambaMediaProvider(
             try {
                 connection = smbClient.connect(prefs.hostName)
             } catch (ex: Exception) {
+                runCatching { smbClient.close() }
                 Timber.e(ex)
                 return@withContext Pair(selected, "Failed to connect, hostname error")
             }
@@ -298,6 +297,8 @@ class SambaMediaProvider(
                 activeConnection = conn
                 session = sess
             } catch (ex: Exception) {
+                runCatching { connection.close() }
+                runCatching { smbClient.close() }
                 Timber.e(ex)
                 return@withContext Pair(
                     selected,
@@ -305,21 +306,20 @@ class SambaMediaProvider(
                 )
             }
 
-            val share: DiskShare
-            try {
-                share = session.connectShare(shareName) as DiskShare
-            } catch (ex: Exception) {
-                Timber.e(ex)
-                activeConnection.close()
-                smbClient.close()
-                return@withContext Pair(
-                    selected,
-                    "Unable to connect to share: $shareName. Please check the spelling of the share name or the server permissions",
-                )
-            }
-            val files = listFilesAndFoldersRecursively(share, path)
-            activeConnection.close()
-            smbClient.close()
+            val files =
+                try {
+                    val share = session.connectShare(shareName) as DiskShare
+                    listFilesAndFoldersRecursively(share, path)
+                } catch (ex: Exception) {
+                    Timber.e(ex)
+                    return@withContext Pair(
+                        selected,
+                        "Unable to connect to share: $shareName. Please check the spelling of the share name or the server permissions",
+                    )
+                } finally {
+                    runCatching { activeConnection.close() }
+                    runCatching { smbClient.close() }
+                }
 
             val selection =
                 selectSambaFiles(

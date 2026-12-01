@@ -177,4 +177,14 @@ internal class MediaPlaylistTest {
         assertNull(playlist.nextItem())
         assertNull(playlist.previousItem())
     }
+
+    @Test
+    fun `previousItem starts at last item when startPosition is negative one`() {
+        val first = testMedia()
+        val second = testMedia()
+        val third = testMedia()
+        val playlist = MediaPlaylist(listOf(first, second, third), startPosition = -1)
+
+        assertSame(third, playlist.previousItem())
+    }
 }

@@ -147,6 +147,8 @@ class MainActivity :
                 Bundle().apply {
                     putParcelable("dataUri", intent.data)
                 }
+            intent.data = null
+            intent.action = null
             supportFragmentManager.commit {
                 replace(
                     binding.container.id,

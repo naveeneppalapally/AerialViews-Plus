@@ -39,6 +39,7 @@ class MediaPlaylist(
 
     /** Monotonic guard so a slow refill cannot overwrite a newer window. Guarded by [windowLock]. */
     private var refillGeneration = 0
+    private var movingForward = true
 
     val currentPosition: Int get() = position
 
@@ -50,6 +51,7 @@ class MediaPlaylist(
             return null
         }
 
+        movingForward = true
         position = calculateNext(++position)
         Timber.v("MediaPlaylist: nextItem() -> pos $position / $size (window: $windowSize)")
         checkAndRefillWindow()
@@ -66,6 +68,8 @@ class MediaPlaylist(
             return null
         }
 
+        movingForward = false
+        if (position < 0) position = 0
         position = calculateNext(--position)
         Timber.v("MediaPlaylist: previousItem() -> pos $position / $size (window: $windowSize)")
         checkAndRefillWindow()
@@ -148,12 +152,13 @@ class MediaPlaylist(
             val isOutOfBounds = position < windowOffset || position >= windowOffset + windowVideos.size
             val remaining = windowVideos.size - relativeIndex - 1
 
-            val isNearEnd = remaining <= PREFETCH_MARGIN && (windowOffset + windowVideos.size < servableSize)
-            val isNearStart = relativeIndex <= PREFETCH_MARGIN && windowOffset > 0
+            val isNearEnd = movingForward && remaining <= PREFETCH_MARGIN && (windowOffset + windowVideos.size < servableSize)
+            val isNearStart = !movingForward && relativeIndex <= PREFETCH_MARGIN && windowOffset > 0
 
             if (!isOutOfBounds && !isNearEnd && !isNearStart) return@synchronized null
 
-            val newOffset = (position - PREFETCH_MARGIN).coerceAtLeast(0)
+            val maxOffset = (servableSize - WINDOW_LIMIT).coerceAtLeast(0)
+            val newOffset = (position - PREFETCH_MARGIN).coerceIn(0, maxOffset)
             if (newOffset == windowOffset) return@synchronized null
 
             RefillPlan(newOffset = newOffset, synchronous = isOutOfBounds)

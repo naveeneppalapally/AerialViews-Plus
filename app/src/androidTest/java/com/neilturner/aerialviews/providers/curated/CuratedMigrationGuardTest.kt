@@ -70,7 +70,7 @@ class CuratedMigrationGuardTest {
             }
         var bound = false
         try {
-            CuratedDatabase.get(context).clearAllTables()
+            runBlocking { CuratedDatabase.get(context).clearAllTables() }
             StreamingCatalogFixtures.install(
                 context,
                 listOf(
@@ -97,7 +97,7 @@ class CuratedMigrationGuardTest {
             if (bound) context.unbindService(connection)
             context.stopService(Intent(context, WallpaperProviderService::class.java))
             StreamingCatalogFixtures.remove(context)
-            CuratedDatabase.get(context).clearAllTables()
+            runBlocking { CuratedDatabase.get(context).clearAllTables() }
             YouTubeInstrumentationFixtures.resetAppState(context, old, prefs)
         }
     }

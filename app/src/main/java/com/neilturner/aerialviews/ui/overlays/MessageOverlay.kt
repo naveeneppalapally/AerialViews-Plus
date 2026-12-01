@@ -28,6 +28,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class MessageOverlay : AppCompatTextView {
     var type = OverlayType.EMPTY
+    var onAutoCleared: ((OverlayType) -> Unit)? = null
 
     private var currentMessage = MessageOverlayState()
     private val prefs = GeneralPrefs
@@ -137,6 +138,7 @@ class MessageOverlay : AppCompatTextView {
                     if (!text.isNullOrBlank()) {
                         Timber.i("$type: Auto-clearing message after $durationSeconds seconds")
                         clearJob = null
+                        onAutoCleared?.invoke(type)
                         currentMessage = currentMessage.copy(text = "", duration = 0)
                         requestUpdate()
                     }

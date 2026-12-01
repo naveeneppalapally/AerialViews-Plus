@@ -97,8 +97,11 @@ object SonosClient {
     ): Track? {
         // Track metadata is a DIDL-Lite document, XML-escaped inside the SOAP response
         val didl = extractTag(xml, "TrackMetaData")?.let(::unescapeXml) ?: return null
-        val title = extractTag(didl, "dc:title").orEmpty()
-        val artist = (extractTag(didl, "upnp:artist") ?: extractTag(didl, "dc:creator")).orEmpty()
+        val title = extractTag(didl, "dc:title")?.let(::unescapeXml).orEmpty()
+        val artist =
+            (extractTag(didl, "upnp:artist") ?: extractTag(didl, "dc:creator"))
+                ?.let(::unescapeXml)
+                .orEmpty()
         if (title.isBlank() && artist.isBlank()) return null
 
         val rawArtUri = extractTag(didl, "upnp:albumArtURI")?.let(::unescapeXml).orEmpty()

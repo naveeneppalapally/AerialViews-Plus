@@ -28,10 +28,7 @@ class NCMemoriesMediaProvider(
     private val repository by lazy { NCMemoriesRepository(prefs) }
     private val mapper by lazy { NCMemoriesImageMapper(prefs, urlBuilder) }
 
-    override suspend fun fetch(): ProviderFetchResult {
-        val result = fetchAllMedia()
-        return ProviderFetchResult.Success(media = result.first, summary = result.second)
-    }
+    override suspend fun fetch(): ProviderFetchResult = fetchAllMedia()
 
     override suspend fun fetchMetadata(media: List<AerialMedia>): List<AerialMedia> = media
 
@@ -68,13 +65,13 @@ class NCMemoriesMediaProvider(
         }
     }
 
-    private suspend fun fetchAllMedia(): Pair<List<AerialMedia>, String> {
+    private suspend fun fetchAllMedia(): ProviderFetchResult {
         val media = mutableListOf<AerialMedia>()
 
         // Validate input
         val validationError = validateInput()
         if (validationError != null) {
-            return Pair(media, validationError)
+            return ProviderFetchResult.Error(validationError)
         }
 
         // Fetch all assets from API
@@ -83,12 +80,12 @@ class NCMemoriesMediaProvider(
                 fetchAllImages()
             } catch (e: Exception) {
                 Timber.e(e)
-                return Pair(emptyList(), formatErrorMessage(e))
+                return ProviderFetchResult.Error(formatErrorMessage(e))
             }
 
         // Check if any files were found
         if (imageResults.allImages.isEmpty()) {
-            return Pair(media, "No files found")
+            return ProviderFetchResult.Success(media = media, summary = "No files found")
         }
 
         // Process images and create media list
@@ -99,7 +96,7 @@ class NCMemoriesMediaProvider(
         val message = buildSummaryMessage(processResults, imageResults)
 
         Timber.i("Media found: ${media.size}")
-        return Pair(media, message)
+        return ProviderFetchResult.Success(media = media, summary = message)
     }
 
     private fun validateInput(): String? {

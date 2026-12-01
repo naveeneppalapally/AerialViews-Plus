@@ -39,12 +39,12 @@ object FontHelper {
                     }
 
                     else -> {
-                        Typeface.create("san-serif", Typeface.NORMAL)
+                        Typeface.create("sans-serif", Typeface.NORMAL)
                     }
                 }
             } catch (ex: Exception) {
                 Timber.e(ex)
-                Typeface.create("san-serif", Typeface.NORMAL)
+                Typeface.create("sans-serif", Typeface.NORMAL)
             }
         return TypefaceCompat.create(context, font, weight, false)
     }

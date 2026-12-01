@@ -92,12 +92,12 @@ class AdvancedFragment :
                 toggle?.isChecked = false
                 GeneralPrefs.enableLogCapture = false
 
-                val savedFile = LogcatCapture.saveToDocuments(requireContext())
-                if (savedFile != null) {
+                val savedPath = LogcatCapture.saveToDocuments(requireContext())
+                if (savedPath != null) {
                     DialogHelper.show(
                         requireContext(),
                         getString(R.string.advanced_log_capture_saved_title),
-                        getString(R.string.advanced_log_capture_saved_message, savedFile.absolutePath),
+                        getString(R.string.advanced_log_capture_saved_message, savedPath),
                     )
                 } else {
                     DialogHelper.show(

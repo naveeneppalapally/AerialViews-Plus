@@ -157,8 +157,8 @@ class MediaService(
                     TimeOfDayFilter.ALL
                 }
 
-            if (config.playlistCache) {
-                if (cacheRepo != null && cacheRepo.isCacheValid(settingsHash, filter)) {
+            if (cacheRepo != null) {
+                if (cacheRepo.isCacheValid(settingsHash, filter)) {
                     val cached = cacheRepo.getCachedPlaylist(filter)
                     if (cached != null) {
                         lastFetchErrorSummary = null
@@ -336,7 +336,7 @@ class MediaService(
             // still reflect what would be played now rather than the full cached library.
             trackMediaUsage(filter.apply(filteredMedia))
 
-            if (config.playlistCache && cacheRepo != null) {
+            if (cacheRepo != null && filteredMedia.isNotEmpty()) {
                 // Cache enabled: store the full list, then return a windowed playlist that reads
                 // back through the current time-of-day filter.
                 cacheRepo.cachePlaylist(

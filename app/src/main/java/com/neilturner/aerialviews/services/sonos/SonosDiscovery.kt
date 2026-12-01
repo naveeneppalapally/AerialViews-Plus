@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -82,6 +83,10 @@ object SonosDiscovery {
                         }
                     }
                 }
+            } catch (e: IOException) {
+                Timber.w(e, "SonosDiscovery: network error during SSDP discovery")
+            } catch (e: SecurityException) {
+                Timber.w(e, "SonosDiscovery: permission error during SSDP discovery")
             } finally {
                 if (lock?.isHeld == true) lock.release()
             }

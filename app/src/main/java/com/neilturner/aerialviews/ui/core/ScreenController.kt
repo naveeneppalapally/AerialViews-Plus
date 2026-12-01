@@ -121,6 +121,8 @@ class ScreenController(
     private var sleepTimerJob: Job? = null
     private var preloadJob: Job? = null
     private var playlistRefreshJob: Job? = null
+    private var showOverlaysAfterDelayJob: Job? = null
+    private var hideOverlaysJob: Job? = null
     private var lastTinyPlaylistPrebuildAt = 0L
     private val metadataJobs = mutableMapOf<OverlayType, Job>()
     private var currentMedia: AerialMedia? = null
@@ -132,6 +134,8 @@ class ScreenController(
     private var forcedMuteVideo = false
     private var userMutedVideo = !GeneralPrefs.playsVideoAudio
     private val cacheRepository = PlaylistCacheRepository(context)
+    private val playlistCacheActive: Boolean
+        get() = GeneralPrefs.playlistCache && !com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs.enabled
     private lateinit var videoViewBinding: VideoViewBinding
     private val imageViewBinding: ImageViewBinding
     private val overlayViewBinding: OverlayViewBinding
@@ -752,6 +756,10 @@ class ScreenController(
 
         savePlaybackPosition()
 
+        showOverlaysAfterDelayJob?.cancel()
+        showOverlaysAfterDelayJob = null
+        hideOverlaysJob?.cancel()
+        hideOverlaysJob = null
         canShowOverlays = false
         var startDelay: Long = 0
         val overlayDelay = (overlayVisibilityDelay * 1000) + mediaFadeIn
@@ -768,17 +776,10 @@ class ScreenController(
             view.clearAnimation()
         }
 
-        // Hide overlays immediately
-//        if (autoHideOverlayDelay.toInt() == 0) {
-//            overlayHelper.isHidden = true
-//            setOverlayInstancesHidden(true)
-//            overlayHelper.getOverlaysToFade().forEach { it.alpha = 0f }
-//            // Also hide gradients immediately if they have fading overlays
-//            // AND no persistent overlays
-//            if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade() && !overlayHelper.hasTopPersistentOverlays()) {
-//                gradientTopView.alpha = 0f
         when (overlayVisibilityMode) {
             "ALWAYS_VISIBLE" -> {
+                overlayHelper.isHidden = false
+                setOverlayInstancesHidden(false)
                 // Overlays stay visible, no hiding
                 overlayHelper.getOverlaysToFade().forEach { it.alpha = overlayVisibleAlpha }
                 if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade()) {
@@ -791,6 +792,8 @@ class ScreenController(
             }
 
             "ALWAYS_HIDDEN" -> {
+                overlayHelper.isHidden = true
+                setOverlayInstancesHidden(true)
                 // Hide overlays immediately, only show on user reveal
                 overlayHelper.getOverlaysToFade().forEach { it.alpha = 0f }
                 if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade() && !overlayHelper.hasTopPersistentOverlays()) {
@@ -805,6 +808,8 @@ class ScreenController(
             }
 
             "HIDE_AFTER_DELAY" -> {
+                overlayHelper.isHidden = false
+                setOverlayInstancesHidden(false)
                 // Show overlays, then hide after delay
                 overlayHelper.getOverlaysToFade().forEach { it.alpha = overlayVisibleAlpha }
                 if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade()) {
@@ -817,6 +822,8 @@ class ScreenController(
             }
 
             "SHOW_AFTER_DELAY" -> {
+                overlayHelper.isHidden = true
+                setOverlayInstancesHidden(true)
                 // Hide overlays initially, show after delay, stay visible
                 overlayHelper.getOverlaysToFade().forEach { it.alpha = 0f }
                 if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade() && !overlayHelper.hasTopPersistentOverlays()) {
@@ -827,43 +834,48 @@ class ScreenController(
                 ) {
                     gradientBottomView.alpha = 0f
                 }
-                mainScope.launch {
-                    delay(overlayDelay.milliseconds)
-                    val overlaysToFade = overlayHelper.getOverlaysToFade()
-                    overlaysToFade.forEachIndexed { index, view ->
-                        val animator =
-                            view
+                showOverlaysAfterDelayJob =
+                    mainScope.launch {
+                        delay(overlayDelay.milliseconds)
+                        if (blackOutMode) return@launch
+                        overlayHelper.isHidden = false
+                        setOverlayInstancesHidden(false)
+                        val overlaysToFade = overlayHelper.getOverlaysToFade()
+                        overlaysToFade.forEachIndexed { index, view ->
+                            val animator =
+                                view
+                                    .animate()
+                                    .alpha(overlayVisibleAlpha)
+                                    .setStartDelay(0)
+                                    .setDuration(overlayFadeIn)
+                            if (index == overlaysToFade.lastIndex) {
+                                animator.withEndAction { canShowOverlays = true }
+                            }
+                            animator.start()
+                        }
+                        if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade()) {
+                            gradientTopView
                                 .animate()
-                                .alpha(overlayVisibleAlpha)
+                                .alpha(1f)
                                 .setStartDelay(0)
                                 .setDuration(overlayFadeIn)
-                        if (index == overlaysToFade.lastIndex) {
-                            animator.withEndAction { canShowOverlays = true }
+                                .start()
                         }
-                        animator.start()
+                        if (GeneralPrefs.showBottomGradient && overlayHelper.hasBottomOverlaysToFade()) {
+                            gradientBottomView
+                                .animate()
+                                .alpha(1f)
+                                .setStartDelay(0)
+                                .setDuration(overlayFadeIn)
+                                .start()
+                        }
                     }
-                    if (GeneralPrefs.showTopGradient && overlayHelper.hasTopOverlaysToFade()) {
-                        gradientTopView
-                            .animate()
-                            .alpha(1f)
-                            .setStartDelay(0)
-                            .setDuration(overlayFadeIn)
-                            .start()
-                    }
-                    if (GeneralPrefs.showBottomGradient && overlayHelper.hasBottomOverlaysToFade()) {
-                        gradientBottomView
-                            .animate()
-                            .alpha(1f)
-                            .setStartDelay(0)
-                            .setDuration(overlayFadeIn)
-                            .start()
-                    }
-                }
             }
         }
 
         // Fade out LoadingView
         // Video should be playing underneath
+        loadingView.animate().cancel()
         loadingView
             .animate()
             .alpha(0f)
@@ -877,8 +889,16 @@ class ScreenController(
     }
 
     private fun fadeOutCurrentItem() {
-        if (!canSkip) return
+        if (!canSkip) {
+            explicitSkip = false
+            previousItem = false
+            return
+        }
         canSkip = false
+        showOverlaysAfterDelayJob?.cancel()
+        showOverlaysAfterDelayJob = null
+        hideOverlaysJob?.cancel()
+        hideOverlaysJob = null
 
         overlayHelper.findOverlay<MetadataOverlay>().forEach {
             it.isFadingOutMedia = true
@@ -899,6 +919,8 @@ class ScreenController(
 
                 else -> nextPlaylistItem(avoidSameAs = if (wasExplicitSkip) currentMedia else null)
             } ?: run {
+                explicitSkip = false
+                previousItem = false
                 showLoadingError()
                 return
             }
@@ -907,17 +929,21 @@ class ScreenController(
         waitingForTransitionBlackout = true
         pendingFadeInAfterTransition = false
 
-        // Fade in LoadView (ie. black screen)
+        // Fade in LoadView (ie. black screen) smoothly over the outgoing item
+        loadingView.animate().cancel()
+        loadingView.visibility = View.VISIBLE
+        loadingView.alpha = 0f
         loadingView
             .animate()
             .alpha(1f)
             .setDuration(mediaFadeOut)
-            .withStartAction {
-                loadingView.visibility = View.VISIBLE
-                loadingView.alpha = 0f
+            .withEndAction {
+                loadingView.alpha = 1f
+                waitingForTransitionBlackout = false
+                pendingFadeInAfterTransition = false
 
                 if (!blackOutMode) {
-                    Timber.i("Preparing next media during fade-out: %s", nextMedia.uri)
+                    Timber.i("Loading next media after fade-out: %s", nextMedia.uri)
                     videoViewBinding.root.visibility = View.INVISIBLE
                     videoViewBinding.videoPlayer.suspendPlayback(skipped = wasExplicitSkip)
 
@@ -933,19 +959,16 @@ class ScreenController(
                     explicitSkip = false
                     previousItem = false
                 }
-            }.withEndAction {
-                loadingView.alpha = 1f
-                val shouldFadeInNow = pendingFadeInAfterTransition
-                pendingFadeInAfterTransition = false
-                waitingForTransitionBlackout = false
-
-                if (shouldFadeInNow && !blackOutMode) {
-                    fadeInNextItem()
-                }
             }.start()
     }
 
     private fun showLoadingError() {
+        loadingView.animate().cancel()
+        loadingView.alpha = 1f
+        loadingView.visibility = View.VISIBLE
+        loadingContainer.animate().cancel()
+        loadingContainer.alpha = 1f
+        loadingContainer.visibility = View.VISIBLE
         loadingText.text = resources.getString(R.string.loading_error)
         if (YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
             mainScope.launch {
@@ -968,6 +991,17 @@ class ScreenController(
             return
         }
 
+        hideOverlaysJob?.cancel()
+        hideOverlaysJob = null
+        if (delay > 0L) {
+            hideOverlaysJob =
+                mainScope.launch {
+                    delay(delay)
+                    hideOverlays(0L)
+                }
+            return
+        }
+
         overlayHelper.isHidden = true
         setOverlayInstancesHidden(true)
 
@@ -976,7 +1010,7 @@ class ScreenController(
                 view
                     .animate()
                     .alpha(0f)
-                    .setStartDelay(delay)
+                    .setStartDelay(0)
                     .setDuration(overlayFadeOut)
 
             // Only set the end action on the last overlay
@@ -992,7 +1026,7 @@ class ScreenController(
             gradientTopView
                 .animate()
                 .alpha(0f)
-                .setStartDelay(delay)
+                .setStartDelay(0)
                 .setDuration(overlayFadeOut)
                 .start()
         }
@@ -1000,13 +1034,14 @@ class ScreenController(
             gradientBottomView
                 .animate()
                 .alpha(0f)
-                .setStartDelay(delay)
+                .setStartDelay(0)
                 .setDuration(overlayFadeOut)
                 .start()
         }
     }
 
     private fun setOverlayInstancesHidden(hidden: Boolean) {
+        overlayHelper.findOverlay<MetadataOverlay>().forEach { it.isHidden = hidden }
         overlayHelper.findOverlay<NowPlayingOverlay>().forEach { it.isHidden = hidden }
         overlayHelper.findOverlay<WeatherNowOverlay>().forEach { it.isHidden = hidden }
         overlayHelper.findOverlay<WeatherForecastOverlay>().forEach { it.isHidden = hidden }
@@ -1036,6 +1071,8 @@ class ScreenController(
         if (overlaysToFade.isEmpty()) return
 
         canShowOverlays = false
+        hideOverlaysJob?.cancel()
+        hideOverlaysJob = null
         overlayHelper.isHidden = false
         setOverlayInstancesHidden(false)
 
@@ -1097,7 +1134,7 @@ class ScreenController(
     }
 
     private fun savePlaybackPosition() {
-        if (this::playlist.isInitialized && GeneralPrefs.playlistCache) {
+        if (this::playlist.isInitialized && playlistCacheActive) {
             mainScope.launch {
                 Timber.d("PlaylistCache: Saving playback position: ${playlist.currentPosition}")
                 cacheRepository.saveMediaPosition(playlist.currentPosition)
@@ -1106,7 +1143,7 @@ class ScreenController(
     }
 
     private fun saveMusicTrackPosition() {
-        if (GeneralPrefs.playlistCache) {
+        if (playlistCacheActive) {
             mainScope.launch {
                 musicPlayer?.let {
                     cacheRepository.saveMusicTrackIndex(it.getCurrentTrackIndex())
@@ -1119,7 +1156,7 @@ class ScreenController(
         if (isStopped) return
         isStopped = true
 
-        if (GeneralPrefs.playlistCache) {
+        if (playlistCacheActive) {
             // ExoPlayer must be accessed on the main thread
             val trackIndex = musicPlayer?.getCurrentTrackIndex() ?: 0
             runBlocking(Dispatchers.IO) {
@@ -1144,6 +1181,8 @@ class ScreenController(
         sleepTimerJob?.cancel()
         preloadJob?.cancel()
         playlistRefreshJob?.cancel()
+        showOverlaysAfterDelayJob?.cancel()
+        hideOverlaysJob?.cancel()
         scheduledBlackoutJob?.cancel()
         metadataJobs.values.forEach { it.cancel() }
         metadataJobs.clear()
@@ -1457,7 +1496,12 @@ class ScreenController(
             } else {
                 videoPlayer.stop()
                 videoViewBinding.root.visibility = View.INVISIBLE
+                loadingView.animate().cancel()
+                loadingView.alpha = 1f
                 loadingView.visibility = View.VISIBLE
+                loadingContainer.animate().cancel()
+                loadingContainer.alpha = 1f
+                loadingContainer.visibility = View.VISIBLE
                 loadingText.text =
                     runCatching {
                         com.neilturner.aerialviews.providers.curated.CuratedRepository
@@ -1486,9 +1530,15 @@ class ScreenController(
         }
     }
 
-    override fun onImageFinished() = fadeOutCurrentItem()
+    override fun onImageFinished() {
+        if (currentMedia?.type != AerialMediaType.IMAGE) return
+        fadeOutCurrentItem()
+    }
 
-    override fun onImageError() = handleError()
+    override fun onImageError() {
+        if (currentMedia?.type != AerialMediaType.IMAGE) return
+        handleError()
+    }
 
     private fun updateMetadataOverlayData(media: AerialMedia) {
         val metadataSlots = listOf(OverlayType.METADATA1, OverlayType.METADATA2, OverlayType.METADATA3, OverlayType.METADATA4)
@@ -1599,10 +1649,15 @@ class ScreenController(
 
     override fun onImagePrepared() {
         Timber.d("onImagePrepared")
-        if (blackOutMode) return
+        if (blackOutMode || currentMedia?.type != AerialMediaType.IMAGE) return
         currentMedia
             ?.takeIf { it.type == AerialMediaType.IMAGE }
             ?.let { updateMetadataOverlayData(it) }
+        if (waitingForTransitionBlackout) {
+            pendingFadeInAfterTransition = true
+            Timber.i("Deferring fade-in until blackout finishes for prepared image")
+            return
+        }
         fadeInNextItem()
     }
 
@@ -1630,6 +1685,7 @@ class ScreenController(
         }
 
         overlayHelper.findOverlay<MessageOverlay>().forEach { overlay ->
+            overlay.onAutoCleared = overlayStateStore::clearMessage
             overlay.render(state.message[overlay.type] ?: MessageOverlayState())
         }
 

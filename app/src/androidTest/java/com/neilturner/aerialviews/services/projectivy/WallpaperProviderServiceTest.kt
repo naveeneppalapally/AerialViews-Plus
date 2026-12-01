@@ -454,8 +454,8 @@ class WallpaperProviderServiceTest {
                 ?: error("Expected Projectivy YouTube URI to contain a time fragment: $uri")
 
         val values = timeFragment.split(',')
-        val startSeconds = values.first().toLong()
-        val endSeconds = values.getOrNull(1)?.toLong()
+        val startSeconds = values.first().toDouble().toLong()
+        val endSeconds = values.getOrNull(1)?.toDouble()?.toLong()
         return startSeconds to endSeconds
     }
 

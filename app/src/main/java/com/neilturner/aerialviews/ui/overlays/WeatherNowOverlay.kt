@@ -212,20 +212,22 @@ class WeatherNowOverlay
                     }
 
                     is OverlayItem.ImageItem -> {
-                        // Use our custom SvgImageView instead of regular ImageView
-                        val imageView =
-                            SvgImageView(context).apply {
-                                setSvgResource(item.imageResId)
-                                setTintColour(colour)
-                            }
+                        if (item.imageResId > 0) {
+                            // Use our custom SvgImageView instead of regular ImageView
+                            val imageView =
+                                SvgImageView(context).apply {
+                                    setSvgResource(item.imageResId)
+                                    setTintColour(colour)
+                                }
 
-                        val params = LayoutParams(iconSize, iconSize)
-                        params.gravity = android.view.Gravity.BOTTOM
+                            val params = LayoutParams(iconSize, iconSize)
+                            params.gravity = android.view.Gravity.BOTTOM
 
-                        imageView.layoutParams = params
-                        imageView.scaleType = ImageView.ScaleType.FIT_CENTER
+                            imageView.layoutParams = params
+                            imageView.scaleType = ImageView.ScaleType.FIT_CENTER
 
-                        addView(imageView)
+                            addView(imageView)
+                        }
                     }
                 }
             }

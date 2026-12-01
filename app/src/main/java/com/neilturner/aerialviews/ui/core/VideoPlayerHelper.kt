@@ -30,10 +30,12 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.neilturner.aerialviews.R
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.enums.LimitLongerVideos
+import com.neilturner.aerialviews.models.enums.NCMemoriesVideoType
 import com.neilturner.aerialviews.models.enums.SchemeType
 import com.neilturner.aerialviews.models.enums.VideoScale
 import com.neilturner.aerialviews.models.music.MusicTrack
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
+import com.neilturner.aerialviews.models.prefs.NCMemoriesMediaPrefs
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs
 import com.neilturner.aerialviews.models.prefs.WebDavMediaPrefs2
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
@@ -254,6 +256,7 @@ object VideoPlayerHelper {
             player.setSeekParameters(SeekParameters.NEXT_SYNC)
             player.setMediaSource(clipped, 0L)
         } else {
+            player.setSeekParameters(SeekParameters.DEFAULT)
             setMediaSourceWithOptionalStart(player, mediaSource, startPositionMs)
         }
     }
@@ -346,10 +349,21 @@ object VideoPlayerHelper {
         }
 
         AerialMediaSource.NCMEMORIES -> {
-            Timber.d("Setting up Nextcloud Memories media source with URI: ${mediaItem.localConfiguration?.uri}")
-            ProgressiveMediaSource
-                .Factory(NCMemoriesDataSourceFactory())
-                .createMediaSource(mediaItem)
+            val uri = mediaItem.localConfiguration?.uri
+            val uriText = uri?.toString().orEmpty()
+            val isHls =
+                NCMemoriesMediaPrefs.videoType == NCMemoriesVideoType.TRANSCODED ||
+                    uriText.contains(".m3u8", ignoreCase = true)
+            Timber.d("Setting up Nextcloud Memories media source (hls=$isHls) with URI: $uri")
+            if (isHls) {
+                HlsMediaSource
+                    .Factory(NCMemoriesDataSourceFactory())
+                    .createMediaSource(mediaItem)
+            } else {
+                ProgressiveMediaSource
+                    .Factory(NCMemoriesDataSourceFactory())
+                    .createMediaSource(mediaItem)
+            }
         }
 
         AerialMediaSource.WEBDAV -> {
@@ -633,7 +647,11 @@ object VideoPlayerHelper {
     }
 
     private fun getWebDavValidateSslFromUri(uri: android.net.Uri): Boolean {
-        val host = uri.host?.lowercase() ?: return true
+        val host =
+            uri.host
+                ?.removePrefix("[")
+                ?.removeSuffix("]")
+                ?.lowercase() ?: return true
         val port = if (uri.port == -1) null else uri.port
 
         if (WebDavMediaPrefs.hostName.isNotBlank()) {

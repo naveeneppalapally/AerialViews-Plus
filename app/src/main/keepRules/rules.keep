@@ -54,6 +54,19 @@
 -keep class com.neilturner.aerialviews.data.AerialDatabase { *; }
 -keep class com.neilturner.aerialviews.data.**_Impl { *; }
 -keep class com.neilturner.aerialviews.data.*Entity { *; }
+-keep class com.neilturner.aerialviews.providers.curated.CuratedDatabase { *; }
+-keep class com.neilturner.aerialviews.providers.curated.*_Impl { *; }
+-keep class com.neilturner.aerialviews.providers.curated.ApprovedSource { *; }
+-keep class com.neilturner.aerialviews.providers.curated.ApprovedSegment { *; }
+-keep class com.neilturner.aerialviews.providers.curated.FootageReservation { *; }
+-keep class com.neilturner.aerialviews.providers.curated.SegmentRevocation { *; }
+-keep class com.neilturner.aerialviews.providers.curated.LegacySeenSource { *; }
+-keep class com.neilturner.aerialviews.providers.curated.PlaybackExecution { *; }
+-keep class com.neilturner.aerialviews.providers.curated.WatchedSpan { *; }
+-keep class com.neilturner.aerialviews.providers.curated.SegmentPlayHistory { *; }
+-keep class com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase { *; }
+-keep class com.neilturner.aerialviews.providers.youtube.*_Impl { *; }
+-keep class com.neilturner.aerialviews.providers.youtube.*Entity { *; }
 
 -dontwarn org.apache.log4j.Level
 -dontwarn org.apache.log4j.Logger

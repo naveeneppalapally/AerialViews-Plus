@@ -16,6 +16,15 @@ class MigrationHelper(
     private val prefsPackageName = "${context.packageName}_preferences"
     private val prefs = context.getSharedPreferences(prefsPackageName, Context.MODE_PRIVATE)
 
+    fun ensureBaselineVersion() {
+        if (!prefs.contains(KEY_LAST_KNOWN_VERSION) && !PackageHelper.isPackageUpdate(context)) {
+            prefs.edit {
+                putInt(KEY_LAST_KNOWN_VERSION, BuildConfig.VERSION_CODE)
+                putBoolean(KEY_MIGRATED_UPSTREAM_152, true)
+            }
+        }
+    }
+
     fun upgradeSettings() {
         val latestVersion = BuildConfig.VERSION_CODE
         val lastKnownVersion = getLastKnownVersion()
@@ -30,7 +39,8 @@ class MigrationHelper(
             Timber.i("Package updated, checking if migration is needed")
         }
 
-        if (lastKnownVersion == latestVersion) {
+        val migratedUpstream152 = prefs.getBoolean(KEY_MIGRATED_UPSTREAM_152, false)
+        if (lastKnownVersion == latestVersion && migratedUpstream152) {
             Timber.i("Package updated but already migrated")
             return
         }
@@ -52,10 +62,13 @@ class MigrationHelper(
         if (lastKnownVersion < 61) release61()
         if (lastKnownVersion < 77) release77()
         if (lastKnownVersion < 92) release92()
-        if (lastKnownVersion < 113) release113()
-        if (lastKnownVersion < 114) release114()
-        if (lastKnownVersion < 138) release138()
-        if (lastKnownVersion < 152) release152()
+        if (!migratedUpstream152) {
+            if (lastKnownVersion < 113) release113()
+            if (lastKnownVersion < 114) release114()
+            if (lastKnownVersion < 138) release138()
+            if (lastKnownVersion < 152) release152()
+            prefs.edit { putBoolean(KEY_MIGRATED_UPSTREAM_152, true) }
+        }
 
         // After all migrations, set version to latest
         updateKnownVersion(latestVersion)
@@ -714,11 +727,16 @@ class MigrationHelper(
     }
 
     // Get saved revision code or return 0
-    private fun getLastKnownVersion(): Int = prefs.getInt("last_known_version", 0)
+    private fun getLastKnownVersion(): Int = prefs.getInt(KEY_LAST_KNOWN_VERSION, 0)
 
     // Update saved revision code or return 0
     private fun updateKnownVersion(versionCode: Int) {
         Timber.i("Updating last known version to $versionCode")
-        prefs.edit { putInt("last_known_version", versionCode) }
+        prefs.edit { putInt(KEY_LAST_KNOWN_VERSION, versionCode) }
+    }
+
+    private companion object {
+        const val KEY_LAST_KNOWN_VERSION = "last_known_version"
+        const val KEY_MIGRATED_UPSTREAM_152 = "migrated_upstream_152"
     }
 }

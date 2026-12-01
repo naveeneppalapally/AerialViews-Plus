@@ -25,23 +25,23 @@ class WebDavDataSource(
 
     private var response: Response? = null
     private var inputStream: InputStream? = null
+    private var opened = false
 
-    private var bytesRead: Long = 0
-    private var bytesToRead: Long = C.LENGTH_UNSET.toLong()
+    private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
 
     @SuppressLint("UnsafeOptInUsageError")
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         this.dataSpec = dataSpec
-        bytesRead = dataSpec.position
 
         val startTime = System.currentTimeMillis()
-        openWebDavFile(bytesRead)
+        openWebDavFile(dataSpec.position, dataSpec.length)
         val connectionTime = System.currentTimeMillis() - startTime
-        Timber.i("WebDAV connection established in ${connectionTime}ms (Size: $bytesToRead bytes)")
+        Timber.i("WebDAV connection established in ${connectionTime}ms (Size: $bytesRemaining bytes)")
 
+        opened = true
         transferStarted(dataSpec)
-        return bytesToRead
+        return bytesRemaining
     }
 
     @SuppressLint("UnsafeOptInUsageError")
@@ -55,72 +55,142 @@ class WebDavDataSource(
 
     @SuppressLint("UnsafeOptInUsageError")
     override fun close() {
+        var streamError: IOException? = null
         try {
             inputStream?.close()
         } catch (e: IOException) {
-            throw IOException(e)
+            streamError = e
         } finally {
-            transferEnded()
             inputStream = null
-            response?.close()
+            runCatching { response?.close() }
             response = null
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
+        }
+        if (streamError != null) {
+            throw streamError
         }
     }
 
-    private fun openWebDavFile(offset: Long) {
+    private fun openWebDavFile(
+        offset: Long,
+        requestedLength: Long,
+    ) {
         val urlWithUserInfo = dataSpec.uri.toString()
-
-        val okHttpClient =
-            WebDavSslHelper
-                .createOkHttpClient(validateSsl)
-                .newBuilder()
-                .callTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .build()
 
         val (userName, password) = SambaHelper.parseUserInfo(dataSpec.uri)
         val url = stripUserInfo(urlWithUserInfo)
+        val okHttpClient = sharedClient(validateSsl, userName, password)
+
+        val rangeHeader =
+            if (requestedLength != C.LENGTH_UNSET.toLong()) {
+                "bytes=$offset-${offset + requestedLength - 1}"
+            } else {
+                "bytes=$offset-"
+            }
 
         val request =
             Request
                 .Builder()
                 .url(url)
-                .header("Range", "bytes=$offset-")
+                .header("Range", rangeHeader)
                 .apply {
                     if (userName.isNotEmpty()) {
                         header("Authorization", Credentials.basic(userName, password))
                     }
                 }.build()
 
-        val opened = okHttpClient.newCall(request).execute()
-        if (!opened.isSuccessful) {
-            opened.close()
-            throw IOException("Could not open $url: ${opened.code} ${opened.message}")
+        val openedResponse = okHttpClient.newCall(request).execute()
+        if (!openedResponse.isSuccessful) {
+            openedResponse.close()
+            throw IOException("Could not open $url: ${openedResponse.code} ${openedResponse.message}")
         }
 
-        response = opened
-        inputStream = opened.body.byteStream()
-        // A ranged answer only holds the rest of the file, the total size is in the content
-        // range header.
-        bytesToRead = totalLength(opened)
+        val stream = openedResponse.body.byteStream()
+        if (openedResponse.code == 200 && offset > 0L) {
+            try {
+                skipFully(stream, offset)
+            } catch (e: IOException) {
+                runCatching { stream.close() }
+                runCatching { openedResponse.close() }
+                throw e
+            }
+        }
+
+        response = openedResponse
+        inputStream = stream
+        bytesRemaining = resolveBytesRemaining(openedResponse, offset, requestedLength)
     }
 
-    private fun totalLength(opened: Response): Long {
-        val contentRange = opened.header("Content-Range")
-        if (contentRange != null) {
-            val total = contentRange.substringAfterLast('/').trim().toLongOrNull()
-            if (total != null) return total
+    private fun resolveBytesRemaining(
+        openedResponse: Response,
+        offset: Long,
+        requestedLength: Long,
+    ): Long {
+        if (openedResponse.code == 206) {
+            val contentRange = openedResponse.header("Content-Range")
+            if (contentRange != null) {
+                val rangePart = contentRange.substringAfter("bytes ", "").substringBefore('/').trim()
+                val totalPart = contentRange.substringAfterLast('/').trim().toLongOrNull()
+                if (totalPart != null) {
+                    val availableFromOffset = (totalPart - offset).coerceAtLeast(0L)
+                    return if (requestedLength != C.LENGTH_UNSET.toLong()) {
+                        min(availableFromOffset, requestedLength)
+                    } else {
+                        availableFromOffset
+                    }
+                }
+                if (rangePart.contains('-')) {
+                    val start = rangePart.substringBefore('-').trim().toLongOrNull()
+                    val end = rangePart.substringAfter('-').trim().toLongOrNull()
+                    if (start != null && end != null && end >= start) {
+                        val span = end - start + 1L
+                        return if (requestedLength != C.LENGTH_UNSET.toLong()) min(span, requestedLength) else span
+                    }
+                }
+            }
+            val bodyLen = openedResponse.body.contentLength()
+            return if (bodyLen >= 0L) bodyLen else C.LENGTH_UNSET.toLong()
         }
-        val length = opened.body.contentLength()
-        return if (length >= 0) length else C.LENGTH_UNSET.toLong()
+
+        val contentLength = openedResponse.body.contentLength()
+        if (contentLength < 0L) {
+            return if (requestedLength != C.LENGTH_UNSET.toLong()) requestedLength else C.LENGTH_UNSET.toLong()
+        }
+        val availableFromOffset = (contentLength - offset).coerceAtLeast(0L)
+        return if (requestedLength != C.LENGTH_UNSET.toLong()) {
+            min(availableFromOffset, requestedLength)
+        } else {
+            availableFromOffset
+        }
+    }
+
+    private fun skipFully(
+        stream: InputStream,
+        bytesToSkip: Long,
+    ) {
+        var remaining = bytesToSkip
+        val scratch = ByteArray(8192)
+        while (remaining > 0L) {
+            val read = stream.read(scratch, 0, min(remaining, scratch.size.toLong()).toInt())
+            if (read == -1) {
+                throw EOFException("Stream ended while skipping to offset $bytesToSkip")
+            }
+            remaining -= read
+        }
     }
 
     private fun stripUserInfo(url: String): String {
-        val withoutScheme = url.substringAfter("://")
-        val atIndex = withoutScheme.indexOf('@')
-        if (atIndex == -1) return url
-        val hostAndPath = withoutScheme.substringAfter('@')
-        return "${url.substringBefore("://")}://$hostAndPath"
+        val schemeSep = url.indexOf("://")
+        if (schemeSep == -1) return url
+        val afterScheme = url.substring(schemeSep + 3)
+        val authority = afterScheme.substringBefore('/')
+        if ('@' !in authority) return url
+        val hostPart = authority.substringAfterLast('@')
+        val pathPart = afterScheme.substring(authority.length)
+        return "${url.substring(0, schemeSep)}://$hostPart$pathPart"
     }
 
     @SuppressLint("UnsafeOptInUsageError")
@@ -130,30 +200,63 @@ class WebDavDataSource(
         offset: Int,
         readLength: Int,
     ): Int {
-        var newReadLength = readLength
-        if (newReadLength == 0) {
+        if (readLength == 0) {
             return 0
         }
 
-        if (bytesToRead != C.LENGTH_UNSET.toLong()) {
-            val bytesRemaining: Long = bytesToRead - bytesRead
-            if (bytesRemaining == 0L) {
-                return C.RESULT_END_OF_INPUT
-            }
-            newReadLength = min(newReadLength.toLong(), bytesRemaining).toInt()
+        if (bytesRemaining == 0L) {
+            return C.RESULT_END_OF_INPUT
         }
 
-        val read = inputStream!!.read(buffer, offset, newReadLength)
+        val toRead =
+            if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+                min(readLength.toLong(), bytesRemaining).toInt()
+            } else {
+                readLength
+            }
+
+        val read = inputStream!!.read(buffer, offset, toRead)
         if (read == -1) {
-            if (bytesToRead != C.LENGTH_UNSET.toLong()) {
+            if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
                 throw EOFException()
             }
             return C.RESULT_END_OF_INPUT
         }
 
-        bytesRead += read.toLong()
+        if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+            bytesRemaining -= read.toLong()
+        }
         bytesTransferred(read)
         return read
+    }
+
+    private companion object {
+        private val baseClients = java.util.concurrent.ConcurrentHashMap<Boolean, okhttp3.OkHttpClient>()
+
+        private fun sharedClient(
+            validateSsl: Boolean,
+            userName: String,
+            password: String,
+        ): okhttp3.OkHttpClient {
+            val base =
+                baseClients.getOrPut(validateSsl) {
+                    WebDavSslHelper
+                        .createOkHttpClient(validateSsl)
+                        .newBuilder()
+                        .readTimeout(30, TimeUnit.SECONDS)
+                        .build()
+                }
+            if (userName.isEmpty()) return base
+            return base
+                .newBuilder()
+                .authenticator { _, response ->
+                    if (response.request.header("Authorization") != null) return@authenticator null
+                    response.request
+                        .newBuilder()
+                        .header("Authorization", Credentials.basic(userName, password))
+                        .build()
+                }.build()
+        }
     }
 }
 

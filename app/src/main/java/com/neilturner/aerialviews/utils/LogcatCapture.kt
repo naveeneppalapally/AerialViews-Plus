@@ -1,8 +1,11 @@
 package com.neilturner.aerialviews.utils
 
+import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import com.neilturner.aerialviews.BuildConfig
 import com.neilturner.aerialviews.data.network.NetworkHelper
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
@@ -107,11 +110,15 @@ object LogcatCapture {
         }
     }
 
-    fun saveToDocuments(context: Context): File? {
+    fun saveToDocuments(context: Context): String? {
         val currentLogFile = logFile ?: return null
         if (!currentLogFile.exists()) return null
 
-        try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return saveViaMediaStore(context, currentLogFile)
+        }
+
+        return try {
             val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
             if (!docsDir.exists()) {
                 docsDir.mkdirs()
@@ -129,10 +136,35 @@ object LogcatCapture {
             )
 
             Timber.i("Saved logcat copy to ${destFile.absolutePath}")
-            return destFile
+            destFile.absolutePath
         } catch (e: Exception) {
             Timber.e(e, "Failed to save log to Documents")
-            return null
+            null
         }
     }
+
+    private fun saveViaMediaStore(
+        context: Context,
+        currentLogFile: File,
+    ): String? =
+        try {
+            val resolver = context.contentResolver
+            val externalUri = MediaStore.Files.getContentUri("external")
+            val values =
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, currentLogFile.name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS)
+                }
+            val insertedUri = resolver.insert(externalUri, values) ?: return null
+            resolver.openOutputStream(insertedUri)?.use { out ->
+                currentLogFile.inputStream().use { input -> input.copyTo(out) }
+            }
+            val displayPath = "${Environment.DIRECTORY_DOCUMENTS}/${currentLogFile.name}"
+            Timber.i("Saved logcat copy via MediaStore to $displayPath")
+            displayPath
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to save log via MediaStore")
+            null
+        }
 }

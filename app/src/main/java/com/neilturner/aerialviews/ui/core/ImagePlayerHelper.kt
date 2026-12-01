@@ -122,11 +122,14 @@ internal object ImagePlayerHelper {
     }
 
     private fun stripUserinfo(url: String): String {
-        val withoutScheme = url.substringAfter("://")
-        val atIndex = withoutScheme.indexOf('@')
-        if (atIndex == -1) return url
-        val hostAndPath = withoutScheme.substringAfter('@')
-        return "${url.substringBefore("://")}://$hostAndPath"
+        val schemeSep = url.indexOf("://")
+        if (schemeSep == -1) return url
+        val afterScheme = url.substring(schemeSep + 3)
+        val authority = afterScheme.substringBefore('/')
+        if ('@' !in authority) return url
+        val hostPart = authority.substringAfterLast('@')
+        val pathPart = afterScheme.substring(authority.length)
+        return "${url.substring(0, schemeSep)}://$hostPart$pathPart"
     }
 
     fun stripUserinfoFromUri(uri: Uri): Uri {
@@ -164,7 +167,11 @@ internal object ImagePlayerHelper {
     }
 
     private fun getWebDavValidateSslFromUri(uri: Uri): Boolean {
-        val host = uri.host?.lowercase() ?: return true
+        val host =
+            uri.host
+                ?.removePrefix("[")
+                ?.removeSuffix("]")
+                ?.lowercase() ?: return true
         val port = if (uri.port == -1) null else uri.port
 
         if (WebDavMediaPrefs.hostName.isNotBlank()) {

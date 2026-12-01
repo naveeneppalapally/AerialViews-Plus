@@ -1074,6 +1074,8 @@ object NewPipeHelper {
         }
     }
 
+    private val AV1_HDR_BIT_DEPTH_REGEX = Regex("^av01\\.\\d+\\.\\d+[mh]\\.1[02](?:\\.|$)")
+
     internal fun isHdrCodec(codec: String?): Boolean {
         val normalized = codec.orEmpty().trim().lowercase(Locale.US)
         if (normalized.isBlank()) return false
@@ -1084,10 +1086,7 @@ object NewPipeHelper {
             normalized.contains("hvc1.2.") ||
             normalized.contains("dvhe") ||
             normalized.contains("dvh1") ||
-            (
-                normalized.startsWith("av01") &&
-                    (normalized.contains(".10.") || normalized.contains(".12.") || normalized.contains("10m") || normalized.contains("12m"))
-            )
+            AV1_HDR_BIT_DEPTH_REGEX.containsMatchIn(normalized)
     }
 
     private fun isHdrStream(stream: VideoStream): Boolean = stream.getItag() in HDR_ITAGS || isHdrCodec(stream.getCodec())

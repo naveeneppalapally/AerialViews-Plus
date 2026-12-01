@@ -490,7 +490,7 @@ class WeatherService(
                 Instant.ofEpochSecond(item.dt).atOffset(zoneOffset).toLocalDate()
             }.filterKeys { !it.isBefore(today) }
             .toSortedMap()
-            .map { (date, dayItems) ->
+            .mapNotNull { (date, dayItems) ->
                 val tempHigh = dayItems.maxOf { it.main.tempMax }.roundToInt()
                 val tempLow = dayItems.minOf { it.main.tempMin }.roundToInt()
 
@@ -500,7 +500,7 @@ class WeatherService(
                         kotlin.math.abs(hour - 12)
                     } ?: dayItems.first()
 
-                val weatherInfo = middayItem.weather.first()
+                val weatherInfo = middayItem.weather.firstOrNull() ?: return@mapNotNull null
                 val icon = getWeatherIcon(weatherInfo.id, weatherInfo.main, weatherInfo.icon)
                 val dayName = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
 

@@ -292,8 +292,8 @@ class CuratedRepository internal constructor(
     }
 
     private suspend fun importCatalog() {
-        val catalog = catalogLoader()
         importLock.withLock {
+            val catalog = catalogLoader()
             val identity = ApprovedCatalog.sha256(catalog.toString().toByteArray())
             if (identity != importedIdentity || (catalog.sources.isNotEmpty() && dao.source(catalog.sources.first().sourceId) == null)) {
                 importRows(catalog)
@@ -673,18 +673,19 @@ class CuratedRepository internal constructor(
             )
         }
 
-        private fun loadCatalogFromContext(context: Context): ApprovedCatalog {
-            RemoteCatalogUpdater.reconcileBundledCatalogUpgrade(context)
-            val local = File(context.filesDir, "youtube_catalog")
-            val installedManifest = File(local, "current.json")
-            val read: (String) -> ByteArray =
-                if (installedManifest.exists()) {
-                    { path -> File(local, path).readBytes() }
-                } else {
-                    { path -> context.assets.open("youtube_catalog/$path").use { it.readBytes() } }
-                }
-            return YouTubeCatalog.readGeneration(read("current.json"), read)
-        }
+        private fun loadCatalogFromContext(context: Context): ApprovedCatalog =
+            synchronized(RemoteCatalogUpdater.CATALOG_FILE_LOCK) {
+                RemoteCatalogUpdater.reconcileBundledCatalogUpgrade(context)
+                val local = File(context.filesDir, "youtube_catalog")
+                val installedManifest = File(local, "current.json")
+                val read: (String) -> ByteArray =
+                    if (installedManifest.exists()) {
+                        { path -> File(local, path).readBytes() }
+                    } else {
+                        { path -> context.assets.open("youtube_catalog/$path").use { it.readBytes() } }
+                    }
+                YouTubeCatalog.readGeneration(read("current.json"), read)
+            }
 
         private suspend fun loadLegacySeenFromContext(context: Context): List<String> =
             if (context.getDatabasePath("youtube_cache.db").exists()) {

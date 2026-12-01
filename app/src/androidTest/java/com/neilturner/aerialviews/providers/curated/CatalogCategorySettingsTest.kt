@@ -30,7 +30,7 @@ class CatalogCategorySettingsTest {
 
     private fun reset() {
         StreamingCatalogFixtures.remove(context)
-        CuratedDatabase.get(context).clearAllTables()
+        runBlocking { CuratedDatabase.get(context).clearAllTables() }
         YouTubeInstrumentationFixtures.resetAppState(context, YouTubeCacheDatabase.getInstance(context), preferences)
         YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(context, preferences)
         YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
@@ -103,7 +103,7 @@ class CatalogCategorySettingsTest {
                         .replace(R.id.container, YouTubeSettingsFragment(), "catalog-settings")
                         .commitNow()
                 }
-                awaitSummary(scenario, 18_671_000 / 3_600_000.0, 61, 18_671_000 / 3_600_000.0)
+                awaitSummary(scenario, 963_522_000 / 3_600_000.0, 264, 963_522_000 / 3_600_000.0)
                 val expectedValues =
                     listOf(
                         "NATURE",

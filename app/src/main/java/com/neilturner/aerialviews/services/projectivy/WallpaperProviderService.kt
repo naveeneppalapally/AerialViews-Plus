@@ -460,6 +460,8 @@ class WallpaperProviderService : Service() {
             append(selectedProviderKeys().toList().sorted().joinToString(","))
             append("|yt=")
             append(YouTubeVideoPrefs.enabled)
+            append("|ytApprovedOnly=")
+            append(YouTubeVideoPrefs.approvedOnly)
             append("|ytQuality=")
             append(YouTubeVideoPrefs.quality)
             append("|ytShuffle=")
@@ -533,6 +535,7 @@ class WallpaperProviderService : Service() {
         const val PROJECTIVY_PROVIDER_LOCAL = "local"
         const val PROJECTIVY_PROVIDER_YOUTUBE = "youtube"
         const val WALLPAPER_REUSE_WINDOW_MS = 5_000L
+        const val YOUTUBE_PROJECTIVY_CACHE_FALLBACK_TTL_MS = 5 * 60 * 60 * 1000L
         const val PROVIDER_FETCH_TIMEOUT_MS = 12_000L
         const val YOUTUBE_PROJECTIVY_START_SECONDS = 30
         const val YOUTUBE_PROJECTIVY_INTRO_SKIP_MIN_DURATION_SECONDS = 60L
@@ -654,7 +657,10 @@ class WallpaperProviderService : Service() {
 
                 if (wallpapers.isEmpty()) {
                     synchronized(wallpaperCacheLock) {
-                        if (cachedWallpapers.isNotEmpty() && !YouTubeVideoPrefs.approvedOnly) {
+                        val cacheAgeMs = System.currentTimeMillis() - cachedWallpapersAt
+                        val hasYouTubeStreamUrls = cachedWallpapers.any { it.uri.contains("googlevideo.com") }
+                        val cacheFreshEnough = !hasYouTubeStreamUrls || cacheAgeMs in 0..<YOUTUBE_PROJECTIVY_CACHE_FALLBACK_TTL_MS
+                        if (cachedWallpapers.isNotEmpty() && !YouTubeVideoPrefs.approvedOnly && cacheFreshEnough) {
                             Timber.w("Projectivy refresh produced empty wallpapers; reusing previous cache without extending cache TTL")
                             return@withLock cachedWallpapers
                         }
@@ -806,36 +812,43 @@ class WallpaperProviderService : Service() {
                 candidates
                     .map { indexed ->
                         async(Dispatchers.IO) {
-                            val resolvedUrl =
-                                withTimeoutOrNull(YOUTUBE_PROJECTIVY_DIRECT_RESOLVE_TIMEOUT_MS) {
-                                    resolveProjectivyYouTubeDirectUrl(
-                                        repository = repository,
-                                        media = indexed.value,
-                                    )
-                                }
-
-                            if (resolvedUrl.isNullOrBlank()) {
-                                null
-                            } else {
-                                if (indexed.value.metadata.approvedSegmentId
-                                        .isNotBlank()
-                                ) {
-                                    val curated =
-                                        com.neilturner.aerialviews.providers.curated.CuratedRepository
-                                            .get(applicationContext)
-                                    try {
-                                        val execution = curated.reserve(indexed.value)
-                                        curated.arm(execution)
-                                        curated.abandon(execution) // Host offers no reliable rendered-span callback.
-                                    } catch (error: com.neilturner.aerialviews.providers.curated.FootageUnavailable) {
-                                        return@async null
+                            try {
+                                val resolvedUrl =
+                                    withTimeoutOrNull(YOUTUBE_PROJECTIVY_DIRECT_RESOLVE_TIMEOUT_MS) {
+                                        resolveProjectivyYouTubeDirectUrl(
+                                            repository = repository,
+                                            media = indexed.value,
+                                        )
                                     }
+
+                                if (resolvedUrl.isNullOrBlank()) {
+                                    null
+                                } else {
+                                    if (indexed.value.metadata.approvedSegmentId
+                                            .isNotBlank()
+                                    ) {
+                                        val curated =
+                                            com.neilturner.aerialviews.providers.curated.CuratedRepository
+                                                .get(applicationContext)
+                                        try {
+                                            val execution = curated.reserve(indexed.value)
+                                            curated.arm(execution)
+                                            curated.abandon(execution) // Host offers no reliable rendered-span callback.
+                                        } catch (_: com.neilturner.aerialviews.providers.curated.FootageUnavailable) {
+                                            return@async null
+                                        }
+                                    }
+                                    indexed.index to
+                                        indexed.value.copy(
+                                            uri = Uri.parse(resolvedUrl),
+                                            streamUrl = resolvedUrl,
+                                        )
                                 }
-                                indexed.index to
-                                    indexed.value.copy(
-                                        uri = Uri.parse(resolvedUrl),
-                                        streamUrl = resolvedUrl,
-                                    )
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                Timber.w(error, "Failed preparing Projectivy wallpaper candidate")
+                                null
                             }
                         }
                     }.awaitAll()

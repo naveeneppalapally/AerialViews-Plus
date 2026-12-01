@@ -6,6 +6,7 @@ import android.os.StrictMode
 import android.os.StrictMode.VmPolicy
 import androidx.preference.PreferenceManager
 import com.neilturner.aerialviews.BuildConfig
+import com.neilturner.aerialviews.data.preferences.MigrationHelper
 import com.neilturner.aerialviews.models.enums.OverlayType
 import com.neilturner.aerialviews.models.enums.VideoQuality
 import com.neilturner.aerialviews.models.prefs.AmazonVideoPrefs
@@ -57,6 +58,7 @@ class AerialApp : Application() {
             GeneralPrefs.checkForHevcSupport = true
         }
 
+        MigrationHelper(this).ensureBaselineVersion()
         initializeSourceModeDefaults()
         initializeProjectivyProviderDefaults()
         YouTubeFeature.initialize(this)
@@ -113,11 +115,11 @@ class AerialApp : Application() {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         if (!prefs.contains(KEY_SOURCE_MODE)) {
             prefs.edit().putString(KEY_SOURCE_MODE, SOURCE_MODE_COMBINED).apply()
-            AppleVideoPrefs.enabled = true
-            AmazonVideoPrefs.enabled = true
-            Comm1VideoPrefs.enabled = true
-            Comm2VideoPrefs.enabled = true
-            YouTubeVideoPrefs.enabled = true
+            maybeSetDefaultQuality(prefs, "apple_videos_enabled") { AppleVideoPrefs.enabled = true }
+            maybeSetDefaultQuality(prefs, "amazon_videos_enabled") { AmazonVideoPrefs.enabled = true }
+            maybeSetDefaultQuality(prefs, "comm1_videos_enabled") { Comm1VideoPrefs.enabled = true }
+            maybeSetDefaultQuality(prefs, "comm2_videos_enabled") { Comm2VideoPrefs.enabled = true }
+            maybeSetDefaultQuality(prefs, "yt_enabled") { YouTubeVideoPrefs.enabled = true }
         }
     }
 

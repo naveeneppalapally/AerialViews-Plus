@@ -47,6 +47,16 @@ class OverlayStateStore {
         }
     }
 
+    fun clearMessage(type: OverlayType) {
+        _uiState.update {
+            if (type !in it.message) {
+                it
+            } else {
+                it.copy(message = it.message.toMutableMap().apply { remove(type) })
+            }
+        }
+    }
+
     fun setNowPlaying(event: MusicEvent) {
         _uiState.update { it.copy(nowPlaying = NowPlayingOverlayState(event)) }
     }

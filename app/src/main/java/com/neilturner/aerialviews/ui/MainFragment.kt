@@ -132,7 +132,7 @@ class MainFragment :
                 try {
                     Timber.i("Trying... $intent")
                     startActivity(intent)
-                    // return
+                    return
                 } catch (ex: Exception) {
                     Timber.e(ex)
                 }

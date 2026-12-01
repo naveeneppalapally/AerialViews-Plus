@@ -12,6 +12,7 @@ import androidx.appcompat.widget.AppCompatImageView
 import coil3.ImageLoader
 import coil3.asDrawable
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import com.hierynomus.protocol.transport.TransportException
@@ -31,9 +32,12 @@ import com.neilturner.aerialviews.ui.core.ImagePlayerHelper.buildOkHttpClient
 import com.neilturner.aerialviews.ui.helpers.BitmapHelper
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.filename
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.kosert.flowbus.GlobalBus
 import timber.log.Timber
@@ -57,8 +61,15 @@ class ImagePlayerView : FrameLayout {
     private val mainScope = CoroutineScope(Dispatchers.Main + mainJob)
 
     private var pausedTimestamp: Long = 0
+    private var timerStartedAtMs: Long = 0
+    private var pausedBeforePrepared: Boolean = false
     private var totalDuration: Long = 0
     private var remainingDuration: Long = 0
+    private var loadJob: Job? = null
+    private var currentDisposable: Disposable? = null
+
+    @Volatile
+    private var activeRequestToken: Long = 0L
 
     /**
      * Two-token sync gate: ensures [runSetupFinishedRunnable] fires only after *both*
@@ -103,6 +114,11 @@ class ImagePlayerView : FrameLayout {
     }
 
     fun release() {
+        activeRequestToken++
+        loadJob?.cancel()
+        loadJob = null
+        currentDisposable?.dispose()
+        currentDisposable = null
         ioJob.cancel()
         mainJob.cancel()
         removeCallbacks(finishedRunnable)
@@ -125,73 +141,103 @@ class ImagePlayerView : FrameLayout {
             }.build()
 
     fun setImage(media: AerialMedia) {
-        ioScope.launch {
-            val baseStream = ImagePlayerHelper.streamFromMedia(context, media)
-            if (baseStream == null) {
-                loadImage(media, stripCredentialsForCoil(media))
-                return@launch
-            }
-
-            if (
-                (media.source == AerialMediaSource.IMMICH) ||
-                (media.source == AerialMediaSource.NCMEMORIES)
-            ) {
-                loadImage(media, baseStream)
-                return@launch
-            }
-
-            val totalStartTime = System.currentTimeMillis()
-            val stream =
-                PushbackInputStream(
-                    BufferedInputStream(baseStream, STREAM_BUFFER_SIZE),
-                    BitmapHelper.HEADER_BUFFER_SIZE,
-                )
-
-            try {
-                val headerBytes = ByteArray(BitmapHelper.HEADER_BUFFER_SIZE)
-                val headerLength = readUpTo(stream, headerBytes, headerBytes.size)
-                if (headerLength <= 0) {
-                    stream.close()
-                    loadImage(media, stripCredentialsForCoil(media))
+        val requestToken = ++activeRequestToken
+        loadJob?.cancel()
+        currentDisposable?.dispose()
+        currentDisposable = null
+        pausedTimestamp = 0
+        timerStartedAtMs = 0
+        pausedBeforePrepared = false
+        totalDuration = 0
+        remainingDuration = 0
+        loadJob =
+            ioScope.launch {
+                val baseStream = ImagePlayerHelper.streamFromMedia(context, media)
+                if (!isActive || activeRequestToken != requestToken) {
+                    runCatching { baseStream?.close() }
                     return@launch
                 }
-                stream.unread(headerBytes, 0, headerLength)
-
-                val exifMetadata = BitmapHelper.extractExifMetadataFromHeader(headerBytes, headerLength)
-
-                if (media.source != AerialMediaSource.IMMICH) {
-                    media.metadata.exif.date = exifMetadata.date
-                    media.metadata.exif.offset = exifMetadata.offset
-                    media.metadata.exif.latitude = exifMetadata.latitude
-                    media.metadata.exif.longitude = exifMetadata.longitude
-                    media.metadata.exif.description = exifMetadata.description
+                if (baseStream == null) {
+                    loadImage(media, stripCredentialsForCoil(media), requestToken)
+                    return@launch
                 }
 
-                Timber.d(
-                    "ImagePlayerView: Extracted EXIF in ${System.currentTimeMillis() - totalStartTime}ms...",
-                )
+                if (
+                    (media.source == AerialMediaSource.IMMICH) ||
+                    (media.source == AerialMediaSource.NCMEMORIES)
+                ) {
+                    loadImage(media, baseStream, requestToken)
+                    return@launch
+                }
 
-                loadImage(media, stream)
-            } catch (e: TransportException) {
-                Timber.e(e, "SMB transport dropped while reading image header")
-                stream.close()
-                onPlayerError()
-            } catch (e: SMBRuntimeException) {
-                Timber.e(e, "SMB runtime error while reading image header")
-                stream.close()
-                onPlayerError()
-            } catch (e: Exception) {
-                Timber.e(e, "Unexpected error reading image stream")
-                stream.close()
-                onPlayerError()
+                val totalStartTime = System.currentTimeMillis()
+                val stream =
+                    PushbackInputStream(
+                        BufferedInputStream(baseStream, STREAM_BUFFER_SIZE),
+                        BitmapHelper.HEADER_BUFFER_SIZE,
+                    )
+
+                try {
+                    val headerBytes = ByteArray(BitmapHelper.HEADER_BUFFER_SIZE)
+                    val headerLength = readUpTo(stream, headerBytes, headerBytes.size)
+                    if (!isActive || activeRequestToken != requestToken) {
+                        stream.close()
+                        return@launch
+                    }
+                    if (headerLength <= 0) {
+                        stream.close()
+                        loadImage(media, stripCredentialsForCoil(media), requestToken)
+                        return@launch
+                    }
+                    stream.unread(headerBytes, 0, headerLength)
+
+                    val exifMetadata = BitmapHelper.extractExifMetadataFromHeader(headerBytes, headerLength)
+
+                    if (media.source != AerialMediaSource.IMMICH) {
+                        media.metadata.exif.date = exifMetadata.date
+                        media.metadata.exif.offset = exifMetadata.offset
+                        media.metadata.exif.latitude = exifMetadata.latitude
+                        media.metadata.exif.longitude = exifMetadata.longitude
+                        media.metadata.exif.description = exifMetadata.description
+                    }
+
+                    Timber.d(
+                        "ImagePlayerView: Extracted EXIF in ${System.currentTimeMillis() - totalStartTime}ms...",
+                    )
+
+                    if (!isActive || activeRequestToken != requestToken) {
+                        stream.close()
+                        return@launch
+                    }
+                    loadImage(media, stream, requestToken)
+                } catch (e: CancellationException) {
+                    runCatching { stream.close() }
+                    throw e
+                } catch (e: TransportException) {
+                    Timber.e(e, "SMB transport dropped while reading image header")
+                    runCatching { stream.close() }
+                    if (activeRequestToken == requestToken) onPlayerError()
+                } catch (e: SMBRuntimeException) {
+                    Timber.e(e, "SMB runtime error while reading image header")
+                    runCatching { stream.close() }
+                    if (activeRequestToken == requestToken) onPlayerError()
+                } catch (e: Exception) {
+                    Timber.e(e, "Unexpected error reading image stream")
+                    runCatching { stream.close() }
+                    if (activeRequestToken == requestToken) onPlayerError()
+                }
             }
-        }
     }
 
     private fun loadImage(
         media: AerialMedia,
         data: Any?,
+        requestToken: Long,
     ) {
+        if (activeRequestToken != requestToken) {
+            if (data is InputStream) runCatching { data.close() }
+            return
+        }
         // Errors from the actual async network/disk load are delivered via onError, not here.
         try {
             val (targetWidth, targetHeight) = resolveTargetSize()
@@ -208,20 +254,28 @@ class ImagePlayerView : FrameLayout {
                             // resetImageTransforms()
                         },
                         onSuccess = { image ->
+                            if (activeRequestToken != requestToken) return@target
                             val drawable = image.asDrawable(resources)
                             blurHelper.update(drawable.takeIf { shouldShowBlurBackground(media, it) })
                             setForegroundDrawable(drawable)
                         },
                     ).listener(
                         onSuccess = { _, result ->
+                            if (activeRequestToken != requestToken) return@listener
                             setScaleMode(result.image.width, result.image.height)
                             setupFinishedRunnable()
                         },
                         onError = { _, result ->
+                            if (activeRequestToken != requestToken) return@listener
                             handleImageError(result.throwable)
                         },
                     ).build()
-            imageLoader.enqueue(request)
+            val disposable = imageLoader.enqueue(request)
+            if (activeRequestToken != requestToken) {
+                disposable.dispose()
+            } else {
+                currentDisposable = disposable
+            }
         } catch (ex: Exception) {
             Timber.e(ex, "Exception while trying to load image: ${ex.message}")
 
@@ -233,7 +287,9 @@ class ImagePlayerView : FrameLayout {
                 }
             }
 
-            listener?.onImageError()
+            if (activeRequestToken == requestToken) {
+                listener?.onImageError()
+            }
         }
     }
 
@@ -319,28 +375,50 @@ class ImagePlayerView : FrameLayout {
     }
 
     fun stop() {
+        activeRequestToken++
+        loadJob?.cancel()
+        loadJob = null
+        currentDisposable?.dispose()
+        currentDisposable = null
         removeCallbacks(finishedRunnable)
         setForegroundDrawable(null)
         pausedTimestamp = 0
+        timerStartedAtMs = 0
+        pausedBeforePrepared = false
+        totalDuration = 0
         remainingDuration = 0
         blurHelper.cancel()
     }
 
     fun pauseTimer() {
-        pausedTimestamp = System.currentTimeMillis()
+        if (pausedTimestamp > 0L) return
+        val now = System.currentTimeMillis()
+        pausedTimestamp = now
         removeCallbacks(finishedRunnable)
+        if (timerStartedAtMs > 0L) {
+            val elapsed = (now - timerStartedAtMs).coerceAtLeast(0L)
+            remainingDuration = maxOf(0L, remainingDuration - elapsed)
+            timerStartedAtMs = 0L
+        } else {
+            pausedBeforePrepared = true
+        }
     }
 
-    fun resumeTimer(pauseDuration: Long) {
-        if (pausedTimestamp > 0) {
-            remainingDuration = maxOf(0, remainingDuration - pauseDuration)
-            if (remainingDuration > 0) {
-                postDelayed(finishedRunnable, remainingDuration)
-            } else {
-                // If time has expired, finish immediately
-                listener?.onImageFinished()
-            }
-            pausedTimestamp = 0
+    fun resumeTimer(
+        @Suppress("UNUSED_PARAMETER") pauseDuration: Long = 0L,
+    ) {
+        if (pausedTimestamp == 0L) return
+        pausedTimestamp = 0L
+        if (pausedBeforePrepared && totalDuration == 0L) {
+            return
+        }
+        pausedBeforePrepared = false
+        if (remainingDuration > 0L) {
+            timerStartedAtMs = System.currentTimeMillis()
+            postDelayed(finishedRunnable, remainingDuration)
+        } else {
+            // If viewing time had already elapsed, finish immediately
+            listener?.onImageFinished()
         }
     }
 
@@ -386,14 +464,23 @@ class ImagePlayerView : FrameLayout {
 
         val duration = GeneralPrefs.slideshowSpeed.toLong() * 1000
         val fadeDuration = GeneralPrefs.mediaFadeOutDuration.toLong()
-        val durationMinusFade = duration - fadeDuration
+        val durationMinusFade = (duration - fadeDuration).coerceAtLeast(0L)
 
         totalDuration = duration
         remainingDuration = durationMinusFade
 
         Timber.i("Delay: ${durationMinusFade.milliseconds}")
-        if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.START, 0, duration))
-        postDelayed(finishedRunnable, durationMinusFade)
+        if (progressBar) {
+            GlobalBus.post(ProgressBarEvent(ProgressState.START, 0, duration))
+            if (pausedTimestamp > 0L) {
+                GlobalBus.post(ProgressBarEvent(ProgressState.PAUSE))
+            }
+        }
+        if (pausedTimestamp == 0L) {
+            pausedBeforePrepared = false
+            timerStartedAtMs = System.currentTimeMillis()
+            postDelayed(finishedRunnable, durationMinusFade)
+        }
     }
 
     private fun markBackgroundReady(token: Long) {

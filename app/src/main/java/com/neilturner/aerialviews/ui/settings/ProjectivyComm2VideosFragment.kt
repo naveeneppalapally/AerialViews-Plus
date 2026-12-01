@@ -32,7 +32,7 @@ class ProjectivyComm2VideosFragment : MenuStateFragment() {
             fragment = this,
             qualityPrefKey = "projectivy_comm2_videos_quality",
             qualityEntriesArrayId = R.array.comm1_videos_quality_entries,
-            dataUsageValuesArrayId = R.array.comm1_videos_data_usage_values,
+            dataUsageValuesArrayId = R.array.comm2_videos_data_usage_values,
             scope = lifecycleScope,
         )
     }

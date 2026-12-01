@@ -227,8 +227,10 @@ object PreferenceHelper {
     fun isExitToSettingSet(): Boolean {
         var isSetup = false
         GeneralPrefs.preferences.all.forEach {
-            if (it.key.startsWith("button_") &&
-                (it.key.endsWith("_press") || it.key.endsWith("_hold")) &&
+            val isRemoteButton =
+                it.key.startsWith("button_") && (it.key.endsWith("_press") || it.key.endsWith("_hold"))
+            val isTouchGesture = it.key.startsWith("gesture_")
+            if ((isRemoteButton || isTouchGesture) &&
                 it.value.toStringOrEmpty().contains("EXIT_TO_SETTINGS")
             ) {
                 isSetup = true

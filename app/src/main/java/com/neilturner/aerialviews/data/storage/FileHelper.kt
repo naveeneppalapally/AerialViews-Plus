@@ -38,7 +38,7 @@ object FileHelper {
                 ?.use { cursor ->
                     val columnIndex = cursor.getColumnIndexOrThrow(column)
                     while (cursor.moveToNext()) {
-                        results.add(cursor.getString(columnIndex))
+                        cursor.getString(columnIndex)?.let(results::add)
                     }
                 }
         } catch (ex: Exception) {

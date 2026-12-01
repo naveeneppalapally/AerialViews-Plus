@@ -143,7 +143,7 @@ class NowPlayingOverlay
         }
 
         private fun animateOverlays() {
-            val layout: ConstraintLayout = parent as ConstraintLayout
+            val layout = parent as? ConstraintLayout ?: return
 
             TransitionManager.beginDelayedTransition(
                 layout,
@@ -154,11 +154,6 @@ class NowPlayingOverlay
                     duration = 300
                 },
             )
-
-            if (isHidden) {
-                Timber.i("$type: Skipping visibility change, overlay is hidden")
-                return
-            }
 
             if (!isGone && textView.text.isNullOrBlank()) {
                 Timber.i("$type: Transition... GONE")

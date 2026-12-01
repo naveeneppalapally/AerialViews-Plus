@@ -223,6 +223,11 @@ class VideoPlayerView
                 exoPlayer.setPlaybackSpeed(1f)
                 playbackSpeed = "1"
                 player?.repeatMode = Player.REPEAT_MODE_OFF
+            } else {
+                val configuredSpeed = GeneralPrefs.playbackSpeed
+                playbackSpeed = configuredSpeed
+                exoPlayer.setPlaybackSpeed(configuredSpeed.toFloatOrNull()?.takeIf { it > 0f } ?: 1f)
+                player?.repeatMode = Player.REPEAT_MODE_OFF
             }
             resizeMode = VideoPlayerHelper.getResizeMode(GeneralPrefs.videoScale, forceCropForYouTube)
             exoPlayer.videoScalingMode = VideoPlayerHelper.getVideoScalingMode(GeneralPrefs.videoScale, forceCropForYouTube)
@@ -262,6 +267,8 @@ class VideoPlayerView
                         }
 
                     try {
+                        if (state !== selectedState || isDestroyed) return@launch
+                        selectedState.currentMedia = playableMedia
                         if (GeneralPrefs.philipsDolbyVisionFix) {
                             PhilipsMediaCodecAdapterFactory.mediaUrl = playableMedia.uri.toString()
                         }
@@ -415,6 +422,10 @@ class VideoPlayerView
             checkpoint(discontinuity = true)
             wasPlaying = startRequested
             startRequested = false
+            state.resumeAfterApprovedSeek = false
+            state.pendingApprovedSeekJob?.cancel()
+            state.pendingApprovedSeekJob = null
+            state.progressBarStarted = false
             exoPlayer.playWhenReady = false
             pausedTimestamp = System.currentTimeMillis()
             removeCallbacks(almostFinishedRunnable)
@@ -437,6 +448,9 @@ class VideoPlayerView
         fun suspendPlayback(skipped: Boolean = false) {
             startRequested = false
             sourceInstalled = false
+            state.pendingApprovedSeekJob?.cancel()
+            state.pendingApprovedSeekJob = null
+            state.resumeAfterApprovedSeek = null
             removeCallbacks(onErrorRunnable)
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
@@ -479,6 +493,7 @@ class VideoPlayerView
 
                 Player.STATE_BUFFERING -> {
                     Timber.i("Buffering...")
+                    state.progressBarStarted = false
                     if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.PAUSE))
                 }
             }
@@ -516,6 +531,7 @@ class VideoPlayerView
                     } else {
                         Player.REPEAT_MODE_OFF
                     }
+                state.prepared = true
                 if (state.startPosition > 0) {
                     val currentPosition = player?.currentPosition ?: 0L
                     val needsForwardSeek = currentPosition + START_POSITION_SEEK_TOLERANCE_MS < state.startPosition
@@ -534,29 +550,40 @@ class VideoPlayerView
             }
 
             // Video is buffered, ready to play
-            if (exoPlayer.playWhenReady && playbackState == Player.STATE_READY) {
-                if (exoPlayer.isPlaying) {
-                    Timber.i("Ready, Playing...")
+            handlePlayerReadyAndPlaying()
+        }
 
-                    if (GeneralPrefs.refreshRateSwitching &&
-                        PermissionHelper.hasSystemOverlayPermission(
-                            context,
-                        )
-                    ) {
-                        // VideoPlayerHelper.setRefreshRate(context, exoPlayer.videoFormat?.frameRate)
-                        refreshRateHelper.setRefreshRate(exoPlayer.videoFormat?.frameRate)
-                    }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && sourceInstalled && exoPlayer.playbackState == Player.STATE_READY) {
+                handlePlayerReadyAndPlaying()
+            }
+        }
 
-                    if (!state.ready) {
-                        DreamTiming.mark("video.prepared")
-                        listener?.onVideoPrepared()
-                        state.ready = true
-                    }
+        private fun handlePlayerReadyAndPlaying() {
+            if (!sourceInstalled || !exoPlayer.playWhenReady || exoPlayer.playbackState != Player.STATE_READY) {
+                return
+            }
+            if (exoPlayer.isPlaying) {
+                Timber.i("Ready, Playing...")
 
-                    setupAlmostFinishedRunnable()
-                } else {
-                    Timber.i("Preparing again...")
+                if (GeneralPrefs.refreshRateSwitching &&
+                    PermissionHelper.hasSystemOverlayPermission(
+                        context,
+                    )
+                ) {
+                    // VideoPlayerHelper.setRefreshRate(context, exoPlayer.videoFormat?.frameRate)
+                    refreshRateHelper.setRefreshRate(exoPlayer.videoFormat?.frameRate)
                 }
+
+                if (!state.ready) {
+                    DreamTiming.mark("video.prepared")
+                    listener?.onVideoPrepared()
+                    state.ready = true
+                }
+
+                setupAlmostFinishedRunnable()
+            } else {
+                Timber.i("Preparing again...")
             }
         }
 
@@ -628,6 +655,9 @@ class VideoPlayerView
         private fun tryStaleYouTubeUrlRetry(): Boolean {
             val failedMedia = state.currentMedia ?: return false
             if (failedMedia.source != AerialMediaSource.YOUTUBE) {
+                return false
+            }
+            if (failedMedia.metadata.approvedSegmentId.isNotBlank()) {
                 return false
             }
             val failedUrl = failedMedia.uri.toString()
@@ -938,25 +968,38 @@ class VideoPlayerView
                     ?.isNotBlank() == true
             if (approved) {
                 if (backward) return // Strict no-repeat includes manual backward seeking.
-                val target = (position + interval).coerceIn(0, (state.endPosition - 1).coerceAtLeast(0))
                 val captured = state
-                val resume = exoPlayer.playWhenReady
+                if (captured.resumeAfterApprovedSeek == null) {
+                    captured.resumeAfterApprovedSeek = exoPlayer.playWhenReady
+                }
+                captured.pendingApprovedSeekJob?.cancel()
+                val target = (position + interval).coerceIn(0, (captured.endPosition - 1).coerceAtLeast(0))
                 exoPlayer.playWhenReady = false
                 val committed = historyWriter.record(captured.reservationId, position, discontinuity = true, rendered = captured.rendered)
-                mainScope.launch {
-                    try {
-                        committed.await()
-                    } catch (error: Exception) {
-                        post(onErrorRunnable)
-                        return@launch
+                captured.pendingApprovedSeekJob =
+                    mainScope.launch {
+                        try {
+                            committed.await()
+                        } catch (_: Exception) {
+                            if (state === captured) {
+                                captured.resumeAfterApprovedSeek = null
+                                post(onErrorRunnable)
+                            }
+                            return@launch
+                        }
+                        if (state !== captured || captured.historyClosed) return@launch
+                        exoPlayer.seekTo(target)
+                        captured.lastHistoryPositionMs = target
+                        captured.progressBarStarted = false
+                        // Landing begins a new span, with no inference that the skipped gap was viewed.
+                        historyWriter.record(captured.reservationId, target, rendered = captured.rendered)
+                        val resume = captured.resumeAfterApprovedSeek ?: false
+                        captured.resumeAfterApprovedSeek = null
+                        exoPlayer.playWhenReady = resume
+                        if (resume) {
+                            setupAlmostFinishedRunnable()
+                        }
                     }
-                    if (state !== captured || captured.historyClosed) return@launch
-                    exoPlayer.seekTo(target)
-                    captured.lastHistoryPositionMs = target
-                    // Landing begins a new span, with no inference that the skipped gap was viewed.
-                    historyWriter.record(captured.reservationId, target, rendered = captured.rendered)
-                    exoPlayer.playWhenReady = resume
-                }
             } else if (backward) {
                 exoPlayer.seekTo(position - interval)
             } else {
@@ -1040,6 +1083,18 @@ class VideoPlayerView
                     ?.approvedSegmentId
                     ?.isNotBlank() == true
             ) {
+                val totalDuration = (state.endPosition - state.startPosition).coerceAtLeast(0L)
+                val currentProgress = (exoPlayer.currentPosition - state.startPosition).coerceIn(0L, totalDuration)
+                if (!state.progressBarStarted && progressBar && exoPlayer.isPlaying && totalDuration > 0L) {
+                    state.progressBarStarted = true
+                    GlobalBus.post(
+                        ProgressBarEvent(
+                            ProgressState.START,
+                            currentProgress,
+                            totalDuration,
+                        ),
+                    )
+                }
                 val remaining =
                     (
                         (state.endPosition - exoPlayer.currentPosition).coerceAtLeast(
@@ -1227,4 +1282,7 @@ data class VideoState(
     var startPosition: Long = 0L,
     var endPosition: Long = 0L,
     var currentMedia: AerialMedia? = null,
+    var progressBarStarted: Boolean = false,
+    var pendingApprovedSeekJob: Job? = null,
+    var resumeAfterApprovedSeek: Boolean? = null,
 )

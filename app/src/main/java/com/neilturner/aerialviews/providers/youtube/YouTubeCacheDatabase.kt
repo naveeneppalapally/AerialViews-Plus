@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
 
 @Database(
     entities = [YouTubeCacheEntity::class, YouTubeWatchHistoryEntity::class],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class YouTubeCacheDatabase : RoomDatabase() {
@@ -112,6 +112,19 @@ abstract class YouTubeCacheDatabase : RoomDatabase() {
                     )
                 }
             }
+        private val MIGRATION_9_10 =
+            object : Migration(9, 10) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_youtube_watch_history_playedAt " +
+                            "ON youtube_watch_history(playedAt)",
+                    )
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_youtube_watch_history_videoId " +
+                            "ON youtube_watch_history(videoId)",
+                    )
+                }
+            }
 
         @Volatile
         private var instance: YouTubeCacheDatabase? = null
@@ -134,6 +147,7 @@ abstract class YouTubeCacheDatabase : RoomDatabase() {
                                 MIGRATION_6_7,
                                 MIGRATION_7_8,
                                 MIGRATION_8_9,
+                                MIGRATION_9_10,
                             )
                             // All upgrade paths have explicit migrations; only wipe on
                             // downgrade (e.g. beta back to stable), never on upgrade.

@@ -27,6 +27,7 @@ class MetadataOverlay : AppCompatTextView {
     private var fallbackScopeJob = SupervisorJob()
     private var fallbackScope = CoroutineScope(Dispatchers.Main + fallbackScopeJob)
     private val visibleAlpha = OverlayOpacityHelper.visibleAlpha(context)
+    var isHidden = false
     var isFadingOutMedia = false // Stops POI change + fade as video is ending
     var type: OverlayType = OverlayType.METADATA1
 
@@ -59,6 +60,7 @@ class MetadataOverlay : AppCompatTextView {
         metadataType: MetadataType,
         player: VideoPlayerView,
     ) {
+        animate().cancel()
         isFadingOutMedia = false
         this.visibility = VISIBLE
 
@@ -118,8 +120,9 @@ class MetadataOverlay : AppCompatTextView {
 
                         // If auto-hide has already faded this overlay out, update text silently.
                         // Do not animate alpha back to the visible alpha.
-                        if (!OverlayOpacityHelper.isVisible(this@MetadataOverlay.alpha, visibleAlpha)) {
+                        if (isHidden || !OverlayOpacityHelper.isVisible(this@MetadataOverlay.alpha, visibleAlpha)) {
                             this@MetadataOverlay.text = nextText
+                            this@MetadataOverlay.visibility = if (nextText.isBlank()) GONE else VISIBLE
                             delay(1000.milliseconds)
                             continue
                         }
@@ -131,6 +134,10 @@ class MetadataOverlay : AppCompatTextView {
                             .setDuration(1000)
                             .withEndAction {
                                 this@MetadataOverlay.text = nextText
+                                this@MetadataOverlay.visibility = if (nextText.isBlank()) GONE else VISIBLE
+                                if (isFadingOutMedia || isHidden) {
+                                    return@withEndAction
+                                }
                                 this@MetadataOverlay
                                     .animate()
                                     .alpha(visibleAlpha)

@@ -97,8 +97,8 @@ class PlaylistCacheRepository(
                 // Time based validity
                 val cacheAgeMs = System.currentTimeMillis() - state.cachedAt
                 val maxAgeMs = (intervalWeeks * 7).days.inWholeMilliseconds
-                val isValid = cacheAgeMs < maxAgeMs
-                if (!isValid) Timber.i("Cache invalidated: age limit reached ($intervalWeeks weeks)")
+                val isValid = state.totalMediaItems > 0 && cacheAgeMs < maxAgeMs
+                if (!isValid) Timber.i("Cache invalidated: age limit reached ($intervalWeeks weeks) or empty")
                 return@withContext isValid
             }
         }

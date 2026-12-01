@@ -79,7 +79,7 @@ object NetworkHelpers {
             val cacheControl =
                 CacheControl
                     .Builder()
-                    .maxAge(ONLINECACHETIMEOUT, timeoutUnits)
+                    .maxAge(ONLINECACHETIMEOUT, TimeUnit.MINUTES)
                     .build()
 
             return@Interceptor originalResponse

@@ -150,7 +150,7 @@ class TestActivity : AppCompatActivity() {
         super.onStop()
         // Stop playback, animations, etc
         // Stop here in TV, already stopped in onPause if phone
-        if (isWaitingForDreamToDismiss()) {
+        if (!isFinishing && isWaitingForDreamToDismiss()) {
             if (!relaunchedToWake) {
                 relaunchToTurnScreenOn()
             }

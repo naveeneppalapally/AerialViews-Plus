@@ -40,7 +40,7 @@ object YouTubeInstrumentationFixtures {
         database: YouTubeCacheDatabase,
         prefs: SharedPreferences,
     ) {
-        database.clearAllTables()
+        runBlocking { database.clearAllTables() }
         prefs.edit {
             clear()
         }
