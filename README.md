@@ -660,6 +660,8 @@ AerialViews+ is maintained by Naveen Eppalapally (`naveeneppalapally`) and is ba
 
 ## Credits
 
+Thank you to all the YouTube filmmakers, drone pilots, and nature creators whose 4K footage powers the YouTube screensaver library. If a scene catches your eye, look up the creator on YouTube to subscribe and support their work.
+
 See [CREDITS.md](./CREDITS.md) for full attribution.
 
 ## License

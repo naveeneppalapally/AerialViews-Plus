@@ -130,6 +130,10 @@ These projects provide libraries and tools used by AerialViews and this fork.
   - URL: <https://github.com/junit-team/junit5>
   - License: Eclipse Public License 2.0
 
+## YouTube Video Creators
+
+Thank you to all the aerial filmmakers, drone pilots, nature cinematographers, and YouTube channels whose 4K scenic footage makes the YouTube library possible. Creator names are included in clip metadata so viewers can discover and support their work on YouTube.
+
 ## Attribution Note
 
 This fork keeps the original AerialViews project attribution intact and adds new YouTube-related functionality on top of the original codebase. Please retain upstream attribution and the GPL license notice when redistributing modified versions.
