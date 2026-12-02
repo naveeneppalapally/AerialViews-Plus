@@ -128,7 +128,7 @@ class YouTubeSettingsFragment : MenuStateFragment() {
         fun updateSummary(values: Set<String>) {
             val res = context?.resources ?: return
             if (values.isEmpty()) {
-                themesPreference.summary = res.getString(R.string.none_selected)
+                themesPreference.summary = res.getString(R.string.youtube_categories_none_selected_hint)
                 return
             }
             val entries = themesPreference.entries
@@ -147,7 +147,18 @@ class YouTubeSettingsFragment : MenuStateFragment() {
         updateSummary(themesPreference.values)
         themesPreference.setOnPreferenceChangeListener { _, newValue ->
             @Suppress("UNCHECKED_CAST")
-            updateSummary((newValue as? Set<String>).orEmpty())
+            val selectedValues = (newValue as? Set<String>).orEmpty()
+            if (!isCategorySelectionAllowed(selectedValues)) {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    ToastHelper.show(
+                        requireContext(),
+                        getString(R.string.youtube_categories_select_at_least_one),
+                        Toast.LENGTH_SHORT,
+                    )
+                }
+                return@setOnPreferenceChangeListener false
+            }
+            updateSummary(selectedValues)
             true
         }
     }
@@ -242,5 +253,7 @@ class YouTubeSettingsFragment : MenuStateFragment() {
         private const val TAG = "YouTubeSettingsFragment"
         private const val KEY_SOURCE_MODE = "source_mode"
         private const val SOURCE_MODE_COMBINED = "combined"
+
+        internal fun isCategorySelectionAllowed(selectedValues: Set<String>): Boolean = selectedValues.isNotEmpty()
     }
 }

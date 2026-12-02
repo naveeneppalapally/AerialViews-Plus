@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import androidx.room3.withWriteTransaction
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
+import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.models.videos.AerialMediaMetadata
@@ -688,7 +689,7 @@ class CuratedRepository internal constructor(
                         approvedThemes = YouTubeVideoPrefs.approvedThemes.toSet(),
                         playbackLengthMode = YouTubeVideoPrefs.playbackLengthMode,
                         playbackMaxMinutes = YouTubeVideoPrefs.playbackMaxMinutes,
-                        shuffle = YouTubeVideoPrefs.shuffle,
+                        shuffle = GeneralPrefs.shuffleVideos,
                         strictNoRepeat = YouTubeVideoPrefs.strictNoRepeat,
                         quality = YouTubeVideoPrefs.quality,
                     )

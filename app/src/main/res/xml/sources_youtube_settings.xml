@@ -44,14 +44,6 @@
                     app:defaultValue="@string/youtube_quality_default"
                     app:useSimpleSummaryProvider="true" />
 
-                <SwitchPreference
-                    app:dependency="yt_enabled"
-                    app:disableDependentsState="false"
-                    app:key="yt_shuffle"
-                    app:title="@string/youtube_shuffle_title"
-                    app:summary="@string/youtube_shuffle_summary"
-                    app:defaultValue="true" />
-
                 <Preference
                     app:key="yt_mix_weight_link"
                     app:title="@string/youtube_mix_weight_title"

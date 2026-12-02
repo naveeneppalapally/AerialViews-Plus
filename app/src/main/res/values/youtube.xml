@@ -13,8 +13,6 @@
     <string name="youtube_mix_weight_title">YouTube mix level</string>
     <string name="youtube_mix_weight_link_summary">Current: %1$s (change on the Sources screen)</string>
     <string name="youtube_mix_weight_disabled_summary">Used only in AerialViews + YouTube mode</string>
-    <string name="youtube_shuffle_title">Shuffle videos</string>
-    <string name="youtube_shuffle_summary">Play unwatched YouTube clips in random order</string>
     <string name="youtube_refresh_now_title">Refresh Now</string>
     <string name="youtube_refresh_now_summary">Check for a catalog update from GitHub</string>
     <string name="youtube_cache_count_title">Video library</string>
@@ -26,7 +24,7 @@
     <string name="projectivy_youtube_videos">YouTube Videos</string>
     <string name="projectivy_youtube_videos_options_title">YouTube video options</string>
     <string name="projectivy_youtube_videos_options_summary">Configure YouTube catalog and playback settings</string>
-    <string name="youtube_catalog_hours_summary">Total: %1$.1f hours (%2$d segments) • %3$.1f hours enabled</string>
+    <string name="youtube_catalog_hours_summary">%1$.0f hours (%2$d clips) • %3$.0f hours in selected categories</string>
     <string name="youtube_catalog_count_loading">Reading catalog…</string>
     <string name="youtube_catalog_count_unavailable">Catalog unavailable. Try Refresh Now.</string>
 
@@ -39,6 +37,8 @@
     <string name="catalog_sync_failed">Catalog update unavailable; keeping current catalog</string>
 
     <string name="approved_theme_title">Categories</string>
+    <string name="youtube_categories_select_at_least_one">Select at least one category</string>
+    <string name="youtube_categories_none_selected_hint">None selected (select at least one)</string>
     <string-array name="approved_theme_entries">
         <item>Nature</item>
         <item>Forest</item>

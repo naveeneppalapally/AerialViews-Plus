@@ -43,7 +43,7 @@ object YouTubeVideoPrefs : KotprefModel() {
             approvedOnly,
             strictNoRepeat,
             quality,
-            shuffle,
+            GeneralPrefs.shuffleVideos,
             mixWeight,
             playbackLengthMode,
             playbackMaxMinutesStr,

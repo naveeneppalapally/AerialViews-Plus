@@ -466,8 +466,6 @@ class WallpaperProviderService : Service() {
             append(YouTubeVideoPrefs.approvedOnly)
             append("|ytQuality=")
             append(YouTubeVideoPrefs.quality)
-            append("|ytShuffle=")
-            append(YouTubeVideoPrefs.shuffle)
             append("|ytMix=")
             append(YouTubeVideoPrefs.mixWeight)
             append("|ytPlaybackMode=")
