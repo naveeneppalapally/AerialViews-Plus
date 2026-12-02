@@ -35,12 +35,14 @@ android {
             keyProps.getProperty("openWeatherDebug"),
             System.getenv("OPEN_WEATHER_DEBUG"),
         ).firstOrNull { !it.isNullOrBlank() } ?: ""
+    val cliVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull()
+    val cliVersionName = (project.findProperty("versionName") as String?)?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() }
     defaultConfig {
         applicationId = "com.naveen.aerialviewsplus"
         minSdk = 24 // Android v7
         targetSdk = 37
-        versionCode = 106
-        versionName = "1.4"
+        versionCode = cliVersionCode ?: 107
+        versionName = cliVersionName ?: "1.5.0"
         betaVersion = "-beta1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -129,6 +131,10 @@ android {
         }
     }
 
+    androidResources {
+        localeFilters += listOf("en", "de", "es", "fr", "it", "iw", "he", "ja", "ro", "ru", "tr", "uk", "vi", "zh-rCN")
+    }
+
     packaging {
         resources {
             resources {
@@ -136,6 +142,9 @@ android {
                 excludes.add("META-INF/LICENSE")
                 excludes.add("META-INF/NOTICE")
                 excludes.add("META-INF/*.kotlin_module")
+                excludes.add("DebugProbesKt.bin")
+                excludes.add("META-INF/androidx.*.version")
+                excludes.add("META-INF/native-image/**")
                 // JANSI: Windows/Mac/Linux native libs bundled by slf4j-simple — useless on Android
                 excludes.add("org/fusesource/jansi/internal/native/**")
                 // BouncyCastle PQC binary data — not used on Android

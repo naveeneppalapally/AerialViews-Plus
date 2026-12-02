@@ -42,13 +42,14 @@ class WeatherService(
     private val updateDelay = 61.minutes // Delay between full weather data updates
     private val rateLimitDelay = 1.minutes // Delay for rate limiting
     private val retryDelay = 30.seconds // Delay before retrying after an error
+    private var okHttpClient: okhttp3.OkHttpClient? = null
 
     private val openWeatherClient by lazy {
         apiOverride
             ?: Retrofit
                 .Builder()
                 .baseUrl("https://api.openweathermap.org/")
-                .client(buildOkHttpClient(context))
+                .client(buildOkHttpClient(context).also { okHttpClient = it })
                 .addConverterFactory(buildSerializer())
                 .build()
                 .create(OpenWeatherApi::class.java)
@@ -522,6 +523,12 @@ class WeatherService(
     fun stop() {
         updateJob?.cancel()
         updateJob = null
+        okHttpClient?.let { client ->
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+            runCatching { client.cache?.close() }
+        }
+        okHttpClient = null
         FirebaseHelper.analyticsEvent(
             "weather_updates",
             Bundle().apply {

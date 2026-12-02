@@ -5,7 +5,7 @@
     <PreferenceCategory app:title="This Application">
         <Preference
             app:title="AerialViews+"
-            app:summary="A fork of AerialViews by Neil McAlister.\nModified by naveeneppalapally.\nSource: github.com/naveeneppalapally/AerialViews-Plus"
+            app:summary="A fork of AerialViews by Neil Turner.\nModified by Naveen Eppalapally (naveeneppalapally).\nSource: github.com/naveeneppalapally/AerialViews-Plus"
             app:selectable="false" />
         <Preference
             app:title="License"
@@ -16,7 +16,7 @@
     <PreferenceCategory app:title="Original Application">
         <Preference
             app:title="AerialViews"
-            app:summary="Author: Neil McAlister (theothernt)\ngithub.com/theothernt/AerialViews\nLicense: GNU General Public License (GPL)"
+            app:summary="Author: Neil Turner (theothernt)\ngithub.com/theothernt/AerialViews\nLicense: GNU General Public License (GPL)"
             app:selectable="false" />
         <Preference
             app:title="Aerial Dream"

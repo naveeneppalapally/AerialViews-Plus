@@ -4,46 +4,67 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.LayoutInflater
+import android.view.View
 import androidx.appcompat.app.AlertDialog
 import com.neilturner.aerialviews.R
 import com.neilturner.aerialviews.databinding.DialogUpdatePromptBinding
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Option C4 dialog: art panel (version numeral + current → new meta) on the
- * left, release notes on the right, and a determinate progress row owned by
- * the returned [UpdateDialogHandle] so the download phase needs no second
- * dialog. The system DownloadManager notification stays the fallback for a
- * dismissed dialog.
+ * Single-column AppCompat dark update dialog matching AerialViews+'s native TV UI.
+ * Supports idle (skip/later/download), downloading (cancel/background + live progress),
+ * and ready-to-install (install later/install now) states in a single dialog.
  */
 object HomeUpdatePromptHelper {
     class UpdateDialogHandle(
         val dialog: AlertDialog,
         private val binding: DialogUpdatePromptBinding,
+        private val newVersion: String,
     ) {
-        fun showDownloading() {
-            binding.updatePromptProgressRow.visibility = android.view.View.VISIBLE
-            binding.updatePromptDownload.isEnabled = false
-            setProgress(0)
+        fun showIdle() {
+            binding.updatePromptProgressRow.visibility = View.GONE
+            binding.updatePromptFooterIdle.visibility = View.VISIBLE
+            binding.updatePromptFooterDownloading.visibility = View.GONE
+            binding.updatePromptFooterReady.visibility = View.GONE
+            binding.updatePromptDownload.requestFocus()
+        }
+
+        fun showDownloading(percent: Int = 0) {
+            binding.updatePromptProgressRow.visibility = View.VISIBLE
+            binding.updatePromptFooterIdle.visibility = View.GONE
+            binding.updatePromptFooterDownloading.visibility = View.VISIBLE
+            binding.updatePromptFooterReady.visibility = View.GONE
+            setProgress(percent)
+            binding.updatePromptBackground.requestFocus()
         }
 
         fun setProgress(percent: Int) {
-            binding.updatePromptProgress.progress = percent.coerceIn(0, 100)
+            val clamped = percent.coerceIn(0, 100)
+            val context = binding.root.context
+            binding.updatePromptProgress.progress = clamped
             binding.updatePromptProgressText.text =
-                binding.root.context.getString(R.string.home_update_downloading, percent.coerceIn(0, 100))
+                context.getString(R.string.home_update_downloading, newVersion)
+            binding.updatePromptProgressPct.text =
+                context.getString(R.string.home_update_downloading_pct, clamped)
         }
 
-        fun showDownloaded() {
+        fun showReady() {
+            val context = binding.root.context
+            binding.updatePromptProgressRow.visibility = View.VISIBLE
             binding.updatePromptProgress.progress = 100
             binding.updatePromptProgressText.text =
-                binding.root.context.getString(R.string.home_update_downloaded)
+                context.getString(R.string.home_update_downloaded)
+            binding.updatePromptProgressPct.text =
+                context.getString(R.string.home_update_downloading_pct, 100)
+            binding.updatePromptFooterIdle.visibility = View.GONE
+            binding.updatePromptFooterDownloading.visibility = View.GONE
+            binding.updatePromptFooterReady.visibility = View.VISIBLE
+            binding.updatePromptInstallNow.text =
+                context.getString(R.string.home_update_install_now, newVersion)
+            binding.updatePromptInstallNow.requestFocus()
         }
 
         fun showFailed() {
-            binding.updatePromptDownload.isEnabled = true
-            binding.updatePromptProgressRow.visibility = android.view.View.GONE
+            showIdle()
         }
     }
 
@@ -53,45 +74,58 @@ object HomeUpdatePromptHelper {
         updateInfo: UpdateInfo,
         onDownload: (UpdateDialogHandle) -> Unit,
         onLater: () -> Unit,
+        onSkipVersion: () -> Unit,
+        onCancelDownload: (UpdateDialogHandle) -> Unit,
+        onBackground: (UpdateDialogHandle) -> Unit,
+        onInstallNow: (UpdateDialogHandle) -> Unit,
+        onInstallLater: (UpdateDialogHandle) -> Unit,
     ): UpdateDialogHandle {
         val binding = DialogUpdatePromptBinding.inflate(LayoutInflater.from(context))
-        val newVersion = updateInfo.tagName.removePrefix("v")
+        val cleanNew = updateInfo.tagName.removePrefix("v")
+        val cleanCurrent = currentVersion.removePrefix("v")
 
-        binding.updatePromptAppName.text = context.getString(R.string.home_update_app_name)
-        binding.updatePromptVersion.text = newVersion
-        binding.updatePromptSummary.text =
-            context.getString(
-                R.string.home_update_art_meta,
-                currentVersion.removePrefix("v"),
-                newVersion,
-            )
-
-        binding.updatePromptHighlightsLabel.text = context.getString(R.string.home_update_highlights)
-        binding.updatePromptDate.text =
-            SimpleDateFormat("MMMM yyyy", Locale.US).format(Date()).uppercase(Locale.US)
+        binding.updatePromptTitle.text =
+            context.getString(R.string.home_update_dialog_title, cleanNew)
+        binding.updatePromptSubtitle.text =
+            context.getString(R.string.home_update_dialog_subtitle, cleanCurrent)
         binding.updatePromptNotes.text = formatReleaseNotes(context, updateInfo.releaseNotes)
-
-        binding.updatePromptDownload.text = context.getString(R.string.home_update_download)
-        binding.updatePromptLater.text = context.getString(R.string.home_update_later)
+        binding.updatePromptInstallNow.text =
+            context.getString(R.string.home_update_install_now, cleanNew)
 
         val dialog = AlertDialog.Builder(context).setView(binding.root).create()
-        val handle = UpdateDialogHandle(dialog, binding)
+        val handle = UpdateDialogHandle(dialog, binding, cleanNew)
         dialog.setOnCancelListener { onLater() }
         dialog.setCanceledOnTouchOutside(false)
 
-        binding.updatePromptDownload.setOnClickListener {
-            onDownload(handle)
-        }
+        binding.updatePromptDownload.setOnClickListener { onDownload(handle) }
         binding.updatePromptLater.setOnClickListener {
             onLater()
+            dialog.dismiss()
+        }
+        binding.updatePromptSkip.setOnClickListener {
+            onSkipVersion()
+            dialog.dismiss()
+        }
+        binding.updatePromptCancel.setOnClickListener { onCancelDownload(handle) }
+        binding.updatePromptBackground.setOnClickListener {
+            onBackground(handle)
+            dialog.dismiss()
+        }
+        binding.updatePromptInstallNow.setOnClickListener { onInstallNow(handle) }
+        binding.updatePromptInstallLater.setOnClickListener {
+            onInstallLater(handle)
             dialog.dismiss()
         }
 
         dialog.show()
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        val targetWidth =
+            (context.resources.displayMetrics.widthPixels * 0.56f)
+                .toInt()
+                .coerceAtMost((560 * context.resources.displayMetrics.density).toInt())
         dialog.window?.setLayout(
-            (context.resources.displayMetrics.widthPixels * 0.62f).toInt(),
-            (context.resources.displayMetrics.heightPixels * 0.60f).toInt(),
+            targetWidth,
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
         )
         binding.updatePromptDownload.requestFocus()
         return handle

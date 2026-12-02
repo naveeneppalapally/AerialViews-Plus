@@ -90,7 +90,6 @@ lint/tmp/
 *.DS_Store
 
 # Local toolchains used during development
-.jbr21-codex-work/
 .jdk-temurin21/
 
 # Local QA artifacts

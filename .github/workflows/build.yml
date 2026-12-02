@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version number (e.g. 1.0.1)'
+        description: 'Version number (e.g. 1.5.0)'
         required: true
-        default: '1.0.0'
+        default: '1.5.0'
       release_notes:
         description: 'What changed in this release'
         required: true
@@ -38,7 +38,10 @@ jobs:
             > app/aerialviews-plus-release.jks
 
       - name: Build signed release APK
-        run: ./gradlew --no-daemon :app:assembleGithubNonMinifiedRelease
+        run: |
+          ./gradlew --no-daemon :app:assembleGithubRelease \
+            -PversionName="${{ github.event.inputs.version }}" \
+            -PversionCode="$((106 + ${{ github.run_number }}))"
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/app/aerialviews-plus-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -49,7 +52,7 @@ jobs:
 
       - name: Verify APK signer fingerprint
         run: |
-          APK_PATH=$(find app/build/outputs/apk/github/nonMinifiedRelease -name '*.apk' | head -n 1)
+          APK_PATH=$(find app/build/outputs/apk/github/release -name '*.apk' | head -n 1)
           SIGNER_OWNER=$(keytool -printcert -jarfile "$APK_PATH" | sed -n 's/^Owner: //p' | head -n 1 | tr -d '\r')
           ACTUAL_SIGNER_SHA256=$(keytool -printcert -jarfile "$APK_PATH" | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d '\r')
 
@@ -82,7 +85,7 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/github/nonMinifiedRelease/*.apk \
+          cp app/build/outputs/apk/github/release/*.apk \
              dist/AerialViews-Plus-v${{ github.event.inputs.version }}.apk
 
       - name: Create update metadata

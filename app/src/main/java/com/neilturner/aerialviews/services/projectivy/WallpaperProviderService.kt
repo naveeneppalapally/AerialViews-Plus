@@ -39,7 +39,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import tv.projectivy.plugin.wallpaperprovider.api.Event
@@ -807,48 +809,51 @@ class WallpaperProviderService : Service() {
         }
 
         val repository = YouTubeFeature.repository(applicationContext)
+        val extractLimiter = Semaphore(permits = 3)
         val resolvedByIndex =
             supervisorScope {
                 candidates
                     .map { indexed ->
                         async(Dispatchers.IO) {
-                            try {
-                                val resolvedUrl =
-                                    withTimeoutOrNull(YOUTUBE_PROJECTIVY_DIRECT_RESOLVE_TIMEOUT_MS) {
-                                        resolveProjectivyYouTubeDirectUrl(
-                                            repository = repository,
-                                            media = indexed.value,
-                                        )
-                                    }
-
-                                if (resolvedUrl.isNullOrBlank()) {
-                                    null
-                                } else {
-                                    if (indexed.value.metadata.approvedSegmentId
-                                            .isNotBlank()
-                                    ) {
-                                        val curated =
-                                            com.neilturner.aerialviews.providers.curated.CuratedRepository
-                                                .get(applicationContext)
-                                        try {
-                                            val execution = curated.reserve(indexed.value)
-                                            curated.arm(execution)
-                                            curated.abandon(execution) // Host offers no reliable rendered-span callback.
-                                        } catch (_: com.neilturner.aerialviews.providers.curated.FootageUnavailable) {
-                                            return@async null
+                            extractLimiter.withPermit {
+                                try {
+                                    val resolvedUrl =
+                                        withTimeoutOrNull(YOUTUBE_PROJECTIVY_DIRECT_RESOLVE_TIMEOUT_MS) {
+                                            resolveProjectivyYouTubeDirectUrl(
+                                                repository = repository,
+                                                media = indexed.value,
+                                            )
                                         }
+
+                                    if (resolvedUrl.isNullOrBlank()) {
+                                        null
+                                    } else {
+                                        if (indexed.value.metadata.approvedSegmentId
+                                                .isNotBlank()
+                                        ) {
+                                            val curated =
+                                                com.neilturner.aerialviews.providers.curated.CuratedRepository
+                                                    .get(applicationContext)
+                                            try {
+                                                val execution = curated.reserve(indexed.value)
+                                                curated.arm(execution)
+                                                curated.abandon(execution) // Host offers no reliable rendered-span callback.
+                                            } catch (_: com.neilturner.aerialviews.providers.curated.FootageUnavailable) {
+                                                return@withPermit null
+                                            }
+                                        }
+                                        indexed.index to
+                                            indexed.value.copy(
+                                                uri = Uri.parse(resolvedUrl),
+                                                streamUrl = resolvedUrl,
+                                            )
                                     }
-                                    indexed.index to
-                                        indexed.value.copy(
-                                            uri = Uri.parse(resolvedUrl),
-                                            streamUrl = resolvedUrl,
-                                        )
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    Timber.w(error, "Failed preparing Projectivy wallpaper candidate")
+                                    null
                                 }
-                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                Timber.w(error, "Failed preparing Projectivy wallpaper candidate")
-                                null
                             }
                         }
                     }.awaitAll()

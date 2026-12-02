@@ -44,7 +44,6 @@ class YouTubeSettingsViewModel(
             CuratedRepository.get(application).historyChanges(),
             reloads,
         ).transformLatest {
-            emit(CatalogCountState.Loading)
             try {
                 emit(CatalogCountState.Ready(CuratedRepository.get(application).statistics()))
             } catch (exception: CancellationException) {
@@ -53,7 +52,7 @@ class YouTubeSettingsViewModel(
                 Timber.e(exception, "Catalog statistics unavailable")
                 emit(CatalogCountState.Failed)
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), CatalogCountState.Loading)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CatalogCountState.Loading)
 
     fun refreshNow() {
         viewModelScope.launch {

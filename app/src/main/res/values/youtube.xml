@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="sources_youtube_title">Curated YouTube videos</string>
-    <string name="sources_youtube_summary">Stream catalog segments selected by your enabled categories</string>
+    <string name="sources_youtube_title">YouTube scenic videos</string>
+    <string name="sources_youtube_summary">Hand-picked 4K scenic YouTube clips filtered by your categories</string>
     <string name="sources_mode_category_title">Playback mode</string>
     <string name="sources_mode_title">Video source mode</string>
     <string name="sources_mode_summary">Choose AerialViews only, YouTube only, or both together</string>
@@ -11,10 +11,10 @@
     <string name="youtube_quality_reset_notice">Video quality set to %1$s for this display.</string>
     <string name="youtube_quality_summary">Highest Available matches your screen. Pick a lower quality to save bandwidth on slow networks.</string>
     <string name="youtube_mix_weight_title">YouTube mix level</string>
-    <string name="youtube_mix_weight_link_summary">Current: %1$s — change this on the Sources screen</string>
+    <string name="youtube_mix_weight_link_summary">Current: %1$s (change on the Sources screen)</string>
     <string name="youtube_mix_weight_disabled_summary">Used only in AerialViews + YouTube mode</string>
     <string name="youtube_shuffle_title">Shuffle videos</string>
-    <string name="youtube_shuffle_summary">Play unwatched videos in random order and start long videos at random spots (8 min each)</string>
+    <string name="youtube_shuffle_summary">Play unwatched YouTube clips in random order</string>
     <string name="youtube_refresh_now_title">Refresh Now</string>
     <string name="youtube_refresh_now_summary">Check for a catalog update from GitHub</string>
     <string name="youtube_cache_count_title">Video library</string>

@@ -1,15 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--suppress CheckTagEmptyBody -->
 <resources>
-	<color name="update_prompt_surface_top">#F0101010</color>
-	<color name="update_prompt_surface_bottom">#F0101010</color>
-	<color name="update_prompt_surface_stroke">#22FFFFFF</color>
+	<color name="update_prompt_surface_top">#F2242424</color>
+	<color name="update_prompt_surface_bottom">#F2242424</color>
+	<color name="update_prompt_surface_stroke">#24FFFFFF</color>
+	<color name="update_prompt_notes_surface">#FF1A1A1A</color>
+	<color name="update_prompt_notes_stroke">#1AFFFFFF</color>
 	<color name="update_prompt_text_primary">#FFFFFFFF</color>
-	<color name="update_prompt_text_secondary">#AAFFFFFF</color>
-	<color name="update_prompt_text_accent">#FFFFFFFF</color>
-	<color name="update_prompt_accent_soft">#18FFFFFF</color>
-	<color name="update_prompt_button_primary">#FF1A1A1A</color>
-	<color name="update_prompt_button_primary_focused">#FF333333</color>
-	<color name="update_prompt_button_primary_pressed">#FF222222</color>
+	<color name="update_prompt_text_secondary">#B3FFFFFF</color>
+	<color name="update_prompt_text_accent">#FF80CBC4</color>
+	<color name="update_prompt_accent_soft">#1AFFFFFF</color>
+	<color name="update_prompt_button_primary">#FF80CBC4</color>
+	<color name="update_prompt_button_primary_focused">#FFA7DFD9</color>
+	<color name="update_prompt_button_primary_pressed">#FF6DBBB4</color>
+	<color name="update_prompt_button_primary_text">#FF0D1F1D</color>
+	<color name="update_prompt_danger_text">#FFFCA5A5</color>
+	<color name="update_prompt_danger_focused">#24F87171</color>
+	<color name="update_prompt_danger_stroke">#BFFCA5A5</color>
+	<color name="update_prompt_progress_track">#26FFFFFF</color>
 	<color name="update_prompt_left_surface">#F0000000</color>
 </resources>

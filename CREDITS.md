@@ -2,7 +2,7 @@
 
 ## Fork Maintainer
 
-- Maintainer: `naveeneppalapally`
+- Maintainer: Naveen Eppalapally (`naveeneppalapally`)
 - Fork repository: <https://github.com/naveeneppalapally/AerialViews-Plus>
 
 ## Original Project
@@ -14,7 +14,7 @@
 
 ## AI Assistance
 
-This fork was developed with AI-assisted implementation and editing, primarily using Codex and Claude as coding assistants under maintainer direction.
+Developed with AI coding assistance under maintainer direction.
 
 ## Third-Party Libraries
 

@@ -134,7 +134,7 @@ class ScreenController(
     private var pendingFadeInAfterTransition = false
     private var forcedMuteVideo = false
     private var userMutedVideo = !GeneralPrefs.playsVideoAudio
-    private val cacheRepository = PlaylistCacheRepository(context)
+    private val cacheRepository = PlaylistCacheRepository(context.applicationContext ?: context)
     private val playlistCacheActive: Boolean
         get() = GeneralPrefs.playlistCache && !com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs.enabled
     private lateinit var videoViewBinding: VideoViewBinding
@@ -1182,6 +1182,7 @@ class ScreenController(
         val videoParent = videoViewBinding.root.parent as? ViewGroup
         videoParent?.removeView(videoViewBinding.root)
         imagePlayer.release()
+        NotificationHelper.clear()
         KtorServer.stop()
         nowPlayingService?.stop()
         sonosService?.stop()

@@ -81,6 +81,10 @@ object NotificationHelper {
         handler.postDelayed(dismissRunnable!!, duration)
     }
 
+    fun clear() {
+        removeCurrentNotification()
+    }
+
     private fun removeCurrentNotification() {
         dismissRunnable?.let { handler.removeCallbacks(it) }
         currentTextView?.let { textView ->

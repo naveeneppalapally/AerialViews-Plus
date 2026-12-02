@@ -9,7 +9,15 @@ import com.neilturner.aerialviews.models.enums.DateType
 import com.neilturner.aerialviews.ui.helpers.DateHelper
 
 class DateOverlay : AppCompatTextView {
-    private var refreshDateHandler: (() -> Unit)? = null
+    private var isActive = false
+    private val refreshRunnable: Runnable =
+        object : Runnable {
+            override fun run() {
+                if (!isActive) return
+                text = DateHelper.formatDate(context, type, custom)
+                postDelayed(this, 1000)
+            }
+        }
     private var type = DateType.COMPACT
     private var custom = ""
 
@@ -23,8 +31,8 @@ class DateOverlay : AppCompatTextView {
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        refreshDateHandler = null
-        removeCallbacks(null)
+        isActive = false
+        removeCallbacks(refreshRunnable)
     }
 
     fun updateFormat(
@@ -42,14 +50,8 @@ class DateOverlay : AppCompatTextView {
     }
 
     private fun refreshDate() {
-        refreshDateHandler = {
-            this.text = DateHelper.formatDate(context, type, custom)
-            this.postDelayed({
-                refreshDateHandler?.let { it() }
-            }, 1000)
-        }
-        this.postDelayed({
-            refreshDateHandler?.let { it() }
-        }, 1000)
+        isActive = true
+        removeCallbacks(refreshRunnable)
+        postDelayed(refreshRunnable, 1000)
     }
 }

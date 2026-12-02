@@ -707,11 +707,12 @@ class VideoPlayerView
         // one more chance on its own rather than skipping it entirely
         private fun retryWithoutSeparateAudio(): Boolean {
             val media = state.currentMedia ?: return false
-            if (separateAudioFailed || media.audioUri == null || !GeneralPrefs.playsVideoAudio) {
+            val hasSeparateAudio = media.audioUri != null || media.audioStreamUrl.isNotBlank()
+            if (separateAudioFailed || !hasSeparateAudio || !GeneralPrefs.playsVideoAudio) {
                 return false
             }
 
-            Timber.w("Playback failed with a separate audio stream, retrying video only: ${media.audioUri}")
+            Timber.w("Playback failed with a separate audio stream, retrying video only: ${media.audioUri ?: media.audioStreamUrl}")
             separateAudioFailed = true
             state.prepared = false
             state.loopCount = 0

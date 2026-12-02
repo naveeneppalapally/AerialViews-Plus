@@ -44,6 +44,8 @@ class CuratedRepository internal constructor(
     private val owner = UUID.randomUUID().toString()
     private val importLock = Mutex()
     private var importedIdentity: String? = null
+    private var lastCatalogRef: ApprovedCatalog? = null
+    private var lastCatalogIdentity: String? = null
 
     fun historyChanges() = merge(dao.observeExecutions().map { Unit }, dao.observeWatched().map { Unit })
 
@@ -294,7 +296,19 @@ class CuratedRepository internal constructor(
     private suspend fun importCatalog() {
         importLock.withLock {
             val catalog = catalogLoader()
-            val identity = ApprovedCatalog.sha256(catalog.toString().toByteArray())
+            val identity =
+                if (catalog === lastCatalogRef && lastCatalogIdentity != null) {
+                    lastCatalogIdentity!!
+                } else {
+                    val computed =
+                        cachedProductionCatalog
+                            ?.takeIf { it.catalog === catalog }
+                            ?.identity
+                            ?: ApprovedCatalog.sha256(catalog.toString().toByteArray())
+                    lastCatalogRef = catalog
+                    lastCatalogIdentity = computed
+                    computed
+                }
             if (identity != importedIdentity || (catalog.sources.isNotEmpty() && dao.source(catalog.sources.first().sourceId) == null)) {
                 importRows(catalog)
                 importedIdentity = identity
@@ -642,6 +656,15 @@ class CuratedRepository internal constructor(
     companion object {
         private const val PRELOADED_STREAM_TTL_MS = 3 * 60 * 60_000L
 
+        private class CachedProductionCatalog(
+            val manifestBytes: ByteArray,
+            val catalog: ApprovedCatalog,
+            val identity: String,
+        )
+
+        @Volatile
+        private var cachedProductionCatalog: CachedProductionCatalog? = null
+
         @Volatile
         private var instance: CuratedRepository? = null
 
@@ -675,16 +698,26 @@ class CuratedRepository internal constructor(
 
         private fun loadCatalogFromContext(context: Context): ApprovedCatalog =
             synchronized(RemoteCatalogUpdater.CATALOG_FILE_LOCK) {
-                RemoteCatalogUpdater.reconcileBundledCatalogUpgrade(context)
                 val local = File(context.filesDir, "youtube_catalog")
                 val installedManifest = File(local, "current.json")
+                if (installedManifest.exists()) {
+                    RemoteCatalogUpdater.reconcileBundledCatalogUpgrade(context)
+                }
                 val read: (String) -> ByteArray =
                     if (installedManifest.exists()) {
                         { path -> File(local, path).readBytes() }
                     } else {
                         { path -> context.assets.open("youtube_catalog/$path").use { it.readBytes() } }
                     }
-                YouTubeCatalog.readGeneration(read("current.json"), read)
+                val manifestBytes = read("current.json")
+                val existing = cachedProductionCatalog
+                if (existing != null && existing.manifestBytes.contentEquals(manifestBytes)) {
+                    return existing.catalog
+                }
+                val parsed = YouTubeCatalog.readGeneration(manifestBytes, read)
+                val identity = ApprovedCatalog.sha256(parsed.toString().toByteArray())
+                cachedProductionCatalog = CachedProductionCatalog(manifestBytes, parsed, identity)
+                parsed
             }
 
         private suspend fun loadLegacySeenFromContext(context: Context): List<String> =

@@ -1,6 +1,27 @@
-# NewPipe Extractor (reflection-heavy stream extraction, must survive minification)
--keep class org.schabi.newpipe.** { *; }
--dontwarn org.schabi.newpipe.**
+# NewPipe calls Rhino directly. Keep the JS entry points and let R8 trace the extractor.
+-keep class org.schabi.newpipe.extractor.utils.JavaScript {
+    public static void compileOrThrow(java.lang.String);
+    public static java.lang.String run(java.lang.String, java.lang.String, java.lang.String[]);
+}
+
+# Rhino resolves its VM bridge, interpreter and RegExp implementation by class name.
+-keep class org.mozilla.javascript.jdk18.VMBridge_jdk18 { public <init>(); }
+-keep class org.mozilla.javascript.Interpreter { public <init>(); }
+-keep class org.mozilla.javascript.regexp.RegExpImpl { public <init>(); }
+
+# initSafeStandardObjects installs these built-ins lazily through ScriptableObject.defineClass.
+# ScriptRuntime looks up the types used in reflective method signatures by name.
+-keep class org.mozilla.javascript.Context
+-keep class org.mozilla.javascript.ContextFactory
+-keep interface org.mozilla.javascript.Function
+-keep interface org.mozilla.javascript.Scriptable
+-keep class org.mozilla.javascript.ScriptableObject
+-keepclasseswithmembers class org.mozilla.javascript.typedarrays.Native* {
+    public static void init(org.mozilla.javascript.Context, org.mozilla.javascript.Scriptable, boolean);
+}
+-keep class org.mozilla.javascript.NativeContinuation {
+    public static void init(org.mozilla.javascript.Context, org.mozilla.javascript.Scriptable, boolean);
+}
 
 # Rhino JS engine (NewPipe transitive dep): references desktop-only
 # java.beans APIs that are never loaded on Android. R8-prescribed dontwarns.
@@ -9,3 +30,6 @@
 -dontwarn java.beans.IntrospectionException
 -dontwarn java.beans.Introspector
 -dontwarn java.beans.PropertyDescriptor
+
+# rhino-engine advertises this desktop service. NewPipe calls Rhino directly on Android.
+-dontwarn javax.script.ScriptEngineFactory

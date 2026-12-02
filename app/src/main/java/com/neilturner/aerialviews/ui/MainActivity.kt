@@ -6,10 +6,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
@@ -24,7 +30,10 @@ import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.ui.screensaver.TestActivity
 import com.neilturner.aerialviews.ui.settings.ImportExportFragment
 import com.neilturner.aerialviews.utils.HomeUpdatePromptHelper
+import com.neilturner.aerialviews.utils.UpdateCheckResult
 import com.neilturner.aerialviews.utils.UpdateCheckerHelper
+import com.neilturner.aerialviews.utils.UpdateDownloadSnapshot
+import com.neilturner.aerialviews.utils.UpdateDownloadStatus
 import com.neilturner.aerialviews.utils.UpdateInfo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +53,8 @@ class MainActivity :
     private var isDownloadReceiverRegistered = false
     private var bannerDismissJob: Job? = null
     private var downloadProgressJob: Job? = null
+    private var activeUpdateDialogHandle: HomeUpdatePromptHelper.UpdateDialogHandle? = null
+    private var activeBannerView: View? = null
 
     private val downloadReceiver =
         object : BroadcastReceiver() {
@@ -52,15 +63,8 @@ class MainActivity :
                 intent: Intent,
             ) {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                if (id != updateDownloadId) return
-
-                val didLaunchInstaller = UpdateCheckerHelper.installDownloadedApk(this@MainActivity, updateDownloadId)
-                if (!didLaunchInstaller) {
-                    lifecycleScope.launch {
-                        ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
-                    }
-                }
-                updateDownloadId = -1L
+                if (id <= 0L || id != updateDownloadId) return
+                handleCompletedDownload(id)
             }
         }
 
@@ -105,6 +109,7 @@ class MainActivity :
     override fun onResume() {
         super.onResume()
         registerDownloadReceiver()
+        syncActiveDownloadOnResume()
         lifecycleScope.launch {
             val shouldShowStartupPrompt = handleCustomLaunching()
             if (shouldShowStartupPrompt) {
@@ -115,7 +120,53 @@ class MainActivity :
 
     override fun onPause() {
         super.onPause()
+        downloadProgressJob?.cancel()
+        downloadProgressJob = null
         unregisterDownloadReceiver()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && binding.updateBannerSlot.isVisible) {
+            val focused = currentFocus
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (focused == null || isDescendantOf(focused, binding.container)) {
+                        val target = binding.updateBannerSlot.findViewById<View>(R.id.update_banner_details)
+                        if (target != null && target.isVisible && target.isEnabled && target.requestFocus()) {
+                            return true
+                        }
+                    }
+                }
+
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val leftButton = binding.updateBannerSlot.findViewById<View>(R.id.update_banner_details)
+                    if (focused === leftButton) {
+                        binding.container.requestFocus()
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (focused != null && isDescendantOf(focused, binding.updateBannerSlot)) {
+                        binding.container.requestFocus()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isDescendantOf(
+        child: View,
+        parent: ViewGroup,
+    ): Boolean {
+        var current: Any? = child
+        while (current is View) {
+            if (current === parent) return true
+            current = current.parent
+        }
+        return false
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -164,75 +215,66 @@ class MainActivity :
         return true
     }
 
-    fun startAppUpdateDownload(updateInfo: UpdateInfo) {
-        runCatching {
-            updateDownloadId = UpdateCheckerHelper.enqueueDownload(this, updateInfo)
-        }.onSuccess {
-            lifecycleScope.launch {
-                ToastHelper.show(
-                    this@MainActivity,
-                    getString(R.string.home_update_download_started, updateInfo.tagName.removePrefix("v")),
-                )
-            }
-        }.onFailure { exception ->
-            Timber.e(exception, "UpdateChecker: failed to enqueue home-screen update download")
-            lifecycleScope.launch {
-                ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
+    fun openUpdateFromAbout(fallbackReleaseUrl: String) {
+        val activeInfo = UpdateCheckerHelper.activeUpdateInfo()
+        if (activeInfo != null) {
+            openUpdateDetails(activeInfo)
+            return
+        }
+        lifecycleScope.launch {
+            when (val result = UpdateCheckerHelper.checkForUpdate(BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.Available -> {
+                    openUpdateDetails(result.updateInfo)
+                }
+
+                else -> {
+                    val uri = android.net.Uri.parse(fallbackReleaseUrl.ifBlank { UpdateCheckerHelper.RELEASES_LATEST_FALLBACK_URL })
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                        .onFailure { ToastHelper.show(this@MainActivity, R.string.about_update_open_error) }
+                }
             }
         }
     }
 
     /**
-     * Option B ambient banner: non-modal, bottom-right, auto-dismisses after
-     * [UPDATE_BANNER_TIMEOUT_MS] without writing the dismissed tag (an
-     * untouched banner re-appears next launch). Details opens the C4 dialog.
+     * Startup banner: non-modal, bottom-right, auto-dismisses after
+     * [UPDATE_BANNER_TIMEOUT_MS] without persisting dismissal. DPAD_RIGHT moves focus to it.
      */
     fun showUpdateBanner(updateInfo: UpdateInfo) {
-        val slot = binding.updateBannerSlot
-        slot.removeAllViews()
-        val banner =
-            layoutInflater.inflate(
-                com.neilturner.aerialviews.R.layout.update_banner,
-                slot,
-                false,
-            )
-        banner
-            .findViewById<android.widget.TextView>(
-                com.neilturner.aerialviews.R.id.update_banner_title,
-            ).text =
-            getString(
-                R.string.home_update_banner_title,
-                updateInfo.tagName.removePrefix("v"),
-            )
-        banner
-            .findViewById<android.widget.TextView>(
-                com.neilturner.aerialviews.R.id.update_banner_subtitle,
-            ).text = getString(R.string.home_update_banner_subtitle)
-        banner
-            .findViewById<android.widget.Button>(
-                com.neilturner.aerialviews.R.id.update_banner_details,
-            ).apply {
-                text = getString(R.string.home_update_details)
-                setOnClickListener {
-                    dismissUpdateBanner()
-                    openUpdateDetails(updateInfo)
-                }
-            }
-        banner
-            .findViewById<android.widget.Button>(
-                com.neilturner.aerialviews.R.id.update_banner_dismiss,
-            ).apply {
-                text = getString(R.string.home_update_dismiss)
-                setOnClickListener {
-                    UpdatePrefs.homeUpdatePromptDismissedTag = updateInfo.tagName
-                    dismissUpdateBanner()
-                }
-            }
-        slot.addView(banner)
-        slot.visibility = android.view.View.VISIBLE
-        // Deliberately no requestFocus(): the banner must never steal
-        // d-pad focus from whatever the user is doing.
+        if (UpdatePrefs.activeUpdateDownloadId > 0L) {
+            return
+        }
         bannerDismissJob?.cancel()
+        val banner = inflateCornerCard()
+        val cleanNew = updateInfo.tagName.removePrefix("v")
+        val cleanCurrent = BuildConfig.VERSION_NAME.removePrefix("v")
+
+        banner.findViewById<TextView>(R.id.update_banner_title).text =
+            getString(R.string.home_update_banner_title, cleanNew)
+        banner.findViewById<TextView>(R.id.update_banner_subtitle).apply {
+            visibility = View.VISIBLE
+            text = getString(R.string.home_update_banner_subtitle, cleanCurrent)
+        }
+        banner.findViewById<View>(R.id.update_banner_pct).visibility = View.GONE
+        banner.findViewById<View>(R.id.update_banner_progress).visibility = View.GONE
+
+        banner.findViewById<android.widget.Button>(R.id.update_banner_details).apply {
+            text = getString(R.string.home_update_details)
+            setOnClickListener {
+                dismissUpdateBanner()
+                openUpdateDetails(updateInfo)
+            }
+        }
+        banner.findViewById<android.widget.Button>(R.id.update_banner_dismiss).apply {
+            visibility = View.VISIBLE
+            text = getString(R.string.home_update_dismiss)
+            setOnClickListener {
+                UpdatePrefs.homeUpdatePromptDismissedTag = updateInfo.tagName
+                dismissUpdateBanner()
+            }
+        }
+
+        // Deliberately no requestFocus(): never steal d-pad focus on startup.
         bannerDismissJob =
             lifecycleScope.launch {
                 delay(UPDATE_BANNER_TIMEOUT_MS)
@@ -240,81 +282,267 @@ class MainActivity :
             }
     }
 
-    fun openUpdateDetails(updateInfo: UpdateInfo) {
-        HomeUpdatePromptHelper.show(
-            context = this,
-            currentVersion = com.neilturner.aerialviews.BuildConfig.VERSION_NAME,
-            updateInfo = updateInfo,
-            onDownload = { handle ->
-                UpdatePrefs.homeUpdatePromptDismissedTag = ""
-                val downloadId =
-                    runCatching {
-                        UpdateCheckerHelper.enqueueDownload(this, updateInfo)
-                    }.getOrElse { exception ->
-                        Timber.e(exception, "UpdateChecker: failed to enqueue home-screen update download")
-                        handle.showFailed()
-                        lifecycleScope.launch {
-                            ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
-                        }
-                        return@show
-                    }
-                updateDownloadId = downloadId
-                handle.showDownloading()
-                downloadProgressJob?.cancel()
-                downloadProgressJob =
-                    lifecycleScope.launch {
-                        pollDownloadProgress(downloadId, handle)
-                    }
-                handle.dialog.setOnDismissListener {
-                    downloadProgressJob?.cancel()
-                }
-            },
-            onLater = {
-                UpdatePrefs.homeUpdatePromptDismissedTag = updateInfo.tagName
-            },
-        )
-    }
-
-    private suspend fun pollDownloadProgress(
-        downloadId: Long,
-        handle: HomeUpdatePromptHelper.UpdateDialogHandle,
+    private fun showBackgroundDownloadPill(
+        updateInfo: UpdateInfo,
+        snapshot: UpdateDownloadSnapshot,
     ) {
-        val downloadManager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val query = DownloadManager.Query().setFilterById(downloadId)
-            val (status, downloaded, total) =
-                runCatching {
-                    downloadManager.query(query)?.use { cursor ->
-                        if (!cursor.moveToFirst()) return@use null
-                        Triple(
-                            cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
-                            cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                            cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
-                        )
-                    }
-                }.getOrNull() ?: break
-            when (status) {
-                DownloadManager.STATUS_SUCCESSFUL -> {
-                    // The download receiver launches the installer; the
-                    // dialog just reports arrival.
-                    handle.showDownloaded()
-                    break
-                }
+        bannerDismissJob?.cancel()
+        val pill = activeBannerView ?: inflateCornerCard()
+        val cleanNew = updateInfo.tagName.removePrefix("v")
+        val titleView = pill.findViewById<TextView>(R.id.update_banner_title)
+        val subtitleView = pill.findViewById<TextView>(R.id.update_banner_subtitle)
+        val pctView = pill.findViewById<TextView>(R.id.update_banner_pct)
+        val progressBar = pill.findViewById<ProgressBar>(R.id.update_banner_progress)
+        val primaryButton = pill.findViewById<android.widget.Button>(R.id.update_banner_details)
+        val secondaryButton = pill.findViewById<android.widget.Button>(R.id.update_banner_dismiss)
 
-                DownloadManager.STATUS_FAILED -> {
-                    handle.showFailed()
+        subtitleView.visibility = View.GONE
+        progressBar.visibility = View.VISIBLE
+
+        if (snapshot.status == UpdateDownloadStatus.SUCCESSFUL) {
+            titleView.text = getString(R.string.home_update_pill_ready, cleanNew)
+            pctView.visibility = View.VISIBLE
+            pctView.text = getString(R.string.home_update_downloading_pct, 100)
+            progressBar.progress = 100
+            primaryButton.text = getString(R.string.home_update_pill_install)
+            primaryButton.setOnClickListener {
+                val activeId = UpdatePrefs.activeUpdateDownloadId
+                if (activeId > 0L && !UpdateCheckerHelper.installDownloadedApk(this, activeId)) {
                     lifecycleScope.launch {
                         ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
                     }
-                    break
+                }
+            }
+            secondaryButton.visibility = View.VISIBLE
+            secondaryButton.text = getString(R.string.home_update_pill_details)
+            secondaryButton.setOnClickListener { openUpdateDetails(updateInfo) }
+        } else {
+            titleView.text = getString(R.string.home_update_pill_downloading, cleanNew)
+            pctView.visibility = View.VISIBLE
+            pctView.text = getString(R.string.home_update_downloading_pct, snapshot.percent)
+            progressBar.progress = snapshot.percent
+            primaryButton.text = getString(R.string.home_update_pill_details)
+            primaryButton.setOnClickListener { openUpdateDetails(updateInfo) }
+            secondaryButton.visibility = View.VISIBLE
+            secondaryButton.text = getString(R.string.home_update_pill_cancel)
+            secondaryButton.setOnClickListener { cancelActiveUpdateDownload() }
+        }
+    }
+
+    private fun inflateCornerCard(): View {
+        val slot = binding.updateBannerSlot
+        slot.removeAllViews()
+        val view = layoutInflater.inflate(R.layout.update_banner, slot, false)
+        slot.addView(view)
+        slot.visibility = View.VISIBLE
+        activeBannerView = view
+        return view
+    }
+
+    fun openUpdateDetails(updateInfo: UpdateInfo) {
+        activeUpdateDialogHandle?.dialog?.dismiss()
+        dismissUpdateBanner()
+
+        val handle =
+            HomeUpdatePromptHelper.show(
+                context = this,
+                currentVersion = BuildConfig.VERSION_NAME,
+                updateInfo = updateInfo,
+                onDownload = { dlgHandle ->
+                    UpdatePrefs.homeUpdatePromptDismissedTag = ""
+                    val downloadId =
+                        runCatching {
+                            UpdateCheckerHelper.enqueueDownload(this, updateInfo)
+                        }.getOrElse { exception ->
+                            Timber.e(exception, "UpdateChecker: failed to enqueue home-screen update download")
+                            dlgHandle.showFailed()
+                            lifecycleScope.launch {
+                                ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
+                            }
+                            return@show
+                        }
+                    updateDownloadId = downloadId
+                    dlgHandle.showDownloading(0)
+                    startPollingDownload(downloadId, updateInfo)
+                },
+                onLater = {
+                    // Closing before download simply hides dialog without nagging again right away.
+                },
+                onSkipVersion = {
+                    UpdatePrefs.homeUpdatePromptDismissedTag = updateInfo.tagName
+                },
+                onCancelDownload = { dlgHandle ->
+                    cancelActiveUpdateDownload()
+                    dlgHandle.showIdle()
+                },
+                onBackground = {
+                    val snapshot = UpdateCheckerHelper.queryDownloadProgress(this, UpdatePrefs.activeUpdateDownloadId)
+                    if (snapshot.status == UpdateDownloadStatus.RUNNING || snapshot.status == UpdateDownloadStatus.SUCCESSFUL) {
+                        showBackgroundDownloadPill(updateInfo, snapshot)
+                    }
+                    lifecycleScope.launch {
+                        ToastHelper.show(
+                            this@MainActivity,
+                            getString(R.string.home_update_download_started, updateInfo.tagName.removePrefix("v")),
+                        )
+                    }
+                },
+                onInstallNow = {
+                    val activeId = UpdatePrefs.activeUpdateDownloadId
+                    if (activeId > 0L && !UpdateCheckerHelper.installDownloadedApk(this, activeId)) {
+                        lifecycleScope.launch {
+                            ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
+                        }
+                    }
+                },
+                onInstallLater = {
+                    val activeId = UpdatePrefs.activeUpdateDownloadId
+                    val snapshot = UpdateCheckerHelper.queryDownloadProgress(this, activeId)
+                    if (snapshot.status == UpdateDownloadStatus.SUCCESSFUL) {
+                        showBackgroundDownloadPill(updateInfo, snapshot)
+                    }
+                },
+            )
+
+        activeUpdateDialogHandle = handle
+        handle.dialog.setOnDismissListener {
+            if (activeUpdateDialogHandle === handle) {
+                activeUpdateDialogHandle = null
+            }
+        }
+
+        // Sync dialog state with any active or already-finished download for this release.
+        val activeId = UpdatePrefs.activeUpdateDownloadId
+        if (activeId > 0L && UpdateCheckerHelper.isSameVersion(UpdatePrefs.activeUpdateTagName, updateInfo.tagName)) {
+            updateDownloadId = activeId
+            val snapshot = UpdateCheckerHelper.queryDownloadProgress(this, activeId)
+            when (snapshot.status) {
+                UpdateDownloadStatus.RUNNING -> {
+                    handle.showDownloading(snapshot.percent)
+                    startPollingDownload(activeId, updateInfo)
                 }
 
-                else -> {
-                    if (total > 0) {
-                        handle.setProgress(((downloaded * 100) / total).toInt())
+                UpdateDownloadStatus.SUCCESSFUL -> {
+                    handle.showReady()
+                }
+
+                UpdateDownloadStatus.FAILED,
+                UpdateDownloadStatus.NONE,
+                -> {
+                    UpdateCheckerHelper.clearActiveDownload()
+                    updateDownloadId = -1L
+                    handle.showIdle()
+                }
+            }
+        }
+    }
+
+    private fun cancelActiveUpdateDownload() {
+        downloadProgressJob?.cancel()
+        downloadProgressJob = null
+        val activeId = UpdatePrefs.activeUpdateDownloadId.takeIf { it > 0L } ?: updateDownloadId
+        UpdateCheckerHelper.cancelDownload(this, activeId)
+        updateDownloadId = -1L
+        dismissUpdateBanner()
+        lifecycleScope.launch {
+            ToastHelper.show(this@MainActivity, R.string.home_update_download_cancelled)
+        }
+    }
+
+    private fun syncActiveDownloadOnResume() {
+        val activeId = UpdatePrefs.activeUpdateDownloadId
+        val activeInfo = UpdateCheckerHelper.activeUpdateInfo()
+        if (activeId <= 0L || activeInfo == null) {
+            updateDownloadId = -1L
+            return
+        }
+        if (!UpdateCheckerHelper.isNewerVersion(activeInfo.tagName, BuildConfig.VERSION_NAME)) {
+            UpdateCheckerHelper.clearActiveDownload()
+            updateDownloadId = -1L
+            dismissUpdateBanner()
+            return
+        }
+        updateDownloadId = activeId
+        val snapshot = UpdateCheckerHelper.queryDownloadProgress(this, activeId)
+        when (snapshot.status) {
+            UpdateDownloadStatus.RUNNING -> {
+                if (activeUpdateDialogHandle == null) {
+                    showBackgroundDownloadPill(activeInfo, snapshot)
+                }
+                startPollingDownload(activeId, activeInfo)
+            }
+
+            UpdateDownloadStatus.SUCCESSFUL -> {
+                activeUpdateDialogHandle?.showReady() ?: showBackgroundDownloadPill(activeInfo, snapshot)
+                if (UpdatePrefs.installerLaunchedForDownloadId != activeId) {
+                    UpdateCheckerHelper.installDownloadedApk(this, activeId)
+                }
+            }
+
+            UpdateDownloadStatus.FAILED,
+            UpdateDownloadStatus.NONE,
+            -> {
+                UpdateCheckerHelper.clearActiveDownload()
+                updateDownloadId = -1L
+                dismissUpdateBanner()
+            }
+        }
+    }
+
+    private fun startPollingDownload(
+        downloadId: Long,
+        updateInfo: UpdateInfo,
+    ) {
+        downloadProgressJob?.cancel()
+        downloadProgressJob =
+            lifecycleScope.launch {
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val snapshot = UpdateCheckerHelper.queryDownloadProgress(this@MainActivity, downloadId)
+                    when (snapshot.status) {
+                        UpdateDownloadStatus.SUCCESSFUL -> {
+                            handleCompletedDownload(downloadId, updateInfo)
+                            break
+                        }
+
+                        UpdateDownloadStatus.FAILED,
+                        UpdateDownloadStatus.NONE,
+                        -> {
+                            UpdateCheckerHelper.clearActiveDownload()
+                            updateDownloadId = -1L
+                            activeUpdateDialogHandle?.showFailed()
+                            dismissUpdateBanner()
+                            ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
+                            break
+                        }
+
+                        UpdateDownloadStatus.RUNNING -> {
+                            activeUpdateDialogHandle?.setProgress(snapshot.percent)
+                            if (activeUpdateDialogHandle == null && binding.updateBannerSlot.isVisible) {
+                                showBackgroundDownloadPill(updateInfo, snapshot)
+                            }
+                            delay(DOWNLOAD_PROGRESS_POLL_MS)
+                        }
                     }
-                    delay(DOWNLOAD_PROGRESS_POLL_MS)
+                }
+            }
+    }
+
+    private fun handleCompletedDownload(
+        downloadId: Long,
+        updateInfo: UpdateInfo? = UpdateCheckerHelper.activeUpdateInfo(),
+    ) {
+        downloadProgressJob?.cancel()
+        downloadProgressJob = null
+        activeUpdateDialogHandle?.showReady()
+        if (activeUpdateDialogHandle == null && updateInfo != null) {
+            showBackgroundDownloadPill(updateInfo, UpdateDownloadSnapshot(UpdateDownloadStatus.SUCCESSFUL, 100))
+        }
+        if (UpdatePrefs.installerLaunchedForDownloadId != downloadId) {
+            val didLaunchInstaller = UpdateCheckerHelper.installDownloadedApk(this, downloadId)
+            if (!didLaunchInstaller) {
+                lifecycleScope.launch {
+                    ToastHelper.show(this@MainActivity, R.string.home_update_download_failed)
                 }
             }
         }
@@ -322,8 +550,10 @@ class MainActivity :
 
     private fun dismissUpdateBanner() {
         bannerDismissJob?.cancel()
+        bannerDismissJob = null
+        activeBannerView = null
         binding.updateBannerSlot.removeAllViews()
-        binding.updateBannerSlot.visibility = android.view.View.GONE
+        binding.updateBannerSlot.visibility = View.GONE
     }
 
     private fun maybeShowStartupUpdatePrompt() {

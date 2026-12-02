@@ -74,6 +74,7 @@ class ProgressBar : View {
         }
 
         val newWidth = (position.toFloat() / length.toFloat()) * parentWidth
+        animator?.cancel()
         animator =
             ValueAnimator.ofInt(newWidth.toInt(), parentWidth).apply {
                 duration = length

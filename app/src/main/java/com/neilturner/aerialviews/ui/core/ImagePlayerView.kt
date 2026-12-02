@@ -119,6 +119,9 @@ class ImagePlayerView : FrameLayout {
         loadJob = null
         currentDisposable?.dispose()
         currentDisposable = null
+        setForegroundDrawable(null)
+        blurHelper.cancel()
+        imageLoader.shutdown()
         ioJob.cancel()
         mainJob.cancel()
         removeCallbacks(finishedRunnable)

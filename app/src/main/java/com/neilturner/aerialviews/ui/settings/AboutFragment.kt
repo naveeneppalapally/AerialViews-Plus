@@ -10,10 +10,14 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import com.neilturner.aerialviews.BuildConfig
 import com.neilturner.aerialviews.R
+import com.neilturner.aerialviews.models.prefs.UpdatePrefs
+import com.neilturner.aerialviews.ui.MainActivity
 import com.neilturner.aerialviews.ui.controls.MenuStateFragment
 import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.utils.AppUpdateHelper
 import com.neilturner.aerialviews.utils.FirebaseHelper
+import com.neilturner.aerialviews.utils.UpdateCheckerHelper
+import com.neilturner.aerialviews.utils.UpdateDownloadStatus
 import com.neilturner.aerialviews.utils.getPackageInfoCompat
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -64,8 +68,21 @@ class AboutFragment : MenuStateFragment() {
 
     private fun configureUpdatePreference() {
         findPreference<Preference>("about_update")?.setOnPreferenceClickListener {
-            if (updateStatus.updateAvailable) {
-                openReleasePage(updateStatus.releaseUrl)
+            val activeInfo = UpdateCheckerHelper.activeUpdateInfo()
+            val activeId = UpdatePrefs.activeUpdateDownloadId
+            val activeRunningOrReady =
+                activeInfo != null &&
+                    activeId > 0L &&
+                    UpdateCheckerHelper.queryDownloadProgress(requireContext(), activeId).status.let { status ->
+                        status == UpdateDownloadStatus.RUNNING || status == UpdateDownloadStatus.SUCCESSFUL
+                    }
+            if (activeRunningOrReady || updateStatus.updateAvailable) {
+                val mainActivity = activity as? MainActivity
+                if (mainActivity != null) {
+                    mainActivity.openUpdateFromAbout(updateStatus.releaseUrl)
+                } else {
+                    openReleasePage(updateStatus.releaseUrl)
+                }
             } else {
                 refreshUpdateStatus(force = true)
             }
@@ -125,6 +142,31 @@ class AboutFragment : MenuStateFragment() {
         updatePreference.isVisible = supported
         if (!supported) {
             return
+        }
+
+        val activeId = UpdatePrefs.activeUpdateDownloadId
+        val activeInfo = UpdateCheckerHelper.activeUpdateInfo()
+        if (activeId > 0L && activeInfo != null) {
+            val cleanActiveTag = activeInfo.tagName.removePrefix("v")
+            val snapshot = UpdateCheckerHelper.queryDownloadProgress(requireContext(), activeId)
+            when (snapshot.status) {
+                UpdateDownloadStatus.SUCCESSFUL -> {
+                    updatePreference.title = getString(R.string.about_update_ready_title, cleanActiveTag)
+                    updatePreference.summary = getString(R.string.about_update_ready_summary)
+                    return
+                }
+
+                UpdateDownloadStatus.RUNNING -> {
+                    updatePreference.title = getString(R.string.about_update_downloading_title)
+                    updatePreference.summary =
+                        getString(R.string.about_update_downloading_summary, cleanActiveTag, snapshot.percent)
+                    return
+                }
+
+                else -> {
+                    Unit
+                }
+            }
         }
 
         when {

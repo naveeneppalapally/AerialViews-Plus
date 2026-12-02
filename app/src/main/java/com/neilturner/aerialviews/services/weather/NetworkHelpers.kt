@@ -22,13 +22,14 @@ object NetworkHelpers {
     fun isNetworkAvailable(context: Context): Boolean = NetworkHelper.isNetworkAvailable(context)
 
     fun buildOkHttpClient(context: Context): OkHttpClient {
-        val cache = Cache(File(context.cacheDir, "weather_cache"), CACHESIZE)
+        val appContext = context.applicationContext ?: context
+        val cache = Cache(File(appContext.cacheDir, "weather_cache"), CACHESIZE)
         return OkHttpClient
             .Builder()
             .cache(cache)
             // .addInterceptor(logging)
             .addInterceptor(cacheStatusInterceptor)
-            .addInterceptor(offlineCacheInterceptor(context))
+            .addInterceptor(offlineCacheInterceptor(appContext))
             .addNetworkInterceptor(onlineCacheInterceptor())
             .connectTimeout(TIMEOUT, timeoutUnits)
             .readTimeout(TIMEOUT, timeoutUnits)

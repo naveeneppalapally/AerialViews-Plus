@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import com.neilturner.aerialviews.models.prefs.UpdatePrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -15,6 +16,18 @@ data class UpdateInfo(
     val tagName: String,
     val downloadUrl: String,
     val releaseNotes: String = "",
+)
+
+enum class UpdateDownloadStatus {
+    NONE,
+    RUNNING,
+    SUCCESSFUL,
+    FAILED,
+}
+
+data class UpdateDownloadSnapshot(
+    val status: UpdateDownloadStatus,
+    val percent: Int,
 )
 
 sealed interface UpdateCheckResult {
@@ -31,6 +44,7 @@ object UpdateCheckerHelper {
     private const val GITHUB_REPO = "naveeneppalapally/AerialViews-Plus"
     private const val GITHUB_API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
     private const val GITHUB_LATEST_URL = "https://github.com/$GITHUB_REPO/releases/latest"
+    const val RELEASES_LATEST_FALLBACK_URL = "https://github.com/$GITHUB_REPO/releases"
     private const val GITHUB_DOWNLOAD_URL = "https://github.com/$GITHUB_REPO/releases/download"
     private const val UPDATE_METADATA_FILE = "update-metadata.json"
 
@@ -165,13 +179,97 @@ object UpdateCheckerHelper {
         val request =
             DownloadManager
                 .Request(Uri.parse(updateInfo.downloadUrl))
-                .setTitle("AerialViews ${updateInfo.tagName}")
+                .setTitle("AerialViews+ ${updateInfo.tagName}")
                 .setDescription("Downloading update…")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 .setMimeType("application/vnd.android.package-archive")
         val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        return downloadManager.enqueue(request)
+        val downloadId = downloadManager.enqueue(request)
+        saveActiveDownload(downloadId, updateInfo)
+        return downloadId
+    }
+
+    fun queryDownloadProgress(
+        context: Context,
+        downloadId: Long,
+    ): UpdateDownloadSnapshot {
+        if (downloadId <= 0L) {
+            return UpdateDownloadSnapshot(UpdateDownloadStatus.NONE, 0)
+        }
+        val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val query = DownloadManager.Query().setFilterById(downloadId)
+        return runCatching {
+            downloadManager.query(query)?.use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    return@use UpdateDownloadSnapshot(UpdateDownloadStatus.NONE, 0)
+                }
+                val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                when (status) {
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        UpdateDownloadSnapshot(UpdateDownloadStatus.SUCCESSFUL, 100)
+                    }
+
+                    DownloadManager.STATUS_FAILED -> {
+                        UpdateDownloadSnapshot(UpdateDownloadStatus.FAILED, 0)
+                    }
+
+                    else -> {
+                        val percent = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(0, 99) else 0
+                        UpdateDownloadSnapshot(UpdateDownloadStatus.RUNNING, percent)
+                    }
+                }
+            } ?: UpdateDownloadSnapshot(UpdateDownloadStatus.NONE, 0)
+        }.getOrElse {
+            UpdateDownloadSnapshot(UpdateDownloadStatus.NONE, 0)
+        }
+    }
+
+    fun cancelDownload(
+        context: Context,
+        downloadId: Long,
+    ) {
+        if (downloadId > 0L) {
+            runCatching {
+                val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                downloadManager.remove(downloadId)
+            }.onFailure { exception ->
+                Timber.w(exception, "UpdateChecker: failed to remove download id=$downloadId")
+            }
+        }
+        clearActiveDownload()
+    }
+
+    fun saveActiveDownload(
+        downloadId: Long,
+        updateInfo: UpdateInfo,
+    ) {
+        UpdatePrefs.activeUpdateDownloadId = downloadId
+        UpdatePrefs.activeUpdateTagName = updateInfo.tagName
+        UpdatePrefs.activeUpdateDownloadUrl = updateInfo.downloadUrl
+        UpdatePrefs.activeUpdateReleaseNotes = updateInfo.releaseNotes
+        UpdatePrefs.installerLaunchedForDownloadId = -1L
+    }
+
+    fun activeUpdateInfo(): UpdateInfo? {
+        if (UpdatePrefs.activeUpdateDownloadId <= 0L || UpdatePrefs.activeUpdateTagName.isBlank()) {
+            return null
+        }
+        return UpdateInfo(
+            tagName = UpdatePrefs.activeUpdateTagName,
+            downloadUrl = UpdatePrefs.activeUpdateDownloadUrl,
+            releaseNotes = UpdatePrefs.activeUpdateReleaseNotes,
+        )
+    }
+
+    fun clearActiveDownload() {
+        UpdatePrefs.activeUpdateDownloadId = -1L
+        UpdatePrefs.activeUpdateTagName = ""
+        UpdatePrefs.activeUpdateDownloadUrl = ""
+        UpdatePrefs.activeUpdateReleaseNotes = ""
+        UpdatePrefs.installerLaunchedForDownloadId = -1L
     }
 
     fun installDownloadedApk(
@@ -191,8 +289,13 @@ object UpdateCheckerHelper {
                 putExtra(android.content.Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
                 putExtra(android.content.Intent.EXTRA_RETURN_RESULT, true)
             }
-        context.startActivity(intent)
-        return true
+        return runCatching {
+            context.startActivity(intent)
+            UpdatePrefs.installerLaunchedForDownloadId = downloadId
+            true
+        }.onFailure { exception ->
+            Timber.e(exception, "UpdateChecker: failed to launch installer for id=$downloadId")
+        }.getOrDefault(false)
     }
 
     fun isNewerVersion(

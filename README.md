@@ -3,9 +3,9 @@
 [![Latest GitHub release](https://img.shields.io/github/v/release/naveeneppalapally/AerialViews-Plus.svg?logo=github&label=GitHub&cacheSeconds=3600)](https://github.com/naveeneppalapally/AerialViews-Plus/releases/latest)
 [![GitHub Downloads](https://img.shields.io/github/downloads/naveeneppalapally/AerialViews-Plus/total?color=blue&label=Downloads&logo=github)](https://github.com/naveeneppalapally/AerialViews-Plus/releases/latest)
 [![License](https://img.shields.io/:license-gpl%20v3-lightgrey.svg?style=flat)](https://raw.githubusercontent.com/naveeneppalapally/AerialViews-Plus/main/LICENSE)
-[![API](https://img.shields.io/badge/API-23%2B-lightgrey.svg?style=flat)](https://android-arsenal.com/api?level=23)
+[![API](https://img.shields.io/badge/API-24%2B-lightgrey.svg?style=flat)](https://android-arsenal.com/api?level=24)
 
-A fork of [AerialViews](https://github.com/theothernt/AerialViews) that adds YouTube as a native video source. Plays reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No API key, no account, no server required.
+A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by Naveen Eppalapally that adds YouTube as a native video source. Plays over 800 hours of reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No YouTube API key, account, or server required.
 
 ## Everything from AerialViews
 
@@ -20,8 +20,8 @@ A fork of [AerialViews](https://github.com/theothernt/AerialViews) that adds You
 
 ## New in this fork
 
-- Curated YouTube clips with reviewed start and end points
-- Verified-only playback, eight category filters, and a queue that cycles by default
+- Curated YouTube catalog (`426` videos / `813` scene-tagged segments) with trimmed intros and outros
+- Verified-only playback, 9 scenery categories (plus Other), and a queue that cycles by default
 - Catalog updates from GitHub and on-device stream resolution with NewPipeExtractor v0.27.1
 - Mixed playlists with other enabled sources and Projectivy Launcher integration
 
@@ -634,7 +634,7 @@ Views") and press "Create new app password" button.
   
 ## Weather data
 
-Thanks to [OpenWeather](https://openweathermap.org/) for providing weather data to this and other open-source projects.
+Thanks to [OpenWeather](https://openweathermap.org/) for providing weather data to this and other open-source projects. When building from source, set `openWeather` in `secrets.properties` (or `OPEN_WEATHER` in CI secrets) to enable the Weather overlay.
 
 [![OpenWeather logo](docs/images/openweather_logo.png)](https://openweathermap.org/)
 
@@ -656,7 +656,7 @@ Please open an issue before submitting a pull request for larger changes.
 
 ## About
 
-AerialViews+ is based on [AerialViews](https://github.com/theothernt/AerialViews) by Neil Turner, which is based on [Aerial Dream](https://github.com/cachapa/AerialDream) by Daniel Cachapa. This fork adds YouTube as a video source without requiring a YouTube account or API key.
+AerialViews+ is maintained by Naveen Eppalapally (`naveeneppalapally`) and is based on [AerialViews](https://github.com/theothernt/AerialViews) by Neil Turner (`theothernt`), which is based on [Aerial Dream](https://github.com/cachapa/AerialDream) by Daniel Cachapa. This fork adds YouTube as a video source without requiring a YouTube account or YouTube API key.
 
 ## Credits
 

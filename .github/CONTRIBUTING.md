@@ -12,7 +12,7 @@ Thanks for contributing to AerialViews+.
 ## Notes For This Fork
 
 - This project is a GPL-licensed fork of `theothernt/AerialViews`
-- The maintainer uses AI-assisted implementation tools, including Codex and Claude, for parts of development
+- Developed with AI coding assistance under maintainer direction
 - Please keep changes focused and clearly describe user-visible behavior changes in the pull request
 
 ## NewPipe Fixes

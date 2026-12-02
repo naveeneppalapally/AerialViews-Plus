@@ -70,7 +70,10 @@ object YouTubeFeature {
             }
     }
 
-    fun requestImmediateRefresh(context: Context) {
+    fun requestImmediateRefresh(
+        context: Context,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
+    ) {
         val request =
             OneTimeWorkRequestBuilder<YouTubeRefreshWorker>()
                 .addTag(ON_DEMAND_REFRESH_WORK_NAME)
@@ -78,7 +81,7 @@ object YouTubeFeature {
         WorkManager
             .getInstance(
                 context.applicationContext,
-            ).enqueueUniqueWork(ON_DEMAND_REFRESH_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+            ).enqueueUniqueWork(ON_DEMAND_REFRESH_WORK_NAME, policy, request)
     }
 
     fun markQualitySelectionExplicit(context: Context) {
@@ -122,7 +125,7 @@ object YouTubeFeature {
             ExistingPeriodicWorkPolicy.KEEP,
             periodicCatalogSync,
         )
-        requestImmediateRefresh(context)
+        requestImmediateRefresh(context, ExistingWorkPolicy.KEEP)
     }
 
     private fun initializePreferences(context: Context) {

@@ -18,8 +18,9 @@ class PhilipsMediaCodecAdapterFactory : MediaCodecAdapter.Factory {
         if (mediaUrl == null) {
             return SynchronousMediaCodecAdapter.Factory().createAdapter(configuration)
         }
+        var extractor: MediaExtractor? = null
         try {
-            val extractor = MediaExtractor()
+            extractor = MediaExtractor()
             val url = mediaUrl!!
             mediaUrl = null
             if (url.startsWith("smb://")) {
@@ -39,6 +40,7 @@ class PhilipsMediaCodecAdapterFactory : MediaCodecAdapter.Factory {
         } catch (e: IOException) {
             throw RuntimeException(e)
         } finally {
+            extractor?.release()
             mediaUrl = null
         }
         return SynchronousMediaCodecAdapter.Factory().createAdapter(configuration)

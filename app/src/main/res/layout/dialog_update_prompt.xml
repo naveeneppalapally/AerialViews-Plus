@@ -1,71 +1,117 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Option C4: art panel + progress-ready dialog. Left art panel carries the
-    version (gradient, giant thin numeral); right side holds release notes;
-    footer owns a determinate progress bar so the download phase needs no
-    second dialog. Redundant pills from the old layout are gone; version is
-    shown once as current → new. -->
+<!-- Single-column AppCompat dark update dialog matching the app's native TV UI. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
+    android:layout_height="wrap_content"
     android:background="@drawable/update_prompt_panel_background"
     android:clipToOutline="true"
     android:orientation="vertical">
 
+    <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:orientation="horizontal">
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="20dp"
+        android:paddingBottom="14dp">
 
         <LinearLayout
             android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="40"
-            android:background="@drawable/update_prompt_art_background"
-            android:gravity="bottom"
-            android:orientation="vertical"
-            android:padding="32dp">
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/update_prompt_app_name"
+                android:id="@+id/update_prompt_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif"
-                android:letterSpacing="0.06"
-                android:textAllCaps="true"
-                android:textColor="@color/update_prompt_text_secondary"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/update_prompt_version"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-thin"
+                android:fontFamily="sans-serif-medium"
                 android:textColor="@color/update_prompt_text_primary"
-                android:textSize="64sp" />
+                android:textSize="17sp" />
 
             <TextView
-                android:id="@+id/update_prompt_summary"
-                android:layout_width="match_parent"
+                android:id="@+id/update_prompt_subtitle"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:fontFamily="sans-serif-light"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif"
                 android:textColor="@color/update_prompt_text_secondary"
                 android:textSize="12sp" />
 
         </LinearLayout>
 
-        <View
-            android:layout_width="1dp"
-            android:layout_height="match_parent"
-            android:background="@color/update_prompt_surface_stroke" />
+        <TextView
+            android:id="@+id/update_prompt_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/update_prompt_badge_background"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.06"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
+            android:text="@string/home_update_badge_apk"
+            android:textAllCaps="true"
+            android:textColor="@color/update_prompt_text_accent"
+            android:textSize="11sp" />
+
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/update_prompt_surface_stroke" />
+
+    <!-- Release Notes & Progress -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp"
+        android:paddingVertical="16dp">
+
+        <TextView
+            android:id="@+id/update_prompt_highlights_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.06"
+            android:text="@string/home_update_whats_new"
+            android:textAllCaps="true"
+            android:textColor="@color/update_prompt_text_accent"
+            android:textSize="12sp" />
+
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/update_prompt_notes_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="150dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/update_prompt_notes_background"
+            android:fadeScrollbars="false"
+            android:focusable="true"
+            android:padding="12dp"
+            android:scrollbars="vertical">
+
+            <TextView
+                android:id="@+id/update_prompt_notes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif"
+                android:lineSpacingExtra="6dp"
+                android:textColor="@color/update_prompt_text_primary"
+                android:textSize="13sp" />
+
+        </androidx.core.widget.NestedScrollView>
 
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="60"
+            android:id="@+id/update_prompt_progress_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
             android:orientation="vertical"
-            android:padding="32dp">
+            android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -74,83 +120,37 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/update_prompt_highlights_label"
+                    android:id="@+id/update_prompt_progress_text"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.08"
-                    android:textAllCaps="true"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif"
+                    android:maxLines="1"
                     android:textColor="@color/update_prompt_text_primary"
                     android:textSize="12sp" />
 
                 <TextView
-                    android:id="@+id/update_prompt_date"
+                    android:id="@+id/update_prompt_progress_pct"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif"
-                    android:letterSpacing="0.04"
-                    android:textAllCaps="true"
-                    android:textColor="@color/update_prompt_text_secondary"
-                    android:textSize="11sp" />
-
-            </LinearLayout>
-
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="16dp"
-                android:background="@color/update_prompt_surface_stroke" />
-
-            <androidx.core.widget.NestedScrollView
-                android:id="@+id/update_prompt_notes_scroll"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:layout_marginTop="16dp"
-                android:fadeScrollbars="false"
-                android:focusable="false"
-                android:scrollbars="vertical">
-
-                <TextView
-                    android:id="@+id/update_prompt_notes"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-light"
-                    android:lineSpacingExtra="10dp"
-                    android:textColor="@color/update_prompt_text_primary"
-                    android:textSize="14sp" />
-
-            </androidx.core.widget.NestedScrollView>
-
-            <!-- Download progress: hidden until a download starts, so the
-                downloading phase lives in this dialog instead of a toast. -->
-            <LinearLayout
-                android:id="@+id/update_prompt_progress_row"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/update_prompt_progress_text"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif"
-                    android:textColor="@color/update_prompt_text_secondary"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/update_prompt_text_accent"
                     android:textSize="12sp" />
 
-                <ProgressBar
-                    android:id="@+id/update_prompt_progress"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:max="100"
-                    android:progress="0" />
-
             </LinearLayout>
+
+            <ProgressBar
+                android:id="@+id/update_prompt_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="8dp"
+                android:max="100"
+                android:progress="0"
+                android:progressBackgroundTint="@color/update_prompt_progress_track"
+                android:progressTint="@color/update_prompt_text_accent" />
 
         </LinearLayout>
 
@@ -161,38 +161,169 @@
         android:layout_height="1dp"
         android:background="@color/update_prompt_surface_stroke" />
 
+    <!-- Idle Footer -->
     <LinearLayout
+        android:id="@+id/update_prompt_footer_idle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="32dp"
-        android:paddingVertical="20dp">
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="14dp">
 
         <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/update_prompt_download"
+            android:id="@+id/update_prompt_skip"
+            style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:minWidth="200dp"
-            android:background="@drawable/update_prompt_button_primary_background"
-            android:fontFamily="sans-serif-medium"
-            android:paddingHorizontal="28dp"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:background="@drawable/update_prompt_button_secondary_background"
+            android:focusable="true"
+            android:fontFamily="sans-serif"
+            android:nextFocusRight="@+id/update_prompt_later"
+            android:paddingHorizontal="14dp"
+            android:text="@string/home_update_skip_version"
             android:textAllCaps="false"
-            android:textColor="@color/update_prompt_text_primary"
-            android:textSize="14sp" />
+            android:textColor="@color/update_prompt_text_secondary"
+            android:textSize="13sp" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
 
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/update_prompt_later"
+            style="?android:attr/borderlessButtonStyle"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginStart="14dp"
-            android:minWidth="100dp"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
             android:background="@drawable/update_prompt_button_secondary_background"
-            android:fontFamily="sans-serif"
-            android:paddingHorizontal="28dp"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:nextFocusLeft="@+id/update_prompt_skip"
+            android:nextFocusRight="@+id/update_prompt_download"
+            android:paddingHorizontal="16dp"
+            android:text="@string/home_update_later"
             android:textAllCaps="false"
             android:textColor="@color/update_prompt_text_primary"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/update_prompt_download"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:minWidth="0dp"
+            android:background="@drawable/update_prompt_button_primary_background"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:nextFocusLeft="@+id/update_prompt_later"
+            android:paddingHorizontal="18dp"
+            android:text="@string/home_update_download"
+            android:textAllCaps="false"
+            android:textColor="@color/update_prompt_button_primary_text"
+            android:textSize="13sp" />
+
+    </LinearLayout>
+
+    <!-- Downloading Footer -->
+    <LinearLayout
+        android:id="@+id/update_prompt_footer_downloading"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="14dp"
+        android:visibility="gone">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/update_prompt_cancel"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:background="@drawable/update_prompt_button_danger_background"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:nextFocusRight="@+id/update_prompt_background"
+            android:paddingHorizontal="16dp"
+            android:text="@string/home_update_cancel_download"
+            android:textAllCaps="false"
+            android:textColor="@color/update_prompt_danger_text"
+            android:textSize="13sp" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/update_prompt_background"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:background="@drawable/update_prompt_button_primary_background"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:nextFocusLeft="@+id/update_prompt_cancel"
+            android:paddingHorizontal="18dp"
+            android:text="@string/home_update_background"
+            android:textAllCaps="false"
+            android:textColor="@color/update_prompt_button_primary_text"
+            android:textSize="13sp" />
+
+    </LinearLayout>
+
+    <!-- Ready Footer -->
+    <LinearLayout
+        android:id="@+id/update_prompt_footer_ready"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="14dp"
+        android:visibility="gone">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/update_prompt_install_later"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:background="@drawable/update_prompt_button_secondary_background"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:nextFocusRight="@+id/update_prompt_install_now"
+            android:paddingHorizontal="16dp"
+            android:text="@string/home_update_install_later"
+            android:textAllCaps="false"
+            android:textColor="@color/update_prompt_text_primary"
+            android:textSize="13sp" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/update_prompt_install_now"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:background="@drawable/update_prompt_button_primary_background"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:nextFocusLeft="@+id/update_prompt_install_later"
+            android:paddingHorizontal="20dp"
+            android:textAllCaps="false"
+            android:textColor="@color/update_prompt_button_primary_text"
+            android:textSize="13sp" />
 
     </LinearLayout>
 
