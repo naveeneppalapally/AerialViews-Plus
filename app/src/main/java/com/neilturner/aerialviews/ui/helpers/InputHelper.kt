@@ -13,6 +13,14 @@ import timber.log.Timber
 object InputHelper {
     private var previousEvent: KeyEvent? = null
     private var longPressEvent = false
+    private var backActionDispatched = false
+    internal var wakeOnAnyButtonPressProvider: () -> Boolean = { GeneralPrefs.wakeOnAnyButtonPress }
+
+    fun resetState() {
+        previousEvent = null
+        longPressEvent = false
+        backActionDispatched = false
+    }
 
     fun handleGenericMotionEvent(
         event: MotionEvent,
@@ -33,6 +41,10 @@ object InputHelper {
         controller: ScreenController?,
         exit: (shouldExit: Boolean) -> Unit,
     ): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            return handleBackKeyEvent(event, controller, exit)
+        }
+
         var result = false
 
         if (event.repeatCount == 0) {
@@ -66,11 +78,58 @@ object InputHelper {
         return result
     }
 
+    private fun handleBackKeyEvent(
+        event: KeyEvent,
+        controller: ScreenController?,
+        exit: (shouldExit: Boolean) -> Unit,
+    ): Boolean {
+        Timber.i(
+            "Back key event: action=%d repeat=%d longPress=%s canceled=%s source=0x%x",
+            event.action,
+            event.repeatCount,
+            event.isLongPress,
+            event.isCanceled,
+            event.source,
+        )
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount == 0) {
+                    longPressEvent = false
+                    backActionDispatched = false
+                }
+                if (event.isLongPress && !backActionDispatched) {
+                    backActionDispatched = true
+                    longPressEvent = true
+                    eventToAction(event, controller, exit, ButtonPressType.LONG_PRESS)
+                }
+                previousEvent = event
+                return true
+            }
+
+            KeyEvent.ACTION_UP -> {
+                val shouldDispatch = !event.isCanceled && !backActionDispatched
+                backActionDispatched = false
+                longPressEvent = false
+                previousEvent = event
+                if (shouldDispatch) {
+                    eventToAction(event, controller, exit, ButtonPressType.PRESS)
+                }
+                return true
+            }
+
+            else -> {
+                previousEvent = event
+                return true
+            }
+        }
+    }
+
     fun setupGestureListener(
         context: Context,
         controller: ScreenController,
         exit: (shouldExit: Boolean) -> Unit,
     ) {
+        resetState()
         controller
             .view
             .setOnTouchListener(
@@ -291,7 +350,7 @@ object InputHelper {
         Timber.i("Action: $action, ButtonPressType: $type")
 
         // Check if any direction/button press should wake from black out mode
-        if (GeneralPrefs.wakeOnAnyButtonPress &&
+        if (wakeOnAnyButtonPressProvider() &&
             controller?.blackOutMode == true &&
             action != ButtonType.EXIT &&
             action != ButtonType.EXIT_TO_SETTINGS &&

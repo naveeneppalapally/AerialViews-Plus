@@ -195,6 +195,38 @@ internal class NewPipeHelperTest {
     }
 
     @Test
+    @DisplayName("Should prefer HDR vp09 stream over SDR vp9 stream when display supports HDR")
+    fun testPreferHdrVp09OverSdrVp9WhenHdrSupported() {
+        val selected =
+            NewPipeHelper.selectBestVideoStreamForTest(
+                streams =
+                    listOf(
+                        videoStream(
+                            itag = 313,
+                            codec = "vp9",
+                            resolution = "2160p",
+                            height = 2160,
+                            bitrate = 40_000_000,
+                            mediaFormat = MediaFormat.WEBM,
+                        ),
+                        videoStream(
+                            itag = 337,
+                            codec = "vp09.02.50.10.01.09.16.09.00",
+                            resolution = "2160p",
+                            height = 2160,
+                            bitrate = 25_000_000,
+                            mediaFormat = MediaFormat.WEBM,
+                        ),
+                    ),
+                targetHeight = 2160,
+                supportedItags = setOf(313, 337),
+                hdrSupported = true,
+            )
+
+        assertEquals(337, selected?.getItag())
+    }
+
+    @Test
     @DisplayName("Should not misclassify 8-bit level-1.0 VP9 codec string as HDR")
     fun testIsHdrCodecClassification() {
         assertFalse(NewPipeHelper.isHdrCodec("vp09.00.10.08"))

@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.ui.PlayerView
 import com.neilturner.aerialviews.R
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
@@ -168,6 +169,7 @@ class VideoPlayerView
             resizeMode = VideoPlayerHelper.getResizeMode(GeneralPrefs.videoScale)
         }
 
+        @OptIn(UnstableApi::class)
         private fun replacePlayer(context: Context) {
             if (::exoPlayer.isInitialized) {
                 player = null
@@ -178,6 +180,27 @@ class VideoPlayerView
             exoPlayer = VideoPlayerHelper.buildPlayer(context.applicationContext, GeneralPrefs)
             player = exoPlayer
             player?.addListener(this)
+            exoPlayer.addAnalyticsListener(
+                object : AnalyticsListener {
+                    override fun onVideoDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        decoderName: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        Timber.tag("VideoPlayerView").i("Video decoder initialized: %s (%dms)", decoderName, initializationDurationMs)
+                    }
+
+                    override fun onAudioDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime,
+                        decoderName: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        Timber.tag("VideoPlayerView").i("Audio decoder initialized: %s (%dms)", decoderName, initializationDurationMs)
+                    }
+                },
+            )
             player?.repeatMode = Player.REPEAT_MODE_OFF
         }
 
@@ -798,14 +821,19 @@ class VideoPlayerView
             DreamTiming.mark("video.firstFrame")
             val media = state.currentMedia ?: return
             val format = exoPlayer.videoFormat
+            val audioFormat = exoPlayer.audioFormat
             Timber.i(
-                "Rendered first frame: source=%s segment=%s coded=%sx%s mime=%s bitrate=%s view=%sx%s color=%s",
+                "Rendered first frame: source=%s segment=%s coded=%sx%s mime=%s codecs=%s fps=%s bitrate=%s audioMime=%s audioCodecs=%s view=%sx%s color=%s",
                 media.source,
                 media.metadata.approvedSegmentId,
                 format?.width,
                 format?.height,
                 format?.sampleMimeType,
+                format?.codecs,
+                format?.frameRate,
                 format?.averageBitrate,
+                audioFormat?.sampleMimeType,
+                audioFormat?.codecs,
                 width,
                 height,
                 format?.colorInfo,

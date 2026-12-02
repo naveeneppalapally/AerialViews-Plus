@@ -563,6 +563,10 @@ class ScreenController(
     }
 
     private fun consumePreloadedMedia(media: AerialMedia): AerialMedia? {
+        if (media.metadata.approvedSegmentId.isNotBlank()) {
+            return null
+        }
+
         val requestedUri = media.uri.toString()
         if (preloadedNextSourceUri != requestedUri) {
             if (media.source == AerialMediaSource.YOUTUBE && media.type == AerialMediaType.VIDEO) {
@@ -584,7 +588,7 @@ class ScreenController(
         return preloaded
     }
 
-    private fun preloadUpcomingMedia() {
+    private fun preloadUpcomingMedia(delayBeforePreloadMs: Long = 0L) {
         preloadJob?.cancel()
         preloadedNextMedia = null
         preloadedNextSourceUri = null
@@ -607,6 +611,9 @@ class ScreenController(
         if (upcomingMedia.metadata.approvedSegmentId.isNotBlank()) {
             preloadJob =
                 mainScope.launch {
+                    if (delayBeforePreloadMs > 0L) {
+                        delay(delayBeforePreloadMs)
+                    }
                     try {
                         kotlinx.coroutines.withTimeout(25_000) {
                             com.neilturner.aerialviews.providers.curated.CuratedRepository
@@ -632,6 +639,9 @@ class ScreenController(
 
         preloadJob =
             mainScope.launch {
+                if (delayBeforePreloadMs > 0L) {
+                    delay(delayBeforePreloadMs)
+                }
                 val resolvedPlayback =
                     withContext(Dispatchers.IO) {
                         YouTubeFeature.repository(context).preloadVideoPlayback(sourceUri)
@@ -1491,7 +1501,7 @@ class ScreenController(
 
         if (!upcomingPreloadTriggered) {
             upcomingPreloadTriggered = true
-            preloadUpcomingMedia()
+            preloadUpcomingMedia(delayBeforePreloadMs = PRELOAD_AFTER_PREPARED_DELAY_MS)
         }
 
         if (waitingForTransitionBlackout) {
@@ -1714,6 +1724,7 @@ class ScreenController(
         const val TINY_PLAYLIST_PREBUILD_COOLDOWN_MS: Long = 60_000
         const val LOADING_FADE_OUT: Long = 300 // Fade out loading text
         const val LOADING_DELAY: Long = 100 // Delay before fading out loading view
+        const val PRELOAD_AFTER_PREPARED_DELAY_MS: Long = 2_000 // Wait until transition fade-in settles before Rhino extraction
         const val ERROR_DELAY: Long = 1000 // Delay before loading next item, after error
         const val CACHE_RESUME_DELAY: Long = 1000 // Delay before starting playback when restoring from cache
     }

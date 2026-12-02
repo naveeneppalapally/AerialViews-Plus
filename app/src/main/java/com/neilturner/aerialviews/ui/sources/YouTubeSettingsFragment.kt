@@ -29,6 +29,10 @@ class YouTubeSettingsFragment : MenuStateFragment() {
             if (key == YouTubeSourceRepository.KEY_ENABLED || key == YouTubeSourceRepository.KEY_MIX_WEIGHT || key == KEY_SOURCE_MODE) {
                 updateMixWeightLink()
             }
+            if (key == YouTubeSourceRepository.KEY_ENABLED) {
+                updateRefreshPreferenceState(viewModel.catalogState.value)
+                syncDisabledPreferencesFocusable()
+            }
         }
 
     override fun onCreatePreferences(
@@ -73,8 +77,8 @@ class YouTubeSettingsFragment : MenuStateFragment() {
                                 }
                             }
                         }
-                    findPreference<Preference>("yt_refresh_now")?.isEnabled =
-                        YouTubeVideoPrefs.enabled && state != CatalogCountState.Loading
+                    updateRefreshPreferenceState(state)
+                    syncDisabledPreferencesFocusable()
                 }
             }
         }
@@ -231,6 +235,13 @@ class YouTubeSettingsFragment : MenuStateFragment() {
             true
         }
         qualityPreference.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+    }
+
+    private fun updateRefreshPreferenceState(state: CatalogCountState) {
+        val refreshPreference = findPreference<Preference>("yt_refresh_now") ?: return
+        val enabled = YouTubeVideoPrefs.enabled && state != CatalogCountState.Loading
+        refreshPreference.isEnabled = enabled
+        refreshPreference.isSelectable = enabled
     }
 
     private fun updateMixWeightLink() {

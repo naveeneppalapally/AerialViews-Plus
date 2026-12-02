@@ -139,9 +139,11 @@ class SourcesFragment : MenuStateFragment() {
         val shouldEnable = YouTubeVideoPrefs.enabled && sourceMode == SOURCE_MODE_COMBINED
         if (shouldEnable) {
             preference.isEnabled = true
+            preference.isSelectable = true
             preference.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         } else {
             preference.isEnabled = false
+            preference.isSelectable = false
             preference.summaryProvider = null
             preference.summary = getString(R.string.youtube_mix_weight_disabled_summary)
         }

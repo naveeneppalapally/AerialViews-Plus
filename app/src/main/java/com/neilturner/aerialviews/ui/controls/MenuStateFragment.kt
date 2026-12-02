@@ -1,10 +1,13 @@
 package com.neilturner.aerialviews.ui.controls
 
+import android.content.SharedPreferences
+import android.os.Bundle
 import android.view.View
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceScreen
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import kotlinx.coroutines.delay
@@ -16,9 +19,42 @@ abstract class MenuStateFragment :
     PreferenceFragmentCompat(),
     PreferenceFragmentCompat.OnPreferenceDisplayDialogCallback {
     private var position = -1
+    private val managedSelectablePreferences = LinkedHashSet<Preference>()
+    private val preferenceSelectabilityListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            // Post so AndroidX dependency propagation updates `isEnabled` first.
+            view?.post {
+                if (isAdded) {
+                    syncDisabledPreferencesFocusable()
+                }
+            }
+        }
+
+    override fun setPreferenceScreen(preferenceScreen: PreferenceScreen?) {
+        managedSelectablePreferences.clear()
+        if (preferenceScreen != null) {
+            PreferenceFocusHelper.collectSelectablePreferences(preferenceScreen, managedSelectablePreferences)
+        }
+        super.setPreferenceScreen(preferenceScreen)
+        syncDisabledPreferencesFocusable()
+    }
+
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
+        syncDisabledPreferencesFocusable()
+    }
+
+    protected fun syncDisabledPreferencesFocusable() {
+        PreferenceFocusHelper.syncSelectability(managedSelectablePreferences)
+    }
 
     override fun onResume() {
         super.onResume()
+        preferenceManager.sharedPreferences?.registerOnSharedPreferenceChangeListener(preferenceSelectabilityListener)
+        syncDisabledPreferencesFocusable()
 
         if (!DeviceHelper.isTV(requireContext())) {
             return
@@ -43,6 +79,7 @@ abstract class MenuStateFragment :
     }
 
     override fun onPause() {
+        preferenceManager.sharedPreferences?.unregisterOnSharedPreferenceChangeListener(preferenceSelectabilityListener)
         super.onPause()
 
         if (!DeviceHelper.isTV(requireContext())) {

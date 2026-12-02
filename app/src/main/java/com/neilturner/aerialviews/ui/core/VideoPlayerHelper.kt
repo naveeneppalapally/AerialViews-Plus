@@ -162,8 +162,8 @@ object VideoPlayerHelper {
                 .setBufferDurationsMs(
                     if (prefs.reduceBufferMemory) 2_000 else 15_000,
                     if (prefs.reduceBufferMemory) 10_000 else 60_000,
-                    if (prefs.reduceBufferMemory) 500 else 1_500,
-                    if (prefs.reduceBufferMemory) 1_000 else 3_000,
+                    if (prefs.reduceBufferMemory) 500 else 1_000,
+                    if (prefs.reduceBufferMemory) 1_000 else 2_000,
                 ).setTargetBufferBytes(C.LENGTH_UNSET)
                 .build()
 
@@ -227,8 +227,8 @@ object VideoPlayerHelper {
                         .Factory()
                         .setDefaultRequestProperties(NewPipeHelper.playbackRequestHeaders())
                         .setAllowCrossProtocolRedirects(true)
-                        .setConnectTimeoutMs(TimeUnit.SECONDS.toMillis(30).toInt())
-                        .setReadTimeoutMs(TimeUnit.SECONDS.toMillis(30).toInt())
+                        .setConnectTimeoutMs(TimeUnit.SECONDS.toMillis(10).toInt())
+                        .setReadTimeoutMs(TimeUnit.SECONDS.toMillis(15).toInt())
 
                 val shouldMergeAudio = includeSeparateAudio && GeneralPrefs.playsVideoAudio
                 val youtubeMedia =

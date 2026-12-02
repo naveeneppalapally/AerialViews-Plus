@@ -446,7 +446,7 @@ object NewPipeHelper {
         // proper-bitrate renditions) or skips the video entirely.
         return progressiveBudget
             .filter(::meetsBitrateFloor)
-            .sortedWith(streamQualityComparator())
+            .sortedWith(streamQualityComparator(hdrSupported = hdrSupported))
             .firstOrNull()
             ?.let { stream ->
                 Log.w(TAG, "STREAM FALLBACK 1 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
@@ -454,7 +454,7 @@ object NewPipeHelper {
             }
             ?: anyBudget
                 .filter(::meetsBitrateFloor)
-                .sortedWith(streamQualityComparator())
+                .sortedWith(streamQualityComparator(hdrSupported = hdrSupported))
                 .firstOrNull()
                 ?.let { stream ->
                     Log.w(TAG, "STREAM FALLBACK 2 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
@@ -603,9 +603,9 @@ object NewPipeHelper {
                 }
             }
 
-        pickBestFromSupportTiers(strictCandidates, targetHeight, supportPriority, supportResolver)?.let { return it }
+        pickBestFromSupportTiers(strictCandidates, targetHeight, supportPriority, supportResolver, hdrSupported)?.let { return it }
         if (strictCandidates.size != rankedCandidates.size) {
-            pickBestFromSupportTiers(rankedCandidates, targetHeight, supportPriority, supportResolver)?.let { return it }
+            pickBestFromSupportTiers(rankedCandidates, targetHeight, supportPriority, supportResolver, hdrSupported)?.let { return it }
         }
 
         return null
@@ -662,6 +662,7 @@ object NewPipeHelper {
         targetHeight: Int,
         supportPriority: List<DecoderSupport>,
         supportResolver: (CodecFamily, VideoStream) -> DecoderSupport,
+        hdrSupported: Boolean,
     ): VideoStream? {
         if (candidates.isEmpty()) {
             return null
@@ -675,7 +676,7 @@ object NewPipeHelper {
             if (supportCandidates.isEmpty()) {
                 return@forEach
             }
-            selectBestVideoStreamFromTier(supportCandidates, targetHeight, supportResolver)?.let { return it }
+            selectBestVideoStreamFromTier(supportCandidates, targetHeight, supportResolver, hdrSupported)?.let { return it }
         }
         return null
     }
@@ -702,6 +703,7 @@ object NewPipeHelper {
         streams: List<VideoStream>,
         preferredHeight: Int,
         supportResolver: (CodecFamily, VideoStream) -> DecoderSupport,
+        hdrSupported: Boolean,
     ): VideoStream? {
         resolutionPriority(preferredHeight).forEach { resolution ->
             selectBestStreamAtResolution(
@@ -709,11 +711,12 @@ object NewPipeHelper {
                 resolution = resolution,
                 supportResolver = supportResolver,
                 requireBitrateFloor = true,
+                hdrSupported = hdrSupported,
             )?.let { return it }
         }
 
         Timber.tag(TAG).w("No preferred YouTube stream quality found, using best available fallback")
-        return streams.sortedWith(streamQualityComparator(supportResolver)).firstOrNull()
+        return streams.sortedWith(streamQualityComparator(supportResolver, hdrSupported)).firstOrNull()
     }
 
     private fun selectBestStreamAtResolution(
@@ -721,6 +724,7 @@ object NewPipeHelper {
         resolution: Int,
         supportResolver: (CodecFamily, VideoStream) -> DecoderSupport,
         requireBitrateFloor: Boolean,
+        hdrSupported: Boolean,
     ): VideoStream? {
         val atResolution = streams.filter { streamHeight(it) == resolution }
         if (atResolution.isEmpty()) {
@@ -738,20 +742,16 @@ object NewPipeHelper {
             return null
         }
 
-        CODEC_PRIORITY.forEach { codec ->
+        // Compare by codec family (so SDR "vp9" never shadows HDR "vp09" when both exist).
+        CODEC_FAMILY_PRIORITY.forEach { family ->
             candidates
-                .filter { stream ->
-                    stream
-                        .getCodec()
-                        .orEmpty()
-                        .lowercase(Locale.US)
-                        .contains(codec)
-                }.sortedWith(streamQualityComparator(supportResolver))
+                .filter { stream -> codecFamily(stream) == family }
+                .sortedWith(streamQualityComparator(supportResolver, hdrSupported))
                 .firstOrNull()
                 ?.let { return it }
         }
 
-        return candidates.sortedWith(streamQualityComparator(supportResolver)).firstOrNull()
+        return candidates.sortedWith(streamQualityComparator(supportResolver, hdrSupported)).firstOrNull()
     }
 
     private fun resolutionPriority(preferredHeight: Int): List<Int> =
@@ -856,11 +856,13 @@ object NewPipeHelper {
 
     private fun streamQualityComparator(
         supportResolver: (CodecFamily, VideoStream) -> DecoderSupport = ::decoderSupport,
+        hdrSupported: Boolean = true,
     ): Comparator<VideoStream> =
         compareByDescending<VideoStream> { streamHeight(it) }
             .thenByDescending { meetsBitrateFloor(it) }
             .thenBy { codecPenalty(it, supportResolver) }
             .thenByDescending { codecScore(it) }
+            .thenByDescending { hdrSupported && isHdrStream(it) }
             .thenByDescending { it.getBitrate() }
             .thenBy { codecPriorityIndex(it) }
 
@@ -1301,6 +1303,7 @@ object NewPipeHelper {
     private const val MIN_ACCEPTABLE_ASPECT_RATIO = 1.70
     private const val MAX_ACCEPTABLE_ASPECT_RATIO = 1.90
     private val RESOLUTION_PRIORITY = listOf(2160, 1440, 1080, 720, 480)
+    private val CODEC_FAMILY_PRIORITY = listOf(CodecFamily.VP9, CodecFamily.AVC, CodecFamily.AV1, CodecFamily.OTHER)
     private val CODEC_PRIORITY = listOf("vp9", "vp09", "avc1", "avc", "av01", "av1")
     private val HDR_ITAGS =
         setOf(
