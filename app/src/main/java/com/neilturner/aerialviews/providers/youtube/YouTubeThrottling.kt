@@ -208,6 +208,18 @@ object YouTubeThrottling {
             }
         }
 
+    fun resolvePlaybackBlockedMessage(
+        throttlingReason: String?,
+        fetchSummary: String?,
+        curatedUnavailableMessage: String?,
+        fallbackMessage: String,
+    ): String =
+        listOfNotNull(
+            throttlingReason?.takeIf { it.isNotBlank() },
+            fetchSummary?.takeIf { it.isNotBlank() },
+            curatedUnavailableMessage?.takeIf { it.isNotBlank() },
+        ).firstOrNull() ?: fallbackMessage
+
     @Synchronized
     fun isVideoSuppressed(videoPageUrlOrId: String): Boolean {
         val videoKey = normalizeVideoKey(videoPageUrlOrId) ?: return false

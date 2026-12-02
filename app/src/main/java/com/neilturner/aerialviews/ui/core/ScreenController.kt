@@ -30,6 +30,7 @@ import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.prefs.SonosPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.services.KtorServer
 import com.neilturner.aerialviews.services.MediaService
 import com.neilturner.aerialviews.services.MusicPlayer
@@ -165,6 +166,8 @@ class ScreenController(
         private set
     private var scheduledBlackoutJob: Job? = null
     private var wasInScheduledBlackoutWindow: Boolean? = null
+    private var lastFetchErrorSummary: String? = null
+    private var youtubeUnavailableNotified = false
 
     init {
         val inflater = LayoutInflater.from(context)
@@ -297,8 +300,9 @@ class ScreenController(
             }
 
             // Build playlist and start screensaver
+            val mediaService = MediaService(context)
             val mediaResult =
-                MediaService(context).fetchMedia { status ->
+                mediaService.fetchMedia { status ->
                     mainScope.launch {
                         loadingText.text =
                             when (status) {
@@ -309,6 +313,7 @@ class ScreenController(
                         loadingSpinner.visibility = View.VISIBLE
                     }
                 }
+            lastFetchErrorSummary = mediaService.lastFetchErrorSummary
             playlist = mediaResult.mediaPlaylist
             DreamTiming.mark("playlist.resolved", "size=${playlist.size};cached=${mediaResult.isFromCache}")
             if (playlist.size > 0) {
@@ -332,7 +337,7 @@ class ScreenController(
                 }
                 scheduleScheduledBlackout()
             } else {
-                showLoadingError()
+                showLoadingError(lastFetchErrorSummary)
             }
 
             // Setup music service
@@ -739,23 +744,44 @@ class ScreenController(
             }
         }
 
+        val skipYouTube = YouTubeThrottling.isYouTubeUnavailable()
+        if (skipYouTube && !playlist.hasAnyOtherSourceInWindow(AerialMediaSource.YOUTUBE)) {
+            return null
+        }
+
         var candidate = playlist.nextItem() ?: return null
-        if (avoidSameAs != null && playlist.size > 1) {
-            val avoidVideoId =
-                avoidSameAs.metadata.exif.description
-                    ?.takeIf { it.isNotBlank() }
-            val avoidSegmentId = avoidSameAs.metadata.approvedSegmentId.takeIf { it.isNotBlank() }
-            var attempts = 1
-            while (attempts < playlist.size &&
-                (
-                    (avoidSegmentId != null && candidate.metadata.approvedSegmentId == avoidSegmentId) ||
-                        (avoidVideoId != null && candidate.metadata.exif.description == avoidVideoId) ||
-                        candidate.uri == avoidSameAs.uri
-                )
-            ) {
-                candidate = playlist.nextItem() ?: return null
-                attempts++
-            }
+        val avoidVideoId =
+            avoidSameAs
+                ?.metadata
+                ?.exif
+                ?.description
+                ?.takeIf { it.isNotBlank() }
+        val avoidSegmentId =
+            avoidSameAs
+                ?.metadata
+                ?.approvedSegmentId
+                ?.takeIf { it.isNotBlank() }
+
+        var attempts = 1
+        while (attempts < playlist.size &&
+            (
+                (skipYouTube && candidate.source == AerialMediaSource.YOUTUBE) ||
+                    (
+                        avoidSameAs != null &&
+                            (
+                                (avoidSegmentId != null && candidate.metadata.approvedSegmentId == avoidSegmentId) ||
+                                    (avoidVideoId != null && candidate.metadata.exif.description == avoidVideoId) ||
+                                    candidate.uri == avoidSameAs.uri
+                            )
+                    )
+            )
+        ) {
+            candidate = playlist.nextItem() ?: return null
+            attempts++
+        }
+
+        if (skipYouTube && candidate.source == AerialMediaSource.YOUTUBE) {
+            return null
         }
         return candidate
     }
@@ -982,22 +1008,37 @@ class ScreenController(
             }.start()
     }
 
-    private fun showLoadingError() {
+    private fun showLoadingError(fetchSummary: String? = lastFetchErrorSummary) {
         loadingView.animate().cancel()
         loadingView.alpha = 1f
         loadingView.visibility = View.VISIBLE
         loadingContainer.animate().cancel()
         loadingContainer.alpha = 1f
         loadingContainer.visibility = View.VISIBLE
-        loadingText.text = resources.getString(R.string.loading_error)
-        if (YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
+        val fallbackMessage = resources.getString(R.string.loading_error)
+        val throttlingReason = YouTubeThrottling.unavailableReason()
+        loadingText.text =
+            YouTubeThrottling.resolvePlaybackBlockedMessage(
+                throttlingReason = throttlingReason,
+                fetchSummary = fetchSummary,
+                curatedUnavailableMessage = null,
+                fallbackMessage = fallbackMessage,
+            )
+        if (throttlingReason == null && YouTubeFeature.isOnlyYouTubeSourceEnabled()) {
             mainScope.launch {
-                loadingText.text =
+                val curatedMessage =
                     runCatching {
                         com.neilturner.aerialviews.providers.curated.CuratedRepository
                             .get(context)
                             .unavailableMessage()
                     }.getOrDefault("Catalog unavailable. Reload a valid catalog generation.")
+                loadingText.text =
+                    YouTubeThrottling.resolvePlaybackBlockedMessage(
+                        throttlingReason = YouTubeThrottling.unavailableReason(),
+                        fetchSummary = fetchSummary,
+                        curatedUnavailableMessage = curatedMessage,
+                        fallbackMessage = fallbackMessage,
+                    )
             }
         }
         loadingSpinner.visibility = View.GONE
@@ -1141,7 +1182,7 @@ class ScreenController(
             if (previous) {
                 playlist.previousItem()
             } else {
-                playlist.nextItem()
+                nextPlaylistItem()
             }
 
         if (media == null) {
@@ -1446,6 +1487,23 @@ class ScreenController(
 
         mainScope.launch {
             delay(ERROR_DELAY.milliseconds)
+            val youtubeUnavailableReason = YouTubeThrottling.unavailableReason()
+            if (youtubeUnavailableReason != null) {
+                val hasOtherSources =
+                    !YouTubeFeature.isOnlyYouTubeSourceEnabled() &&
+                        this@ScreenController::playlist.isInitialized &&
+                        playlist.hasAnyOtherSourceInWindow(AerialMediaSource.YOUTUBE)
+                if (!hasOtherSources) {
+                    videoPlayer.stop()
+                    videoViewBinding.root.visibility = View.INVISIBLE
+                    showLoadingError()
+                    return@launch
+                }
+                if (!youtubeUnavailableNotified) {
+                    youtubeUnavailableNotified = true
+                    NotificationHelper.show(notificationContainer, youtubeUnavailableReason)
+                }
+            }
             if (loadingView.isVisible) {
                 loadNextItem()
             } else {

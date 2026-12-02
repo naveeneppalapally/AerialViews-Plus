@@ -299,6 +299,71 @@ internal class NewPipeHelperTest {
         }
     }
 
+    @Test
+    @DisplayName("Should auto-prefer 4K SDR on displays without wide color modes while respecting on/off modes")
+    fun testResolveHdrSupportForDisplayModes() {
+        assertFalse(
+            NewPipeHelper.resolveHdrSupportForDisplay(
+                hdrCapable = true,
+                wideColorOrRatioSupported = false,
+                hdrMode = "auto",
+            ),
+        )
+        assertTrue(
+            NewPipeHelper.resolveHdrSupportForDisplay(
+                hdrCapable = true,
+                wideColorOrRatioSupported = true,
+                hdrMode = "auto",
+            ),
+        )
+        assertTrue(
+            NewPipeHelper.resolveHdrSupportForDisplay(
+                hdrCapable = true,
+                wideColorOrRatioSupported = false,
+                hdrMode = "on",
+            ),
+        )
+        assertFalse(
+            NewPipeHelper.resolveHdrSupportForDisplay(
+                hdrCapable = true,
+                wideColorOrRatioSupported = true,
+                hdrMode = "off",
+            ),
+        )
+    }
+
+    @Test
+    @DisplayName("Should keep full 4K resolution when preferring SDR over 4K HDR")
+    fun testSdrPreferredKeeps4kResolution() {
+        val selected =
+            NewPipeHelper.selectBestVideoStreamForTest(
+                streams =
+                    listOf(
+                        videoStream(
+                            itag = 337,
+                            codec = "vp09.02.51.10.01.09.16.09.00",
+                            resolution = "2160p",
+                            height = 2160,
+                            bitrate = 25_000_000,
+                            mediaFormat = MediaFormat.WEBM,
+                        ),
+                        videoStream(
+                            itag = 315,
+                            codec = "vp9",
+                            resolution = "2160p",
+                            height = 2160,
+                            bitrate = 22_000_000,
+                            mediaFormat = MediaFormat.WEBM,
+                        ),
+                    ),
+                targetHeight = 2160,
+                supportedItags = setOf(337, 315),
+                hdrSupported = false,
+            )
+
+        assertEquals(315, selected?.getItag())
+    }
+
     private fun videoStream(
         itag: Int,
         codec: String,

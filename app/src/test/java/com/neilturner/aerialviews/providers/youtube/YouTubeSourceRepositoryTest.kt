@@ -205,6 +205,41 @@ internal class YouTubeSourceRepositoryTest {
         assertEquals("2160p", YouTubeSourceRepository.projectivyPlaybackResolutionQualityFor("  "))
     }
 
+    @Test
+    @DisplayName("Should invalidate cached stream URLs when HDR playback mode changes")
+    fun preloadingInvalidatesStreamUrlsWhenHdrModeChanges() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val cacheDao = FakeYouTubeCacheDao(buildEntries(now))
+            val watchHistoryDao = FakeYouTubeWatchHistoryDao()
+            val sharedPreferences =
+                InMemorySharedPreferences(
+                    mutableMapOf(
+                        YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE to streamSignature("2160p"),
+                        YouTubeSourceRepository.KEY_QUALITY to "2160p",
+                        YouTubeSourceRepository.KEY_HDR_MODE to "on",
+                    ),
+                )
+
+            val repository =
+                YouTubeSourceRepository(
+                    context = mockk(),
+                    cacheDao = cacheDao,
+                    watchHistoryDao = watchHistoryDao,
+                    sharedPreferences = sharedPreferences,
+                )
+
+            repository.preloadVideoPlayback("invalid")
+            val cachedEntries = cacheDao.getAllGood()
+
+            assertTrue(cachedEntries.all { it.streamUrl.isBlank() })
+            assertEquals(cacheDao.countGoodEntries(), cacheDao.invalidatedStreamUrlCount)
+            assertEquals(
+                "${streamSignature("2160p")}|hdr=on",
+                sharedPreferences.getString(YouTubeSourceRepository.KEY_STREAM_QUALITY_SIGNATURE, null),
+            )
+        }
+
     private fun streamSignature(quality: String): String =
         "$quality|videoOnly=true|selector=v${YouTubeSourceRepository.STREAM_SELECTION_STRATEGY_VERSION}"
 

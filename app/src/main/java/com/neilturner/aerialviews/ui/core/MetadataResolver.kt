@@ -61,6 +61,19 @@ internal class MetadataResolver(
                             metadataType = MetadataType.DYNAMIC,
                         )
                     }
+                    if (media.source == AerialMediaSource.YOUTUBE) {
+                        val fallbackTitle =
+                            media.metadata.shortDescription
+                                .trim()
+                                .ifBlank { media.metadata.title.trim() }
+                        if (fallbackTitle.isNotBlank()) {
+                            return ResolvedMetadata(
+                                text = fallbackTitle,
+                                poi = emptyMap(),
+                                metadataType = MetadataType.STATIC,
+                            )
+                        }
+                    }
                 }
 
                 "DESC" -> {

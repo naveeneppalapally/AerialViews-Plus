@@ -307,4 +307,21 @@ internal class MetadataResolverTest {
                 resolver.resolve(context, media, defaultPrefs.copy(videoSelection = "FILENAME")).text,
             )
         }
+
+    @Test
+    fun `resolve youtube poi falls back to video title when poi map is empty`(): Unit =
+        runTest {
+            val media =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    poi = emptyMap(),
+                    shortDesc = "Patagonia Glacier Flight",
+                    description = "0IBhz7UCG38",
+                )
+
+            val result = resolver.resolve(context, media, defaultPrefs.copy(videoSelection = "POI"))
+
+            assertEquals("Patagonia Glacier Flight", result.text)
+            assertEquals(MetadataType.STATIC, result.metadataType)
+        }
 }

@@ -16,6 +16,7 @@ object YouTubeVideoPrefs : KotprefModel() {
     var catalogUrl by stringPref(RemoteCatalogUpdater.DEFAULT_CATALOG_BASE_URL, "yt_catalog_url")
     var enabled by booleanPref(true, "yt_enabled")
     var quality by stringPref(YouTubeSourceRepository.DEFAULT_QUALITY, YouTubeSourceRepository.KEY_QUALITY)
+    var hdrMode by stringPref(YouTubeSourceRepository.DEFAULT_HDR_MODE, YouTubeSourceRepository.KEY_HDR_MODE)
     var mixWeight by stringPref(YouTubeSourceRepository.DEFAULT_MIX_WEIGHT, YouTubeSourceRepository.KEY_MIX_WEIGHT)
     var shuffle by booleanPref(YouTubeSourceRepository.DEFAULT_SHUFFLE, YouTubeSourceRepository.KEY_SHUFFLE)
     var playbackLengthMode by stringPref("segment", "yt_playback_length_mode")
@@ -43,6 +44,7 @@ object YouTubeVideoPrefs : KotprefModel() {
             approvedOnly,
             strictNoRepeat,
             quality,
+            hdrMode,
             GeneralPrefs.shuffleVideos,
             mixWeight,
             playbackLengthMode,

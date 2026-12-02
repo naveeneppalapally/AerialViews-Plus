@@ -22,6 +22,9 @@ internal class SdrPreferredTrackSelector(
     context: Context,
     private val hdrSupported: Boolean = NewPipeHelper.displaySupportsHdr(context),
 ) : DefaultTrackSelector(context) {
+    @Volatile
+    internal var forceSdrForCurrentMedia: Boolean = false
+
     @Throws(ExoPlaybackException::class)
     override fun selectVideoTrack(
         mappedTrackInfo: MappedTrackInfo,
@@ -31,7 +34,7 @@ internal class SdrPreferredTrackSelector(
         selectedAudioLanguage: String?,
     ): Pair<ExoTrackSelection.Definition, Int>? {
         val filteredSupports =
-            if (hdrSupported) {
+            if (hdrSupported && !forceSdrForCurrentMedia) {
                 rendererFormatSupports
             } else {
                 maskHdrFormatsWhenSdrExists(mappedTrackInfo, rendererFormatSupports)

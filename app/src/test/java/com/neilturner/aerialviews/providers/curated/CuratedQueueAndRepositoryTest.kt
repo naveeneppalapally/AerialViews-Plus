@@ -382,6 +382,23 @@ class CuratedQueueAndRepositoryTest {
             assertEquals(picked.metadata.approvedEndMs, dao.execution(resId)?.sourceEndMs)
         }
 
+    @Test
+    fun recordExternalPlayUpdatesHistoryWithoutConsumingWatchedSpans() =
+        runTest {
+            val dao = FakeCuratedDao()
+            val now = 60_000_000L
+            val repo = createRepo(dao, clock = { now })
+            repo.playlist()
+
+            repo.recordExternalPlay("seg_a1")
+            repo.recordExternalPlay("seg_a1")
+
+            val history = dao.playHistory("seg_a1")
+            assertEquals(2, history?.playCount)
+            assertEquals(now, history?.lastPlayedAt)
+            assertTrue(dao.watched().isEmpty())
+        }
+
     private class FakeCuratedDao : CuratedDao {
         private val sourceMap = linkedMapOf<String, ApprovedSource>()
         private val segmentMap = linkedMapOf<String, ApprovedSegment>()

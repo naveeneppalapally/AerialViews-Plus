@@ -545,6 +545,25 @@ class CuratedRepository internal constructor(
             }
         }
 
+    /** Records segment play history for external hosts (e.g. Projectivy) without consuming WatchedSpan. */
+    suspend fun recordExternalPlay(segmentId: String) =
+        withContext(Dispatchers.IO) {
+            if (segmentId.isBlank()) return@withContext
+            importCatalog()
+            runInTransaction {
+                val segment = dao.segment(segmentId) ?: return@runInTransaction
+                val existing = dao.playHistory(segment.segmentId)
+                dao.upsertPlayHistory(
+                    SegmentPlayHistory(
+                        segmentId = segment.segmentId,
+                        sourceId = segment.sourceId,
+                        lastPlayedAt = clockMs(),
+                        playCount = (existing?.playCount ?: 0) + 1,
+                    ),
+                )
+            }
+        }
+
     private suspend fun extractStreams(
         page: String,
         quality: String,

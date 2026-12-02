@@ -1,0 +1,163 @@
+package com.neilturner.aerialviews.services.projectivy
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import kotlin.random.Random
+
+@DisplayName("Projectivy Wallpaper Planner Tests")
+internal class ProjectivyWallpaperPlannerTest {
+    private data class Candidate(
+        val segId: String,
+        val videoId: String,
+    )
+
+    @Test
+    @DisplayName("Should prefer segment key over video ID while keeping video ID extractable")
+    fun testHistoryKeyForMediaAndUri() {
+        val segKey =
+            ProjectivyWallpaperPlanner.historyKeyForMedia(
+                rawUri = "https://www.youtube.com/watch?v=GElzEYZM-LM",
+                approvedSegmentId = "yt_seg_1",
+                youtubeVideoId = "GElzEYZM-LM",
+            )
+        assertEquals("seg:yt_seg_1", segKey)
+
+        val uri = "https://rr3---sn-gwpa.googlevideo.com/videoplayback?id=123#t=30,363&yt=GElzEYZM-LM&seg=yt_seg_1"
+        assertEquals("seg:yt_seg_1", ProjectivyWallpaperPlanner.historyKeyForUri(uri))
+        assertEquals("GElzEYZM-LM", ProjectivyWallpaperPlanner.extractYouTubeVideoId(uri))
+    }
+
+    @Test
+    @DisplayName("Should rank unseen segment + unseen video ahead of unseen segment on seen video and seen segments")
+    fun testPrioritizeCandidatesPrefersUnseenVideoAndSegment() {
+        val cSeenBoth = Candidate("seg_1", "vidA")
+        val cUnseenSegSeenVid = Candidate("seg_2", "vidA")
+        val cUnseenBoth = Candidate("seg_3", "vidB")
+
+        val (ordered, _) =
+            ProjectivyWallpaperPlanner.prioritizeCandidates(
+                candidates = listOf(cSeenBoth, cUnseenSegSeenVid, cUnseenBoth),
+                historyKeySelector = { "seg:${it.segId}" },
+                videoIdSelector = { it.videoId },
+                recentHistoryOrder = mapOf("seg:seg_1" to 0),
+                recentVideoOrder = mapOf("vidA" to 0),
+                rotationCursor = 0,
+            )
+
+        assertEquals(listOf(cUnseenBoth, cUnseenSegSeenVid, cSeenBoth), ordered)
+    }
+
+    @Test
+    @DisplayName("Should rotate seen candidates when everything was served")
+    fun testPrioritizeCandidatesRotatesWhenAllSeen() {
+        val a = Candidate("seg_a", "vidA")
+        val b = Candidate("seg_b", "vidB")
+        val c = Candidate("seg_c", "vidC")
+
+        val (ordered, nextCursor) =
+            ProjectivyWallpaperPlanner.prioritizeCandidates(
+                candidates = listOf(c, a, b),
+                historyKeySelector = { "seg:${it.segId}" },
+                videoIdSelector = { it.videoId },
+                recentHistoryOrder = mapOf("seg:seg_a" to 0, "seg:seg_b" to 1, "seg:seg_c" to 2),
+                recentVideoOrder = mapOf("vidA" to 0, "vidB" to 1, "vidC" to 2),
+                rotationCursor = 1,
+            )
+
+        assertEquals(listOf(b, c, a), ordered)
+        assertEquals(2, nextCursor)
+    }
+
+    @Test
+    @DisplayName("Should advance shallow curated start timestamps past channel intros and put t= first")
+    fun testIntroSkipAndTimeFragmentFormatting() {
+        val timeFragment =
+            ProjectivyWallpaperPlanner.buildTimeFragment(
+                approvedSegmentId = "yt_seg_intro",
+                approvedStartMs = 5_000L,
+                approvedEndMs = 363_000L,
+                knownDurationSeconds = 363L,
+                playbackLengthMode = "segment",
+                playbackMaxMinutes = 8,
+            )
+        assertEquals("t=30,363", timeFragment)
+
+        val uri =
+            ProjectivyWallpaperPlanner.buildWallpaperUri(
+                rawUri = "https://rr3---sn-gwpa.googlevideo.com/videoplayback?itag=315",
+                isYouTubeVideo = true,
+                timeFragment = timeFragment,
+                youtubeVideoId = "GElzEYZM-LM",
+                approvedSegmentId = "yt_seg_intro",
+            )
+        assertTrue(
+            uri.endsWith("#t=30,363&yt=GElzEYZM-LM&seg=yt_seg_intro"),
+            "Unexpected wallpaper URI: $uri",
+        )
+    }
+
+    @Test
+    @DisplayName("Should resolve 5 to 8 minute Projectivy rotation delay for YouTube clips")
+    fun testResolveYouTubeRotationDelayMs() {
+        // 5m23s curated segment stays within [5m, 8m]
+        assertEquals(
+            323_000L,
+            ProjectivyWallpaperPlanner.resolveYouTubeRotationDelayMs(
+                approvedSegmentId = "seg_mid",
+                approvedStartMs = 2_461_000L,
+                approvedEndMs = 2_784_000L,
+                playbackMaxMinutes = 8,
+            ),
+        )
+        // Very short 3m clip clamps up to 5m minimum
+        assertEquals(
+            300_000L,
+            ProjectivyWallpaperPlanner.resolveYouTubeRotationDelayMs(
+                approvedSegmentId = "seg_short",
+                approvedStartMs = 30_000L,
+                approvedEndMs = 210_000L,
+                playbackMaxMinutes = 8,
+            ),
+        )
+        // Very long 15m clip caps at playbackMaxMinutes (8m)
+        assertEquals(
+            480_000L,
+            ProjectivyWallpaperPlanner.resolveYouTubeRotationDelayMs(
+                approvedSegmentId = "seg_long",
+                approvedStartMs = 30_000L,
+                approvedEndMs = 930_000L,
+                playbackMaxMinutes = 8,
+            ),
+        )
+    }
+
+    @Test
+    @DisplayName("Should preserve curated YouTube order when interleaving mixed sources")
+    fun testInterleavePreservingCuratedYouTube() {
+        data class Item(
+            val id: String,
+            val source: String,
+            val curated: Boolean,
+        )
+        val yt1 = Item("yt1", "YT", true)
+        val yt2 = Item("yt2", "YT", true)
+        val yt3 = Item("yt3", "YT", true)
+        val amz1 = Item("amz1", "AMZ", false)
+        val amz2 = Item("amz2", "AMZ", false)
+
+        val interleaved =
+            ProjectivyWallpaperPlanner.interleavePreservingCuratedYouTube(
+                candidates = listOf(yt1, yt2, yt3, amz1, amz2),
+                sourceSelector = { it.source },
+                isCuratedYouTube = { it.curated },
+                shuffle = true,
+                random = Random(42),
+            )
+
+        assertEquals(listOf(yt1, yt2, yt3), interleaved.filter { it.source == "YT" })
+        assertEquals(setOf(amz1, amz2), interleaved.filter { it.source == "AMZ" }.toSet())
+        assertEquals(5, interleaved.size)
+    }
+}

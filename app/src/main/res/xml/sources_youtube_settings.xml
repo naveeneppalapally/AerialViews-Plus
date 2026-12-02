@@ -44,6 +44,17 @@
                     app:defaultValue="@string/youtube_quality_default"
                     app:useSimpleSummaryProvider="true" />
 
+                <ListPreference
+                    app:dependency="yt_enabled"
+                    app:disableDependentsState="false"
+                    app:key="yt_hdr_mode"
+                    app:title="@string/youtube_hdr_mode_title"
+                    app:summary="@string/youtube_hdr_mode_summary"
+                    app:entries="@array/youtube_hdr_mode_entries"
+                    app:entryValues="@array/youtube_hdr_mode_values"
+                    app:defaultValue="@string/youtube_hdr_mode_default"
+                    app:useSimpleSummaryProvider="true" />
+
                 <Preference
                     app:key="yt_mix_weight_link"
                     app:title="@string/youtube_mix_weight_title"

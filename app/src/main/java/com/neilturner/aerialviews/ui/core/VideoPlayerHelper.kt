@@ -220,6 +220,8 @@ object VideoPlayerHelper {
         startPositionMs: Long = C.TIME_UNSET,
         includeSeparateAudio: Boolean = true,
     ) {
+        (player.trackSelector as? SdrPreferredTrackSelector)?.forceSdrForCurrentMedia =
+            media.source == AerialMediaSource.YOUTUBE && !NewPipeHelper.shouldUseHdrForYouTube(context)
         val mediaSource =
             if (media.source == AerialMediaSource.YOUTUBE) {
                 val dataSourceFactory =

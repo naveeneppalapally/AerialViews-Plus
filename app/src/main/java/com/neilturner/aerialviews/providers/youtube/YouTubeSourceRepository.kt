@@ -176,8 +176,11 @@ class YouTubeSourceRepository(
         )
     }
 
-    private fun currentStreamQualitySignature(): String =
-        "${preferredQuality().lowercase(Locale.US)}|videoOnly=true|selector=v$STREAM_SELECTION_STRATEGY_VERSION"
+    private fun currentStreamQualitySignature(): String {
+        val base = "${preferredQuality().lowercase(Locale.US)}|videoOnly=true|selector=v$STREAM_SELECTION_STRATEGY_VERSION"
+        val hdr = preferredHdrMode()
+        return if (hdr == DEFAULT_HDR_MODE) base else "$base|hdr=$hdr"
+    }
 
     private suspend fun resolveEntryPlaybackOrNull(entry: YouTubeCacheEntity): YouTubePlaybackUrls? =
         runCatching { resolveEntryPlayback(entry) }
@@ -506,6 +509,14 @@ class YouTubeSourceRepository(
             .orEmpty()
             .ifBlank { DEFAULT_QUALITY }
 
+    private fun preferredHdrMode(): String =
+        sharedPreferences
+            .getString(KEY_HDR_MODE, DEFAULT_HDR_MODE)
+            ?.trim()
+            ?.lowercase(Locale.US)
+            .orEmpty()
+            .ifBlank { DEFAULT_HDR_MODE }
+
     private fun projectivyPlaybackResolutionQuality(): String = projectivyPlaybackResolutionQualityFor(preferredQuality())
 
     private fun projectivyPreferAdaptiveManifests(preferredQuality: String): Boolean =
@@ -514,6 +525,7 @@ class YouTubeSourceRepository(
     companion object {
         private const val TAG = "YouTubeSource"
         const val KEY_QUALITY = "yt_quality"
+        const val KEY_HDR_MODE = "yt_hdr_mode"
         const val KEY_MIX_WEIGHT = "yt_mix_weight"
         const val KEY_SHUFFLE = "yt_shuffle"
         const val KEY_ENABLED = "yt_enabled"
@@ -521,9 +533,10 @@ class YouTubeSourceRepository(
         const val KEY_APPROVED_THEMES = "approved_themes"
 
         const val DEFAULT_QUALITY = "best"
-        const val DEFAULT_MIX_WEIGHT = "1"
+        const val DEFAULT_HDR_MODE = "auto"
+        const val DEFAULT_MIX_WEIGHT = "3"
         const val DEFAULT_SHUFFLE = true
-        internal const val STREAM_SELECTION_STRATEGY_VERSION = 4
+        internal const val STREAM_SELECTION_STRATEGY_VERSION = 5
         private const val STREAM_URL_TTL_MS = 330L * 60L * 1000L
         private const val STREAM_REEXTRACT_BUFFER_MS = 30L * 60L * 1000L
         private const val MIN_ACCEPTABLE_CACHED_STREAM_HEIGHT = 720

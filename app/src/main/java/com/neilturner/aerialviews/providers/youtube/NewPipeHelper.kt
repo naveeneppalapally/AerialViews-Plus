@@ -231,7 +231,7 @@ object NewPipeHelper {
             throw YouTubeExtractionException("Rejected non-16:9 YouTube video for $videoPageUrl")
         }
         val screenHeight = getScreenHeight(context)
-        val hdrSupported = displaySupportsHdr(context)
+        val hdrSupported = shouldUseHdrForYouTube(context)
 
         return selectBestStreamUrl(
             progressiveStreams = streamExtractor.videoStreams,
@@ -1094,6 +1094,67 @@ object NewPipeHelper {
         } else {
             @Suppress("DEPRECATION")
             display.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true
+        }
+    }
+
+    /**
+     * Resolves whether YouTube playback should request/prefer HDR streams.
+     *
+     * Panels like TCL/Amlogic on Android 12 advertise `display.isHdr = true` while
+     * exposing only `supportedColorModes = [0]` (SDR SurfaceFlinger composition),
+     * leaving un-tone-mapped HDR video milky/white. Default `auto` therefore
+     * requires wide/HDR color modes below Android 14 unless the user sets `on`.
+     */
+    fun shouldUseHdrForYouTube(
+        context: Context,
+        hdrMode: String =
+            com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs.hdrMode,
+    ): Boolean {
+        val normalizedMode = hdrMode.trim().lowercase(Locale.US)
+        if (normalizedMode == "off") {
+            return false
+        }
+        val displayHdrCapable = displaySupportsHdr(context)
+        val display = resolveDisplay(context)
+        val wideColorOrRatioSupported =
+            if (display == null) {
+                false
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                display.isHdrSdrRatioAvailable || display.isWideColorGamut
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                display.isWideColorGamut
+            } else {
+                false
+            }
+        return resolveHdrSupportForDisplay(
+            hdrCapable = displayHdrCapable,
+            wideColorOrRatioSupported = wideColorOrRatioSupported,
+            hdrMode = normalizedMode,
+        )
+    }
+
+    internal fun resolveHdrSupportForDisplay(
+        hdrCapable: Boolean,
+        wideColorOrRatioSupported: Boolean,
+        hdrMode: String,
+    ): Boolean {
+        val normalizedMode = hdrMode.trim().lowercase(Locale.US)
+        return when (normalizedMode) {
+            "off" -> {
+                false
+            }
+
+            "on" -> {
+                hdrCapable
+            }
+
+            else -> {
+                if (!hdrCapable) {
+                    false
+                } else {
+                    wideColorOrRatioSupported
+                }
+            }
         }
     }
 

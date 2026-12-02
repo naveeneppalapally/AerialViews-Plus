@@ -1615,7 +1615,7 @@
         <item>FOLDER_FILENAME</item>
         <item>FOLDER_ONLY</item>
     </string-array>
-    <string name="overlay_metadata_videos_default" translatable="false">POI</string>
+    <string name="overlay_metadata_videos_default" translatable="false">POI,DESC</string>
 
     <string name="overlay_meta_photo_location">Location (EXIF/Immich/NC Memories)</string>
     <string name="overlay_meta_photo_date">Date taken (EXIF/Immich/NC Memories)</string>

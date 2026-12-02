@@ -30,7 +30,7 @@ object GeneralPrefs : KotprefModel() {
     // Overlays - Bottom
     var slotBottomLeft1 by nullableEnumValuePref(OverlayType.CLOCK, "slot_bottom_left1")
     var slotBottomLeft2 by nullableEnumValuePref(OverlayType.EMPTY, "slot_bottom_left2")
-    var slotBottomRight1 by nullableEnumValuePref(OverlayType.METADATA1, "slot_bottom_right1")
+    var slotBottomRight1 by nullableEnumValuePref(OverlayType.EMPTY, "slot_bottom_right1")
     var slotBottomRight2 by nullableEnumValuePref(OverlayType.EMPTY, "slot_bottom_right2")
 
     // Clock
@@ -75,7 +75,7 @@ object GeneralPrefs : KotprefModel() {
     var weatherHumidity by stringPref("", "weather_humidity")
 
     // Metadata
-    var overlayMetadata1Videos by stringPref("POI", "overlay_metadata1_videos")
+    var overlayMetadata1Videos by stringPref("POI,DESC", "overlay_metadata1_videos")
     var overlayMetadata1VideosFolderLevel by stringPref("1", "overlay_metadata1_video_folder_levels")
     var overlayMetadata1VideosLocationType by nullableEnumValuePref(LocationType.CITY_COUNTRY, "overlay_metadata1_video_location_type")
 

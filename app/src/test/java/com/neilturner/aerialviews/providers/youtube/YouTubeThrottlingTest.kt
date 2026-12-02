@@ -84,4 +84,45 @@ internal class YouTubeThrottlingTest {
         assertFalse(YouTubeThrottling.isBlocked())
         assertEquals(0, YouTubeThrottling.consecutiveBlocksForTest())
     }
+
+    @Test
+    @DisplayName("Should prioritize throttling reason over catalog and generic fallback messages")
+    fun testResolvePlaybackBlockedMessagePriority() {
+        assertEquals(
+            "YouTube rate-limited — cooling down for 45 min",
+            YouTubeThrottling.resolvePlaybackBlockedMessage(
+                throttlingReason = "YouTube rate-limited — cooling down for 45 min",
+                fetchSummary = "Fetch summary",
+                curatedUnavailableMessage = "Catalog unavailable",
+                fallbackMessage = "Generic loading error",
+            ),
+        )
+        assertEquals(
+            "Fetch summary",
+            YouTubeThrottling.resolvePlaybackBlockedMessage(
+                throttlingReason = null,
+                fetchSummary = "Fetch summary",
+                curatedUnavailableMessage = "Catalog unavailable",
+                fallbackMessage = "Generic loading error",
+            ),
+        )
+        assertEquals(
+            "Catalog unavailable",
+            YouTubeThrottling.resolvePlaybackBlockedMessage(
+                throttlingReason = "  ",
+                fetchSummary = "",
+                curatedUnavailableMessage = "Catalog unavailable",
+                fallbackMessage = "Generic loading error",
+            ),
+        )
+        assertEquals(
+            "Generic loading error",
+            YouTubeThrottling.resolvePlaybackBlockedMessage(
+                throttlingReason = null,
+                fetchSummary = null,
+                curatedUnavailableMessage = null,
+                fallbackMessage = "Generic loading error",
+            ),
+        )
+    }
 }

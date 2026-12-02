@@ -46,6 +46,8 @@
         android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <queries>
+        <package android:name="com.spocky.projengmenu" />
+        <package android:name="com.spocky.projengmenu.trial" />
         <intent>
             <action android:name="android.settings.DREAM_SETTINGS" />
         </intent>
@@ -69,9 +71,9 @@
 
     <application
         android:name=".ui.AerialApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:banner="@mipmap/ic_banner"
-        android:fullBackupContent="true"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:installLocation="auto"
         android:label="@string/app_name"

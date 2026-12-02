@@ -96,6 +96,11 @@ class MediaPlaylist(
         return (size - 1 - position).coerceAtLeast(0)
     }
 
+    fun hasAnyOtherSourceInWindow(excluded: com.neilturner.aerialviews.models.enums.AerialMediaSource): Boolean =
+        synchronized(windowLock) {
+            windowVideos.any { it.source != excluded }
+        }
+
     /**
      * Resolves [absoluteIndex] from the window, refilling synchronously on a hard miss.
      * Returns null if the index cannot be served after attempting a refill.

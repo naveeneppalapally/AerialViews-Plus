@@ -10,6 +10,8 @@
     <string name="youtube_quality_title">Video Quality</string>
     <string name="youtube_quality_reset_notice">Video quality set to %1$s for this display.</string>
     <string name="youtube_quality_summary">Highest Available matches your screen. Pick a lower quality to save bandwidth on slow networks.</string>
+    <string name="youtube_hdr_mode_title">HDR playback</string>
+    <string name="youtube_hdr_mode_summary">Auto plays 4K SDR on displays where Surface HDR washes out colors</string>
     <string name="youtube_mix_weight_title">YouTube mix level</string>
     <string name="youtube_mix_weight_link_summary">Current: %1$s (change on the Sources screen)</string>
     <string name="youtube_mix_weight_disabled_summary">Used only in AerialViews + YouTube mode</string>
@@ -95,6 +97,17 @@
         <item>1080p</item>
     </string-array>
     <string name="youtube_quality_default" translatable="false">best</string>
+    <string-array name="youtube_hdr_mode_entries">
+        <item>Auto (recommended)</item>
+        <item>Always allow HDR</item>
+        <item>SDR only (4K SDR)</item>
+    </string-array>
+    <string-array name="youtube_hdr_mode_values" translatable="false">
+        <item>auto</item>
+        <item>on</item>
+        <item>off</item>
+    </string-array>
+    <string name="youtube_hdr_mode_default" translatable="false">auto</string>
     <string-array name="youtube_mix_weight_entries" translatable="false">
         <item>Balanced mix</item>
         <item>More YouTube</item>
@@ -105,7 +118,7 @@
         <item>2</item>
         <item>3</item>
     </string-array>
-    <string name="youtube_mix_weight_default" translatable="false">1</string>
+    <string name="youtube_mix_weight_default" translatable="false">3</string>
     <string-array name="youtube_playback_length_mode_entries">
         <item>Limit long videos</item>
         <item>Play full video</item>
