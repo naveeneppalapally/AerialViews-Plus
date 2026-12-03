@@ -7,6 +7,7 @@
 [![Catalog Videos](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.videos&label=Videos&color=blue)](app/src/main/assets/youtube_catalog/catalog.json)
 [![Catalog Segments](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.entries&label=Segments&color=brightgreen)](app/src/main/assets/youtube_catalog/catalog.json)
 [![Catalog Hours](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.hours&suffix=%2B%20hrs&label=Hours&color=orange)](app/src/main/assets/youtube_catalog/catalog.json)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/naveeneppalapally)
 
 A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by Naveen Eppalapally that adds YouTube as a native video source. Plays <!-- CATALOG_HOURS -->1,193+<!-- /CATALOG_HOURS --> hours of reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No YouTube API key, account, or server required.
 
@@ -656,6 +657,14 @@ The debug APK is written to `app/build/outputs/apk/github/debug/app-github-debug
 Pull requests are welcome. For NewPipe breakage, open an issue with your device model and Android version.
 
 Please open an issue before submitting a pull request for larger changes.
+
+## Support
+
+AerialViews+ is completely free and open source, with new YouTube videos and hours reviewed and added daily. If you enjoy using it on your TV and want to support ongoing maintenance and catalog curation:
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support%20AerialViews%2B-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/naveeneppalapally)
+
+You can also support Neil Turner (`theothernt`), creator of the original [AerialViews](https://github.com/theothernt/AerialViews), via [Ko-fi](https://ko-fi.com/theothernt).
 
 ## About
 
