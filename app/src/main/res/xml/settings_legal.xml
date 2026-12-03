@@ -65,6 +65,10 @@
             app:summary="Sideload only. This app must NOT be uploaded to the Google Play Store by anyone except the original developer (theothernt)."
             app:selectable="false" />
         <Preference
+            app:title="Content Notice"
+            app:summary="YouTube streams come from third-party creators. While clips are curated and checked, it is not possible to watch every minute of 1,000+ growing hours end-to-end. No offense is ever intended—if any clip feels objectionable, please open a GitHub issue with the video title for prompt review and removal."
+            app:selectable="false" />
+        <Preference
             app:title="No Warranty"
             app:summary="This program is distributed without any warranty. See the GPL v3 license for details."
             app:selectable="false" />

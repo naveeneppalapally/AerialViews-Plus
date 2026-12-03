@@ -674,3 +674,5 @@ GPL v3 with the upstream distribution term in section 18. See [LICENSE](./LICENS
 ## Disclaimer
 
 This fork is not affiliated with YouTube, Google, or Apple. It uses NewPipe Extractor for on-device stream extraction and is distributed through GitHub Releases.
+
+**Content Notice:** All YouTube streams come directly from third-party creators on YouTube. While the catalog is curated and checked before publishing, it is not possible to watch every minute of over 1,000+ growing hours end-to-end. No offense or disrespect to anyone is ever intended—if you come across any clip or scene that feels objectionable or out of place, please open a GitHub issue with the video title and it will be reviewed and removed promptly.
