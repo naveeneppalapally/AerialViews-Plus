@@ -53,8 +53,15 @@ jobs:
       - name: Verify APK signer fingerprint
         run: |
           APK_PATH=$(find app/build/outputs/apk/github/release -name '*.apk' | head -n 1)
-          SIGNER_OWNER=$(keytool -printcert -jarfile "$APK_PATH" | sed -n 's/^Owner: //p' | head -n 1 | tr -d '\r')
-          ACTUAL_SIGNER_SHA256=$(keytool -printcert -jarfile "$APK_PATH" | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d '\r')
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "Failed to locate apksigner in Android build-tools" >&2
+            exit 1
+          fi
+
+          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$APK_PATH")
+          SIGNER_OWNER=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/^Signer #1 certificate DN: //p' | head -n 1 | tr -d '\r')
+          ACTUAL_SIGNER_SHA256=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d '\r')
 
           echo "APK path: $APK_PATH"
           echo "Signer owner:          $SIGNER_OWNER"
@@ -75,9 +82,11 @@ jobs:
             exit 0
           fi
 
-          echo "Expected signer SHA256: $EXPECTED_SIGNER_SHA256"
+          NORMALIZED_ACTUAL=$(printf '%s' "$ACTUAL_SIGNER_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          NORMALIZED_EXPECTED=$(printf '%s' "$EXPECTED_SIGNER_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          echo "Expected signer SHA256: $NORMALIZED_EXPECTED"
 
-          if [ "$ACTUAL_SIGNER_SHA256" != "$EXPECTED_SIGNER_SHA256" ]; then
+          if [ "$NORMALIZED_ACTUAL" != "$NORMALIZED_EXPECTED" ]; then
             echo "APK signer fingerprint does not match the pinned release signer" >&2
             exit 1
           fi
