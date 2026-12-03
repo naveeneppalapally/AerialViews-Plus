@@ -131,20 +131,141 @@ object CuratedQueuePlanner {
                 )
             }
 
-        val queues = orderedGroups.map { ArrayDeque(it.items) }
+        val queues =
+            orderedGroups.mapIndexed { index, group ->
+                MutableSourceGroup(
+                    orderIndex = index,
+                    items = ArrayDeque(group.items),
+                )
+            }
+        val remainingPrimaryThemeCounts = mutableMapOf<String, Int>()
+        planned.forEach { item ->
+            val primary = primaryThemeOf(item.segment.themes)
+            if (primary.isNotEmpty()) {
+                remainingPrimaryThemeCounts[primary] = (remainingPrimaryThemeCounts[primary] ?: 0) + 1
+            }
+        }
+
         val result = ArrayList<PlannedSegment>(planned.size)
-        var hasMore = true
-        while (hasMore) {
-            hasMore = false
-            for (queue in queues) {
-                if (queue.isNotEmpty()) {
-                    result += queue.removeFirst()
-                    hasMore = true
+        var totalRemaining = planned.size
+        var prevPrimaryTheme = ""
+        var prev2PrimaryTheme = ""
+        var prevThemes: Set<String> = emptySet()
+
+        while (totalRemaining > 0) {
+            val nonEmpty = queues.filter { it.items.isNotEmpty() }
+            val minPlayCount = nonEmpty.minOf { it.items.first().playCount }
+            val tierQueues = nonEmpty.filter { it.items.first().playCount == minPlayCount }
+            val minRound = tierQueues.minOf { it.round }
+            val roundCandidates = tierQueues.filter { it.round == minRound }
+
+            val chosen =
+                roundCandidates.minWithOrNull(
+                    compareBy<MutableSourceGroup>(
+                        { group ->
+                            val head = group.items.first()
+                            if (shuffle) {
+                                head.lastPlayedAt / RECENCY_BUCKET_MS
+                            } else {
+                                head.lastPlayedAt
+                            }
+                        },
+                        { group ->
+                            hardClashPenalty(
+                                primary =
+                                    primaryThemeOf(
+                                        group.items
+                                            .first()
+                                            .segment.themes,
+                                    ),
+                                prevPrimaryTheme = prevPrimaryTheme,
+                            )
+                        },
+                        { group ->
+                            val primary =
+                                primaryThemeOf(
+                                    group.items
+                                        .first()
+                                        .segment.themes,
+                                )
+                            val count = remainingPrimaryThemeCounts[primary] ?: 0
+                            if (primary.isNotEmpty() && count * 2 >= totalRemaining - 1) 0 else 1
+                        },
+                        { group ->
+                            val themes =
+                                group.items
+                                    .first()
+                                    .segment.themes
+                            softClashPenalty(
+                                themesString = themes,
+                                primary = primaryThemeOf(themes),
+                                prev2PrimaryTheme = prev2PrimaryTheme,
+                                prevThemes = prevThemes,
+                            )
+                        },
+                        { it.orderIndex },
+                    ),
+                ) ?: break
+
+            val picked = chosen.items.removeFirst()
+            chosen.round += 1
+            totalRemaining -= 1
+
+            val pickedPrimary = primaryThemeOf(picked.segment.themes)
+            if (pickedPrimary.isNotEmpty()) {
+                val updated = (remainingPrimaryThemeCounts[pickedPrimary] ?: 0) - 1
+                if (updated > 0) {
+                    remainingPrimaryThemeCounts[pickedPrimary] = updated
+                } else {
+                    remainingPrimaryThemeCounts.remove(pickedPrimary)
                 }
             }
+            prev2PrimaryTheme = prevPrimaryTheme
+            prevPrimaryTheme = pickedPrimary
+            prevThemes = parsedThemes(picked.segment.themes)
+            result += picked
         }
         return result
     }
+
+    internal fun parsedThemes(themesString: String): Set<String> =
+        themesString
+            .split(',')
+            .map { it.trim().uppercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    internal fun primaryThemeOf(themesString: String): String {
+        val tags =
+            themesString
+                .split(',')
+                .map { it.trim().uppercase() }
+                .filter { it.isNotEmpty() }
+        return tags.firstOrNull { it != "OTHER" } ?: tags.firstOrNull().orEmpty()
+    }
+
+    private fun hardClashPenalty(
+        primary: String,
+        prevPrimaryTheme: String,
+    ): Int = if (primary.isNotEmpty() && primary == prevPrimaryTheme) 1 else 0
+
+    private fun softClashPenalty(
+        themesString: String,
+        primary: String,
+        prev2PrimaryTheme: String,
+        prevThemes: Set<String>,
+    ): Int {
+        val candidateThemes = parsedThemes(themesString)
+        val matchesPrev2 = primary.isNotEmpty() && primary == prev2PrimaryTheme
+        val overlapsPrevSecondary = prevThemes.isNotEmpty() && candidateThemes.any { it in prevThemes }
+        return if (matchesPrev2 || overlapsPrevSecondary) 1 else 0
+    }
+
+    private class MutableSourceGroup(
+        val orderIndex: Int,
+        val items: ArrayDeque<PlannedSegment>,
+        var round: Int = 0,
+    )
 
     private data class SourceGroup(
         val sourceId: String,
@@ -154,5 +275,6 @@ object CuratedQueuePlanner {
         val items: List<PlannedSegment>,
     )
 
+    private const val RECENCY_BUCKET_MS = 6L * 60L * 60L * 1000L
     private val IN_FLIGHT_STATUSES = setOf("RESERVED", "ARMED", "PLAYING")
 }

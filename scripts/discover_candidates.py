@@ -48,6 +48,11 @@ SPAM_TITLE_TERMS = (
     "colorful sand",
     "fireplace",
     "rain sounds for sleeping",
+    "halloween",
+    "scary",
+    "spooky",
+    "haunted",
+    "horror sounds",
     "unreal engine",
     "blender",
     "dashcam",
@@ -60,6 +65,16 @@ SPAM_TITLE_TERMS = (
     "hip-hop",
     "unboxing",
     "квн",
+)
+
+PET_TV_TERMS = (
+    "for cats",
+    "for dogs",
+    "for pets",
+    "cat tv",
+    "dog tv",
+    "cats with anxiety",
+    "dogs with anxiety",
 )
 
 SCENIC_NAME_HINTS = (
@@ -165,6 +180,11 @@ def _passes_metadata_filter(
     if scenic_names_only and not any(hint in title_low for hint in SCENIC_NAME_HINTS):
         return False, "non_scenic_name"
     return True, "ok"
+
+
+def _is_pet_tv_title(title: str) -> bool:
+    tlow = title.lower()
+    return any(term in tlow for term in PET_TV_TERMS)
 
 
 def _extract_flat(url: str, playlistend: int) -> list[dict[str, Any]]:
@@ -284,6 +304,16 @@ def main() -> int:
     candidates: list[dict[str, Any]] = []
     seen_vids: set[str] = set()
     skip_counts: dict[str, int] = {}
+    pet_tv_remaining = [1]
+
+    def _consume_pet_budget(title: str) -> bool:
+        if not _is_pet_tv_title(title):
+            return True
+        if pet_tv_remaining[0] <= 0:
+            skip_counts["pet_tv_quota"] = skip_counts.get("pet_tv_quota", 0) + 1
+            return False
+        pet_tv_remaining[0] -= 1
+        return True
 
     if args.mode in ("channels", "both"):
         channels_to_scan = trusted_rows[:args.max_channels] if args.max_channels else trusted_rows
@@ -297,8 +327,9 @@ def main() -> int:
                 ok, reason = _passes_metadata_filter(
                     ent, known_vids, seen_vids, blocked_cids, blocked_names, args.scenic_names_only
                 )
-                if not ok:
-                    skip_counts[reason] = skip_counts.get(reason, 0) + 1
+                if not ok or not _consume_pet_budget(ent.get("title") or ""):
+                    if not ok:
+                        skip_counts[reason] = skip_counts.get(reason, 0) + 1
                     continue
                 seen_vids.add(ent["id"])
                 theme = _infer_theme_from_title(ent.get("title") or "", ch.get("default_theme", "NATURE,DRONE"))
@@ -318,8 +349,9 @@ def main() -> int:
                 ok, reason = _passes_metadata_filter(
                     ent, known_vids, seen_vids, blocked_cids, blocked_names, args.scenic_names_only
                 )
-                if not ok:
-                    skip_counts[reason] = skip_counts.get(reason, 0) + 1
+                if not ok or not _consume_pet_budget(ent.get("title") or ""):
+                    if not ok:
+                        skip_counts[reason] = skip_counts.get(reason, 0) + 1
                     continue
                 cid = ent.get("channel_id")
                 cname_low = (ent.get("channel") or ent.get("uploader") or "").strip().lower()

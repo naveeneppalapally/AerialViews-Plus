@@ -839,6 +839,10 @@ class VideoPlayerView
                 format?.colorInfo,
             )
             val id = state.reservationId
+            if (!state.rendered && id.isBlank() && media.source != AerialMediaSource.YOUTUBE) {
+                com.neilturner.aerialviews.data.NonYouTubePlayHistory
+                    .recordPlayed(context, media)
+            }
             state.rendered = true
             if (id.isNotBlank()) {
                 val position = exoPlayer.currentPosition

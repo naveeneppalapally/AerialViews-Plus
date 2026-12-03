@@ -371,6 +371,96 @@ internal class MediaServiceTest {
     }
 
     @Test
+    fun `applyYouTubeMixWeight groups all AerialViews sources into one bucket with 1-4-8 ratios`() {
+        val youtube = (1..24).map { idx -> testYouTubeMedia("yt-$idx", approvedSegmentId = "seg-$idx") }
+        val aerialViews =
+            listOf(
+                testMedia("apple-1", AerialMediaSource.APPLE),
+                testMedia("amazon-1", AerialMediaSource.AMAZON),
+                testMedia("comm1-1", AerialMediaSource.COMM1),
+                testMedia("comm2-1", AerialMediaSource.COMM2),
+            )
+
+        val balanced =
+            com.neilturner.aerialviews.providers.youtube.applyYouTubeMixWeight(
+                media = youtube + aerialViews,
+                youtubeWeight = 1,
+            )
+        assertEquals(
+            listOf(true, false, true, false, true, false, true, false),
+            balanced.take(8).map { it.source == AerialMediaSource.YOUTUBE },
+        )
+
+        val moreYouTube =
+            com.neilturner.aerialviews.providers.youtube.applyYouTubeMixWeight(
+                media = youtube + aerialViews,
+                youtubeWeight = 2,
+            )
+        assertEquals(4, moreYouTube.take(5).count { it.source == AerialMediaSource.YOUTUBE })
+        assertEquals(1, moreYouTube.take(5).count { it.source != AerialMediaSource.YOUTUBE })
+        assertEquals(1, moreYouTube.drop(5).take(5).count { it.source != AerialMediaSource.YOUTUBE })
+
+        val mostlyYouTube =
+            com.neilturner.aerialviews.providers.youtube.applyYouTubeMixWeight(
+                media = youtube + aerialViews,
+                youtubeWeight = 3,
+            )
+        assertEquals(8, mostlyYouTube.take(9).count { it.source == AerialMediaSource.YOUTUBE })
+        assertEquals(1, mostlyYouTube.take(9).count { it.source != AerialMediaSource.YOUTUBE })
+        assertEquals(AerialMediaSource.AMAZON, mostlyYouTube[17].source)
+    }
+
+    @Test
+    fun `NonYouTubePlayHistory prioritizes unseen items across restarts and spaces adjacent scenes`() {
+        fun clip(
+            id: String,
+            source: AerialMediaSource,
+            scene: com.neilturner.aerialviews.models.enums.SceneType,
+        ): AerialMedia {
+            val uri =
+                mockk<Uri>(relaxed = true, name = id) {
+                    every { this@mockk.toString() } returns "https://cdn.example.com/$id.mov"
+                }
+            return AerialMedia(
+                uri = uri,
+                source = source,
+                metadata = AerialMediaMetadata(title = id, scene = scene),
+            )
+        }
+
+        val clips =
+            listOf(
+                clip("a1", AerialMediaSource.APPLE, com.neilturner.aerialviews.models.enums.SceneType.NATURE),
+                clip("a2", AerialMediaSource.APPLE, com.neilturner.aerialviews.models.enums.SceneType.NATURE),
+                clip("z1", AerialMediaSource.AMAZON, com.neilturner.aerialviews.models.enums.SceneType.CITY),
+                clip("c1", AerialMediaSource.COMM1, com.neilturner.aerialviews.models.enums.SceneType.SEA),
+            )
+
+        val history =
+            mapOf(
+                "https://cdn.example.com/a1.mov" to
+                    com.neilturner.aerialviews.data.NonYouTubePlayHistory
+                        .MediaPlayRecord(playCount = 1, lastPlayedAt = 1_000L),
+                "https://cdn.example.com/z1.mov" to
+                    com.neilturner.aerialviews.data.NonYouTubePlayHistory
+                        .MediaPlayRecord(playCount = 2, lastPlayedAt = 2_000L),
+            )
+
+        val ordered =
+            com.neilturner.aerialviews.data.NonYouTubePlayHistory.orderMediaWithHistory(
+                media = clips,
+                history = history,
+                shuffle = true,
+                random = Random(7),
+            )
+
+        // All unseen clips (playCount 0: a2, c1) come strictly ahead of playCount 1 (a1), then playCount 2 (z1).
+        assertEquals(setOf("a2", "c1"), ordered.take(2).map { it.metadata.title }.toSet())
+        assertEquals("a1", ordered[2].metadata.title)
+        assertEquals("z1", ordered[3].metadata.title)
+    }
+
+    @Test
     fun `fetchMedia with shuffle preserves curated YouTube unseen-first order`() =
         runTest {
             val curatedOrder =

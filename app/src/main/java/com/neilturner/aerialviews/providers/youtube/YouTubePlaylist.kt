@@ -23,6 +23,18 @@ internal fun filterAvailableYouTubeMedia(media: List<AerialMedia>): List<AerialM
     }
 }
 
+internal fun youTubeCycleCountForLevel(level: Int): Int =
+    when (level.coerceIn(MIN_YOUTUBE_WEIGHT, MAX_YOUTUBE_WEIGHT)) {
+        1 -> 1
+        2 -> 4
+        else -> 8
+    }
+
+/**
+ * Interleaves YouTube videos with all non-YouTube AerialViews providers treated as one combined stream
+ * so the configured ratio (1:1, 4:1, or 8:1) reflects YouTube vs AerialViews overall rather than
+ * per-provider buckets.
+ */
 internal fun applyYouTubeMixWeight(
     media: List<AerialMedia>,
     youtubeWeight: Int,
@@ -32,51 +44,29 @@ internal fun applyYouTubeMixWeight(
         return emptyList()
     }
 
-    val normalizedWeight = youtubeWeight.coerceIn(MIN_YOUTUBE_WEIGHT, MAX_YOUTUBE_WEIGHT)
-    val hasYouTube = media.any { it.source == AerialMediaSource.YOUTUBE }
-    val hasOtherSources = media.any { it.source != AerialMediaSource.YOUTUBE }
-    val hasCuratedYouTube =
-        media.any {
-            it.source == AerialMediaSource.YOUTUBE && it.metadata.approvedSegmentId.isNotBlank()
-        }
-    if (!hasYouTube || !hasOtherSources) {
-        return if (hasCuratedYouTube) media else media.shuffled(random)
+    val youtubeItems = media.filter { it.source == AerialMediaSource.YOUTUBE }
+    val aerialViewsItems = media.filter { it.source != AerialMediaSource.YOUTUBE }
+    if (youtubeItems.isEmpty() || aerialViewsItems.isEmpty()) {
+        return media
     }
 
-    val buckets = linkedMapOf<AerialMediaSource, ArrayDeque<AerialMedia>>()
-    media
-        .groupBy { it.source }
-        .forEach { (source, items) ->
-            // Keep CuratedQueuePlanner's unseen-first, source-diverse order intact for curated YouTube items.
-            val ordered =
-                if (source == AerialMediaSource.YOUTUBE &&
-                    items.any { it.metadata.approvedSegmentId.isNotBlank() }
-                ) {
-                    items
-                } else {
-                    items.shuffled(random)
-                }
-            buckets[source] = ArrayDeque(ordered)
-        }
+    val youtubePerCycle = youTubeCycleCountForLevel(youtubeWeight)
+    val youtubeQueue = ArrayDeque(youtubeItems)
+    val aerialViewsQueue = ArrayDeque(aerialViewsItems)
+    val mixedMedia = ArrayList<AerialMedia>(media.size)
 
-    val weightedSources =
-        buckets.keys.flatMap { source ->
-            List(if (source == AerialMediaSource.YOUTUBE) normalizedWeight else 1) { source }
+    while (youtubeQueue.isNotEmpty() && aerialViewsQueue.isNotEmpty()) {
+        repeat(youtubePerCycle) {
+            youtubeQueue.pollFirst()?.let { mixedMedia += it }
         }
+        aerialViewsQueue.pollFirst()?.let { mixedMedia += it }
+    }
 
-    val mixedMedia = mutableListOf<AerialMedia>()
-    while (mixedMedia.size < media.size) {
-        var addedInCycle = false
-        weightedSources.shuffled(random).forEach { source ->
-            val bucket = buckets[source] ?: return@forEach
-            val nextItem = bucket.pollFirst() ?: return@forEach
-            mixedMedia += nextItem
-            addedInCycle = true
-        }
-
-        if (!addedInCycle) {
-            break
-        }
+    while (youtubeQueue.isNotEmpty()) {
+        mixedMedia += youtubeQueue.removeFirst()
+    }
+    while (aerialViewsQueue.isNotEmpty()) {
+        mixedMedia += aerialViewsQueue.removeFirst()
     }
 
     return mixedMedia

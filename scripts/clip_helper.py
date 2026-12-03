@@ -131,11 +131,11 @@ def score_frames_clip(
     top_scene = max(mean_scenic, key=lambda k: mean_scenic[k])
     mean_junk = round(sum(junk_sums) / n, 3)
 
-    # Require >=2 junk frames (or >=1 when <=3 frames sampled) plus strong video-wide confidence.
+    # Require >=2 junk frames (or >=1 when <=3 frames sampled) or >=0.46 video-wide junk confidence.
     min_hits = 2 if len(images) >= 4 else 1
     top_junk_cat = None
     flagged = False
-    if len(junk_frame_hits) >= min_hits or mean_junk >= 0.68:
+    if len(junk_frame_hits) >= min_hits or mean_junk >= 0.46:
         counts: dict[str, int] = {}
         for h in junk_frame_hits:
             counts[h] = counts.get(h, 0) + 1

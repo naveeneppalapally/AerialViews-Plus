@@ -28,15 +28,17 @@ CANONICAL_THEME_ORDER = (
 
 _SPACE_RE = re.compile(
     r"\b(?:iss|space station|earth from space|earth from orbit|from orbit|around the moon|"
-    r"spacex|cosmic journey|outer space|living star|space footage|milky\s*way|night sky|galaxy|galaxies)\b",
+    r"spacex|cosmic journey|outer space|deep space|living star|space footage|milky\s*way|"
+    r"night sky|galaxy|galaxies|mars|jupiter|saturn|nebula|james webb|planet earth)\b",
     re.I,
 )
 _ANIMALS_RE = re.compile(
     r"\b(?:wildlife|animals?|safari|elephants?|lions?|cheetah|leopard|giraffe|zebra|"
     r"whales?|humpback|orca|dolphins?|sharks?|turtles?|clownfish|angelfish|goldfish|"
     r"betta|axolotl|seahorse|pufferfish|aquarium|marine life|sea life|coral reef|"
-    r"penguins?|gorilla|monkey|parrot|flamingos?|birds?|seals?|hippo|rhino|bison|"
-    r"bears?|wol(?:f|ves)|deer|elk|eagle|peacock|baboon|chameleon)\b",
+    r"penguins?|gorilla|monkey|orangutan|parrot|flamingos?|birds?|seals?|hippo|rhino|bison|"
+    r"bears?|wol(?:f|ves)|deer|elk|eagle|peacock|baboon|chameleon|"
+    r"pandas?|red pandas?|snakes?|bunn(?:y|ies)|fawns?|owls?|ducks?|ducklings?|salamander|fox(?:es)?|cats?|dogs?)\b",
     re.I,
 )
 _OCEAN_RE = re.compile(

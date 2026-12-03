@@ -399,6 +399,53 @@ class CuratedQueueAndRepositoryTest {
             assertTrue(dao.watched().isEmpty())
         }
 
+    @Test
+    fun `category spacing eliminates consecutive winter streaks even when winter dominates`() {
+        val candidates =
+            (1..40).map { idx ->
+                val theme =
+                    when {
+                        idx <= 16 -> "SNOW_MOUNTAINS"
+                        idx <= 24 -> "FOREST"
+                        idx <= 32 -> "OCEAN_BEACH"
+                        else -> "CITIES"
+                    }
+                val seg =
+                    ApprovedSegment(
+                        segmentId = "seg_$idx",
+                        sourceId = "youtube:src_$idx",
+                        sourceRevision = "youtube:src_$idx",
+                        startMs = 0L,
+                        endMs = 300_000L,
+                        footageId = "youtube:src_$idx",
+                        footageStartMs = 0L,
+                        footageEndMs = 300_000L,
+                        themes = theme,
+                        auditStatus = "REVIEWED_SEGMENT",
+                        evidenceIdentity = "ev_$idx",
+                    )
+                seg to FootageInterval(0L, 300_000L)
+            }
+
+        val firstThemes = mutableSetOf<String>()
+        for (seed in 1..20) {
+            val ordered =
+                CuratedQueuePlanner.orderWithSourceDiversity(
+                    candidates = candidates,
+                    historyBySegmentId = emptyMap(),
+                    shuffle = true,
+                    random = kotlin.random.Random(seed),
+                )
+            assertEquals(candidates.size, ordered.size)
+            val themes = ordered.map { CuratedQueuePlanner.primaryThemeOf(it.segment.themes) }
+            firstThemes += themes.first()
+            themes.zipWithNext().forEach { (prev, next) ->
+                assertNotEquals(prev, next, "Seed $seed produced consecutive identical theme $prev")
+            }
+        }
+        assertTrue(firstThemes.size > 1, "First segment theme should vary across seeds instead of locking to SNOW_MOUNTAINS")
+    }
+
     private class FakeCuratedDao : CuratedDao {
         private val sourceMap = linkedMapOf<String, ApprovedSource>()
         private val segmentMap = linkedMapOf<String, ApprovedSegment>()

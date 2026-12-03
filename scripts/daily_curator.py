@@ -137,6 +137,21 @@ NON_VIDEO_TERMS = (
     "walkthrough",
     "gta vi",
     "beamng",
+    "halloween",
+    "scary",
+    "spooky",
+    "haunted",
+    "horror sounds",
+)
+
+PET_TV_TERMS = (
+    "for cats",
+    "for dogs",
+    "for pets",
+    "cat tv",
+    "dog tv",
+    "cats with anxiety",
+    "dogs with anxiety",
 )
 
 
@@ -175,7 +190,12 @@ def _extract_flat(url: str, playlistend: int) -> list[dict[str, Any]]:
     return [e for e in (info.get("entries") or []) if isinstance(e, dict)]
 
 
-def _eligible_entry(entry: dict[str, Any], seen_vids: set[str], cname: str = "") -> bool:
+def _eligible_entry(
+    entry: dict[str, Any],
+    seen_vids: set[str],
+    cname: str = "",
+    pet_tv_budget: list[int] | None = None,
+) -> bool:
     vid = entry.get("id")
     if not vid or len(vid) != 11 or vid in seen_vids:
         return False
@@ -188,6 +208,11 @@ def _eligible_entry(entry: dict[str, Any], seen_vids: set[str], cname: str = "")
     title_low = title.lower()
     if any(term in title_low for term in NON_VIDEO_TERMS):
         return False
+    if any(term in title_low for term in PET_TV_TERMS):
+        if pet_tv_budget is not None:
+            if pet_tv_budget[0] <= 0:
+                return False
+            pet_tv_budget[0] -= 1
     channel_name = cname or entry.get("channel") or entry.get("uploader") or ""
     return not match_ai_keywords(title=title, channel=channel_name)
 
@@ -459,13 +484,26 @@ def main() -> int:
         mixed_target = max(0, args.existing_quota - good_target)
 
         batch: list[dict[str, Any]] = []
-        batch.extend(_collect_from_pool(reg, "good", good_target, seen_vids, per_channel_fetch=args.per_channel_fetch))
-        batch.extend(_collect_from_pool(reg, "mixed", mixed_target, seen_vids, per_channel_fetch=args.per_channel_fetch))
-        if len(batch) < args.existing_quota:
-            batch.extend(
-                _collect_from_pool(reg, "good", args.existing_quota - len(batch), seen_vids, per_channel_fetch=args.per_channel_fetch)
+        pet_tv_seen = sum(
+            1 for w in all_winners.values() if any(t in (w.get("title") or "").lower() for t in PET_TV_TERMS)
+        )
+        pet_tv_budget = [max(0, 1 - pet_tv_seen)]
+        # Temporarily pass budget by filtering post-pick or passing through helpers
+        raw_batch: list[dict[str, Any]] = []
+        raw_batch.extend(_collect_from_pool(reg, "good", good_target, seen_vids, per_channel_fetch=args.per_channel_fetch))
+        raw_batch.extend(_collect_from_pool(reg, "mixed", mixed_target, seen_vids, per_channel_fetch=args.per_channel_fetch))
+        if len(raw_batch) < args.existing_quota:
+            raw_batch.extend(
+                _collect_from_pool(reg, "good", args.existing_quota - len(raw_batch), seen_vids, per_channel_fetch=args.per_channel_fetch)
             )
-        batch.extend(_collect_new_channels(reg, weakest, args.new_quota, seen_vids))
+        raw_batch.extend(_collect_new_channels(reg, weakest, args.new_quota, seen_vids))
+        for item in raw_batch:
+            tlow = (item.get("title") or "").lower()
+            if any(term in tlow for term in PET_TV_TERMS):
+                if pet_tv_budget[0] <= 0:
+                    continue
+                pet_tv_budget[0] -= 1
+            batch.append(item)
 
         batch_path = args.out / "daily_batch.json"
         _save_json(batch_path, batch)

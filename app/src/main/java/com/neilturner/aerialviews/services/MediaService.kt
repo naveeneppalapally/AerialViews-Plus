@@ -304,10 +304,33 @@ class MediaService(
             }
 
             if (config.shuffleVideos) {
-                filteredMedia = weightedInterleavedShuffle(filteredMedia)
+                val (youtubeMedia, nonYouTubeMedia) = filteredMedia.partition { it.source == AerialMediaSource.YOUTUBE }
+                val orderedNonYouTube =
+                    com.neilturner.aerialviews.data.NonYouTubePlayHistory.orderByPlayHistory(
+                        context = context,
+                        media = nonYouTubeMedia,
+                        shuffle = true,
+                    )
+                val orderedYouTube =
+                    if (youtubeMedia.any { it.metadata.approvedSegmentId.isNotBlank() }) {
+                        youtubeMedia
+                    } else {
+                        weightedInterleavedShuffle(youtubeMedia)
+                    }
                 val youtubeMixWeight = youtubeMixWeightSafely()
-                filteredMedia = applyYouTubeMixWeight(filteredMedia, youtubeMixWeight)
+                filteredMedia = applyYouTubeMixWeight(orderedYouTube + orderedNonYouTube, youtubeMixWeight)
                 Timber.i("Shuffling media items with weighted source interleaving (YouTube mix weight %s)", youtubeMixWeight)
+            } else {
+                val (youtubeMedia, nonYouTubeMedia) = filteredMedia.partition { it.source == AerialMediaSource.YOUTUBE }
+                if (nonYouTubeMedia.size > 1) {
+                    val orderedNonYouTube =
+                        com.neilturner.aerialviews.data.NonYouTubePlayHistory.orderByPlayHistory(
+                            context = context,
+                            media = nonYouTubeMedia,
+                            shuffle = false,
+                        )
+                    filteredMedia = youtubeMedia + orderedNonYouTube
+                }
             }
 
             // Defence in depth for a provider that emits a network source despite being typed
@@ -444,7 +467,7 @@ class MediaService(
 
     private fun isYouTubeEnabledSafely(): Boolean = runCatching { YouTubeVideoPrefs.enabled }.getOrDefault(false)
 
-    private fun youtubeMixWeightSafely(): Int = runCatching { YouTubeVideoPrefs.mixWeight.toIntOrNull() }.getOrNull() ?: 1
+    private fun youtubeMixWeightSafely(): Int = runCatching { YouTubeVideoPrefs.mixWeight.toIntOrNull() }.getOrNull() ?: 3
 
     private fun updateFetchErrorSummary(
         filteredMedia: List<AerialMedia>,

@@ -584,6 +584,9 @@ def audit_video(
 
     if channel in blocked_channels or channel_id in blocked_channels:
         flags.append("BLOCKED_CHANNEL")
+    title_low = (title or "").lower()
+    if any(term in title_low for term in ("halloween", "scary", "spooky", "haunted", "horror sounds")):
+        flags.append("OFF_TOPIC_HOLIDAY")
     if watch_meta.get("disclosed"):
         flags.append("AI_DISCLOSED")
     ai_hits = match_ai_keywords(
