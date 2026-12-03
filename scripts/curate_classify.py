@@ -260,9 +260,11 @@ def clean_youtube_title(raw: str) -> str:
         if joined_clause and joined_clause.lower() not in drop_clauses:
             cleaned_parts.append(joined_clause)
 
-    result = " — ".join(cleaned_parts[:2]) if cleaned_parts else raw.strip()
+    result = " - ".join(cleaned_parts[:2]) if cleaned_parts else raw.strip()
+    result = re.sub(r"\s*—\s*", " - ", result)
     result = re.sub(r"\s+", " ", result).strip(" ,.:-–—|&:/~!+")
-    return result or raw.strip()
+    fallback = re.sub(r"\s*—\s*", " - ", raw).strip()
+    return result or fallback
 
 
 def build_segments_for_video(item: dict[str, Any], min_ms: int = 180_000) -> list[dict[str, Any]]:

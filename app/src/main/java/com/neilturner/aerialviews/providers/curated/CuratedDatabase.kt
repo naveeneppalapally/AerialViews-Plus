@@ -166,6 +166,9 @@ interface CuratedDao {
     @Query("SELECT * FROM approved_sources WHERE sourceId=:id")
     suspend fun source(id: String): ApprovedSource?
 
+    @Query("SELECT * FROM approved_sources")
+    suspend fun allSources(): List<ApprovedSource>
+
     @Query("SELECT * FROM approved_segments WHERE segmentId=:id AND active=1")
     suspend fun segment(id: String): ApprovedSegment?
 
@@ -318,7 +321,8 @@ abstract class CuratedDatabase : RoomDatabase() {
                     .addCallback(
                         object : Callback() {
                             override suspend fun onOpen(connection: SQLiteConnection) {
-                                connection.execSQL("PRAGMA synchronous=FULL")
+                                connection.execSQL("PRAGMA synchronous=NORMAL")
+                                connection.execSQL("PRAGMA busy_timeout=5000")
                             }
                         },
                     ).build()

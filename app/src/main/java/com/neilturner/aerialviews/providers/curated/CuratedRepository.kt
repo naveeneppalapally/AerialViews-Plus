@@ -12,6 +12,7 @@ import com.neilturner.aerialviews.models.videos.AerialMediaMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
@@ -75,6 +76,41 @@ class CuratedRepository internal constructor(
     private suspend fun blockers(nowMs: Long = clockMs()): List<FootageReservation> =
         CuratedQueuePlanner.allBlockers(dao.ledger(), dao.watched(), dao.executions(), nowMs)
 
+    private data class BlockerIndex(
+        val bySource: Map<String, List<FootageReservation>>,
+        val byFootage: Map<String, List<FootageReservation>>,
+    )
+
+    private fun indexBlockers(history: List<FootageReservation>): BlockerIndex {
+        if (history.isEmpty()) {
+            return BlockerIndex(emptyMap(), emptyMap())
+        }
+        val bySource = HashMap<String, MutableList<FootageReservation>>()
+        val byFootage = HashMap<String, MutableList<FootageReservation>>()
+        for (item in history) {
+            bySource.getOrPut(item.sourceId) { mutableListOf() } += item
+            byFootage.getOrPut(item.footageId) { mutableListOf() } += item
+        }
+        return BlockerIndex(bySource, byFootage)
+    }
+
+    private fun selectedIndexed(
+        segment: ApprovedSegment,
+        index: BlockerIndex,
+        prefs: PrefsSnapshot,
+        random: kotlin.random.Random? = null,
+    ): FootageInterval? {
+        val (minimum, maximum) = durationBounds(segment, prefs)
+        val sourceBlockers = index.bySource[segment.sourceId].orEmpty()
+        val footageBlockers = index.byFootage[segment.footageId].orEmpty()
+        return IntervalPlanner.select(
+            IntervalPlanner.availableForSegment(segment, sourceBlockers, footageBlockers),
+            maximum,
+            minimum,
+            random,
+        )
+    }
+
     private fun selected(
         segment: ApprovedSegment,
         history: List<FootageReservation>,
@@ -110,97 +146,107 @@ class CuratedRepository internal constructor(
         withContext(Dispatchers.IO) {
             importCatalog()
             val prefs = prefsProvider()
-            runInTransaction {
-                val now = clockMs()
-                val segments = dao.active()
-                val history = blockers(now)
-                val base = CatalogStatistics.calculate(segments, prefs.approvedThemes, prefs.enabled)
-                val enabled =
-                    segments.filter {
-                        prefs.enabled &&
-                            FootagePolicy.matchesThemes(it, prefs.approvedThemes) &&
-                            FootagePolicy.eligible(it, prefs.approvedOnly)
-                    }
-                base.copy(
-                    enabledMs = enabled.sumOf { it.endMs - it.startMs },
-                    enabledSegments = enabled.size,
-                    verifiedMs = segments.filter { FootagePolicy.eligible(it, true) }.sumOf { it.endMs - it.startMs },
-                    unseenMs =
-                        segments.filter { prefs.enabled && eligible(it, prefs) }.sumOf { segment ->
-                            val minWindow = if (segment.legacyShort && !prefs.approvedOnly) 1L else FootagePolicy.MIN_MS
-                            IntervalPlanner.available(segment, history).filter { it.durationMs >= minWindow }.sumOf { it.durationMs }
-                        },
-                )
-            }
+            val now = clockMs()
+            val segments = dao.active()
+            val blockerIndex = indexBlockers(blockers(now))
+            val base = CatalogStatistics.calculate(segments, prefs.approvedThemes, prefs.enabled)
+            val enabled =
+                segments.filter {
+                    prefs.enabled &&
+                        FootagePolicy.matchesThemes(it, prefs.approvedThemes) &&
+                        FootagePolicy.eligible(it, prefs.approvedOnly)
+                }
+            base.copy(
+                enabledMs = enabled.sumOf { it.endMs - it.startMs },
+                enabledSegments = enabled.size,
+                verifiedMs = segments.filter { FootagePolicy.eligible(it, true) }.sumOf { it.endMs - it.startMs },
+                unseenMs =
+                    segments.filter { prefs.enabled && eligible(it, prefs) }.sumOf { segment ->
+                        val minWindow = if (segment.legacyShort && !prefs.approvedOnly) 1L else FootagePolicy.MIN_MS
+                        val sourceBlockers = blockerIndex.bySource[segment.sourceId].orEmpty()
+                        val footageBlockers = blockerIndex.byFootage[segment.footageId].orEmpty()
+                        IntervalPlanner
+                            .availableForSegment(segment, sourceBlockers, footageBlockers)
+                            .filter { it.durationMs >= minWindow }
+                            .sumOf { it.durationMs }
+                    },
+            )
         }
 
     suspend fun playlist(): List<AerialMedia> =
         withContext(Dispatchers.IO) {
             importCatalog()
             val prefs = prefsProvider()
-            runInTransaction {
-                val now = clockMs()
-                val eligibleSegments = dao.active().filter { eligible(it, prefs) }
-                if (eligibleSegments.isEmpty()) return@runInTransaction emptyList()
+            val now = clockMs()
+            val eligibleSegments = dao.active().filter { eligible(it, prefs) }
+            if (eligibleSegments.isEmpty()) return@withContext emptyList()
 
-                val ledger = dao.ledger()
-                val watched = dao.watched()
-                val executions = dao.executions()
-                val selectionRandom = if (prefs.shuffle) kotlin.random.Random.Default else null
-                var history = CuratedQueuePlanner.allBlockers(ledger, watched, executions, now)
-                var candidates =
+            val ledger = dao.ledger()
+            val watched = dao.watched()
+            val executions = dao.executions()
+            val selectionRandom = if (prefs.shuffle) kotlin.random.Random.Default else null
+            var history = CuratedQueuePlanner.allBlockers(ledger, watched, executions, now)
+            var blockerIndex = indexBlockers(history)
+            var candidates =
+                eligibleSegments.mapNotNull { segment ->
+                    selectedIndexed(segment, blockerIndex, prefs, selectionRandom)?.let { segment to it }
+                }
+
+            if (candidates.isEmpty() && !prefs.strictNoRepeat) {
+                runInTransaction {
+                    val freshNow = clockMs()
+                    val freshLedger = dao.ledger()
+                    val freshWatched = dao.watched()
+                    val freshExecutions = dao.executions()
+                    wrapCycle(eligibleSegments, freshLedger, freshWatched, freshExecutions, freshNow)
+                }
+                history = CuratedQueuePlanner.activeInFlightBlockers(dao.executions(), clockMs())
+                blockerIndex = indexBlockers(history)
+                candidates =
                     eligibleSegments.mapNotNull { segment ->
-                        selected(segment, history, prefs, selectionRandom)?.let { segment to it }
+                        selectedIndexed(segment, blockerIndex, prefs, selectionRandom)?.let { segment to it }
                     }
+            }
+            if (candidates.isEmpty()) return@withContext emptyList()
 
-                if (candidates.isEmpty() && !prefs.strictNoRepeat) {
-                    wrapCycle(eligibleSegments, ledger, watched, executions, now)
-                    history = CuratedQueuePlanner.activeInFlightBlockers(dao.executions(), now)
-                    candidates =
-                        eligibleSegments.mapNotNull { segment ->
-                            selected(segment, history, prefs, selectionRandom)?.let { segment to it }
-                        }
-                }
-                if (candidates.isEmpty()) return@runInTransaction emptyList()
+            val allHistory = dao.allPlayHistory()
+            val historyBySegmentId = allHistory.associateBy { it.segmentId }
+            val allHistoryBySourceId =
+                allHistory
+                    .groupBy { it.sourceId }
+                    .mapValues { (_, rows) -> rows.maxOf { it.lastPlayedAt } }
+            val ordered =
+                CuratedQueuePlanner.orderWithSourceDiversity(
+                    candidates = candidates,
+                    historyBySegmentId = historyBySegmentId,
+                    allHistoryBySourceId = allHistoryBySourceId,
+                    shuffle = prefs.shuffle,
+                )
+            val sourcesById = dao.allSources().associateBy { it.sourceId }
 
-                val allHistory = dao.allPlayHistory()
-                val historyBySegmentId = allHistory.associateBy { it.segmentId }
-                val allHistoryBySourceId =
-                    allHistory
-                        .groupBy { it.sourceId }
-                        .mapValues { (_, rows) -> rows.maxOf { it.lastPlayedAt } }
-                val ordered =
-                    CuratedQueuePlanner.orderWithSourceDiversity(
-                        candidates = candidates,
-                        historyBySegmentId = historyBySegmentId,
-                        allHistoryBySourceId = allHistoryBySourceId,
-                        shuffle = prefs.shuffle,
-                    )
-
-                ordered.map { (segment, interval, _, _) ->
-                    val source = requireNotNull(dao.source(segment.sourceId))
-                    AerialMedia(
-                        uri = uriParser(source.url),
-                        source = if (isYouTube(source.url)) AerialMediaSource.YOUTUBE else AerialMediaSource.CUSTOM,
-                        metadata =
-                            AerialMediaMetadata(
-                                shortDescription = source.title,
-                                title = source.title,
-                                albumName = source.creatorName,
-                                approvedSegmentId = segment.segmentId,
-                                approvedStartMs = interval.startMs,
-                                approvedEndMs = interval.endMs,
-                                approvedEvidenceIdentity = segment.evidenceIdentity,
-                                startTimeSeconds = (interval.startMs / 1000).toInt(),
-                                endTimeSeconds = (interval.endMs / 1000).toInt(),
-                                exif =
-                                    com.neilturner.aerialviews.models.videos.AerialExifMetadata(
-                                        description = source.externalId,
-                                        durationSeconds = (source.durationMs / 1000).toInt(),
-                                    ),
-                            ),
-                    )
-                }
+            ordered.map { (segment, interval, _, _) ->
+                val source = requireNotNull(sourcesById[segment.sourceId] ?: dao.source(segment.sourceId))
+                AerialMedia(
+                    uri = uriParser(source.url),
+                    source = if (isYouTube(source.url)) AerialMediaSource.YOUTUBE else AerialMediaSource.CUSTOM,
+                    metadata =
+                        AerialMediaMetadata(
+                            shortDescription = source.title,
+                            title = source.title,
+                            albumName = source.creatorName,
+                            approvedSegmentId = segment.segmentId,
+                            approvedStartMs = interval.startMs,
+                            approvedEndMs = interval.endMs,
+                            approvedEvidenceIdentity = segment.evidenceIdentity,
+                            startTimeSeconds = (interval.startMs / 1000).toInt(),
+                            endTimeSeconds = (interval.endMs / 1000).toInt(),
+                            exif =
+                                com.neilturner.aerialviews.models.videos.AerialExifMetadata(
+                                    description = source.externalId,
+                                    durationSeconds = (source.durationMs / 1000).toInt(),
+                                ),
+                        ),
+                )
             }
         }
 
@@ -310,11 +356,32 @@ class CuratedRepository internal constructor(
                     lastCatalogIdentity = computed
                     computed
                 }
-            if (identity != importedIdentity || (catalog.sources.isNotEmpty() && dao.source(catalog.sources.first().sourceId) == null)) {
-                importRows(catalog)
+            val knownImportedIdentity = importedIdentity ?: readPersistedImportedIdentity()
+            if (identity != knownImportedIdentity ||
+                (catalog.sources.isNotEmpty() && dao.source(catalog.sources.first().sourceId) == null)
+            ) {
+                withContext(NonCancellable) {
+                    importRows(catalog)
+                    importedIdentity = identity
+                    writePersistedImportedIdentity(identity)
+                }
+            } else {
                 importedIdentity = identity
             }
         }
+    }
+
+    private fun readPersistedImportedIdentity(): String? =
+        context
+            ?.getSharedPreferences(PREFS_CATALOG_STATE, Context.MODE_PRIVATE)
+            ?.getString(KEY_IMPORTED_IDENTITY, null)
+
+    private fun writePersistedImportedIdentity(identity: String) {
+        context
+            ?.getSharedPreferences(PREFS_CATALOG_STATE, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(KEY_IMPORTED_IDENTITY, identity)
+            ?.apply()
     }
 
     private suspend fun importRows(catalog: ApprovedCatalog) {
@@ -675,6 +742,8 @@ class CuratedRepository internal constructor(
 
     companion object {
         private const val PRELOADED_STREAM_TTL_MS = 3 * 60 * 60_000L
+        private const val PREFS_CATALOG_STATE = "curated_catalog_state"
+        private const val KEY_IMPORTED_IDENTITY = "imported_identity"
 
         private class CachedProductionCatalog(
             val manifestBytes: ByteArray,
@@ -735,7 +804,7 @@ class CuratedRepository internal constructor(
                     return existing.catalog
                 }
                 val parsed = YouTubeCatalog.readGeneration(manifestBytes, read)
-                val identity = ApprovedCatalog.sha256(parsed.toString().toByteArray())
+                val identity = ApprovedCatalog.sha256(manifestBytes)
                 cachedProductionCatalog = CachedProductionCatalog(manifestBytes, parsed, identity)
                 parsed
             }

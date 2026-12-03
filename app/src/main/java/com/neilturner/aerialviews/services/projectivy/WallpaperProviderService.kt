@@ -29,8 +29,10 @@ import com.neilturner.aerialviews.providers.ProviderFetchResult
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeMediaProvider
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -77,9 +79,17 @@ class WallpaperProviderService : Service() {
     private var lastServedAtMs: Long = 0L
 
     @Volatile
+    private var nextPreparedEntry: PreparedWallpaperEntry<AerialMedia, Wallpaper>? = null
+
+    @Volatile
+    private var inFlightPrepareJob: Deferred<PreparedWallpaperEntry<AerialMedia, Wallpaper>?>? = null
+
+    @Volatile
     private var prewarmJob: Job? = null
 
     private val wallpaperCacheLock = Any()
+    private val serveMutex = Mutex()
+    private val prepareMutex = Mutex()
     private val candidatePoolMutex = Mutex()
     private val prewarmMutex = Mutex()
     private val serveHistoryLock = Any()
@@ -97,6 +107,7 @@ class WallpaperProviderService : Service() {
         }
         loadServedWallpaperHistory()
         cachedWallpaperConfigSignature = currentWallpaperConfigSignature()
+        schedulePrepareNextAsync(refreshStalePool = true)
     }
 
     override fun onDestroy() {
@@ -141,69 +152,230 @@ class WallpaperProviderService : Service() {
 
     private fun wallpaperResponseForEvent(eventLabel: String): List<Wallpaper> =
         runBlocking {
-            val now = System.currentTimeMillis()
-            synchronized(wallpaperCacheLock) {
-                invalidateWallpaperCacheIfConfigChangedLocked()
-                val recentWallpaper = lastServedWallpaper
-                if (recentWallpaper != null && now - lastServedAtMs in 0 until DUPLICATE_EVENT_COALESCE_MS) {
-                    Timber.i("Coalescing duplicate Projectivy request for %s", eventLabel)
-                    return@runBlocking listOf(recentWallpaper)
+            serveMutex.withLock {
+                val now = System.currentTimeMillis()
+                synchronized(wallpaperCacheLock) {
+                    invalidateWallpaperCacheIfConfigChangedLocked()
+                    val recentWallpaper = lastServedWallpaper
+                    if (recentWallpaper != null && now - lastServedAtMs in 0 until DUPLICATE_EVENT_COALESCE_MS) {
+                        Timber.i("Coalescing duplicate Projectivy request for %s", eventLabel)
+                        return@runBlocking listOf(recentWallpaper)
+                    }
                 }
-            }
 
-            val candidates = loadOrBuildCandidateMedia(forceRefresh = false)
-            if (candidates.isEmpty()) {
-                return@runBlocking lastServedWallpaper?.let(::listOf) ?: emptyList()
-            }
+                takeValidPreparedEntryLocked(System.currentTimeMillis())?.let { prepared ->
+                    commitServedPreparedEntry(prepared, eventLabel = eventLabel, sourceTag = "prepared-cache")
+                    schedulePrepareNextAsync(refreshStalePool = isCandidatePoolStale())
+                    return@runBlocking listOf(prepared.wallpaper)
+                }
 
-            val basePool =
-                ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
-                    candidates = candidates,
-                    sourceSelector = { media -> media.source },
-                    isYouTube = { media -> media.source == AerialMediaSource.YOUTUBE },
-                    isCuratedYouTube = { media ->
-                        media.source == AerialMediaSource.YOUTUBE && media.metadata.approvedSegmentId.isNotBlank()
-                    },
-                    youtubeWeight = youtubeMixWeightSafely(),
-                    shuffle = ProjectivyPrefs.shuffleVideos,
-                )
+                val pendingPrepare =
+                    synchronized(wallpaperCacheLock) {
+                        invalidateWallpaperCacheIfConfigChangedLocked()
+                        inFlightPrepareJob
+                    }
+                if (pendingPrepare != null) {
+                    runCatching { pendingPrepare.await() }
+                        .onFailure { error ->
+                            if (error is CancellationException) throw error
+                            Timber.w(error, "In-flight Projectivy preparation failed for %s", eventLabel)
+                        }
+                    takeValidPreparedEntryLocked(System.currentTimeMillis())?.let { prepared ->
+                        commitServedPreparedEntry(prepared, eventLabel = eventLabel, sourceTag = "in-flight")
+                        schedulePrepareNextAsync(refreshStalePool = isCandidatePoolStale())
+                        return@runBlocking listOf(prepared.wallpaper)
+                    }
+                }
 
-            val ordered = prioritizeMediaForNovelty(basePool, advanceCursor = true)
-            val resolvedIndexAndMedia = resolveFirstPlayableCandidate(ordered)
-            if (resolvedIndexAndMedia == null) {
-                Log.w("WallpaperProviderService", "No playable Projectivy candidate resolved for $eventLabel")
-                return@runBlocking lastServedWallpaper?.let(::listOf) ?: emptyList()
-            }
+                val resolvedEntry =
+                    prepareMutex.withLock {
+                        buildPreparedWallpaperEntry(allowBlockingPoolBuild = true, refreshStalePool = false)
+                    }
+                if (resolvedEntry == null) {
+                    Log.w("WallpaperProviderService", "No playable Projectivy candidate resolved for $eventLabel")
+                    schedulePrepareNextAsync(refreshStalePool = true)
+                    return@runBlocking lastServedWallpaper?.let(::listOf) ?: emptyList()
+                }
 
-            val (selectedIndex, selectedMedia) = resolvedIndexAndMedia
-            val wallpaper = toProjectivyWallpaper(selectedMedia)
-            Log.i(
-                "WallpaperProviderService",
-                "Projectivy serving wallpaper key=${mediaHistoryKey(
-                    selectedMedia,
-                )} videoId=${selectedMedia.metadata.exif.description.orEmpty()} uri=${wallpaper.uri}",
-            )
-            recordServedSelection(selectedMedia, wallpaper)
-            val upcomingCandidates = ordered.drop(selectedIndex + 1)
-            schedulePrewarmUpcoming(upcomingCandidates)
-            listOf(wallpaper).also { prepared ->
-                Log.i("WallpaperProviderService", "returning wallpapers=${prepared.size} for $eventLabel")
+                commitServedPreparedEntry(resolvedEntry, eventLabel = eventLabel, sourceTag = "on-demand")
+                schedulePrepareNextAsync(refreshStalePool = isCandidatePoolStale())
+                listOf(resolvedEntry.wallpaper).also { prepared ->
+                    Log.i("WallpaperProviderService", "returning wallpapers=${prepared.size} for $eventLabel")
+                }
             }
         }
 
-    private suspend fun loadOrBuildCandidateMedia(forceRefresh: Boolean): List<AerialMedia> {
+    private fun commitServedPreparedEntry(
+        entry: PreparedWallpaperEntry<AerialMedia, Wallpaper>,
+        eventLabel: String,
+        sourceTag: String,
+    ) {
+        commitRotationCursorIfChanged(entry.nextRotationCursor)
+        Log.i(
+            "WallpaperProviderService",
+            "Projectivy serving wallpaper ($sourceTag) for $eventLabel key=${mediaHistoryKey(
+                entry.media,
+            )} videoId=${entry.media.metadata.exif.description.orEmpty()} uri=${entry.wallpaper.uri}",
+        )
+        recordServedSelection(entry.media, entry.wallpaper)
+    }
+
+    private fun isMediaSuppressed(media: AerialMedia): Boolean =
+        media.source == AerialMediaSource.YOUTUBE &&
+            (
+                YouTubeThrottling.isVideoSuppressed(media.uri.toString()) ||
+                    YouTubeThrottling.isVideoSuppressed(
+                        media.metadata.exif.description
+                            .orEmpty(),
+                    )
+            )
+
+    private fun takeValidPreparedEntryLocked(nowMs: Long): PreparedWallpaperEntry<AerialMedia, Wallpaper>? =
         synchronized(wallpaperCacheLock) {
             invalidateWallpaperCacheIfConfigChangedLocked()
-            val now = System.currentTimeMillis()
-            if (!forceRefresh && cachedCandidateMedia.isNotEmpty() && now - cachedCandidateMediaAt in 0 until CANDIDATE_POOL_TTL_MS) {
-                val (recentKeySet, _) = snapshotServeHistory()
-                val hasUnseenInPool = cachedCandidateMedia.any { candidate -> mediaHistoryKey(candidate) !in recentKeySet }
-                if (hasUnseenInPool || cachedCandidateMedia.size <= 1) {
-                    return cachedCandidateMedia
-                }
+            val candidate = nextPreparedEntry ?: return@synchronized null
+            nextPreparedEntry = null
+            if (!candidate.isValid(cachedWallpaperConfigSignature, nowMs) || isMediaSuppressed(candidate.media)) {
+                return@synchronized null
             }
+            candidate
         }
-        return buildCandidateMediaPool()
+
+    private fun isCandidatePoolStale(): Boolean {
+        val (candidates, cachedAt) =
+            synchronized(wallpaperCacheLock) {
+                invalidateWallpaperCacheIfConfigChangedLocked()
+                cachedCandidateMedia to cachedCandidateMediaAt
+            }
+        val (recentKeySet, _) = snapshotServeHistory()
+        val hasUnseenInPool = candidates.any { candidate -> mediaHistoryKey(candidate) !in recentKeySet }
+        return ProjectivyPreparedWallpaperCache.assessCandidatePool(
+            candidates = candidates,
+            cachedAtMs = cachedAt,
+            nowMs = System.currentTimeMillis(),
+            ttlMs = CANDIDATE_POOL_TTL_MS,
+            hasUnseenInPool = hasUnseenInPool,
+        ) != CandidatePoolFreshness.FRESH
+    }
+
+    private fun schedulePrepareNextAsync(refreshStalePool: Boolean) {
+        synchronized(wallpaperCacheLock) {
+            invalidateWallpaperCacheIfConfigChangedLocked()
+            val currentInFlight = inFlightPrepareJob
+            if (currentInFlight != null && currentInFlight.isActive) {
+                return
+            }
+            lateinit var deferred: Deferred<PreparedWallpaperEntry<AerialMedia, Wallpaper>?>
+            deferred =
+                serviceScope.async {
+                    try {
+                        val prepared =
+                            prepareMutex.withLock {
+                                buildPreparedWallpaperEntry(
+                                    allowBlockingPoolBuild = true,
+                                    refreshStalePool = refreshStalePool,
+                                )
+                            }
+                        if (prepared != null) {
+                            val stored =
+                                synchronized(wallpaperCacheLock) {
+                                    invalidateWallpaperCacheIfConfigChangedLocked()
+                                    if (inFlightPrepareJob === deferred) {
+                                        inFlightPrepareJob = null
+                                    }
+                                    if (prepared.configSignature == cachedWallpaperConfigSignature) {
+                                        nextPreparedEntry = prepared
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            if (stored) {
+                                schedulePrewarmUpcoming(prepared.upcomingCandidates)
+                            }
+                        }
+                        prepared
+                    } finally {
+                        synchronized(wallpaperCacheLock) {
+                            if (inFlightPrepareJob === deferred) {
+                                inFlightPrepareJob = null
+                            }
+                        }
+                    }
+                }
+            inFlightPrepareJob = deferred
+        }
+    }
+
+    private suspend fun buildPreparedWallpaperEntry(
+        allowBlockingPoolBuild: Boolean,
+        refreshStalePool: Boolean,
+    ): PreparedWallpaperEntry<AerialMedia, Wallpaper>? {
+        val targetSignature =
+            synchronized(wallpaperCacheLock) {
+                invalidateWallpaperCacheIfConfigChangedLocked()
+                cachedWallpaperConfigSignature
+            }
+        val candidates =
+            loadOrBuildCandidateMedia(
+                allowBlockingBuild = allowBlockingPoolBuild,
+                refreshIfStale = refreshStalePool,
+            )
+        if (candidates.isEmpty()) {
+            return null
+        }
+
+        val basePool =
+            ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
+                candidates = candidates,
+                sourceSelector = { media -> media.source },
+                isYouTube = { media -> media.source == AerialMediaSource.YOUTUBE },
+                isCuratedYouTube = { media ->
+                    media.source == AerialMediaSource.YOUTUBE && media.metadata.approvedSegmentId.isNotBlank()
+                },
+                youtubeWeight = youtubeMixWeightSafely(),
+                shuffle = ProjectivyPrefs.shuffleVideos,
+            )
+
+        val (ordered, nextRotationCursor) = prioritizeMediaForNoveltyWithCursor(basePool)
+        val (selectedIndex, selectedMedia) = resolveFirstPlayableCandidate(ordered) ?: return null
+        val wallpaper = toProjectivyWallpaper(selectedMedia)
+        val isYouTubeVideo = selectedMedia.source == AerialMediaSource.YOUTUBE && selectedMedia.type == AerialMediaType.VIDEO
+        return PreparedWallpaperEntry(
+            media = selectedMedia,
+            wallpaper = wallpaper,
+            upcomingCandidates = ordered.drop(selectedIndex + 1),
+            nextRotationCursor = nextRotationCursor,
+            configSignature = targetSignature,
+            preparedAtMs = System.currentTimeMillis(),
+            maxAgeMs = ProjectivyPreparedWallpaperCache.maxAgeMsFor(isYouTubeVideo),
+        )
+    }
+
+    private suspend fun loadOrBuildCandidateMedia(
+        allowBlockingBuild: Boolean,
+        refreshIfStale: Boolean,
+    ): List<AerialMedia> {
+        val (candidates, cachedAt) =
+            synchronized(wallpaperCacheLock) {
+                invalidateWallpaperCacheIfConfigChangedLocked()
+                cachedCandidateMedia to cachedCandidateMediaAt
+            }
+        val (recentKeySet, _) = snapshotServeHistory()
+        val hasUnseenInPool = candidates.any { candidate -> mediaHistoryKey(candidate) !in recentKeySet }
+        val freshness =
+            ProjectivyPreparedWallpaperCache.assessCandidatePool(
+                candidates = candidates,
+                cachedAtMs = cachedAt,
+                nowMs = System.currentTimeMillis(),
+                ttlMs = CANDIDATE_POOL_TTL_MS,
+                hasUnseenInPool = hasUnseenInPool,
+            )
+        return when (freshness) {
+            CandidatePoolFreshness.FRESH -> candidates
+            CandidatePoolFreshness.STALE_USABLE -> if (refreshIfStale) buildCandidateMediaPool(forceRefresh = true) else candidates
+            CandidatePoolFreshness.EMPTY -> if (allowBlockingBuild) buildCandidateMediaPool(forceRefresh = true) else emptyList()
+        }
     }
 
     private fun toProjectivyWallpaper(media: AerialMedia): Wallpaper {
@@ -227,12 +399,9 @@ class WallpaperProviderService : Service() {
             keyOrder to videoOrder
         }
 
-    private fun prioritizeMediaForNovelty(
-        candidates: List<AerialMedia>,
-        advanceCursor: Boolean = false,
-    ): List<AerialMedia> {
+    private fun prioritizeMediaForNoveltyWithCursor(candidates: List<AerialMedia>): Pair<List<AerialMedia>, Int?> {
         if (candidates.size <= 1) {
-            return candidates
+            return candidates to null
         }
         val (keyOrder, videoOrder) = snapshotServeHistory()
         val currentCursor = synchronized(serveHistoryLock) { serveRotationCursor }
@@ -245,11 +414,28 @@ class WallpaperProviderService : Service() {
                 recentVideoOrder = videoOrder,
                 rotationCursor = currentCursor,
             )
-        if (advanceCursor && nextCursor != currentCursor) {
-            synchronized(serveHistoryLock) {
+        return ordered to nextCursor.takeIf { it != currentCursor }
+    }
+
+    private fun commitRotationCursorIfChanged(nextCursor: Int?) {
+        if (nextCursor == null) {
+            return
+        }
+        synchronized(serveHistoryLock) {
+            if (serveRotationCursor != nextCursor) {
                 serveRotationCursor = nextCursor
                 persistServeRotationCursorLocked()
             }
+        }
+    }
+
+    private fun prioritizeMediaForNovelty(
+        candidates: List<AerialMedia>,
+        advanceCursor: Boolean = false,
+    ): List<AerialMedia> {
+        val (ordered, nextCursor) = prioritizeMediaForNoveltyWithCursor(candidates)
+        if (advanceCursor) {
+            commitRotationCursorIfChanged(nextCursor)
         }
         return ordered
     }
@@ -568,6 +754,9 @@ class WallpaperProviderService : Service() {
         )
         cachedCandidateMedia = emptyList()
         cachedCandidateMediaAt = 0L
+        nextPreparedEntry = null
+        inFlightPrepareJob?.cancel()
+        inFlightPrepareJob = null
         lastServedMedia = null
         lastServedWallpaper = null
         lastServedAtMs = 0L
@@ -583,7 +772,7 @@ class WallpaperProviderService : Service() {
         const val PROJECTIVY_PROVIDER_YOUTUBE = "youtube"
         const val DUPLICATE_EVENT_COALESCE_MS = 2_000L
         const val CANDIDATE_POOL_TTL_MS = 120_000L
-        const val PROVIDER_FETCH_TIMEOUT_MS = 12_000L
+        const val PROVIDER_FETCH_TIMEOUT_MS = 25_000L
         const val KEY_PROJECTIVY_SERVED_WALLPAPER_HISTORY = "projectivy_served_wallpaper_history"
         const val KEY_PROJECTIVY_SERVED_VIDEO_HISTORY = "projectivy_served_video_history"
         const val KEY_PROJECTIVY_SERVED_WALLPAPER_HISTORY_VERSION = "projectivy_served_wallpaper_history_version"
@@ -604,16 +793,26 @@ class WallpaperProviderService : Service() {
             )
     }
 
-    private suspend fun buildCandidateMediaPool(): List<AerialMedia> =
+    private suspend fun buildCandidateMediaPool(forceRefresh: Boolean = false): List<AerialMedia> =
         candidatePoolMutex.withLock {
-            synchronized(wallpaperCacheLock) {
-                invalidateWallpaperCacheIfConfigChangedLocked()
-                val now = System.currentTimeMillis()
-                if (cachedCandidateMedia.isNotEmpty() && now - cachedCandidateMediaAt in 0 until CANDIDATE_POOL_TTL_MS) {
-                    val (recentKeySet, _) = snapshotServeHistory()
-                    if (cachedCandidateMedia.any { mediaHistoryKey(it) !in recentKeySet } || cachedCandidateMedia.size <= 1) {
-                        return cachedCandidateMedia
-                    }
+            val (existingCandidates, existingAt) =
+                synchronized(wallpaperCacheLock) {
+                    invalidateWallpaperCacheIfConfigChangedLocked()
+                    cachedCandidateMedia to cachedCandidateMediaAt
+                }
+            if (!forceRefresh) {
+                val (recentKeySet, _) = snapshotServeHistory()
+                val hasUnseenInPool = existingCandidates.any { mediaHistoryKey(it) !in recentKeySet }
+                if (
+                    ProjectivyPreparedWallpaperCache.assessCandidatePool(
+                        candidates = existingCandidates,
+                        cachedAtMs = existingAt,
+                        nowMs = System.currentTimeMillis(),
+                        ttlMs = CANDIDATE_POOL_TTL_MS,
+                        hasUnseenInPool = hasUnseenInPool,
+                    ) == CandidatePoolFreshness.FRESH
+                ) {
+                    return existingCandidates
                 }
             }
 

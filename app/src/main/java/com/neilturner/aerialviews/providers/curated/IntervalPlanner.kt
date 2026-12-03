@@ -33,25 +33,53 @@ object IntervalPlanner {
         segment: ApprovedSegment,
         blockers: List<FootageReservation>,
     ): List<FootageInterval> {
-        val blocked =
-            blockers.flatMap { h ->
-                buildList {
-                    if (h.sourceId == segment.sourceId) add(FootageInterval(h.sourceStartMs, h.sourceEndMs))
-                    if (h.footageId == segment.footageId) {
-                        // Translate only the intersection; avoid negative offsets and overflow from unrelated ranges.
-                        val start = maxOf(h.startMs, segment.footageStartMs)
-                        val end = minOf(h.endMs, segment.footageEndMs)
-                        if (end > start) {
-                            add(
-                                FootageInterval(
-                                    segment.startMs + start - segment.footageStartMs,
-                                    segment.startMs + end - segment.footageStartMs,
-                                ),
-                            )
-                        }
-                    }
+        if (blockers.isEmpty()) {
+            return listOf(FootageInterval(segment.startMs, segment.endMs))
+        }
+        val blocked = mutableListOf<FootageInterval>()
+        for (h in blockers) {
+            if (h.sourceId == segment.sourceId) {
+                blocked += FootageInterval(h.sourceStartMs, h.sourceEndMs)
+            }
+            if (h.footageId == segment.footageId) {
+                // Translate only the intersection; avoid negative offsets and overflow from unrelated ranges.
+                val start = maxOf(h.startMs, segment.footageStartMs)
+                val end = minOf(h.endMs, segment.footageEndMs)
+                if (end > start) {
+                    blocked +=
+                        FootageInterval(
+                            segment.startMs + start - segment.footageStartMs,
+                            segment.startMs + end - segment.footageStartMs,
+                        )
                 }
             }
+        }
+        return subtract(FootageInterval(segment.startMs, segment.endMs), blocked)
+    }
+
+    fun availableForSegment(
+        segment: ApprovedSegment,
+        sourceBlockers: List<FootageReservation>,
+        footageBlockers: List<FootageReservation>,
+    ): List<FootageInterval> {
+        if (sourceBlockers.isEmpty() && footageBlockers.isEmpty()) {
+            return listOf(FootageInterval(segment.startMs, segment.endMs))
+        }
+        val blocked = ArrayList<FootageInterval>(sourceBlockers.size + footageBlockers.size)
+        for (h in sourceBlockers) {
+            blocked += FootageInterval(h.sourceStartMs, h.sourceEndMs)
+        }
+        for (h in footageBlockers) {
+            val start = maxOf(h.startMs, segment.footageStartMs)
+            val end = minOf(h.endMs, segment.footageEndMs)
+            if (end > start) {
+                blocked +=
+                    FootageInterval(
+                        segment.startMs + start - segment.footageStartMs,
+                        segment.startMs + end - segment.footageStartMs,
+                    )
+            }
+        }
         return subtract(FootageInterval(segment.startMs, segment.endMs), blocked)
     }
 

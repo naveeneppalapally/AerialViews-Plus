@@ -38,10 +38,38 @@ internal class MetadataResolver(
         media: AerialMedia,
         preferences: Preferences,
     ): ResolvedMetadata =
-        if (media.type == AerialMediaType.IMAGE) {
-            resolvePhoto(context, media, preferences)
+        normalizeDisplayDashes(
+            if (media.type == AerialMediaType.IMAGE) {
+                resolvePhoto(context, media, preferences)
+            } else {
+                resolveVideo(context, media, preferences)
+            },
+        )
+
+    private fun normalizeDisplayDashes(resolved: ResolvedMetadata): ResolvedMetadata {
+        val cleanText = replaceEmDashesWithHyphens(resolved.text)
+        val cleanPoi =
+            if (resolved.poi.isEmpty()) {
+                resolved.poi
+            } else {
+                resolved.poi.mapValues { (_, value) -> replaceEmDashesWithHyphens(value) }
+            }
+        return if (cleanText == resolved.text && cleanPoi == resolved.poi) {
+            resolved
         } else {
-            resolveVideo(context, media, preferences)
+            resolved.copy(text = cleanText, poi = cleanPoi)
+        }
+    }
+
+    private fun replaceEmDashesWithHyphens(text: String): String =
+        if ('—' !in text) {
+            text
+        } else {
+            text
+                .replace(EM_DASH_REGEX, " - ")
+                .replace(Regex("\\s+"), " ")
+                .trim(' ', '-', '—', '–')
+                .ifBlank { text.replace(EM_DASH_REGEX, " - ").trim() }
         }
 
     private suspend fun resolveVideo(
@@ -490,11 +518,12 @@ internal class MetadataResolver(
                 cleaned += joinedClause
             }
         }
-        val joined = if (cleaned.isNotEmpty()) cleaned.take(2).joinToString(" — ") else original
+        val joined = if (cleaned.isNotEmpty()) cleaned.take(2).joinToString(" - ") else original
         return joined
+            .replace(EM_DASH_REGEX, " - ")
             .replace(Regex("\\s+"), " ")
             .trim(' ', ',', '.', ':', '-', '–', '—', '|', '&', '/', '~', '!', '+')
-            .ifBlank { original }
+            .ifBlank { replaceEmDashesWithHyphens(original) }
     }
 
     private companion object {
@@ -513,6 +542,7 @@ internal class MetadataResolver(
                 "^(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|\\d+)\\s+Hours?\\s+(?:to\\s+Yourself|of)\\b\\s*[|—–\\-•~]*\\s*",
                 RegexOption.IGNORE_CASE,
             )
+        private val EM_DASH_REGEX = Regex("\\s*—\\s*")
         private val YOUTUBE_CLAUSE_SPLIT_REGEX = Regex("\\s*[|—–•~⎸]+\\s*")
         private val YOUTUBE_SUB_SPLIT_REGEX = Regex("\\s+-\\s+")
         private val YOUTUBE_ULTRA_HD_REGEX =

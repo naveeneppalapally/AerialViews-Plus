@@ -361,4 +361,41 @@ internal class MetadataResolverTest {
                 resolver.resolve(context, media4, defaultPrefs.copy(videoSelection = "POI")).text,
             )
         }
+
+    @Test
+    fun `resolve replaces em dashes with hyphens across poi desc title and filename`(): Unit =
+        runTest {
+            val youtubeMedia =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    poi = emptyMap(),
+                    shortDesc = "Norway — Amazing Nature | Fjord Landscapes",
+                )
+            val dynamicPoiMedia =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    poi = mapOf(0 to "Senja — Arctic Peak"),
+                    shortDesc = "Norway — North",
+                )
+
+            assertEquals(
+                "Norway - Amazing Nature",
+                resolver.resolve(context, youtubeMedia, defaultPrefs.copy(videoSelection = "POI")).text,
+            )
+            assertEquals(
+                "Norway - Amazing Nature | Fjord Landscapes",
+                resolver.resolve(context, youtubeMedia, defaultPrefs.copy(videoSelection = "DESC")).text,
+            )
+            assertEquals(
+                "Norway - Amazing Nature | Fjord Landscapes",
+                resolver.resolve(context, youtubeMedia, defaultPrefs.copy(videoSelection = "TITLE")).text,
+            )
+            assertEquals(
+                "Norway - Amazing Nature | Fjord Landscapes",
+                resolver.resolve(context, youtubeMedia, defaultPrefs.copy(videoSelection = "FILENAME")).text,
+            )
+            val dynamicResult = resolver.resolve(context, dynamicPoiMedia, defaultPrefs.copy(videoSelection = "POI"))
+            assertEquals("Norway - North", dynamicResult.text)
+            assertEquals("Senja - Arctic Peak", dynamicResult.poi[0])
+        }
 }

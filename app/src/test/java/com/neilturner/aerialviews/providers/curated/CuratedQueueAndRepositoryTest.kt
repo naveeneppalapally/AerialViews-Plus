@@ -484,6 +484,8 @@ class CuratedQueueAndRepositoryTest {
 
         override suspend fun source(id: String): ApprovedSource? = sourceMap[id]
 
+        override suspend fun allSources(): List<ApprovedSource> = sourceMap.values.toList()
+
         override suspend fun segment(id: String): ApprovedSegment? = segmentMap[id]?.takeIf { it.active }
 
         override suspend fun active(): List<ApprovedSegment> = segmentMap.values.filter { it.active }
