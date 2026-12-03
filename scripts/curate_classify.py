@@ -151,10 +151,123 @@ def _is_scenic_chapter_list(chapters: list[dict[str, Any]], min_chapter_s: int =
     return True
 
 
+def clean_youtube_title(raw: str) -> str:
+    """Strip noisy resolution, duration, camera, and sleep/relaxation clickbait filler from display titles."""
+    s = raw.strip()
+    s = re.sub(r"[\u200B-\u200D\uFEFF\uFE0E\uFE0F]+", "", s)
+    s = re.sub(r"[\U0001F1E0-\U0001F1FF\U0001F300-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u1D00-\u1D7F]+", " ", s)
+    s = s.replace("™", "").replace("®", "")
+
+    s = re.sub(r",?\s*(?:soundtrack\s+Mozart|music\s+Serenade in Capri|Music\s+Mozart).*$", "", s, flags=re.I)
+    s = re.sub(r",?\s*(?:Filmed on|Shot on)\s+[^|—–]+", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:with\s+the\s+)?(?:DJI\s+(?:Mavic|Air|Inspire|Lito)\s+[A-Za-z0-9\s]*?(?:Pro|2s|3|X1)|RED\s+V[\-\s]?Raptor)\b", " ", s, flags=re.I)
+    s = re.sub(r"\.\s*Vimeo\s+Staff\s+Pick[^|—–]*", " ", s, flags=re.I)
+    s = re.sub(r"\bby\s+Relaxing\s+Nature\s+Videos\b", " ", s, flags=re.I)
+
+    s = re.sub(r"\b(?:in\s+)?(?:\d+\s*k\s+)?(?:video\s+)?ultra\s*hd\b", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:12|8|4)\s*k(?:\s*hdr|\s*uhd)?\b|\buhd(?:\s*hdr)?\b|\bhdr\d*\+?\b|\b(?:24|30|50|60|120)\s*(?:fps|p)\b", " ", s, flags=re.I)
+    s = re.sub(
+        r"\b(?:dolby\s*vision|2100\s*pq|oled\s*test|oled\s*picture\s*magic|tv\s*demo|no\s*ads(?:\s*mid-video)?|"
+        r"no\s*ai|no\s*glitch|no\s*loop|stock\s*footage|extended|version)\b",
+        " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"\b(?:432|528|852)\s*hz\b", " ", s, flags=re.I)
+
+    s = re.sub(
+        r"\b(?:for|to|with|&|and|in)\s+(?:deep\s+sleep|sleep(?:ing)?|study|focus|meditation|relaxation|stress\s+relief|"
+        r"yoga|anxiety|a\s+peaceful\s+mind|calm|zen)\b(?:\s*[&and,]+\s*(?:study|focus|meditation|relaxation|stress\s+relief|yoga|anxiety|calm|zen))*\b",
+        " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(
+        r"\b(?:Deep\s+Sleep|Sleep\s+Music|Calming\s+Music|Relaxing\s+Music|Piano\s+Music|Aquarium\s+Music|"
+        r"Ambient\s+Music|Soft\s+Ambient\s+Piano|Soft\s+Piano|Gentle\s+Piano|Serene\s+Piano|Soft\s+Music|"
+        r"Ethereal\s+Piano|Ocean\s+Music|Space\s+Wind\s+Audio|Nature\s+Music)\b",
+        " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(
+        r"\b(?:Relaxing|Calming|Soothing|Peaceful|Healing|Serene)\s+"
+        r"(?:Nature\s+|Forest\s+|Rainforest\s+|Ocean\s+|Water\s+|Winter\s+|Alpine\s+|Ambient\s+|Piano\s+)?"
+        r"(?:Music|Sounds|Ambience|Film|Escape|Journey|Visual\s+Escape|Timelapse|Video|Videos|Piano|and\s+Breathe)\b",
+        " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"\b(?:to\s+the\s+Rhythm\s+of\s+)?(?:Tropical\s+|Organic\s+)?Deep\s+House\b", " ", s, flags=re.I)
+    s = re.sub(
+        r"\b(?:Ocean\s+Therapy|Scenic\s+Relaxation|Relaxation\s+Film|Visual\s+Escape|A\s+Relaxing\s+Visual\s+Escape|"
+        r"Cinematic\s+Experience|Ambient\s+Film|Winter\s+Ambience|Ambience|Screen\s*saver)\b",
+        " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"\b500\+\s*photos\s*-\s*no\s*repeats\b", " ", s, flags=re.I)
+    s = re.sub(r"^(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)\s+Hours?\s+to\s+Yourself\b", " ", s, flags=re.I)
+    s = re.sub(r"\b\d+\s*(?:hours?|hrs?|minutes?|mins?)\s*(?:of\b)?", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:Relaxing|Calming|Soothing|Peaceful|Healing|Relax|Meditation|Focus|Study|Stress\s+Relief|Anxiety|Zen|Yoga|For\s+Sleeping|For\s+Calm|Piano|Music)\b", " ", s, flags=re.I)
+    s = re.sub(
+        r"\b(?:Real\s+Sounds|Real\s+Nature\s+Sounds|Alpine\s+Nature\s+Sounds|Forest\s+Sounds|Wild\s+Sounds|"
+        r"Ocean\s+Sounds|Water\s+Sounds|No\s+Music|Several\s+Scenes|Video\s+Compilation|Long\s+Video|Video\s+Tour|Footage|Reel)\b",
+        " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"\b(?:Scenic\s+)?Film\b", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:in\s+)?20[12]\d\b", " ", s)
+    s = re.sub(r"(?:[-—–]\s*)?(?:Africa\s+)?#\d+\b", " ", s, flags=re.I)
+    s = re.sub(r"(?:[-—–]\s*)?(?:Ep|Part|Pt)\.?\s*\d+\b", " ", s, flags=re.I)
+    s = re.sub(r"\bw/\b|\b(?:in\s+)?video\b", " ", s, flags=re.I)
+    s = re.sub(
+        r"\[\s*(?:drone|time-lapse\s*in|iss\s*time-lapse(?:\s*in)?)\s*\]",
+        lambda m: " ISS Time-lapse " if "iss" in m.group(0).lower() else " ",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"\(\s*[,&+\-/\s]*\)|\[\s*[,&+\-/\s]*\]", " ", s)
+
+    parts = re.split(r"\s*[|—–•~⎸]+\s*", s)
+    drop_clauses = {
+        "drone", "cinematic", "cinematic drone", "drone footage", "aerial", "aerial footage",
+        "drone tour", "aerial tour", "timelapse", "time-lapse", "travel", "in", "with",
+        "for", "and", "of", "by", "stunning", "in stunning", "amazing", "breathtaking",
+        "world", "long", "premiere", "real time", "loop", "scenic", "earth spirit",
+        "earth sprit", "nature", "winter", "sunset nature", "fpv",
+    }
+    cleaned_parts: list[str] = []
+    for p in parts:
+        subparts = re.split(r"\s+-\s+", p)
+        kept_subs: list[str] = []
+        for sp in subparts:
+            c = sp
+            c = re.sub(r"\(\s*[,&+\-/\s]*\)", " ", c)
+            c = re.sub(r"\s*,\s*(?=,|$)", " ", c)
+            c = re.sub(r"\s+", " ", c).strip(" ,.:-&/!+")
+            prev_c = None
+            while prev_c != c:
+                prev_c = c
+                c = re.sub(r"\s+(?:in|with|for|of|by|and|&|to|the|a|an|at|on|stunning|winter)$", "", c, flags=re.I).strip(" ,.:-&/!+")
+                c = re.sub(r"^(?:in|with|for|of|by|and|&)\s+", "", c, flags=re.I).strip(" ,.:-&/!+")
+            if c and c.lower() not in drop_clauses and len(c) > 2:
+                kept_subs.append(c)
+        joined_clause = " - ".join(kept_subs)
+        if joined_clause and joined_clause.lower() not in drop_clauses:
+            cleaned_parts.append(joined_clause)
+
+    result = " — ".join(cleaned_parts[:2]) if cleaned_parts else raw.strip()
+    result = re.sub(r"\s+", " ", result).strip(" ,.:-–—|&:/~!+")
+    return result or raw.strip()
+
+
 def build_segments_for_video(item: dict[str, Any], min_ms: int = 180_000) -> list[dict[str, Any]]:
     """Build one or more >=180s non-overlapping catalog rows for a reviewed video."""
     vid = item["videoId"]
-    title = item["title"].strip()
+    raw_title = item["title"].strip()
+    title = clean_youtube_title(raw_title)
     channel = item.get("channel") or ""
     duration_ms = int(item.get("duration_s", 0)) * 1000
     chapters = item.get("chapters") or []

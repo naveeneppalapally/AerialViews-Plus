@@ -66,9 +66,10 @@ internal class MetadataResolver(
                             media.metadata.shortDescription
                                 .trim()
                                 .ifBlank { media.metadata.title.trim() }
-                        if (fallbackTitle.isNotBlank()) {
+                        val cleanedTitle = cleanYouTubePoiTitle(fallbackTitle)
+                        if (cleanedTitle.isNotBlank()) {
                             return ResolvedMetadata(
-                                text = fallbackTitle,
+                                text = cleanedTitle,
                                 poi = emptyMap(),
                                 metadataType = MetadataType.STATIC,
                             )
@@ -435,6 +436,162 @@ internal class MetadataResolver(
     private fun hasUsablePoi(media: AerialMedia): Boolean =
         media.metadata.pointsOfInterest.values
             .any { it.isNotBlank() }
+
+    private fun cleanYouTubePoiTitle(raw: String): String {
+        val original = raw.trim()
+        if (original.isEmpty()) return ""
+        var text = original
+        text = text.replace(YOUTUBE_INVISIBLE_SYMBOL_REGEX, " ")
+        text = text.replace("™", "").replace("®", "")
+        text = text.replace(YOUTUBE_SOUNDTRACK_REGEX, "")
+        text = text.replace(YOUTUBE_CAMERA_REGEX, " ")
+        text = text.replace(YOUTUBE_PARENS_NOISE_REGEX, " ")
+        text = text.replace(YOUTUBE_LEADING_HOURS_REGEX, "")
+        text = text.replace(YOUTUBE_ULTRA_HD_REGEX, " ")
+        text = text.replace(YOUTUBE_RESOLUTION_FPS_REGEX, " ")
+        text = text.replace(YOUTUBE_TECH_NOISE_REGEX, " ")
+        text = text.replace(YOUTUBE_SLEEP_STUDY_REGEX, " ")
+        text = text.replace(YOUTUBE_MUSIC_FILLER_REGEX, " ")
+        text = text.replace(YOUTUBE_DURATION_REGEX, " ")
+        text = text.replace(YOUTUBE_RELAX_ADJECTIVES_REGEX, " ")
+        text = text.replace(YOUTUBE_TRAILING_VIDEO_REGEX, " ")
+        text = text.replace(YOUTUBE_YEAR_SERIES_REGEX, " ")
+        text = text.replace(YOUTUBE_EMPTY_BRACKETS_REGEX, " ")
+
+        val parts = text.split(YOUTUBE_CLAUSE_SPLIT_REGEX)
+        val cleaned = ArrayList<String>(parts.size)
+        for (part in parts) {
+            val subparts = part.split(YOUTUBE_SUB_SPLIT_REGEX)
+            val keptSubs = ArrayList<String>(subparts.size)
+            for (sub in subparts) {
+                var clause =
+                    sub
+                        .replace(YOUTUBE_EMPTY_BRACKETS_REGEX, " ")
+                        .replace(Regex("\\s*,\\s*(?=,|$)"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim(' ', ',', '.', '-', ':', '&', '/', '!', '+')
+                var prev: String? = null
+                while (prev != clause) {
+                    prev = clause
+                    clause =
+                        clause
+                            .replace(YOUTUBE_DANGLING_TAIL_WORD_REGEX, "")
+                            .replace(YOUTUBE_DANGLING_HEAD_WORD_REGEX, "")
+                            .trim(' ', ',', '.', '-', ':', '&', '/', '!', '+')
+                }
+                if (clause.length > 2 && clause.lowercase(Locale.ROOT) !in GENERIC_NOISE_CLAUSES) {
+                    keptSubs += clause
+                }
+            }
+            val joinedClause = keptSubs.joinToString(" - ")
+            if (joinedClause.isNotEmpty() && joinedClause.lowercase(Locale.ROOT) !in GENERIC_NOISE_CLAUSES) {
+                cleaned += joinedClause
+            }
+        }
+        val joined = if (cleaned.isNotEmpty()) cleaned.take(2).joinToString(" — ") else original
+        return joined
+            .replace(Regex("\\s+"), " ")
+            .trim(' ', ',', '.', ':', '-', '–', '—', '|', '&', '/', '~', '!', '+')
+            .ifBlank { original }
+    }
+
+    private companion object {
+        private val YOUTUBE_INVISIBLE_SYMBOL_REGEX = Regex("[\\u200B-\\u200D\\uFEFF\\uFE0E\\uFE0F]+")
+        private val YOUTUBE_SOUNDTRACK_REGEX =
+            Regex(",?\\s*(?:soundtrack\\s+Mozart|music\\s+Serenade in Capri|Music\\s+Mozart).*$", RegexOption.IGNORE_CASE)
+        private val YOUTUBE_CAMERA_REGEX =
+            Regex(",?\\s*(?:Filmed on|Shot on)\\s+[^|—–]+|\\bRED\\s+V[-\\s]?Raptor\\b", RegexOption.IGNORE_CASE)
+        private val YOUTUBE_PARENS_NOISE_REGEX =
+            Regex(
+                "\\((?:dolby vision|hdr\\d*\\+?|oled test|2100 pq|no ads[^)]*|filmed on[^)]*|(?:432|528|852)\\s*hz[^)]*|loop)\\)",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_LEADING_HOURS_REGEX =
+            Regex(
+                "^(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|\\d+)\\s+Hours?\\s+(?:to\\s+Yourself|of)\\b\\s*[|—–\\-•~]*\\s*",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_CLAUSE_SPLIT_REGEX = Regex("\\s*[|—–•~⎸]+\\s*")
+        private val YOUTUBE_SUB_SPLIT_REGEX = Regex("\\s+-\\s+")
+        private val YOUTUBE_ULTRA_HD_REGEX =
+            Regex("\\b(?:in\\s+)?(?:\\d+\\s*k\\s+)?(?:video\\s+)?ultra\\s*hd\\b", RegexOption.IGNORE_CASE)
+        private val YOUTUBE_RESOLUTION_FPS_REGEX =
+            Regex(
+                "\\b(?:12|8|4)\\s*k(?:\\s*hdr|\\s*uhd)?\\b|\\buhd(?:\\s*hdr)?\\b|\\bhdr\\d*\\+?\\b|\\b(?:24|30|50|60|120)\\s*(?:fps|p)\\b",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_TECH_NOISE_REGEX =
+            Regex(
+                "\\b(?:dolby\\s*vision™?|oled\\s*test|tv\\s*demo|no\\s*ads(?:\\s*mid-video)?|no\\s*ai|stock\\s*footage|visual\\s*escape|cinematic\\s*experience|screen\\s*saver)\\b",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_DURATION_REGEX =
+            Regex("\\b\\d+\\s*(?:hours?|hrs?|minutes?|mins?)\\s*(?:of\\s+)?", RegexOption.IGNORE_CASE)
+        private val YOUTUBE_MUSIC_FILLER_REGEX =
+            Regex(
+                "\\b(?:(?:w/|with|&|and)\\s+)?(?:calming|relaxing|soothing|peaceful|healing|soft\\s+ambient|ambient|gentle)\\s+" +
+                    "(?:nature\\s+|forest\\s+|rainforest\\s+|ocean\\s+|water\\s+|winter\\s+|ambient\\s+|piano\\s+)?(?:music|sounds|ambience|film|escape|videos)\\b",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_SLEEP_STUDY_REGEX =
+            Regex(
+                "\\b(?:for\\s+)?(?:deep\\s+sleep|sleep|study|focus|meditation|relaxation|stress\\s+relief|yoga|anxiety|calm|zen)\\b",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_RELAX_ADJECTIVES_REGEX =
+            Regex(
+                "\\b(?:relaxing|calming|soothing|peaceful|healing|meditation|relax|yoga|anxiety|zen|piano|music)\\b",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_TRAILING_VIDEO_REGEX =
+            Regex(
+                "\\b(?:real\\s+nature\\s+sounds|alpine\\s+nature\\s+sounds|forest\\s+sounds|wild\\s+sounds|" +
+                    "ocean\\s+sounds|no\\s+music|several\\s+scenes|compilation|footage|reel|scenic\\s+film|film)\\b|" +
+                    "\\b(?:in\\s+)?(?:4k\\s+)?video\\b",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_YEAR_SERIES_REGEX =
+            Regex(
+                "(?:[-—–]\\s*)?(?:Africa\\s+)?#\\d+\\b|(?:[-—–]\\s*)?(?:Ep|Part|Pt)\\.?\\s*\\d+\\b|\\b(?:in\\s+)?20[12]\\d\\b",
+                RegexOption.IGNORE_CASE,
+            )
+        private val YOUTUBE_EMPTY_BRACKETS_REGEX = Regex("\\(\\s*[,&+\\-/\\s]*\\)|\\[\\s*[,&+\\-/\\s]*\\]")
+        private val YOUTUBE_DANGLING_TAIL_WORD_REGEX =
+            Regex("\\s+(?:in|with|for|of|by|and|&|to|the|a|an|at|on|stunning)$", RegexOption.IGNORE_CASE)
+        private val YOUTUBE_DANGLING_HEAD_WORD_REGEX =
+            Regex("^(?:in|with|for|of|by|and|&)\\s+", RegexOption.IGNORE_CASE)
+        private val GENERIC_NOISE_CLAUSES =
+            setOf(
+                "drone",
+                "cinematic",
+                "cinematic drone",
+                "drone footage",
+                "aerial",
+                "aerial footage",
+                "drone tour",
+                "aerial tour",
+                "timelapse",
+                "time-lapse",
+                "travel",
+                "in",
+                "with",
+                "for",
+                "and",
+                "of",
+                "by",
+                "stunning",
+                "amazing",
+                "breathtaking",
+                "long",
+                "premiere",
+                "real time",
+                "loop",
+                "scenic",
+                "earth spirit",
+                "nature",
+                "fpv",
+            )
+    }
 
     private fun parseSelection(value: String): List<String> =
         value

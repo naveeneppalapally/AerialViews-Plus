@@ -324,4 +324,31 @@ internal class MetadataResolverTest {
             assertEquals("Patagonia Glacier Flight", result.text)
             assertEquals(MetadataType.STATIC, result.metadataType)
         }
+
+    @Test
+    fun `resolve youtube poi strips ultra hd and relaxing music filler`(): Unit =
+        runTest {
+            val media1 =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    poi = emptyMap(),
+                    shortDesc = "Misty Rainforest 8K 3 Hours of Calming Forest Sounds & Relaxing Music",
+                )
+            val media2 =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    poi = emptyMap(),
+                    shortDesc = "Iceberg in 4K Video Ultra HD",
+                )
+            val media3 =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    poi = emptyMap(),
+                    shortDesc = "Denmark in Stunning 4K – A Relaxing Visual Escape",
+                )
+
+            assertEquals("Misty Rainforest", resolver.resolve(context, media1, defaultPrefs.copy(videoSelection = "POI")).text)
+            assertEquals("Iceberg", resolver.resolve(context, media2, defaultPrefs.copy(videoSelection = "POI")).text)
+            assertEquals("Denmark", resolver.resolve(context, media3, defaultPrefs.copy(videoSelection = "POI")).text)
+        }
 }
