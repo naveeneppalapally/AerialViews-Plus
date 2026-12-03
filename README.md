@@ -23,9 +23,9 @@ A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by
 
 ## New in this fork
 
-- Curated YouTube catalog (<!-- CATALOG_COUNTS -->`611` videos / `1,068`<!-- /CATALOG_COUNTS --> scene-tagged segments) with trimmed intros and outros
+- Curated YouTube catalog (<!-- CATALOG_COUNTS -->`611` videos / `1,068`<!-- /CATALOG_COUNTS --> scene-tagged segments) with trimmed intros and outros — new videos and hours are added daily
 - Verified-only playback, 9 scenery categories (plus Other), and a queue that cycles by default
-- Catalog updates from GitHub and on-device stream resolution with NewPipeExtractor v0.27.1
+- Automatic GitHub catalog updates (new daily videos sync in-app without needing an APK update) and on-device stream resolution with NewPipeExtractor v0.27.1
 - Mixed playlists with other enabled sources and Projectivy Launcher integration
 
 ## A note on YouTube video quality
@@ -298,7 +298,7 @@ Enable Developer Mode and USB/Network Debugging first. Instructions are above.
 
 The app includes a catalog of curated YouTube clips. Enable **Verified segments only** to limit playback to reviewed or audit-approved footage. The default queue starts another cycle after the eligible segments have played. Enable **Strict no-repeat mode** to keep watched segments excluded.
 
-The app checks GitHub for catalog updates at startup. **Refresh Now** checks on demand. Each update includes a manifest, segment bounds, and review evidence. The app verifies the hashes before replacing its local catalog. A failed update leaves the current catalog available.
+New reviewed YouTube videos and hours are added to the catalog daily. The app checks GitHub for catalog updates automatically (and **Refresh Now** checks on demand) so new clips appear without needing an APK update. Each update includes a manifest, segment bounds, and review evidence, and the app verifies hashes before replacing its local catalog (a failed update leaves the current catalog intact).
 
 NewPipeExtractor resolves streams when needed. Temporary extraction failures are retried. Repeated failures trigger a cooldown, and mixed playlists can continue with other enabled sources.
 
