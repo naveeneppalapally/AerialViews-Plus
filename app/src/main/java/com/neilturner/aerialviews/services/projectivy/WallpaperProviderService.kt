@@ -325,19 +325,25 @@ class WallpaperProviderService : Service() {
             return null
         }
 
-        val basePool =
+        val (noveltyOrdered, nextRotationCursor) = prioritizeMediaForNoveltyWithCursor(candidates)
+        val youtubeWeight = youtubeMixWeightSafely()
+        val leadingYouTubeCount =
+            ProjectivyWallpaperPlanner.remainingYouTubeBeforeNonYouTube(
+                recentHistoryKeysInOrder = snapshotServeHistoryKeysInOrder(),
+                youtubeWeight = youtubeWeight,
+            )
+        val ordered =
             ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
-                candidates = candidates,
+                candidates = noveltyOrdered,
                 sourceSelector = { media -> media.source },
                 isYouTube = { media -> media.source == AerialMediaSource.YOUTUBE },
                 isCuratedYouTube = { media ->
                     media.source == AerialMediaSource.YOUTUBE && media.metadata.approvedSegmentId.isNotBlank()
                 },
-                youtubeWeight = youtubeMixWeightSafely(),
+                youtubeWeight = youtubeWeight,
                 shuffle = ProjectivyPrefs.shuffleVideos,
+                leadingYouTubeCount = leadingYouTubeCount,
             )
-
-        val (ordered, nextRotationCursor) = prioritizeMediaForNoveltyWithCursor(basePool)
         val (selectedIndex, selectedMedia) = resolveFirstPlayableCandidate(ordered) ?: return null
         val wallpaper = toProjectivyWallpaper(selectedMedia)
         val isYouTubeVideo = selectedMedia.source == AerialMediaSource.YOUTUBE && selectedMedia.type == AerialMediaType.VIDEO
@@ -398,6 +404,8 @@ class WallpaperProviderService : Service() {
             val videoOrder = servedVideoIds.withIndex().associate { indexed -> indexed.value to indexed.index }
             keyOrder to videoOrder
         }
+
+    private fun snapshotServeHistoryKeysInOrder(): List<String> = synchronized(serveHistoryLock) { servedWallpaperKeys.toList() }
 
     private fun prioritizeMediaForNoveltyWithCursor(candidates: List<AerialMedia>): Pair<List<AerialMedia>, Int?> {
         if (candidates.size <= 1) {

@@ -109,9 +109,9 @@
     </string-array>
     <string name="youtube_hdr_mode_default" translatable="false">auto</string>
     <string-array name="youtube_mix_weight_entries" translatable="false">
-        <item>Balanced mix (1:1)</item>
-        <item>More YouTube (4:1)</item>
-        <item>Mostly YouTube (8:1)</item>
+        <item>Balanced mix</item>
+        <item>More YouTube</item>
+        <item>Mostly YouTube</item>
     </string-array>
     <string-array name="youtube_mix_weight_values" translatable="false">
         <item>1</item>

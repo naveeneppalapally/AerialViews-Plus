@@ -344,6 +344,28 @@ internal object ProjectivyWallpaperPlanner {
         return result
     }
 
+    fun isYouTubeHistoryKey(key: String): Boolean = key.startsWith("seg:") || key.startsWith("yt:")
+
+    fun remainingYouTubeBeforeNonYouTube(
+        recentHistoryKeysInOrder: List<String>,
+        youtubeWeight: Int,
+    ): Int {
+        val youtubePerCycle =
+            com.neilturner.aerialviews.providers.youtube
+                .youTubeCycleCountForLevel(youtubeWeight)
+        var trailingYouTube = 0
+        for (i in recentHistoryKeysInOrder.lastIndex downTo 0) {
+            if (!isYouTubeHistoryKey(recentHistoryKeysInOrder[i])) {
+                break
+            }
+            trailingYouTube += 1
+            if (trailingYouTube >= youtubePerCycle) {
+                return 0
+            }
+        }
+        return (youtubePerCycle - trailingYouTube).coerceAtLeast(0)
+    }
+
     /**
      * Groups all non-YouTube AerialViews providers into one round-robin stream and interleaves
      * them with YouTube at 1:1 (level 1), 4:1 (level 2), or 8:1 (level 3).
@@ -356,6 +378,7 @@ internal object ProjectivyWallpaperPlanner {
         youtubeWeight: Int,
         shuffle: Boolean,
         random: Random = Random.Default,
+        leadingYouTubeCount: Int? = null,
     ): List<T> {
         if (candidates.size <= 1) {
             return candidates
@@ -385,6 +408,15 @@ internal object ProjectivyWallpaperPlanner {
         val ytQueue = ArrayDeque(orderedYouTube)
         val nonYtQueue = ArrayDeque(orderedNonYouTube)
         val mixed = ArrayList<T>(candidates.size)
+
+        if (leadingYouTubeCount != null) {
+            repeat(leadingYouTubeCount.coerceAtLeast(0)) {
+                ytQueue.pollFirst()?.let { mixed += it }
+            }
+            if (nonYtQueue.isNotEmpty()) {
+                nonYtQueue.pollFirst()?.let { mixed += it }
+            }
+        }
 
         while (ytQueue.isNotEmpty() && nonYtQueue.isNotEmpty()) {
             repeat(youtubePerCycle) {

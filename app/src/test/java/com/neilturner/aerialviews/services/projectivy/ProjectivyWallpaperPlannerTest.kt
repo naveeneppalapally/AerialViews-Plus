@@ -214,4 +214,50 @@ internal class ProjectivyWallpaperPlannerTest {
         assertEquals(1, mostlyYouTube.take(9).count { it.source != "YT" })
         assertEquals(youtube.map { it.id }, mostlyYouTube.filter { it.source == "YT" }.map { it.id })
     }
+
+    @Test
+    @DisplayName(
+        "Should track remaining YouTube count across separate Projectivy serves so cycles start on YouTube and never starve AerialViews",
+    )
+    fun testRemainingYouTubeBeforeNonYouTubeAndLeadingMix() {
+        assertEquals(8, ProjectivyWallpaperPlanner.remainingYouTubeBeforeNonYouTube(emptyList(), youtubeWeight = 3))
+        assertEquals(
+            8,
+            ProjectivyWallpaperPlanner.remainingYouTubeBeforeNonYouTube(listOf("seg:1", "https://example.com/a.mov"), youtubeWeight = 3),
+        )
+        assertEquals(
+            5,
+            ProjectivyWallpaperPlanner.remainingYouTubeBeforeNonYouTube(
+                listOf("https://example.com/a.mov", "seg:1", "seg:2", "seg:3"),
+                youtubeWeight = 3,
+            ),
+        )
+        assertEquals(
+            0,
+            ProjectivyWallpaperPlanner.remainingYouTubeBeforeNonYouTube(
+                (1..8).map { "seg:$it" },
+                youtubeWeight = 3,
+            ),
+        )
+
+        data class Item(
+            val id: String,
+            val source: String,
+        )
+        val youtube = (1..12).map { Item("yt$it", "YT") }
+        val nonYoutube = listOf(Item("a1", "APPLE"), Item("z1", "AMAZON"))
+
+        val afterEightYt =
+            ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
+                candidates = youtube + nonYoutube,
+                sourceSelector = { it.source },
+                isYouTube = { it.source == "YT" },
+                isCuratedYouTube = { it.source == "YT" },
+                youtubeWeight = 3,
+                shuffle = false,
+                leadingYouTubeCount = 0,
+            )
+        assertEquals("APPLE", afterEightYt.first().source)
+        assertEquals(listOf("APPLE", "YT", "YT", "YT"), afterEightYt.take(4).map { it.source })
+    }
 }
