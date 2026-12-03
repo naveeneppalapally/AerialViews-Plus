@@ -24,14 +24,21 @@ A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by
 
 ## New in this fork
 
-- Curated YouTube catalog (<!-- CATALOG_COUNTS -->`611` videos / `1,068`<!-- /CATALOG_COUNTS --> scene-tagged segments) with trimmed intros and outros — new videos and hours are added daily
+- Curated YouTube catalog (<!-- CATALOG_COUNTS -->`611` videos / `1,068`<!-- /CATALOG_COUNTS --> scene-tagged segments) with trimmed intros and outros (new videos and hours are added daily)
 - Verified-only playback, 9 scenery categories (plus Other), and a queue that cycles by default
 - Automatic GitHub catalog updates (new daily videos sync in-app without needing an APK update) and on-device stream resolution with NewPipeExtractor v0.27.1
 - Mixed playlists with other enabled sources and Projectivy Launcher integration
 
 ## A note on YouTube video quality
 
-The app targets 2160p on 4K displays and 1080p on 1080p displays. A higher resolution label does not always mean better quality. Bitrate, codec support, and how YouTube encoded that specific video all affect what you actually see. Some videos will look sharper than others. If a clip looks soft or out of place, the app moves on automatically when it finishes.
+The app targets 2160p on 4K displays and 1080p on 1080p displays. If a clip occasionally looks soft or lower quality, it is usually due to one of these reasons:
+
+- **Wi-Fi speed:** Playback may step down briefly if your connection slows down, then sharpen back up.
+- **YouTube compression and HDR:** Some uploads are compressed more heavily by YouTube, or only carry their sharpest 4K stream when **HDR** is turned on.
+- **TV support and Projectivy mode:** Some TVs fall back to 1080p/720p on certain YouTube streams, and Projectivy wallpaper mode can occasionally get lower-bitrate streams from YouTube than the built-in screensaver.
+- **Shared ISP / CGNAT limits:** Many home ISPs share one public IP across multiple customers (CGNAT). YouTube may temporarily rate-limit higher-quality streams on a shared IP or after lots of rapid skips.
+
+**Quick tips:** On a 4K TV, check **Media Sources -> YouTube** to make sure **2160p** (and **HDR**, if your TV supports it) is enabled, press **Right** on your remote to skip any softer clip, or wait a bit / restart your router if your IP is temporarily throttled.
 
 ## Installation
 
@@ -40,6 +47,8 @@ The app targets 2160p on 4K displays and 1080p on 1080p displays. A higher resol
 3. Transfer the APK to your TV and install it with a file manager
 
 > Play Protect may show a warning during install. Tap **Install anyway**. This is normal for all sideloaded apps. Source code is fully open above.
+>
+> **Upgrading from v1.0.0?** Uninstall `v1.0.0` first before installing `v1.5.0+` (`v1.0.0` used a temporary signing key, so `v1.5.0+` cannot install over it). Starting from `v1.5.0`, future releases update directly inside the app.
 
 This fork is distributed through GitHub Releases.
 
@@ -314,6 +323,8 @@ For local review, install FFmpeg and the Python packages `yt-dlp`, `numpy`, and 
 &nbsp;
 
 NewPipe Extractor occasionally breaks when YouTube updates its internal API. Open an issue on this repo with your device model and Android version.
+
+YouTube can also temporarily block or throttle streams on shared ISP (CGNAT) or VPN IP addresses. Waiting a short while, restarting your router, or turning off a VPN usually clears it, while Apple and Amazon sources keep playing in the meantime.
 
 Check [NewPipe Extractor releases](https://github.com/TeamNewPipe/NewPipeExtractor/releases) to see if a newer version is available.
 </details>
@@ -684,4 +695,4 @@ GPL v3 with the upstream distribution term in section 18. See [LICENSE](./LICENS
 
 This fork is not affiliated with YouTube, Google, or Apple. It uses NewPipe Extractor for on-device stream extraction and is distributed through GitHub Releases.
 
-**Content Notice:** All YouTube streams come directly from third-party creators on YouTube. While the catalog is curated and checked before publishing, it is not possible to watch every minute of over 1,000+ growing hours end-to-end. No offense or disrespect to anyone is ever intended—if you come across any clip or scene that feels objectionable or out of place, please open a GitHub issue with the video title and it will be reviewed and removed promptly.
+**Content Notice:** All YouTube streams come directly from third-party creators on YouTube. While the catalog is curated and checked before publishing, it is not possible to watch every minute of over 1,000+ growing hours end-to-end. No offense or disrespect to anyone is ever intended; if you come across any clip or scene that feels objectionable or out of place, please open a GitHub issue with the video title and it will be reviewed and removed promptly.
