@@ -53,17 +53,60 @@ jobs:
       - name: Verify APK signer fingerprint
         run: |
           APK_PATH=$(find app/build/outputs/apk/github/release -name '*.apk' | head -n 1)
-          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           if [ -z "$APKSIGNER" ]; then
             echo "Failed to locate apksigner in Android build-tools" >&2
             exit 1
           fi
 
-          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$APK_PATH")
-          SIGNER_OWNER=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/^Signer #1 certificate DN: //p' | head -n 1 | tr -d '\r')
-          ACTUAL_SIGNER_SHA256=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d '\r')
-
           echo "APK path: $APK_PATH"
+          echo "Using apksigner: $APKSIGNER"
+          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>&1)
+          SIGNER_OWNER=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/.*certificate DN:[[:space:]]*//p' | head -n 1 | tr -d '\r')
+          ACTUAL_SIGNER_SHA256=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/.*certificate SHA-256 digest:[[:space:]]*//p' | head -n 1 | tr -d '\r')
+
+          if [ -z "$SIGNER_OWNER" ] || [ -z "$ACTUAL_SIGNER_SHA256" ]; then
+            echo "apksigner raw output:"
+            printf '%s\n' "$CERT_OUTPUT"
+            # Fallback: extract X.509 cert directly from APK Signing Block (v2/v3)
+            PARSED=$(python3 - "$APK_PATH" <<'PY'
+          import hashlib, struct, subprocess, sys
+          data = open(sys.argv[1], "rb").read()
+          eocd = data.rfind(b"PK\x05\x06")
+          if eocd == -1:
+              sys.exit(0)
+          cd_offset = struct.unpack_from("<I", data, eocd + 16)[0]
+          if cd_offset < 24 or data[cd_offset - 16:cd_offset] != b"APK Sig Block 42":
+              sys.exit(0)
+          block_size = struct.unpack_from("<Q", data, cd_offset - 24)[0]
+          pos = cd_offset - block_size - 8 + 8
+          limit = cd_offset - 24
+          while pos < limit:
+              pair_len = struct.unpack_from("<Q", data, pos)[0]
+              pair_id = struct.unpack_from("<I", data, pos + 8)[0]
+              val = data[pos + 12 : pos + 8 + pair_len]
+              pos += 8 + pair_len
+              if pair_id in (0x7109871a, 0xf05368c0, 0x1b93ad61):
+                  signer_len = struct.unpack_from("<I", val, 4)[0]
+                  signer = val[8 : 8 + signer_len]
+                  sd_len = struct.unpack_from("<I", signer, 0)[0]
+                  sd = signer[4 : 4 + sd_len]
+                  dig_len = struct.unpack_from("<I", sd, 0)[0]
+                  c_pos = 4 + dig_len + 4
+                  cert_len = struct.unpack_from("<I", sd, c_pos)[0]
+                  der = sd[c_pos + 4 : c_pos + 4 + cert_len]
+                  sha = hashlib.sha256(der).hexdigest()
+                  p = subprocess.run(["keytool", "-printcert"], input=der, capture_output=True)
+                  dn = next((l.split("Owner:", 1)[1].strip() for l in p.stdout.decode(errors="replace").splitlines() if l.strip().startswith("Owner:")), "")
+                  print(f"OWNER={dn}")
+                  print(f"SHA256={sha}")
+                  break
+          PY
+            )
+            SIGNER_OWNER=$(printf '%s\n' "$PARSED" | sed -n 's/^OWNER=//p' | head -n 1)
+            ACTUAL_SIGNER_SHA256=$(printf '%s\n' "$PARSED" | sed -n 's/^SHA256=//p' | head -n 1)
+          fi
+
           echo "Signer owner:          $SIGNER_OWNER"
           echo "Actual signer SHA256:   $ACTUAL_SIGNER_SHA256"
 
