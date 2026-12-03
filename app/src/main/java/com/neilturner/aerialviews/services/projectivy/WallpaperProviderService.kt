@@ -157,12 +157,14 @@ class WallpaperProviderService : Service() {
             }
 
             val basePool =
-                ProjectivyWallpaperPlanner.interleavePreservingCuratedYouTube(
+                ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
                     candidates = candidates,
                     sourceSelector = { media -> media.source },
+                    isYouTube = { media -> media.source == AerialMediaSource.YOUTUBE },
                     isCuratedYouTube = { media ->
                         media.source == AerialMediaSource.YOUTUBE && media.metadata.approvedSegmentId.isNotBlank()
                     },
+                    youtubeWeight = youtubeMixWeightSafely(),
                     shuffle = ProjectivyPrefs.shuffleVideos,
                 )
 
@@ -707,54 +709,44 @@ class WallpaperProviderService : Service() {
             return emptyList()
         }
 
-        val buckets = linkedMapOf<String, ArrayDeque<AerialMedia>>()
-        providerMediaBatches.forEach { (providerKey, media) ->
-            if (media.isEmpty()) {
-                return@forEach
-            }
-            val isCuratedYouTubeBatch =
-                providerKey.equals("YouTubeMediaProvider", ignoreCase = true) ||
-                    (
-                        media.firstOrNull()?.source == AerialMediaSource.YOUTUBE &&
-                            media.any { it.metadata.approvedSegmentId.isNotBlank() }
-                    )
-            val preparedMedia =
-                if (ProjectivyPrefs.shuffleVideos && media.size > 1 && !isCuratedYouTubeBatch) {
-                    media.shuffled()
-                } else {
-                    media
+        val orderedBuckets =
+            providerMediaBatches.mapNotNull { (providerKey, media) ->
+                if (media.isEmpty()) {
+                    return@mapNotNull null
                 }
-            buckets[providerKey] = ArrayDeque(prioritizeMediaForNovelty(preparedMedia, advanceCursor = false))
-        }
-        if (buckets.isEmpty()) {
+                val isCuratedYouTubeBatch =
+                    providerKey.equals("YouTubeMediaProvider", ignoreCase = true) ||
+                        (
+                            media.firstOrNull()?.source == AerialMediaSource.YOUTUBE &&
+                                media.any { it.metadata.approvedSegmentId.isNotBlank() }
+                        )
+                val preparedMedia =
+                    if (ProjectivyPrefs.shuffleVideos && media.size > 1 && !isCuratedYouTubeBatch) {
+                        media.shuffled()
+                    } else {
+                        media
+                    }
+                prioritizeMediaForNovelty(preparedMedia, advanceCursor = false)
+            }
+        if (orderedBuckets.isEmpty()) {
             return emptyList()
         }
 
-        val activeProviders =
-            if (ProjectivyPrefs.shuffleVideos && buckets.size > 1) {
-                buckets.keys.shuffled().toMutableList()
-            } else {
-                buckets.keys.toMutableList()
-            }
-
-        val selected = mutableListOf<AerialMedia>()
-        while (selected.size < limit && activeProviders.isNotEmpty()) {
-            val iterator = activeProviders.iterator()
-            while (iterator.hasNext() && selected.size < limit) {
-                val providerKey = iterator.next()
-                val bucket = buckets[providerKey]
-                if (bucket == null || bucket.isEmpty()) {
-                    iterator.remove()
-                    continue
-                }
-                selected += bucket.removeFirst()
-                if (bucket.isEmpty()) {
-                    iterator.remove()
-                }
-            }
-        }
-        return selected
+        val mixed =
+            ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
+                candidates = orderedBuckets.flatten(),
+                sourceSelector = { media -> media.source },
+                isYouTube = { media -> media.source == AerialMediaSource.YOUTUBE },
+                isCuratedYouTube = { media ->
+                    media.source == AerialMediaSource.YOUTUBE && media.metadata.approvedSegmentId.isNotBlank()
+                },
+                youtubeWeight = youtubeMixWeightSafely(),
+                shuffle = ProjectivyPrefs.shuffleVideos,
+            )
+        return mixed.take(limit)
     }
+
+    private fun youtubeMixWeightSafely(): Int = runCatching { YouTubeVideoPrefs.mixWeight.toIntOrNull() }.getOrNull() ?: 3
 
     private suspend fun resolveFirstPlayableCandidate(candidates: List<AerialMedia>): Pair<Int, AerialMedia>? {
         if (candidates.isEmpty()) {

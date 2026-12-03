@@ -344,6 +344,59 @@ internal object ProjectivyWallpaperPlanner {
         return result
     }
 
+    /**
+     * Groups all non-YouTube AerialViews providers into one round-robin stream and interleaves
+     * them with YouTube at 1:1 (level 1), 4:1 (level 2), or 8:1 (level 3).
+     */
+    fun <T, K> mixWithYouTubeWeight(
+        candidates: List<T>,
+        sourceSelector: (T) -> K,
+        isYouTube: (T) -> Boolean,
+        isCuratedYouTube: (T) -> Boolean,
+        youtubeWeight: Int,
+        shuffle: Boolean,
+        random: Random = Random.Default,
+    ): List<T> {
+        if (candidates.size <= 1) {
+            return candidates
+        }
+        val youtubeItems = candidates.filter(isYouTube)
+        val nonYouTubeItems = candidates.filterNot(isYouTube)
+        val orderedYouTube =
+            if (shuffle && youtubeItems.size > 1 && !youtubeItems.any(isCuratedYouTube)) {
+                youtubeItems.shuffled(random)
+            } else {
+                youtubeItems
+            }
+        val orderedNonYouTube =
+            interleavePreservingCuratedYouTube(
+                candidates = nonYouTubeItems,
+                sourceSelector = sourceSelector,
+                isCuratedYouTube = isCuratedYouTube,
+                shuffle = shuffle,
+                random = random,
+            )
+        if (orderedYouTube.isEmpty()) return orderedNonYouTube
+        if (orderedNonYouTube.isEmpty()) return orderedYouTube
+
+        val youtubePerCycle =
+            com.neilturner.aerialviews.providers.youtube
+                .youTubeCycleCountForLevel(youtubeWeight)
+        val ytQueue = ArrayDeque(orderedYouTube)
+        val nonYtQueue = ArrayDeque(orderedNonYouTube)
+        val mixed = ArrayList<T>(candidates.size)
+
+        while (ytQueue.isNotEmpty() && nonYtQueue.isNotEmpty()) {
+            repeat(youtubePerCycle) {
+                ytQueue.pollFirst()?.let { mixed += it }
+            }
+            nonYtQueue.pollFirst()?.let { mixed += it }
+        }
+        while (ytQueue.isNotEmpty()) mixed += ytQueue.removeFirst()
+        while (nonYtQueue.isNotEmpty()) mixed += nonYtQueue.removeFirst()
+        return mixed
+    }
+
     private fun extractFragmentOrQueryParameter(
         uri: String,
         key: String,

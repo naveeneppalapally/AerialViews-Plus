@@ -228,6 +228,8 @@ def clean_youtube_title(raw: str) -> str:
         s,
         flags=re.I,
     )
+    s = re.sub(r"\s+(?:in|with|for|of|by|and|&|to|at|on)\s*(?=[)\]])", "", s, flags=re.I)
+    s = re.sub(r"\s+([)\]])", r"\1", s)
     s = re.sub(r"\(\s*[,&+\-/\s]*\)|\[\s*[,&+\-/\s]*\]", " ", s)
 
     parts = re.split(r"\s*[|—–•~⎸]+\s*", s)

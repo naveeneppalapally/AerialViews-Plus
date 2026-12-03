@@ -160,4 +160,58 @@ internal class ProjectivyWallpaperPlannerTest {
         assertEquals(setOf(amz1, amz2), interleaved.filter { it.source == "AMZ" }.toSet())
         assertEquals(5, interleaved.size)
     }
+
+    @Test
+    @DisplayName("Should unify AerialViews providers and enforce 1:1, 4:1, and 8:1 YouTube mix levels in Projectivy")
+    fun testMixWithYouTubeWeight() {
+        data class Item(
+            val id: String,
+            val source: String,
+            val curated: Boolean = source == "YT",
+        )
+        val youtube = (1..16).map { idx -> Item("yt$idx", "YT") }
+        val nonYoutube =
+            listOf(
+                Item("a1", "APPLE"),
+                Item("z1", "AMAZON"),
+                Item("c1", "COMM1"),
+                Item("c2", "COMM2"),
+            )
+
+        val balanced =
+            ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
+                candidates = youtube + nonYoutube,
+                sourceSelector = { it.source },
+                isYouTube = { it.source == "YT" },
+                isCuratedYouTube = { it.curated },
+                youtubeWeight = 1,
+                shuffle = false,
+            )
+        assertEquals(listOf("YT", "APPLE", "YT", "AMAZON", "YT", "COMM1", "YT", "COMM2"), balanced.take(8).map { it.source })
+
+        val moreYouTube =
+            ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
+                candidates = youtube + nonYoutube,
+                sourceSelector = { it.source },
+                isYouTube = { it.source == "YT" },
+                isCuratedYouTube = { it.curated },
+                youtubeWeight = 2,
+                shuffle = false,
+            )
+        assertEquals(4, moreYouTube.take(5).count { it.source == "YT" })
+        assertEquals(1, moreYouTube.take(5).count { it.source != "YT" })
+
+        val mostlyYouTube =
+            ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
+                candidates = youtube + nonYoutube,
+                sourceSelector = { it.source },
+                isYouTube = { it.source == "YT" },
+                isCuratedYouTube = { it.curated },
+                youtubeWeight = 3,
+                shuffle = false,
+            )
+        assertEquals(8, mostlyYouTube.take(9).count { it.source == "YT" })
+        assertEquals(1, mostlyYouTube.take(9).count { it.source != "YT" })
+        assertEquals(youtube.map { it.id }, mostlyYouTube.filter { it.source == "YT" }.map { it.id })
+    }
 }

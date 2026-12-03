@@ -456,6 +456,8 @@ internal class MetadataResolver(
         text = text.replace(YOUTUBE_RELAX_ADJECTIVES_REGEX, " ")
         text = text.replace(YOUTUBE_TRAILING_VIDEO_REGEX, " ")
         text = text.replace(YOUTUBE_YEAR_SERIES_REGEX, " ")
+        text = text.replace(YOUTUBE_DANGLING_IN_BRACKETS_REGEX, "")
+        text = text.replace(Regex("\\s+([)\\]])"), "$1")
         text = text.replace(YOUTUBE_EMPTY_BRACKETS_REGEX, " ")
 
         val parts = text.split(YOUTUBE_CLAUSE_SPLIT_REGEX)
@@ -556,6 +558,8 @@ internal class MetadataResolver(
                 RegexOption.IGNORE_CASE,
             )
         private val YOUTUBE_EMPTY_BRACKETS_REGEX = Regex("\\(\\s*[,&+\\-/\\s]*\\)|\\[\\s*[,&+\\-/\\s]*\\]")
+        private val YOUTUBE_DANGLING_IN_BRACKETS_REGEX =
+            Regex("\\s+(?:in|with|for|of|by|and|&|to|at|on)\\s*(?=[)\\]])", RegexOption.IGNORE_CASE)
         private val YOUTUBE_DANGLING_TAIL_WORD_REGEX =
             Regex("\\s+(?:in|with|for|of|by|and|&|to|the|a|an|at|on|stunning)$", RegexOption.IGNORE_CASE)
         private val YOUTUBE_DANGLING_HEAD_WORD_REGEX =

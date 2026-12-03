@@ -346,9 +346,19 @@ internal class MetadataResolverTest {
                     poi = emptyMap(),
                     shortDesc = "Denmark in Stunning 4K – A Relaxing Visual Escape",
                 )
+            val media4 =
+                createMedia(
+                    source = AerialMediaSource.YOUTUBE,
+                    poi = emptyMap(),
+                    shortDesc = "Landscapes: Volume 3 (Remastered in 4K)",
+                )
 
             assertEquals("Misty Rainforest", resolver.resolve(context, media1, defaultPrefs.copy(videoSelection = "POI")).text)
             assertEquals("Iceberg", resolver.resolve(context, media2, defaultPrefs.copy(videoSelection = "POI")).text)
             assertEquals("Denmark", resolver.resolve(context, media3, defaultPrefs.copy(videoSelection = "POI")).text)
+            assertEquals(
+                "Landscapes: Volume 3 (Remastered)",
+                resolver.resolve(context, media4, defaultPrefs.copy(videoSelection = "POI")).text,
+            )
         }
 }
