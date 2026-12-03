@@ -4,8 +4,11 @@
 [![GitHub Downloads](https://img.shields.io/github/downloads/naveeneppalapally/AerialViews-Plus/total?color=blue&label=Downloads&logo=github)](https://github.com/naveeneppalapally/AerialViews-Plus/releases/latest)
 [![License](https://img.shields.io/:license-gpl%20v3-lightgrey.svg?style=flat)](https://raw.githubusercontent.com/naveeneppalapally/AerialViews-Plus/main/LICENSE)
 [![API](https://img.shields.io/badge/API-24%2B-lightgrey.svg?style=flat)](https://android-arsenal.com/api?level=24)
+[![Catalog Videos](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.videos&label=Videos&color=blue)](app/src/main/assets/youtube_catalog/catalog.json)
+[![Catalog Segments](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.entries&label=Segments&color=brightgreen)](app/src/main/assets/youtube_catalog/catalog.json)
+[![Catalog Hours](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.hours&suffix=%2B%20hrs&label=Hours&color=orange)](app/src/main/assets/youtube_catalog/catalog.json)
 
-A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by Naveen Eppalapally that adds YouTube as a native video source. Plays over 800 hours of reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No YouTube API key, account, or server required.
+A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by Naveen Eppalapally that adds YouTube as a native video source. Plays <!-- CATALOG_HOURS -->1,193+<!-- /CATALOG_HOURS --> hours of reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No YouTube API key, account, or server required.
 
 ## Everything from AerialViews
 
@@ -20,7 +23,7 @@ A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by
 
 ## New in this fork
 
-- Curated YouTube catalog (`426` videos / `813` scene-tagged segments) with trimmed intros and outros
+- Curated YouTube catalog (<!-- CATALOG_COUNTS -->`611` videos / `1,068`<!-- /CATALOG_COUNTS --> scene-tagged segments) with trimmed intros and outros
 - Verified-only playback, 9 scenery categories (plus Other), and a queue that cycles by default
 - Catalog updates from GitHub and on-device stream resolution with NewPipeExtractor v0.27.1
 - Mixed playlists with other enabled sources and Projectivy Launcher integration

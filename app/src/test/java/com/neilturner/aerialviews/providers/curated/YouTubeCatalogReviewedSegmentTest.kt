@@ -238,8 +238,8 @@ class YouTubeCatalogReviewedSegmentTest {
                 .first { it.isDirectory }
         val manifestBytes = File(root, "current.json").readBytes()
         val catalog = YouTubeCatalog.readGeneration(manifestBytes) { path -> File(root, path).readBytes() }
-        assertEquals(813, catalog.segments.size)
-        assertEquals(426, catalog.sources.size)
+        assertEquals(1068, catalog.segments.size)
+        assertEquals(611, catalog.sources.size)
         assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" && !it.legacyShort })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:lJ4dl7dKUng" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:1TWTnQJ32W4" })

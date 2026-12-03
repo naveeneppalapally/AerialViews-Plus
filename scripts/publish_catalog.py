@@ -101,6 +101,9 @@ def main() -> int:
     ev_rel = f"evidence/{evidence_sha}.json"
     (root / ev_rel).write_bytes(evidence_bytes)
 
+    unique_videos = len({row["videoId"] for row in catalog_rows})
+    total_hours = int(round(sum((int(row["endMs"]) - int(row["startMs"])) / 3_600_000.0 for row in catalog_rows)))
+
     manifest_out = {
         "catalog_sha256": cat_sha,
         "entries": len(catalog_rows),
@@ -108,10 +111,35 @@ def main() -> int:
         "evidence_sha256": evidence_sha,
         "generation": cat_sha,
         "gzip_sha256": gz_sha,
+        "hours": total_hours,
+        "videos": unique_videos,
     }
     manifest_bytes = json.dumps(manifest_out, separators=(",", ":"), sort_keys=True).encode("utf-8")
     manifest_path.write_bytes(manifest_bytes)
-    print(f"Published generation={cat_sha[:12]} entries={len(catalog_rows)} evidence={evidence_sha[:12]}")
+
+    readme_path = root.parent.parent.parent.parent / "README.md"
+    if readme_path.exists():
+        import re
+
+        readme = readme_path.read_text(encoding="utf-8")
+        hours_str = f"{total_hours:,}+"
+        counts_str = f"`{unique_videos:,}` videos / `{len(catalog_rows):,}`"
+        readme = re.sub(
+            r"<!-- CATALOG_HOURS -->.*?<!-- /CATALOG_HOURS -->",
+            f"<!-- CATALOG_HOURS -->{hours_str}<!-- /CATALOG_HOURS -->",
+            readme,
+        )
+        readme = re.sub(
+            r"<!-- CATALOG_COUNTS -->.*?<!-- /CATALOG_COUNTS -->",
+            f"<!-- CATALOG_COUNTS -->{counts_str}<!-- /CATALOG_COUNTS -->",
+            readme,
+        )
+        readme_path.write_text(readme, encoding="utf-8")
+
+    print(
+        f"Published generation={cat_sha[:12]} entries={len(catalog_rows)} "
+        f"videos={unique_videos} hours={total_hours} evidence={evidence_sha[:12]}",
+    )
     return 0
 
 
