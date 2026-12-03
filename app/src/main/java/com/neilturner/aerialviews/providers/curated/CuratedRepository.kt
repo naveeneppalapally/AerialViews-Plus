@@ -209,20 +209,50 @@ class CuratedRepository internal constructor(
             }
             if (candidates.isEmpty()) return@withContext emptyList()
 
+            val sourcesById = dao.allSources().associateBy { it.sourceId }
+            val segmentsById = eligibleSegments.associateBy { it.segmentId }
             val allHistory = dao.allPlayHistory()
             val historyBySegmentId = allHistory.associateBy { it.segmentId }
             val allHistoryBySourceId =
                 allHistory
                     .groupBy { it.sourceId }
                     .mapValues { (_, rows) -> rows.maxOf { it.lastPlayedAt } }
+            val creatorBySourceId = sourcesById.mapValues { (_, src) -> src.creatorName }
+            val recentSeeds =
+                allHistory
+                    .asSequence()
+                    .filter { it.lastPlayedAt > 0L }
+                    .sortedBy { it.lastPlayedAt }
+                    .toList()
+                    .takeLast(8)
+                    .mapNotNull { row ->
+                        val segment = segmentsById[row.segmentId] ?: dao.segment(row.segmentId)
+                        val primary = segment?.themes?.let { CuratedQueuePlanner.primaryThemeOf(it) }.orEmpty()
+                        val themes = segment?.themes?.let { CuratedQueuePlanner.parsedThemes(it) }.orEmpty()
+                        val creator =
+                            (sourcesById[row.sourceId] ?: dao.source(row.sourceId))
+                                ?.creatorName
+                                ?.let { CuratedQueuePlanner.normalizeCreatorKey(it) }
+                                .orEmpty()
+                        if (primary.isEmpty() && creator.isEmpty()) {
+                            null
+                        } else {
+                            CuratedQueuePlanner.RecentPlaybackSeed(
+                                primaryTheme = primary,
+                                themes = themes,
+                                creatorKey = creator,
+                            )
+                        }
+                    }
             val ordered =
                 CuratedQueuePlanner.orderWithSourceDiversity(
                     candidates = candidates,
                     historyBySegmentId = historyBySegmentId,
                     allHistoryBySourceId = allHistoryBySourceId,
                     shuffle = prefs.shuffle,
+                    creatorBySourceId = creatorBySourceId,
+                    recentSeeds = recentSeeds,
                 )
-            val sourcesById = dao.allSources().associateBy { it.sourceId }
 
             ordered.map { (segment, interval, _, _) ->
                 val source = requireNotNull(sourcesById[segment.sourceId] ?: dao.source(segment.sourceId))
@@ -237,6 +267,7 @@ class CuratedRepository internal constructor(
                             approvedSegmentId = segment.segmentId,
                             approvedStartMs = interval.startMs,
                             approvedEndMs = interval.endMs,
+                            approvedThemes = segment.themes,
                             approvedEvidenceIdentity = segment.evidenceIdentity,
                             startTimeSeconds = (interval.startMs / 1000).toInt(),
                             endTimeSeconds = (interval.endMs / 1000).toInt(),

@@ -20,6 +20,20 @@ object CuratedQueuePlanner {
         val lastPlayedAt: Long,
     )
 
+    data class RecentPlaybackSeed(
+        val primaryTheme: String,
+        val themes: Set<String>,
+        val creatorKey: String,
+    )
+
+    internal fun normalizeCreatorKey(creatorName: String): String {
+        val trimmed = creatorName.trim()
+        if (trimmed.isEmpty() || trimmed.equals("youtube", ignoreCase = true)) {
+            return ""
+        }
+        return trimmed.lowercase()
+    }
+
     fun isBlockingExecution(
         row: PlaybackExecution,
         nowMs: Long,
@@ -73,6 +87,8 @@ object CuratedQueuePlanner {
         allHistoryBySourceId: Map<String, Long> = emptyMap(),
         shuffle: Boolean = false,
         random: Random = Random.Default,
+        creatorBySourceId: Map<String, String> = emptyMap(),
+        recentSeeds: List<RecentPlaybackSeed> = emptyList(),
     ): List<PlannedSegment> {
         if (candidates.isEmpty()) return emptyList()
 
@@ -87,6 +103,7 @@ object CuratedQueuePlanner {
                     lastPlayedAt = history?.lastPlayedAt ?: 0L,
                     primaryTheme = tags.firstOrNull { it != "OTHER" } ?: tags.firstOrNull().orEmpty(),
                     themesSet = tags.toSet(),
+                    creatorKey = normalizeCreatorKey(creatorBySourceId[segment.sourceId].orEmpty()),
                 )
             }
 
@@ -147,141 +164,166 @@ object CuratedQueuePlanner {
                     }
                 }.toMutableList()
         val remainingPrimaryThemeCounts = HashMap<String, Int>(planned.size.coerceAtLeast(16))
+        val remainingCreatorCounts = HashMap<String, Int>(planned.size.coerceAtLeast(16))
         planned.forEach { item ->
             if (item.primaryTheme.isNotEmpty()) {
                 remainingPrimaryThemeCounts[item.primaryTheme] =
                     (remainingPrimaryThemeCounts[item.primaryTheme] ?: 0) + 1
             }
+            if (item.creatorKey.isNotEmpty()) {
+                remainingCreatorCounts[item.creatorKey] =
+                    (remainingCreatorCounts[item.creatorKey] ?: 0) + 1
+            }
         }
 
         val result = ArrayList<PlannedSegment>(planned.size)
         var totalRemaining = planned.size
-        var prevPrimaryTheme = ""
-        var prev2PrimaryTheme = ""
-        var prevThemes: Set<String> = emptySet()
+        val lastSeed = recentSeeds.lastOrNull()
+        val secondLastSeed = recentSeeds.getOrNull(recentSeeds.lastIndex - 1)
+        var prevPrimaryTheme = lastSeed?.primaryTheme.orEmpty()
+        var prev2PrimaryTheme = secondLastSeed?.primaryTheme.orEmpty()
+        var prevThemes: Set<String> = lastSeed?.themes.orEmpty()
+        var prevCreatorKey = lastSeed?.creatorKey.orEmpty()
+        val recentCreators = ArrayDeque<String>(CREATOR_COOLDOWN_WINDOW)
+        recentSeeds
+            .asSequence()
+            .map { normalizeCreatorKey(it.creatorKey) }
+            .filter { it.isNotEmpty() }
+            .toList()
+            .takeLast(CREATOR_COOLDOWN_WINDOW)
+            .forEach { recentCreators.addLast(it) }
 
         while (totalRemaining > 0 && activeQueues.isNotEmpty()) {
             var chosenIndex = 0
             var chosen = activeQueues[0]
             var chosenHead = chosen.items.first()
             var chosenRecency = recencyKey(chosenHead.lastPlayedAt, shuffle)
+            var chosenCreatorHard = creatorHardPenalty(chosenHead.creatorKey, prevCreatorKey)
             var chosenHard = hardClashPenalty(chosenHead.primaryTheme, prevPrimaryTheme)
+            var chosenCreatorMajority = majorityGuardPenalty(chosenHead.creatorKey, remainingCreatorCounts, totalRemaining)
             var chosenMajority = majorityGuardPenalty(chosenHead.primaryTheme, remainingPrimaryThemeCounts, totalRemaining)
+            var chosenCreatorCooldown = creatorCooldownPenalty(chosenHead.creatorKey, recentCreators)
             var chosenSoft = softClashPenaltyPrecomputed(chosenHead.primaryTheme, chosenHead.themesSet, prev2PrimaryTheme, prevThemes)
 
             for (i in 1 until activeQueues.size) {
                 val candidate = activeQueues[i]
                 val candidateHead = candidate.items.first()
-                if (candidateHead.playCount != chosenHead.playCount) {
-                    if (candidateHead.playCount < chosenHead.playCount) {
-                        chosenIndex = i
-                        chosen = candidate
-                        chosenHead = candidateHead
-                        chosenRecency = recencyKey(candidateHead.lastPlayedAt, shuffle)
-                        chosenHard = hardClashPenalty(candidateHead.primaryTheme, prevPrimaryTheme)
-                        chosenMajority = majorityGuardPenalty(candidateHead.primaryTheme, remainingPrimaryThemeCounts, totalRemaining)
-                        chosenSoft =
+                var candidateRecency = -1L
+                var candidateCreatorHard = -1
+                var candidateHard = -1
+                var candidateCreatorMajority = -1
+                var candidateMajority = -1
+                var candidateCreatorCooldown = -1
+                var candidateSoft = -1
+
+                val better =
+                    when {
+                        candidateHead.playCount != chosenHead.playCount -> {
+                            candidateHead.playCount < chosenHead.playCount
+                        }
+
+                        candidate.round != chosen.round -> {
+                            candidate.round < chosen.round
+                        }
+
+                        else -> {
+                            candidateRecency = recencyKey(candidateHead.lastPlayedAt, shuffle)
+                            if (candidateRecency != chosenRecency) {
+                                candidateRecency < chosenRecency
+                            } else {
+                                candidateCreatorHard = creatorHardPenalty(candidateHead.creatorKey, prevCreatorKey)
+                                if (candidateCreatorHard != chosenCreatorHard) {
+                                    candidateCreatorHard < chosenCreatorHard
+                                } else {
+                                    candidateHard = hardClashPenalty(candidateHead.primaryTheme, prevPrimaryTheme)
+                                    if (candidateHard != chosenHard) {
+                                        candidateHard < chosenHard
+                                    } else {
+                                        candidateCreatorMajority =
+                                            majorityGuardPenalty(candidateHead.creatorKey, remainingCreatorCounts, totalRemaining)
+                                        if (candidateCreatorMajority != chosenCreatorMajority) {
+                                            candidateCreatorMajority < chosenCreatorMajority
+                                        } else {
+                                            candidateMajority =
+                                                majorityGuardPenalty(
+                                                    candidateHead.primaryTheme,
+                                                    remainingPrimaryThemeCounts,
+                                                    totalRemaining,
+                                                )
+                                            if (candidateMajority != chosenMajority) {
+                                                candidateMajority < chosenMajority
+                                            } else {
+                                                candidateCreatorCooldown = creatorCooldownPenalty(candidateHead.creatorKey, recentCreators)
+                                                if (candidateCreatorCooldown != chosenCreatorCooldown) {
+                                                    candidateCreatorCooldown < chosenCreatorCooldown
+                                                } else {
+                                                    candidateSoft =
+                                                        softClashPenaltyPrecomputed(
+                                                            candidateHead.primaryTheme,
+                                                            candidateHead.themesSet,
+                                                            prev2PrimaryTheme,
+                                                            prevThemes,
+                                                        )
+                                                    if (candidateSoft != chosenSoft) {
+                                                        candidateSoft < chosenSoft
+                                                    } else {
+                                                        candidate.orderIndex < chosen.orderIndex
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                if (better) {
+                    chosenIndex = i
+                    chosen = candidate
+                    chosenHead = candidateHead
+                    chosenRecency = if (candidateRecency >= 0L) candidateRecency else recencyKey(candidateHead.lastPlayedAt, shuffle)
+                    chosenCreatorHard =
+                        if (candidateCreatorHard >= 0) {
+                            candidateCreatorHard
+                        } else {
+                            creatorHardPenalty(candidateHead.creatorKey, prevCreatorKey)
+                        }
+                    chosenHard =
+                        if (candidateHard >= 0) {
+                            candidateHard
+                        } else {
+                            hardClashPenalty(candidateHead.primaryTheme, prevPrimaryTheme)
+                        }
+                    chosenCreatorMajority =
+                        if (candidateCreatorMajority >= 0) {
+                            candidateCreatorMajority
+                        } else {
+                            majorityGuardPenalty(candidateHead.creatorKey, remainingCreatorCounts, totalRemaining)
+                        }
+                    chosenMajority =
+                        if (candidateMajority >= 0) {
+                            candidateMajority
+                        } else {
+                            majorityGuardPenalty(candidateHead.primaryTheme, remainingPrimaryThemeCounts, totalRemaining)
+                        }
+                    chosenCreatorCooldown =
+                        if (candidateCreatorCooldown >= 0) {
+                            candidateCreatorCooldown
+                        } else {
+                            creatorCooldownPenalty(candidateHead.creatorKey, recentCreators)
+                        }
+                    chosenSoft =
+                        if (candidateSoft >= 0) {
+                            candidateSoft
+                        } else {
                             softClashPenaltyPrecomputed(
                                 candidateHead.primaryTheme,
                                 candidateHead.themesSet,
                                 prev2PrimaryTheme,
                                 prevThemes,
                             )
-                    }
-                    continue
-                }
-                if (candidate.round != chosen.round) {
-                    if (candidate.round < chosen.round) {
-                        chosenIndex = i
-                        chosen = candidate
-                        chosenHead = candidateHead
-                        chosenRecency = recencyKey(candidateHead.lastPlayedAt, shuffle)
-                        chosenHard = hardClashPenalty(candidateHead.primaryTheme, prevPrimaryTheme)
-                        chosenMajority = majorityGuardPenalty(candidateHead.primaryTheme, remainingPrimaryThemeCounts, totalRemaining)
-                        chosenSoft =
-                            softClashPenaltyPrecomputed(
-                                candidateHead.primaryTheme,
-                                candidateHead.themesSet,
-                                prev2PrimaryTheme,
-                                prevThemes,
-                            )
-                    }
-                    continue
-                }
-                val candidateRecency = recencyKey(candidateHead.lastPlayedAt, shuffle)
-                if (candidateRecency != chosenRecency) {
-                    if (candidateRecency < chosenRecency) {
-                        chosenIndex = i
-                        chosen = candidate
-                        chosenHead = candidateHead
-                        chosenRecency = candidateRecency
-                        chosenHard = hardClashPenalty(candidateHead.primaryTheme, prevPrimaryTheme)
-                        chosenMajority = majorityGuardPenalty(candidateHead.primaryTheme, remainingPrimaryThemeCounts, totalRemaining)
-                        chosenSoft =
-                            softClashPenaltyPrecomputed(
-                                candidateHead.primaryTheme,
-                                candidateHead.themesSet,
-                                prev2PrimaryTheme,
-                                prevThemes,
-                            )
-                    }
-                    continue
-                }
-                val candidateHard = hardClashPenalty(candidateHead.primaryTheme, prevPrimaryTheme)
-                if (candidateHard != chosenHard) {
-                    if (candidateHard < chosenHard) {
-                        chosenIndex = i
-                        chosen = candidate
-                        chosenHead = candidateHead
-                        chosenRecency = candidateRecency
-                        chosenHard = candidateHard
-                        chosenMajority = majorityGuardPenalty(candidateHead.primaryTheme, remainingPrimaryThemeCounts, totalRemaining)
-                        chosenSoft =
-                            softClashPenaltyPrecomputed(
-                                candidateHead.primaryTheme,
-                                candidateHead.themesSet,
-                                prev2PrimaryTheme,
-                                prevThemes,
-                            )
-                    }
-                    continue
-                }
-                val candidateMajority = majorityGuardPenalty(candidateHead.primaryTheme, remainingPrimaryThemeCounts, totalRemaining)
-                if (candidateMajority != chosenMajority) {
-                    if (candidateMajority < chosenMajority) {
-                        chosenIndex = i
-                        chosen = candidate
-                        chosenHead = candidateHead
-                        chosenRecency = candidateRecency
-                        chosenHard = candidateHard
-                        chosenMajority = candidateMajority
-                        chosenSoft =
-                            softClashPenaltyPrecomputed(
-                                candidateHead.primaryTheme,
-                                candidateHead.themesSet,
-                                prev2PrimaryTheme,
-                                prevThemes,
-                            )
-                    }
-                    continue
-                }
-                val candidateSoft =
-                    softClashPenaltyPrecomputed(
-                        candidateHead.primaryTheme,
-                        candidateHead.themesSet,
-                        prev2PrimaryTheme,
-                        prevThemes,
-                    )
-                if (candidateSoft != chosenSoft || candidate.orderIndex < chosen.orderIndex) {
-                    if (candidateSoft < chosenSoft || (candidateSoft == chosenSoft && candidate.orderIndex < chosen.orderIndex)) {
-                        chosenIndex = i
-                        chosen = candidate
-                        chosenHead = candidateHead
-                        chosenRecency = candidateRecency
-                        chosenHard = candidateHard
-                        chosenMajority = candidateMajority
-                        chosenSoft = candidateSoft
-                    }
+                        }
                 }
             }
 
@@ -302,9 +344,25 @@ object CuratedQueuePlanner {
                     remainingPrimaryThemeCounts.remove(pickedPrimary)
                 }
             }
+            if (picked.creatorKey.isNotEmpty()) {
+                val updatedCreator = (remainingCreatorCounts[picked.creatorKey] ?: 0) - 1
+                if (updatedCreator > 0) {
+                    remainingCreatorCounts[picked.creatorKey] = updatedCreator
+                } else {
+                    remainingCreatorCounts.remove(picked.creatorKey)
+                }
+            }
             prev2PrimaryTheme = prevPrimaryTheme
             prevPrimaryTheme = pickedPrimary
             prevThemes = picked.themesSet
+            prevCreatorKey = picked.creatorKey
+            if (picked.creatorKey.isNotEmpty()) {
+                recentCreators.remove(picked.creatorKey)
+                recentCreators.addLast(picked.creatorKey)
+                while (recentCreators.size > CREATOR_COOLDOWN_WINDOW) {
+                    recentCreators.removeFirst()
+                }
+            }
             result +=
                 PlannedSegment(
                     segment = picked.segment,
@@ -360,6 +418,16 @@ object CuratedQueuePlanner {
         return if (matchesPrev2 || overlapsPrevSecondary) 1 else 0
     }
 
+    private fun creatorHardPenalty(
+        creatorKey: String,
+        prevCreatorKey: String,
+    ): Int = if (creatorKey.isNotEmpty() && creatorKey == prevCreatorKey) 1 else 0
+
+    private fun creatorCooldownPenalty(
+        creatorKey: String,
+        recentCreators: ArrayDeque<String>,
+    ): Int = if (creatorKey.isNotEmpty() && creatorKey in recentCreators) 1 else 0
+
     private class PlannedEntry(
         val segment: ApprovedSegment,
         val interval: FootageInterval,
@@ -367,6 +435,7 @@ object CuratedQueuePlanner {
         val lastPlayedAt: Long,
         val primaryTheme: String,
         val themesSet: Set<String>,
+        val creatorKey: String,
     )
 
     private class MutableSourceGroup(
@@ -383,6 +452,7 @@ object CuratedQueuePlanner {
         val items: List<PlannedEntry>,
     )
 
+    private const val CREATOR_COOLDOWN_WINDOW = 6
     private const val RECENCY_BUCKET_MS = 6L * 60L * 60L * 1000L
     private val IN_FLIGHT_STATUSES = setOf("RESERVED", "ARMED", "PLAYING")
 }

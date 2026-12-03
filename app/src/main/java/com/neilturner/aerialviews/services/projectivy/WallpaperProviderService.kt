@@ -95,6 +95,8 @@ class WallpaperProviderService : Service() {
     private val serveHistoryLock = Any()
     private val servedWallpaperKeys = ArrayDeque<String>()
     private val servedVideoIds = ArrayDeque<String>()
+    private val servedCreators = ArrayDeque<String>()
+    private val servedPrimaryThemes = ArrayDeque<String>()
     private var serveRotationCursor: Int = 0
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastRecordedYouTubeKey: String = ""
@@ -194,7 +196,7 @@ class WallpaperProviderService : Service() {
                 if (resolvedEntry == null) {
                     Log.w("WallpaperProviderService", "No playable Projectivy candidate resolved for $eventLabel")
                     schedulePrepareNextAsync(refreshStalePool = true)
-                    return@runBlocking lastServedWallpaper?.let(::listOf) ?: emptyList()
+                    return@runBlocking emptyList()
                 }
 
                 commitServedPreparedEntry(resolvedEntry, eventLabel = eventLabel, sourceTag = "on-demand")
@@ -326,6 +328,7 @@ class WallpaperProviderService : Service() {
         }
 
         val (noveltyOrdered, nextRotationCursor) = prioritizeMediaForNoveltyWithCursor(candidates)
+        val diversified = diversifyYouTubeCandidates(noveltyOrdered)
         val youtubeWeight = youtubeMixWeightSafely()
         val leadingYouTubeCount =
             ProjectivyWallpaperPlanner.remainingYouTubeBeforeNonYouTube(
@@ -334,7 +337,7 @@ class WallpaperProviderService : Service() {
             )
         val ordered =
             ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
-                candidates = noveltyOrdered,
+                candidates = diversified,
                 sourceSelector = { media -> media.source },
                 isYouTube = { media -> media.source == AerialMediaSource.YOUTUBE },
                 isCuratedYouTube = { media ->
@@ -407,6 +410,58 @@ class WallpaperProviderService : Service() {
 
     private fun snapshotServeHistoryKeysInOrder(): List<String> = synchronized(serveHistoryLock) { servedWallpaperKeys.toList() }
 
+    private data class DiversityHistory(
+        val seenKeys: Set<String>,
+        val seenVideos: Set<String>,
+        val lastVideoId: String?,
+        val recentCreators: List<String>,
+        val recentThemes: List<String>,
+    )
+
+    private fun diversifyYouTubeCandidates(candidates: List<AerialMedia>): List<AerialMedia> {
+        if (candidates.size <= 1) {
+            return candidates
+        }
+        val youtubeItems = candidates.filter { it.source == AerialMediaSource.YOUTUBE }
+        if (youtubeItems.size <= 1) {
+            return candidates
+        }
+        val history =
+            synchronized(serveHistoryLock) {
+                DiversityHistory(
+                    seenKeys = servedWallpaperKeys.toSet(),
+                    seenVideos = servedVideoIds.toSet(),
+                    lastVideoId = servedVideoIds.lastOrNull(),
+                    recentCreators = servedCreators.toList(),
+                    recentThemes = servedPrimaryThemes.toList(),
+                )
+            }
+
+        val diversifiedYt =
+            ArrayDeque(
+                ProjectivyWallpaperPlanner.applyRecentDiversity(
+                    candidates = youtubeItems,
+                    isSeen = { media ->
+                        mediaHistoryKey(media) in history.seenKeys ||
+                            (mediaVideoId(media)?.let { it in history.seenVideos } == true)
+                    },
+                    videoIdSelector = ::mediaVideoId,
+                    creatorSelector = ::mediaCreatorKey,
+                    primaryThemeSelector = ::mediaPrimaryTheme,
+                    lastServedVideoId = history.lastVideoId,
+                    recentCreators = history.recentCreators,
+                    recentPrimaryThemes = history.recentThemes,
+                ),
+            )
+        return candidates.map { item ->
+            if (item.source == AerialMediaSource.YOUTUBE) {
+                diversifiedYt.removeFirst()
+            } else {
+                item
+            }
+        }
+    }
+
     private fun prioritizeMediaForNoveltyWithCursor(candidates: List<AerialMedia>): Pair<List<AerialMedia>, Int?> {
         if (candidates.size <= 1) {
             return candidates to null
@@ -455,6 +510,8 @@ class WallpaperProviderService : Service() {
         val key = mediaHistoryKey(media).ifBlank { wallpaperHistoryKey(wallpaper.uri) }
         val videoId = mediaVideoId(media) ?: ProjectivyWallpaperPlanner.extractYouTubeVideoId(wallpaper.uri)
         val segmentId = media.metadata.approvedSegmentId.trim()
+        val creatorKey = mediaCreatorKey(media)
+        val primaryTheme = mediaPrimaryTheme(media)
 
         synchronized(wallpaperCacheLock) {
             lastServedMedia = media
@@ -474,6 +531,19 @@ class WallpaperProviderService : Service() {
                     servedVideoIds.addLast(videoId)
                     while (servedVideoIds.size > MAX_SERVED_WALLPAPER_HISTORY) {
                         servedVideoIds.removeFirst()
+                    }
+                }
+                if (creatorKey.isNotEmpty()) {
+                    servedCreators.remove(creatorKey)
+                    servedCreators.addLast(creatorKey)
+                    while (servedCreators.size > MAX_SERVED_CREATOR_HISTORY) {
+                        servedCreators.removeFirst()
+                    }
+                }
+                if (primaryTheme.isNotEmpty()) {
+                    servedPrimaryThemes.addLast(primaryTheme)
+                    while (servedPrimaryThemes.size > MAX_SERVED_THEME_HISTORY) {
+                        servedPrimaryThemes.removeFirst()
                     }
                 }
                 persistServedWallpaperHistoryLocked()
@@ -556,6 +626,8 @@ class WallpaperProviderService : Service() {
             synchronized(serveHistoryLock) {
                 servedWallpaperKeys.clear()
                 servedVideoIds.clear()
+                servedCreators.clear()
+                servedPrimaryThemes.clear()
                 serveRotationCursor = 0
                 lastRecordedYouTubeKey = ""
                 persistServedWallpaperHistoryLocked()
@@ -579,12 +651,32 @@ class WallpaperProviderService : Service() {
                 .map(String::trim)
                 .filter(String::isNotBlank)
                 .takeLast(MAX_SERVED_WALLPAPER_HISTORY)
+        val loadedCreators =
+            prefs
+                .getString(KEY_PROJECTIVY_SERVED_CREATOR_HISTORY, "")
+                .orEmpty()
+                .split(SERVED_WALLPAPER_SEPARATOR)
+                .map { it.trim().lowercase() }
+                .filter(String::isNotBlank)
+                .takeLast(MAX_SERVED_CREATOR_HISTORY)
+        val loadedThemes =
+            prefs
+                .getString(KEY_PROJECTIVY_SERVED_THEME_HISTORY, "")
+                .orEmpty()
+                .split(SERVED_WALLPAPER_SEPARATOR)
+                .map { it.trim().uppercase() }
+                .filter(String::isNotBlank)
+                .takeLast(MAX_SERVED_THEME_HISTORY)
         val loadedCursor = prefs.getInt(KEY_PROJECTIVY_SERVED_ROTATION_CURSOR, 0).coerceAtLeast(0)
         synchronized(serveHistoryLock) {
             servedWallpaperKeys.clear()
             loadedKeys.forEach(servedWallpaperKeys::addLast)
             servedVideoIds.clear()
             loadedVideos.forEach(servedVideoIds::addLast)
+            servedCreators.clear()
+            loadedCreators.forEach(servedCreators::addLast)
+            servedPrimaryThemes.clear()
+            loadedThemes.forEach(servedPrimaryThemes::addLast)
             lastRecordedYouTubeKey = loadedVideos.lastOrNull().orEmpty()
             serveRotationCursor = loadedCursor
         }
@@ -603,6 +695,12 @@ class WallpaperProviderService : Service() {
             ).putString(
                 KEY_PROJECTIVY_SERVED_VIDEO_HISTORY,
                 servedVideoIds.joinToString(SERVED_WALLPAPER_SEPARATOR),
+            ).putString(
+                KEY_PROJECTIVY_SERVED_CREATOR_HISTORY,
+                servedCreators.joinToString(SERVED_WALLPAPER_SEPARATOR),
+            ).putString(
+                KEY_PROJECTIVY_SERVED_THEME_HISTORY,
+                servedPrimaryThemes.joinToString(SERVED_WALLPAPER_SEPARATOR),
             ).putInt(
                 KEY_PROJECTIVY_SERVED_ROTATION_CURSOR,
                 serveRotationCursor,
@@ -627,6 +725,22 @@ class WallpaperProviderService : Service() {
             ?.trim()
             ?.takeIf(String::isNotBlank)
             ?: ProjectivyWallpaperPlanner.extractYouTubeVideoId(media.uri.toString())
+    }
+
+    private fun mediaCreatorKey(media: AerialMedia): String {
+        if (media.source != AerialMediaSource.YOUTUBE) {
+            return ""
+        }
+        return com.neilturner.aerialviews.providers.curated.CuratedQueuePlanner
+            .normalizeCreatorKey(media.metadata.albumName)
+    }
+
+    private fun mediaPrimaryTheme(media: AerialMedia): String {
+        if (media.source != AerialMediaSource.YOUTUBE) {
+            return ""
+        }
+        return com.neilturner.aerialviews.providers.curated.CuratedQueuePlanner
+            .primaryThemeOf(media.metadata.approvedThemes)
     }
 
     private fun mediaHistoryKey(media: AerialMedia): String =
@@ -783,9 +897,13 @@ class WallpaperProviderService : Service() {
         const val PROVIDER_FETCH_TIMEOUT_MS = 25_000L
         const val KEY_PROJECTIVY_SERVED_WALLPAPER_HISTORY = "projectivy_served_wallpaper_history"
         const val KEY_PROJECTIVY_SERVED_VIDEO_HISTORY = "projectivy_served_video_history"
+        const val KEY_PROJECTIVY_SERVED_CREATOR_HISTORY = "projectivy_served_creator_history"
+        const val KEY_PROJECTIVY_SERVED_THEME_HISTORY = "projectivy_served_theme_history"
         const val KEY_PROJECTIVY_SERVED_WALLPAPER_HISTORY_VERSION = "projectivy_served_wallpaper_history_version"
         const val KEY_PROJECTIVY_SERVED_ROTATION_CURSOR = "projectivy_served_rotation_cursor"
         const val MAX_SERVED_WALLPAPER_HISTORY = 1_000
+        const val MAX_SERVED_CREATOR_HISTORY = 12
+        const val MAX_SERVED_THEME_HISTORY = 4
         const val SERVED_WALLPAPER_SEPARATOR = "|"
         const val PROJECTIVY_SERVED_WALLPAPER_HISTORY_VERSION = 3
         const val PLAYBACK_RECORD_COOLDOWN_MS = 2_000L
@@ -933,12 +1051,19 @@ class WallpaperProviderService : Service() {
                     } else {
                         media
                     }
-                prioritizeMediaForNovelty(preparedMedia, advanceCursor = false)
+                val prioritized = prioritizeMediaForNovelty(preparedMedia, advanceCursor = false)
+                if (isCuratedYouTubeBatch) diversifyYouTubeCandidates(prioritized) else prioritized
             }
         if (orderedBuckets.isEmpty()) {
             return emptyList()
         }
 
+        val youtubeWeight = youtubeMixWeightSafely()
+        val leadingYouTubeCount =
+            ProjectivyWallpaperPlanner.remainingYouTubeBeforeNonYouTube(
+                recentHistoryKeysInOrder = snapshotServeHistoryKeysInOrder(),
+                youtubeWeight = youtubeWeight,
+            )
         val mixed =
             ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
                 candidates = orderedBuckets.flatten(),
@@ -947,8 +1072,9 @@ class WallpaperProviderService : Service() {
                 isCuratedYouTube = { media ->
                     media.source == AerialMediaSource.YOUTUBE && media.metadata.approvedSegmentId.isNotBlank()
                 },
-                youtubeWeight = youtubeMixWeightSafely(),
+                youtubeWeight = youtubeWeight,
                 shuffle = ProjectivyPrefs.shuffleVideos,
+                leadingYouTubeCount = leadingYouTubeCount,
             )
         return mixed.take(limit)
     }

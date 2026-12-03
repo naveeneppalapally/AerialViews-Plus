@@ -260,4 +260,41 @@ internal class ProjectivyWallpaperPlannerTest {
         assertEquals("APPLE", afterEightYt.first().source)
         assertEquals(listOf("APPLE", "YT", "YT", "YT"), afterEightYt.take(4).map { it.source })
     }
+
+    @Test
+    @DisplayName("Should avoid consecutive same video, same channel, and same primary theme in Projectivy diversity pass")
+    fun testApplyRecentDiversityAvoidsVideoChannelAndThemeClumps() {
+        data class Clip(
+            val segId: String,
+            val videoId: String,
+            val creator: String,
+            val theme: String,
+            val seen: Boolean = false,
+        )
+
+        val candidates =
+            listOf(
+                Clip("seg_same_vid", "vid_last", "Other Channel", "CITIES"),
+                Clip("seg_same_ch", "vid_ch", "AquaLife 4K", "FOREST"),
+                Clip("seg_same_theme", "vid_theme", "Coral Channel", "OCEAN_BEACH"),
+                Clip("seg_fresh", "vid_fresh", "Alpine Drone", "SNOW_MOUNTAINS"),
+                Clip("seg_after_1", "vid_next_1", "Alpine Drone", "FOREST"),
+                Clip("seg_after_2", "vid_next_2", "Urban Skies", "CITIES"),
+            )
+
+        val diversified =
+            ProjectivyWallpaperPlanner.applyRecentDiversity(
+                candidates = candidates,
+                isSeen = { it.seen },
+                videoIdSelector = { it.videoId },
+                creatorSelector = { it.creator },
+                primaryThemeSelector = { it.theme },
+                lastServedVideoId = "vid_last",
+                recentCreators = listOf("aqualife 4k"),
+                recentPrimaryThemes = listOf("OCEAN_BEACH"),
+            )
+
+        assertEquals("vid_fresh", diversified[0].videoId)
+        assertEquals("vid_next_2", diversified[1].videoId)
+    }
 }

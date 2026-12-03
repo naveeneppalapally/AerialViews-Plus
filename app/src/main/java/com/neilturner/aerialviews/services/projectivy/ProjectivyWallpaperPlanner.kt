@@ -429,6 +429,125 @@ internal object ProjectivyWallpaperPlanner {
         return mixed
     }
 
+    private const val MAX_DIVERSITY_REORDER_ITEMS = 24
+    private const val MAX_CREATOR_COOLDOWN_WINDOW = 6
+
+    /**
+     * Reorders at most the leading unseen (or all-seen) candidates so consecutive Projectivy
+     * serves avoid repeating the same video ID, recent channels/creators, or previous primary theme.
+     */
+    fun <T> applyRecentDiversity(
+        candidates: List<T>,
+        isSeen: (T) -> Boolean,
+        videoIdSelector: (T) -> String?,
+        creatorSelector: (T) -> String,
+        primaryThemeSelector: (T) -> String,
+        lastServedVideoId: String?,
+        recentCreators: List<String>,
+        recentPrimaryThemes: List<String>,
+    ): List<T> {
+        if (candidates.size <= 1) {
+            return candidates
+        }
+        val firstSeenIndex = candidates.indexOfFirst(isSeen)
+        val tierSize =
+            when {
+                firstSeenIndex < 0 -> candidates.size
+                firstSeenIndex > 1 -> firstSeenIndex
+                else -> candidates.size
+            }
+        val tier = candidates.subList(0, tierSize).toMutableList()
+        val tail = candidates.subList(tierSize, candidates.size)
+
+        var prevVideoId = lastServedVideoId?.trim()?.takeIf(String::isNotBlank)
+        val recentVideos = ArrayDeque<String>(MAX_CREATOR_COOLDOWN_WINDOW)
+        if (prevVideoId != null) {
+            recentVideos.addLast(prevVideoId)
+        }
+        var prevCreator =
+            recentCreators
+                .lastOrNull()
+                ?.trim()
+                ?.lowercase()
+                .orEmpty()
+        val creatorWindow = ArrayDeque<String>(MAX_CREATOR_COOLDOWN_WINDOW)
+        recentCreators
+            .asSequence()
+            .map { it.trim().lowercase() }
+            .filter(String::isNotEmpty)
+            .toList()
+            .takeLast(MAX_CREATOR_COOLDOWN_WINDOW)
+            .forEach(creatorWindow::addLast)
+        var prevTheme =
+            recentPrimaryThemes
+                .lastOrNull()
+                ?.trim()
+                ?.uppercase()
+                .orEmpty()
+        var prev2Theme =
+            recentPrimaryThemes
+                .getOrNull(recentPrimaryThemes.lastIndex - 1)
+                ?.trim()
+                ?.uppercase()
+                .orEmpty()
+
+        val pickCount = minOf(tier.size, MAX_DIVERSITY_REORDER_ITEMS)
+        val reordered = ArrayList<T>(candidates.size)
+        repeat(pickCount) {
+            var bestIdx = 0
+            var bestPenalty = Int.MAX_VALUE
+            val scanLimit = minOf(tier.size, 80)
+            for (i in 0 until scanLimit) {
+                val item = tier[i]
+                val vid = videoIdSelector(item)?.trim()?.takeIf(String::isNotBlank)
+                val creator = creatorSelector(item).trim().lowercase()
+                val theme = primaryThemeSelector(item).trim().uppercase()
+                var penalty = 0
+                if (vid != null && prevVideoId != null && vid == prevVideoId) penalty += 10_000
+                if (creator.isNotEmpty() && prevCreator.isNotEmpty() && creator == prevCreator) penalty += 1_000
+                if (theme.isNotEmpty() && prevTheme.isNotEmpty() && theme == prevTheme) penalty += 100
+                if (vid != null && recentVideos.contains(vid)) penalty += 50
+                if (creator.isNotEmpty() && creatorWindow.contains(creator)) penalty += 10
+                if (theme.isNotEmpty() && prev2Theme.isNotEmpty() && theme == prev2Theme) penalty += 1
+                if (penalty < bestPenalty) {
+                    bestPenalty = penalty
+                    bestIdx = i
+                    if (bestPenalty == 0) {
+                        break
+                    }
+                }
+            }
+            val chosen = tier.removeAt(bestIdx)
+            reordered += chosen
+            val chosenVid = videoIdSelector(chosen)?.trim()?.takeIf(String::isNotBlank)
+            if (chosenVid != null) {
+                prevVideoId = chosenVid
+                recentVideos.remove(chosenVid)
+                recentVideos.addLast(chosenVid)
+                while (recentVideos.size > MAX_CREATOR_COOLDOWN_WINDOW) {
+                    recentVideos.removeFirst()
+                }
+            }
+            val chosenCreator = creatorSelector(chosen).trim().lowercase()
+            if (chosenCreator.isNotEmpty()) {
+                prevCreator = chosenCreator
+                creatorWindow.remove(chosenCreator)
+                creatorWindow.addLast(chosenCreator)
+                while (creatorWindow.size > MAX_CREATOR_COOLDOWN_WINDOW) {
+                    creatorWindow.removeFirst()
+                }
+            }
+            val chosenTheme = primaryThemeSelector(chosen).trim().uppercase()
+            if (chosenTheme.isNotEmpty()) {
+                prev2Theme = prevTheme
+                prevTheme = chosenTheme
+            }
+        }
+        reordered.addAll(tier)
+        reordered.addAll(tail)
+        return reordered
+    }
+
     private fun extractFragmentOrQueryParameter(
         uri: String,
         key: String,

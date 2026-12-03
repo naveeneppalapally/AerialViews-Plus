@@ -446,6 +446,68 @@ class CuratedQueueAndRepositoryTest {
         assertTrue(firstThemes.size > 1, "First segment theme should vary across seeds instead of locking to SNOW_MOUNTAINS")
     }
 
+    @Test
+    fun `channel spacing avoids consecutive same-channel videos and respects recent playback seeds`() {
+        val candidates =
+            (1..12).map { idx ->
+                val seg =
+                    ApprovedSegment(
+                        segmentId = "seg_$idx",
+                        sourceId = "youtube:src_$idx",
+                        sourceRevision = "youtube:src_$idx",
+                        startMs = 0L,
+                        endMs = 300_000L,
+                        footageId = "youtube:src_$idx",
+                        footageStartMs = 0L,
+                        footageEndMs = 300_000L,
+                        themes = if (idx % 2 == 0) "OCEAN_BEACH" else "CITIES,DRONE",
+                        auditStatus = "REVIEWED_SEGMENT",
+                        evidenceIdentity = "ev_$idx",
+                    )
+                seg to FootageInterval(0L, 300_000L)
+            }
+        val creatorBySource =
+            (1..12).associate { idx ->
+                val creator =
+                    when {
+                        idx <= 4 -> "Channel Alpha"
+                        idx <= 8 -> "Channel Beta"
+                        else -> "Channel Gamma"
+                    }
+                "youtube:src_$idx" to creator
+            }
+        val recentSeeds =
+            listOf(
+                CuratedQueuePlanner.RecentPlaybackSeed(
+                    primaryTheme = "OCEAN_BEACH",
+                    themes = setOf("OCEAN_BEACH", "ANIMALS"),
+                    creatorKey = "channel alpha",
+                ),
+            )
+
+        for (seed in 1..10) {
+            val ordered =
+                CuratedQueuePlanner.orderWithSourceDiversity(
+                    candidates = candidates,
+                    historyBySegmentId = emptyMap(),
+                    shuffle = true,
+                    random = kotlin.random.Random(seed),
+                    creatorBySourceId = creatorBySource,
+                    recentSeeds = recentSeeds,
+                )
+            assertEquals(candidates.size, ordered.size)
+            val firstTheme = CuratedQueuePlanner.primaryThemeOf(ordered.first().segment.themes)
+            val firstCreator = CuratedQueuePlanner.normalizeCreatorKey(creatorBySource.getValue(ordered.first().segment.sourceId))
+            assertNotEquals("OCEAN_BEACH", firstTheme, "First pick after rebuild clashed with previous theme")
+            assertNotEquals("channel alpha", firstCreator, "First pick after rebuild clashed with previous channel")
+
+            val creators = ordered.map { CuratedQueuePlanner.normalizeCreatorKey(creatorBySource.getValue(it.segment.sourceId)) }
+            creators.zipWithNext().forEach { (prev, next) ->
+                assertNotEquals(prev, next, "Seed $seed produced back-to-back videos from channel $prev")
+            }
+        }
+    }
+
     private class FakeCuratedDao : CuratedDao {
         private val sourceMap = linkedMapOf<String, ApprovedSource>()
         private val segmentMap = linkedMapOf<String, ApprovedSegment>()

@@ -384,13 +384,17 @@ object YouTubeCatalog {
             val sourceId = "youtube:$videoId"
             val title = string(row, "title")
             require(title.isNotBlank())
+            val channel =
+                optString(row, "channel", optString(row, "creatorName"))
+                    .trim()
+                    .ifBlank { "YouTube" }
             val source =
                 ApprovedSource(
                     sourceId = sourceId,
                     revision = sourceId,
                     url = "https://www.youtube.com/watch?v=$videoId",
                     title = title,
-                    creatorName = "YouTube",
+                    creatorName = channel,
                     durationMs = maxOf(endMs, sources[sourceId]?.durationMs ?: 0),
                     externalId = videoId,
                 )

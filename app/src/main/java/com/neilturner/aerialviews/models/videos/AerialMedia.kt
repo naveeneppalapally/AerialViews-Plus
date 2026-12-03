@@ -32,6 +32,7 @@ data class AerialMediaMetadata(
     var approvedSegmentId: String = "",
     var approvedStartMs: Long = 0,
     var approvedEndMs: Long = 0,
+    var approvedThemes: String = "",
 )
 
 data class AerialExifMetadata(
