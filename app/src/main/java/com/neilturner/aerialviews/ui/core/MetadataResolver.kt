@@ -524,7 +524,7 @@ internal class MetadataResolver(
             )
         private val YOUTUBE_TECH_NOISE_REGEX =
             Regex(
-                "\\b(?:dolby\\s*vision™?|oled\\s*test|tv\\s*demo|no\\s*ads(?:\\s*mid-video)?|no\\s*ai|stock\\s*footage|visual\\s*escape|cinematic\\s*experience|screen\\s*saver)\\b",
+                "\\b(?:dolby\\s*vision™?|oled\\s*test|tv\\s*demo|no\\s*ads(?:\\s*mid-video)?|no\\s*ai|stock\\s*footage|remastered|extended|version|visual\\s*escape|cinematic\\s*experience|screen\\s*saver)\\b",
                 RegexOption.IGNORE_CASE,
             )
         private val YOUTUBE_DURATION_REGEX =

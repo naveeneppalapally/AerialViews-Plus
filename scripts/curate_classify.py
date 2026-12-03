@@ -168,7 +168,7 @@ def clean_youtube_title(raw: str) -> str:
     s = re.sub(r"\b(?:12|8|4)\s*k(?:\s*hdr|\s*uhd)?\b|\buhd(?:\s*hdr)?\b|\bhdr\d*\+?\b|\b(?:24|30|50|60|120)\s*(?:fps|p)\b", " ", s, flags=re.I)
     s = re.sub(
         r"\b(?:dolby\s*vision|2100\s*pq|oled\s*test|oled\s*picture\s*magic|tv\s*demo|no\s*ads(?:\s*mid-video)?|"
-        r"no\s*ai|no\s*glitch|no\s*loop|stock\s*footage|extended|version)\b",
+        r"no\s*ai|no\s*glitch|no\s*loop|stock\s*footage|remastered|extended|version)\b",
         " ",
         s,
         flags=re.I,

@@ -357,7 +357,7 @@ internal class MetadataResolverTest {
             assertEquals("Iceberg", resolver.resolve(context, media2, defaultPrefs.copy(videoSelection = "POI")).text)
             assertEquals("Denmark", resolver.resolve(context, media3, defaultPrefs.copy(videoSelection = "POI")).text)
             assertEquals(
-                "Landscapes: Volume 3 (Remastered)",
+                "Landscapes: Volume 3",
                 resolver.resolve(context, media4, defaultPrefs.copy(videoSelection = "POI")).text,
             )
         }
