@@ -125,7 +125,7 @@ class AboutFragment : MenuStateFragment() {
                     }
 
                     else -> {
-                        Unit
+                        // Other availability states require no toast
                     }
                 }
             }
@@ -164,7 +164,7 @@ class AboutFragment : MenuStateFragment() {
                 }
 
                 else -> {
-                    Unit
+                    // Fall through to release availability status below
                 }
             }
         }

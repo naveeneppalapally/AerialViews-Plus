@@ -282,6 +282,8 @@ object UpdateCheckerHelper {
             Timber.e("UpdateChecker: downloaded file URI null for id=$downloadId")
             return false
         }
+        // Keep ACTION_INSTALL_PACKAGE for reliable Android TV OEM package-installer handoff from DownloadManager URIs.
+        @Suppress("DEPRECATION")
         val intent =
             android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE).apply {
                 data = uri

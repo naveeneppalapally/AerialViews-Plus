@@ -196,7 +196,7 @@ class MainFragment :
                 UpdateCheckResult.UpToDate,
                 UpdateCheckResult.Failed,
                 -> {
-                    Unit
+                    // Nothing to show on UpToDate or Failed
                 }
             }
         }
