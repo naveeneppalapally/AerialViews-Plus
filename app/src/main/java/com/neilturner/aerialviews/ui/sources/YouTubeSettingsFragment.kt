@@ -185,7 +185,6 @@ class YouTubeSettingsFragment : MenuStateFragment() {
                             )
                     ).maxOrNull() ?: 0
                 }.getOrDefault(0)
-        Log.d(TAG, "Quality list capped by panel height: ${panelHeight}p")
         val uhdCapable =
             panelHeight >= 2160 ||
                 (
@@ -193,6 +192,7 @@ class YouTubeSettingsFragment : MenuStateFragment() {
                         com.neilturner.aerialviews.providers.youtube.NewPipeHelper
                             .supportsUhdDecoding()
                 )
+        Log.d(TAG, "Quality list capped by panel height: ${panelHeight}p, uhdCapable=$uhdCapable")
 
         when {
             uhdCapable -> {

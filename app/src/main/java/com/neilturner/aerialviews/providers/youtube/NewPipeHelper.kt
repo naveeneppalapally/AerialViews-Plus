@@ -2,6 +2,7 @@ package com.neilturner.aerialviews.providers.youtube
 
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import android.util.DisplayMetrics
@@ -371,6 +372,28 @@ object NewPipeHelper {
     private fun resolveTargetHeight(
         screenHeight: Int,
         preferredQuality: String,
+    ): Int =
+        resolveTargetHeight(
+            screenHeight = screenHeight,
+            preferredQuality = preferredQuality,
+            supportsUhdDecoding = ::supportsUhdDecoding,
+        )
+
+    internal fun resolveTargetHeightForTest(
+        screenHeight: Int,
+        preferredQuality: String,
+        supportsUhdDecoding: Boolean,
+    ): Int =
+        resolveTargetHeight(
+            screenHeight = screenHeight,
+            preferredQuality = preferredQuality,
+            supportsUhdDecoding = { supportsUhdDecoding },
+        )
+
+    private fun resolveTargetHeight(
+        screenHeight: Int,
+        preferredQuality: String,
+        supportsUhdDecoding: () -> Boolean,
     ): Int {
         val effectiveScreenHeight =
             if (isAmlogicDevice() && screenHeight in 1 until 1080) {
@@ -380,12 +403,18 @@ object NewPipeHelper {
             }
         val screenTargetHeight = targetHeightForScreen(effectiveScreenHeight)
         val qualityTargetHeight = preferredHeightForQuality(preferredQuality)
-        // "best" (Highest Available) means the best this screen can show, not
-        // unconditionally 4K: a 1080p TV must not download 2160p files it can
-        // never display. Explicit pins below still behave exactly as before.
+        // "best" (Highest Available) matches the display, except 1080p screens
+        // backed by a hardware 4K VP9/AV1 decoder (e.g. 4K streaming boxes on a
+        // 1080p TV) step up to 1440p for sharper supersampled bitrates without
+        // forcing heavy 4K streams by default.
         val targetHeight =
             if (preferredQuality.trim().equals("best", ignoreCase = true)) {
-                minOf(screenTargetHeight, 2160)
+                when {
+                    screenTargetHeight >= 2160 -> 2160
+                    screenTargetHeight >= 1440 -> 1440
+                    screenHeight >= 1080 && supportsUhdDecoding() -> 1440
+                    else -> minOf(screenTargetHeight, 2160)
+                }
             } else if (qualityTargetHeight > 0) {
                 qualityTargetHeight
             } else {
@@ -911,6 +940,7 @@ object NewPipeHelper {
     private fun inspectDecoderSupport(
         mimeType: String,
         streamSize: Pair<Int, Int>,
+        hardwareOnly: Boolean = false,
     ): DecoderSupport =
         runCatching {
             val decoders =
@@ -919,6 +949,8 @@ object NewPipeHelper {
                     .asSequence()
                     .filterNot { it.isEncoder }
                     .filter { codecInfo ->
+                        !hardwareOnly || isHardwareVideoDecoder(codecInfo)
+                    }.filter { codecInfo ->
                         codecInfo.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }
                     }.toList()
 
@@ -937,6 +969,34 @@ object NewPipeHelper {
             )
             DecoderSupport.UNKNOWN
         }
+
+    private fun isHardwareVideoDecoder(codecInfo: MediaCodecInfo): Boolean =
+        isHardwareVideoDecoderForTest(
+            name = codecInfo.name,
+            isSoftwareOnly = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) codecInfo.isSoftwareOnly else null,
+            isHardwareAccelerated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) codecInfo.isHardwareAccelerated else null,
+        )
+
+    internal fun isHardwareVideoDecoderForTest(
+        name: String,
+        isSoftwareOnly: Boolean? = null,
+        isHardwareAccelerated: Boolean? = null,
+    ): Boolean {
+        if (isSoftwareOnly == true || isHardwareAccelerated == false) {
+            return false
+        }
+        val normalized = name.lowercase(Locale.US)
+        if (
+            normalized.startsWith("omx.google.") ||
+            normalized.startsWith("c2.android.") ||
+            normalized.startsWith("omx.ffmpeg.") ||
+            normalized.contains(".sw.") ||
+            normalized.endsWith(".sw")
+        ) {
+            return false
+        }
+        return true
+    }
 
     private fun codecSupportsSize(
         codecInfo: android.media.MediaCodecInfo,
@@ -1193,9 +1253,12 @@ object NewPipeHelper {
     }
 
     fun supportsUhdDecoding(): Boolean =
-        listOf(CodecFamily.VP9.mimeType, CodecFamily.AV1.mimeType, CodecFamily.AVC.mimeType, "video/hevc")
-            .filterNotNull()
-            .any { mimeType -> inspectDecoderSupport(mimeType, 3840 to 2160) == DecoderSupport.SUPPORTED }
+        // YouTube 1440p and 4K streams are VP9 or AV1 only; exclude AVC/HEVC and
+        // software decoders so non-UHD 1080p TVs are never promoted into 1440p/4K.
+        listOfNotNull(CodecFamily.VP9.mimeType, CodecFamily.AV1.mimeType)
+            .any { mimeType ->
+                inspectDecoderSupport(mimeType, 3840 to 2160, hardwareOnly = true) == DecoderSupport.SUPPORTED
+            }
 
     @OptIn(UnstableApi::class)
     fun getScreenHeight(context: Context): Int {

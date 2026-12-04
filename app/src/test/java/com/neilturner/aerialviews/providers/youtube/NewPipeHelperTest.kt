@@ -364,6 +364,73 @@ internal class NewPipeHelperTest {
         assertEquals(315, selected?.getItag())
     }
 
+    @Test
+    @DisplayName("Best quality targets 1440p only on UHD-capable 1080p+ displays and never on 720p/768p or non-UHD 1080p")
+    fun testResolveTargetHeightBestMatrix() {
+        mockkStatic(Log::class)
+        every { Log.i(any(), any()) } returns 0
+        try {
+            assertEquals(1080, NewPipeHelper.resolveTargetHeightForTest(720, "best", supportsUhdDecoding = false))
+            assertEquals(1080, NewPipeHelper.resolveTargetHeightForTest(720, "best", supportsUhdDecoding = true))
+            assertEquals(1080, NewPipeHelper.resolveTargetHeightForTest(768, "best", supportsUhdDecoding = true))
+            assertEquals(1080, NewPipeHelper.resolveTargetHeightForTest(1080, "best", supportsUhdDecoding = false))
+            assertEquals(1440, NewPipeHelper.resolveTargetHeightForTest(1080, "best", supportsUhdDecoding = true))
+            assertEquals(1440, NewPipeHelper.resolveTargetHeightForTest(1440, "best", supportsUhdDecoding = false))
+            assertEquals(2160, NewPipeHelper.resolveTargetHeightForTest(2160, "best", supportsUhdDecoding = true))
+            assertEquals(2160, NewPipeHelper.resolveTargetHeightForTest(1080, "2160p", supportsUhdDecoding = true))
+            assertEquals(1080, NewPipeHelper.resolveTargetHeightForTest(1080, "1080p", supportsUhdDecoding = true))
+        } finally {
+            unmockkStatic(Log::class)
+        }
+    }
+
+    @Test
+    @DisplayName("Rejects software decoders when inspecting hardware UHD capability")
+    fun testIsHardwareVideoDecoderFiltersSoftwareCodecs() {
+        assertTrue(
+            NewPipeHelper.isHardwareVideoDecoderForTest(
+                name = "OMX.amlogic.vp9.decoder.awesome2",
+                isSoftwareOnly = false,
+                isHardwareAccelerated = true,
+            ),
+        )
+        assertTrue(
+            NewPipeHelper.isHardwareVideoDecoderForTest(
+                name = "OMX.Nvidia.vp9.decode",
+                isSoftwareOnly = null,
+                isHardwareAccelerated = null,
+            ),
+        )
+        assertFalse(
+            NewPipeHelper.isHardwareVideoDecoderForTest(
+                name = "c2.android.vp9.decoder",
+                isSoftwareOnly = true,
+                isHardwareAccelerated = false,
+            ),
+        )
+        assertFalse(
+            NewPipeHelper.isHardwareVideoDecoderForTest(
+                name = "OMX.google.vp9.decoder",
+                isSoftwareOnly = false,
+                isHardwareAccelerated = false,
+            ),
+        )
+        assertFalse(
+            NewPipeHelper.isHardwareVideoDecoderForTest(
+                name = "OMX.google.vp9.decoder",
+                isSoftwareOnly = null,
+                isHardwareAccelerated = null,
+            ),
+        )
+        assertFalse(
+            NewPipeHelper.isHardwareVideoDecoderForTest(
+                name = "OMX.amlogic.vp8.decoder.sw",
+                isSoftwareOnly = false,
+                isHardwareAccelerated = true,
+            ),
+        )
+    }
+
     private fun videoStream(
         itag: Int,
         codec: String,

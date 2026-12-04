@@ -536,7 +536,7 @@ class YouTubeSourceRepository(
         const val DEFAULT_HDR_MODE = "auto"
         const val DEFAULT_MIX_WEIGHT = "3"
         const val DEFAULT_SHUFFLE = true
-        internal const val STREAM_SELECTION_STRATEGY_VERSION = 5
+        internal const val STREAM_SELECTION_STRATEGY_VERSION = 6
         private const val STREAM_URL_TTL_MS = 330L * 60L * 1000L
         private const val STREAM_REEXTRACT_BUFFER_MS = 30L * 60L * 1000L
         private const val MIN_ACCEPTABLE_CACHED_STREAM_HEIGHT = 720

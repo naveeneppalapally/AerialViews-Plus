@@ -134,7 +134,8 @@ object YouTubeFeature {
         val configuredQuality = prefs.getString(YouTubeSourceRepository.KEY_QUALITY, null)?.trim()
         val userSelectedQuality = prefs.getBoolean(KEY_QUALITY_USER_SELECTED, false)
         val displayHeight = maxDisplayHeight(context)
-        val deviceDefaultQuality = defaultQualityForDisplay(displayHeight)
+        val uhdDecoding = displayHeight >= FULL_HD_HEIGHT && NewPipeHelper.supportsUhdDecoding()
+        val deviceDefaultQuality = defaultQualityForDisplay(displayHeight, uhdDecoding)
         val resolvedQuality =
             when {
                 configuredQuality.isNullOrBlank() -> deviceDefaultQuality
@@ -145,7 +146,7 @@ object YouTubeFeature {
 
         Log.i(
             TAG,
-            "YouTube quality init: displayHeight=${displayHeight}p configured=$configuredQuality userSelected=$userSelectedQuality resolved=$resolvedQuality",
+            "YouTube quality init: displayHeight=${displayHeight}p uhdDecoding=$uhdDecoding configured=$configuredQuality userSelected=$userSelectedQuality resolved=$resolvedQuality",
         )
 
         if (!hasInitializedQuality || resolvedQuality != configuredQuality) {
@@ -187,11 +188,19 @@ object YouTubeFeature {
         return if (legacyTheme == "ALL") fromCategories else fromCategories.intersect(setOf(legacyTheme))
     }
 
-    internal fun defaultQualityForDisplay(displayHeight: Int): String =
+    internal fun defaultQualityForDisplay(
+        displayHeight: Int,
+        supportsUhdDecoding: Boolean = false,
+    ): String =
         when {
             displayHeight >= UHD_HEIGHT -> UHD_QUALITY
 
             displayHeight >= QHD_HEIGHT -> QHD_QUALITY
+
+            // 4K boxes on 1080p TVs default to 1440p for sharper supersampled
+            // bitrates without 4K's heavy bandwidth/decode load; 4K remains
+            // selectable manually in settings. 720p/768p TVs stay on 1080p.
+            displayHeight >= FULL_HD_HEIGHT && supportsUhdDecoding -> QHD_QUALITY
 
             // 720p-and-below screens still default to 1080p: native 720p
             // YouTube renditions are low-bitrate and look soft; 1080p
