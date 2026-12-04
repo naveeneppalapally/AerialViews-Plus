@@ -40,7 +40,7 @@ android {
     defaultConfig {
         applicationId = "com.naveen.aerialviewsplus"
         minSdk = 24 // Android v7
-        targetSdk = 37
+        targetSdk = 35
         versionCode = cliVersionCode ?: 107
         versionName = cliVersionName ?: "1.5.0"
         betaVersion = "-beta1"

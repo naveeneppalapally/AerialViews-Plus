@@ -2,6 +2,7 @@ package com.neilturner.aerialviews.ui.helpers
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
@@ -111,8 +112,23 @@ object PermissionHelper {
             Manifest.permission.WRITE_EXTERNAL_STORAGE
         }
 
+    fun isNotificationListenerAvailable(context: Context): Boolean =
+        runCatching {
+            val intent =
+                Intent("android.service.notification.NotificationListenerService")
+                    .setPackage(context.packageName)
+            @Suppress("DEPRECATION")
+            context.packageManager.queryIntentServices(intent, 0).isNotEmpty()
+        }.getOrDefault(false)
+
     fun hasNotificationListenerPermission(context: Context): Boolean =
-        NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        isNotificationListenerAvailable(context) &&
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+    fun shouldShowMusicPermissionOption(
+        context: Context,
+        usingMusicActions: Boolean,
+    ): Boolean = usingMusicActions && isNotificationListenerAvailable(context) && !hasNotificationListenerPermission(context)
 
     fun hasSystemOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
 

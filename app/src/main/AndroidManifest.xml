@@ -37,10 +37,6 @@
     <!-- Local network access (Samba, WebDAV, Immich, Nextcloud Memories) -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
-    <!-- Overlay permission for refresh rate matching -->
-    <uses-permission
-        android:name="android.permission.ACTION_MANAGE_OVERLAY_PERMISSION" />
-
     <!-- Used to create system overlay to change screen frame rate -->
     <uses-permission
         android:name="android.permission.SYSTEM_ALERT_WINDOW" />

@@ -19,6 +19,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreference
 import com.neilturner.aerialviews.R
@@ -290,7 +291,16 @@ class OverlaysNowPlayingFragment :
     }
 
     private fun checkPermission() {
+        val permissionCategory = preferenceScreen.findPreference<PreferenceCategory>("nowplaying_permission_category")
         val toggle = preferenceScreen.findPreference<SwitchPreference>("nowplaying_permission")
+        if (!PermissionHelper.isNotificationListenerAvailable(requireContext())) {
+            permissionCategory?.isVisible = false
+            toggle?.isVisible = false
+            preferenceScreen.findPreference<Preference>("nowplaying_permission_legacy_notice")?.isVisible = false
+            preferenceScreen.findPreference<Preference>("nowplaying_permission_notice")?.isVisible = false
+            return
+        }
+
         val hasPermission = PermissionHelper.hasNotificationListenerPermission(requireContext())
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

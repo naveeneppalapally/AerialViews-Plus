@@ -78,6 +78,6 @@ class DpadRemotePressFragment :
             }
         }
 
-        permission?.isVisible = usingMusicActions && !PermissionHelper.hasNotificationListenerPermission(requireContext())
+        permission?.isVisible = PermissionHelper.shouldShowMusicPermissionOption(requireContext(), usingMusicActions)
     }
 }

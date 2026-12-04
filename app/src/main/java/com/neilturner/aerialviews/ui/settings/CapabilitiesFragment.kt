@@ -200,8 +200,10 @@ class CapabilitiesFragment : MenuStateFragment() {
         lines.add(String.format(resources.getString(R.string.capabilities_permission_overlay), overlayGranted))
 
         // Notification listener access (special)
-        val notificationAccess = if (PermissionHelper.hasNotificationListenerPermission(ctx)) granted else denied
-        lines.add(String.format(resources.getString(R.string.capabilities_permission_notification_access), notificationAccess))
+        if (PermissionHelper.isNotificationListenerAvailable(ctx)) {
+            val notificationAccess = if (PermissionHelper.hasNotificationListenerPermission(ctx)) granted else denied
+            lines.add(String.format(resources.getString(R.string.capabilities_permission_notification_access), notificationAccess))
+        }
 
         // Local network access (Android 17+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
