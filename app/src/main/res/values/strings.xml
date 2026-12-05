@@ -2,7 +2,7 @@
 
     <!-- General -->
     <string name="app_name" translatable="false">AerialViews+</string>
-    <string name="plugin_uuid" translatable="false">163adf9b-34bb-43df-915c-e8fe4a020bc2</string>
+    <string name="plugin_uuid" translatable="false">00554339-e026-4f43-85d6-81c45c25dd76</string>
     <string name="loading_title">Loading…</string>
     <string name="loading_building">Building playlist…</string>
     <string name="loading_resuming">Resuming playlist…</string>
