@@ -27,7 +27,20 @@ interface YouTubeCacheDao {
         newExpiresAt: Long,
     )
 
-    @Query("UPDATE youtube_cache SET streamUrl = '', audioStreamUrl = '', streamUrlExpiresAt = 0 WHERE isBad = 0")
+    @Query(
+        "UPDATE youtube_cache SET streamUrl = :newUrl, audioStreamUrl = :newAudioUrl, " +
+            "dashMetadataJson = :newDashMetadataJson, streamUrlExpiresAt = :newExpiresAt, isBad = 0 " +
+            "WHERE videoId = :videoId",
+    )
+    suspend fun updateStreamUrlWithDash(
+        videoId: String,
+        newUrl: String,
+        newAudioUrl: String,
+        newDashMetadataJson: String,
+        newExpiresAt: Long,
+    )
+
+    @Query("UPDATE youtube_cache SET streamUrl = '', audioStreamUrl = '', dashMetadataJson = '', streamUrlExpiresAt = 0 WHERE isBad = 0")
     suspend fun invalidateAllStreamUrls(): Int
 
     @Query("SELECT * FROM youtube_cache WHERE videoPageUrl = :videoPageUrl LIMIT 1")

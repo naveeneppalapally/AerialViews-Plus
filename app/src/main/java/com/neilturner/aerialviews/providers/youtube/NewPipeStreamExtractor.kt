@@ -75,6 +75,7 @@ class NewPipeStreamExtractor private constructor(
                 return YouTubePlaybackUrls(
                     videoUrl = playback.videoUrl,
                     audioUrl = playback.audioUrl,
+                    dashMediaSpec = playback.dashMediaSpec,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled

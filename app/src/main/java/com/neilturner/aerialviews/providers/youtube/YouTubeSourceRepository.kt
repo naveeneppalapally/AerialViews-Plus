@@ -2,7 +2,6 @@ package com.neilturner.aerialviews.providers.youtube
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.util.Log
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
@@ -13,6 +12,9 @@ import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import timber.log.Timber
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 class YouTubeSourceRepository(
@@ -33,10 +35,17 @@ class YouTubeSourceRepository(
         watchHistoryDao.trimToLimit(5000)
     }
 
+    data class ProjectivyResolvedPlayback(
+        val streamUrl: String,
+        val dashMediaSpec: YouTubeDashMediaSpec? = null,
+        val streamUrlExpiresAt: Long = 0L,
+    )
+
     private fun entryPlaybackUrls(entry: YouTubeCacheEntity): YouTubePlaybackUrls =
         YouTubePlaybackUrls(
             videoUrl = entry.streamUrl,
             audioUrl = entry.audioStreamUrl,
+            dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(entry.dashMetadataJson),
         )
 
     suspend fun preloadVideoPlayback(videoPageUrl: String): YouTubePlaybackUrls? =
@@ -79,43 +88,65 @@ class YouTubeSourceRepository(
             // already cached; refresh only its stream URL below.
             val inserted = cacheDao.insertIgnore(listOf(directEntry))
             if (inserted.firstOrNull() == -1L && directEntry.streamUrl.isNotBlank()) {
-                cacheDao.updateStreamUrl(
+                cacheDao.updateStreamUrlWithDash(
                     directEntry.videoId,
                     directEntry.streamUrl,
                     directEntry.audioStreamUrl,
+                    directEntry.dashMetadataJson,
                     directEntry.streamUrlExpiresAt,
                 )
             }
         }
     }
 
-    suspend fun preloadProjectivyVideoUrl(videoPageUrl: String): String? =
+    suspend fun getCachedProjectivyVideoUrl(videoPageUrl: String): String? = getCachedProjectivyPlayback(videoPageUrl)?.streamUrl
+
+    suspend fun getCachedProjectivyPlayback(videoPageUrl: String): ProjectivyResolvedPlayback? =
+        withContext(Dispatchers.IO) {
+            ensureStreamQualitySignatureFresh()
+            val projectivyQuality = projectivyPlaybackResolutionQuality()
+            cacheDao.getByVideoPageUrl(videoPageUrl)?.let { entry ->
+                cachedFreshProjectivyPlayback(entry, projectivyQuality)
+            }
+        }
+
+    suspend fun preloadProjectivyVideoUrl(videoPageUrl: String): String? = preloadProjectivyPlayback(videoPageUrl)?.streamUrl
+
+    suspend fun preloadProjectivyPlayback(videoPageUrl: String): ProjectivyResolvedPlayback? =
         withContext(Dispatchers.IO) {
             ensureStreamQualitySignatureFresh()
             val projectivyQuality = projectivyPlaybackResolutionQuality()
             cacheDao.getByVideoPageUrl(videoPageUrl)?.takeIf { !it.isBad }?.let { cachedEntry ->
-                if (hasFreshProjectivyStreamUrl(cachedEntry, projectivyQuality) &&
-                    isProjectivyPreferredReusableStream(cachedEntry.streamUrl, projectivyQuality)
-                ) {
-                    return@withContext cachedEntry.streamUrl
+                cachedFreshProjectivyPlayback(cachedEntry, projectivyQuality)?.let { freshPlayback ->
+                    return@withContext freshPlayback
                 }
 
-                resolveProjectivyStreamUrl(
+                resolveProjectivyPlayback(
                     videoPageUrl = videoPageUrl,
                     preferredQuality = projectivyQuality,
-                    preferVideoOnly = false,
-                )?.also { resolvedUrl ->
-                    cacheDao.updateStreamUrl(
+                )?.also { resolvedPlayback ->
+                    val resolvedAudioUrl =
+                        resolvedPlayback.dashMediaSpec
+                            ?.audio
+                            ?.url
+                            .orEmpty()
+                    val dashJson = resolvedPlayback.dashMediaSpec?.let(YouTubeDashSpecCodec::encode).orEmpty()
+                    cacheDao.updateStreamUrlWithDash(
                         cachedEntry.videoId,
-                        resolvedUrl,
-                        "",
-                        System.currentTimeMillis() + STREAM_URL_TTL_MS,
+                        resolvedPlayback.streamUrl,
+                        resolvedAudioUrl,
+                        dashJson,
+                        resolvedPlayback.streamUrlExpiresAt,
                     )
-                    return@withContext resolvedUrl
+                    return@withContext resolvedPlayback
                 }
 
                 if (hasFreshProjectivyStreamUrl(cachedEntry, projectivyQuality)) {
-                    return@withContext cachedEntry.streamUrl
+                    return@withContext ProjectivyResolvedPlayback(
+                        streamUrl = cachedEntry.streamUrl,
+                        dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(cachedEntry.dashMetadataJson),
+                        streamUrlExpiresAt = cachedEntry.streamUrlExpiresAt,
+                    )
                 }
             }
 
@@ -124,30 +155,53 @@ class YouTubeSourceRepository(
                     videoPageUrl = videoPageUrl,
                     cachedAt = System.currentTimeMillis(),
                     preferredQuality = projectivyQuality,
-                    preferVideoOnly = false,
+                    preferVideoOnly = true,
                     allowAdaptiveManifests = true,
-                    preferAdaptiveManifests = projectivyPreferAdaptiveManifests(projectivyQuality),
+                    preferAdaptiveManifests = false,
                     preferManifests = false,
                 )
             }.getOrNull()
                 ?.also { directEntry ->
-                    if (!isProjectivyStableStreamUrl(directEntry.streamUrl, projectivyQuality)) {
+                    if (!isProjectivyStableStreamUrl(directEntry.streamUrl, projectivyQuality, directEntry.dashMetadataJson)) {
                         return@also
                     }
                     // IGNORE preserves the stable categoryKey when this video
                     // is already cached; refresh only its stream URL below.
                     val inserted = cacheDao.insertIgnore(listOf(directEntry))
                     if (inserted.firstOrNull() == -1L && directEntry.streamUrl.isNotBlank()) {
-                        cacheDao.updateStreamUrl(
+                        cacheDao.updateStreamUrlWithDash(
                             directEntry.videoId,
                             directEntry.streamUrl,
                             directEntry.audioStreamUrl,
+                            directEntry.dashMetadataJson,
                             directEntry.streamUrlExpiresAt,
                         )
                     }
-                }?.streamUrl
-                ?.takeIf(::isProjectivyUsableStreamUrl)
+                }?.takeIf { entry -> isProjectivyUsableStreamUrl(entry.streamUrl) }
+                ?.let { entry ->
+                    ProjectivyResolvedPlayback(
+                        streamUrl = entry.streamUrl,
+                        dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(entry.dashMetadataJson),
+                        streamUrlExpiresAt = entry.streamUrlExpiresAt,
+                    )
+                }
         }
+
+    private fun cachedFreshProjectivyPlayback(
+        entry: YouTubeCacheEntity,
+        projectivyQuality: String,
+    ): ProjectivyResolvedPlayback? {
+        if (entry.isBad) return null
+        if (!hasFreshProjectivyStreamUrl(entry, projectivyQuality)) return null
+        if (!isProjectivyPreferredReusableStream(entry.streamUrl, projectivyQuality, entry.dashMetadataJson)) {
+            return null
+        }
+        return ProjectivyResolvedPlayback(
+            streamUrl = entry.streamUrl,
+            dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(entry.dashMetadataJson),
+            streamUrlExpiresAt = entry.streamUrlExpiresAt,
+        )
+    }
 
     private fun hasFreshStreamUrl(entry: YouTubeCacheEntity): Boolean =
         entry.streamUrl.isNotBlank() &&
@@ -218,15 +272,18 @@ class YouTubeSourceRepository(
                         markEntryAsBad(entry)
                         throw YouTubeSourceException("No videos available")
                     }
-                    cacheDao.updateStreamUrl(
+                    val dashJson = updatedPlayback.dashMediaSpec?.let(YouTubeDashSpecCodec::encode).orEmpty()
+                    cacheDao.updateStreamUrlWithDash(
                         entry.videoId,
                         updatedPlayback.videoUrl,
                         updatedPlayback.audioUrl,
+                        dashJson,
                         newExpiresAt,
                     )
                     YouTubePlaybackUrls(
                         videoUrl = updatedPlayback.videoUrl,
                         audioUrl = updatedPlayback.audioUrl,
+                        dashMediaSpec = updatedPlayback.dashMediaSpec,
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -249,21 +306,30 @@ class YouTubeSourceRepository(
         return resolvedPlayback
     }
 
-    private suspend fun resolveProjectivyStreamUrl(
+    private suspend fun resolveProjectivyPlayback(
         videoPageUrl: String,
         preferredQuality: String = projectivyPlaybackResolutionQuality(),
-        preferVideoOnly: Boolean = false,
-    ): String? =
+    ): ProjectivyResolvedPlayback? =
         runCatching {
-            streamExtractor.extractStreamUrl(
-                videoPageUrl,
-                preferredQuality,
-                preferVideoOnly = preferVideoOnly,
-                allowAdaptiveManifests = true,
-                preferAdaptiveManifests = projectivyPreferAdaptiveManifests(preferredQuality),
-                preferManifests = false,
+            val now = System.currentTimeMillis()
+            val urls =
+                streamExtractor.extractPlaybackStreams(
+                    videoPageUrl,
+                    preferredQuality,
+                    preferVideoOnly = true,
+                    allowAdaptiveManifests = true,
+                    preferAdaptiveManifests = false,
+                    preferManifests = false,
+                )
+            if (!isProjectivyUsableStreamUrl(urls.videoUrl)) {
+                return null
+            }
+            ProjectivyResolvedPlayback(
+                streamUrl = urls.videoUrl,
+                dashMediaSpec = urls.dashMediaSpec,
+                streamUrlExpiresAt = now + STREAM_URL_TTL_MS,
             )
-        }.getOrNull()?.takeIf(::isProjectivyUsableStreamUrl)
+        }.getOrNull()
 
     /**
      * Burns a cache row only for permanent content failures (age/geo blocked,
@@ -298,7 +364,7 @@ class YouTubeSourceRepository(
             return false
         }
 
-        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val parsed = parseHttpUriOrNull(url) ?: return false
         val host = parsed.host.orEmpty().lowercase(Locale.US)
 
         if (host.contains("youtube.com") || host.contains("youtu.be")) {
@@ -314,48 +380,58 @@ class YouTubeSourceRepository(
     ): Boolean =
         entry.streamUrl.isNotBlank() &&
             !isStreamUrlExpiringSoon(entry) &&
-            isProjectivyStableStreamUrl(entry.streamUrl, preferredQuality)
+            isProjectivyStableStreamUrl(entry.streamUrl, preferredQuality, entry.dashMetadataJson)
 
     private fun isProjectivyPreferredReusableStream(
         streamUrl: String,
         preferredQuality: String,
-    ): Boolean =
-        isProjectivyStableStreamUrl(streamUrl, preferredQuality) &&
-            (!projectivyPreferAdaptiveManifests(preferredQuality) || isAdaptiveManifestStreamUrl(streamUrl))
+        dashMetadataJson: String = "",
+    ): Boolean {
+        if (!isProjectivyStableStreamUrl(streamUrl, preferredQuality, dashMetadataJson)) {
+            return false
+        }
+        if (YouTubeDashSpecCodec.decodeOrNull(dashMetadataJson) != null) {
+            return true
+        }
+        val itag = parseHttpUriOrNull(streamUrl)?.let { queryParameter(it, "itag")?.toIntOrNull() }
+        return itag in PROJECTIVY_PROGRESSIVE_FALLBACK_ITAGS
+    }
 
     private fun isProjectivyStableStreamUrl(
         streamUrl: String,
         preferredQuality: String,
+        dashMetadataJson: String = "",
     ): Boolean {
         if (!isProjectivyUsableStreamUrl(streamUrl)) {
             return false
         }
 
-        val parsed = runCatching { Uri.parse(streamUrl) }.getOrNull() ?: return false
+        val parsed = parseHttpUriOrNull(streamUrl) ?: return false
         if (isAdaptiveManifestUrl(parsed)) {
             return projectivyPreferAdaptiveManifests(preferredQuality)
         }
 
-        val mime = parsed.getQueryParameter("mime")?.lowercase(Locale.US).orEmpty()
-        val itag = parsed.getQueryParameter("itag")?.toIntOrNull()
+        val mime = queryParameter(parsed, "mime")?.lowercase(Locale.US).orEmpty()
+        val itag = queryParameter(parsed, "itag")?.toIntOrNull()
         val streamHeight = cachedStreamHeight(streamUrl)
         val minimumHeight = projectivyMinimumHeightForQuality(preferredQuality)
+        val hasDashSpec = YouTubeDashSpecCodec.decodeOrNull(dashMetadataJson) != null
 
         if (streamHeight != null) {
             return streamHeight >= minimumHeight
         }
         if (mime.contains("video/webm")) {
-            return !projectivyPreferAdaptiveManifests(preferredQuality)
+            return hasDashSpec || !projectivyPreferAdaptiveManifests(preferredQuality)
         }
         if (mime.contains("video/mp4")) {
             return true
         }
 
-        return itag in PROJECTIVY_STABLE_MP4_ITAGS || mime.isBlank()
+        return hasDashSpec || itag in PROJECTIVY_STABLE_MP4_ITAGS || mime.isBlank()
     }
 
     private fun isAdaptiveManifestStreamUrl(streamUrl: String): Boolean =
-        runCatching { Uri.parse(streamUrl) }.getOrNull()?.let(::isAdaptiveManifestUrl) == true
+        parseHttpUriOrNull(streamUrl)?.let(::isAdaptiveManifestUrl) == true
 
     private fun projectivyMinimumHeightForQuality(preferredQuality: String): Int =
         when (projectivyPlaybackResolutionQualityFor(preferredQuality).lowercase(Locale.US)) {
@@ -407,12 +483,12 @@ class YouTubeSourceRepository(
         }
 
     private fun cachedStreamHeight(streamUrl: String): Int? {
-        val uri = runCatching { Uri.parse(streamUrl) }.getOrNull()
-        parseHeightHint(uri?.getQueryParameter("quality_label"))?.let { return it }
-        parseHeightHint(uri?.getQueryParameter("quality"))?.let { return it }
+        val uri = parseHttpUriOrNull(streamUrl)
+        parseHeightHint(uri?.let { queryParameter(it, "quality_label") })?.let { return it }
+        parseHeightHint(uri?.let { queryParameter(it, "quality") })?.let { return it }
         parseHeightHint(streamUrl)?.let { return it }
 
-        val itag = uri?.getQueryParameter("itag")?.toIntOrNull() ?: return null
+        val itag = uri?.let { queryParameter(it, "itag")?.toIntOrNull() } ?: return null
         return STREAM_ITAG_HEIGHT_HINTS[itag]
     }
 
@@ -450,6 +526,7 @@ class YouTubeSourceRepository(
                 preferAdaptiveManifests = preferAdaptiveManifests,
                 preferManifests = preferManifests,
             )
+        val dashJson = playbackStreams.dashMediaSpec?.let(YouTubeDashSpecCodec::encode).orEmpty()
         return YouTubeCacheEntity(
             videoId = videoId,
             videoPageUrl = videoPageUrl,
@@ -460,6 +537,7 @@ class YouTubeSourceRepository(
             durationSeconds = 0,
             streamUrlExpiresAt = cachedAt + STREAM_URL_TTL_MS,
             searchCachedAt = cachedAt,
+            dashMetadataJson = dashJson,
         )
     }
 
@@ -621,6 +699,12 @@ class YouTubeSourceRepository(
                 298,
                 299,
             )
+        private val PROJECTIVY_PROGRESSIVE_FALLBACK_ITAGS =
+            setOf(
+                18,
+                22,
+                37,
+            )
 
         internal fun projectivyPlaybackResolutionQualityFor(quality: String): String {
             val normalized = quality.trim().lowercase(Locale.US)
@@ -632,10 +716,31 @@ class YouTubeSourceRepository(
             }
         }
 
-        private fun isAdaptiveManifestUrl(parsed: Uri): Boolean {
+        private fun parseHttpUriOrNull(url: String): URI? = runCatching { URI.create(url.trim()) }.getOrNull()
+
+        private fun queryParameter(
+            parsed: URI,
+            name: String,
+        ): String? {
+            val rawQuery = parsed.rawQuery ?: return null
+            for (pair in rawQuery.split('&')) {
+                if (pair.isEmpty()) continue
+                val eqIndex = pair.indexOf('=')
+                val rawKey = if (eqIndex >= 0) pair.substring(0, eqIndex) else pair
+                val decodedKey =
+                    runCatching { URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name()) }.getOrDefault(rawKey)
+                if (decodedKey == name) {
+                    val rawValue = if (eqIndex >= 0) pair.substring(eqIndex + 1) else ""
+                    return runCatching { URLDecoder.decode(rawValue, StandardCharsets.UTF_8.name()) }.getOrDefault(rawValue)
+                }
+            }
+            return null
+        }
+
+        private fun isAdaptiveManifestUrl(parsed: URI): Boolean {
             val host = parsed.host.orEmpty().lowercase(Locale.US)
-            val path = parsed.encodedPath.orEmpty().lowercase(Locale.US)
-            val mime = parsed.getQueryParameter("mime")?.lowercase(Locale.US).orEmpty()
+            val path = parsed.rawPath.orEmpty().lowercase(Locale.US)
+            val mime = queryParameter(parsed, "mime")?.lowercase(Locale.US).orEmpty()
             return host.contains("manifest.googlevideo.com") ||
                 path.endsWith(".mpd") ||
                 path.endsWith(".m3u8") ||

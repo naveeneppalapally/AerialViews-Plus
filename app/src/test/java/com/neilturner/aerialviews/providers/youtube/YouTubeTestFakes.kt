@@ -38,6 +38,25 @@ internal class FakeYouTubeCacheDao(
             entry.copy(
                 streamUrl = newUrl,
                 audioStreamUrl = newAudioUrl,
+                dashMetadataJson = "",
+                streamUrlExpiresAt = newExpiresAt,
+                isBad = false,
+            )
+        }
+    }
+
+    override suspend fun updateStreamUrlWithDash(
+        videoId: String,
+        newUrl: String,
+        newAudioUrl: String,
+        newDashMetadataJson: String,
+        newExpiresAt: Long,
+    ) {
+        updateEntry(videoId) { entry ->
+            entry.copy(
+                streamUrl = newUrl,
+                audioStreamUrl = newAudioUrl,
+                dashMetadataJson = newDashMetadataJson,
                 streamUrlExpiresAt = newExpiresAt,
                 isBad = false,
             )
@@ -51,7 +70,7 @@ internal class FakeYouTubeCacheDao(
             if (entry.isBad) {
                 entry
             } else {
-                entry.copy(streamUrl = "", audioStreamUrl = "", streamUrlExpiresAt = 0L)
+                entry.copy(streamUrl = "", audioStreamUrl = "", dashMetadataJson = "", streamUrlExpiresAt = 0L)
             }
         }
         return invalidatedStreamUrlCount

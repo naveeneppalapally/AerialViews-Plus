@@ -1,5 +1,6 @@
 package com.neilturner.aerialviews.services.projectivy
 
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -96,6 +97,34 @@ internal class ProjectivyWallpaperPlannerTest {
             uri.endsWith("#t=30,363&yt=GElzEYZM-LM&seg=yt_seg_intro"),
             "Unexpected wallpaper URI: $uri",
         )
+
+        assertEquals(
+            30L,
+            ProjectivyWallpaperPlanner.resolveStartOffsetSeconds(
+                approvedSegmentId = "yt_seg_intro",
+                approvedStartMs = 5_000L,
+                approvedEndMs = 363_000L,
+                knownDurationSeconds = 363L,
+                playbackLengthMode = "segment",
+                playbackMaxMinutes = 8,
+            ),
+        )
+        assertEquals(
+            300L,
+            ProjectivyWallpaperPlanner.resolveStartOffsetSeconds(
+                approvedSegmentId = "yt_seg_mid",
+                approvedStartMs = 300_000L,
+                approvedEndMs = 600_000L,
+                knownDurationSeconds = 1_200L,
+                playbackLengthMode = "segment",
+                playbackMaxMinutes = 8,
+            ),
+        )
+
+        val contentUri =
+            "content://com.naveen.aerialviewsplus.projectivy.mpd/v1/GElzEYZM-LM_30000_99999.mpd#t=30,363&yt=GElzEYZM-LM&seg=yt_seg_intro"
+        assertEquals("seg:yt_seg_intro", ProjectivyWallpaperPlanner.historyKeyForUri(contentUri))
+        assertEquals("GElzEYZM-LM", ProjectivyWallpaperPlanner.extractYouTubeVideoId(contentUri))
     }
 
     @Test
@@ -297,4 +326,42 @@ internal class ProjectivyWallpaperPlannerTest {
         assertEquals("vid_fresh", diversified[0].videoId)
         assertEquals("vid_next_2", diversified[1].videoId)
     }
+
+    @Test
+    @DisplayName("Should collect only cached/static ready extras up to batch limit without duplicates")
+    fun testCollectAdditionalReadyBatch() =
+        runTest {
+            val remaining =
+                listOf(
+                    "primary",
+                    "yt_cached_1",
+                    "yt_uncached_skip",
+                    "apple_1",
+                    "yt_cached_2",
+                    "yt_cached_1",
+                    "apple_2",
+                    "apple_3",
+                    "apple_4",
+                    "apple_5",
+                    "apple_6",
+                )
+            val cachedSet = setOf("yt_cached_1", "yt_cached_2")
+
+            val (extras, scanned) =
+                ProjectivyWallpaperPlanner.collectAdditionalReadyBatch(
+                    remainingCandidates = remaining,
+                    primaryKey = "primary",
+                    historyKeySelector = { it },
+                    maxExtraCount = 7,
+                    maxLookahead = 16,
+                ) { item ->
+                    if (item.startsWith("yt_") && item !in cachedSet) null else item
+                }
+
+            assertEquals(
+                listOf("yt_cached_1", "apple_1", "yt_cached_2", "apple_2", "apple_3", "apple_4", "apple_5"),
+                extras,
+            )
+            assertEquals(10, scanned)
+        }
 }

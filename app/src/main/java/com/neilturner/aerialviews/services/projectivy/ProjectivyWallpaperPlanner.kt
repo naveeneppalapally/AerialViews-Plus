@@ -17,6 +17,47 @@ internal object ProjectivyWallpaperPlanner {
     const val CURATED_INTRO_SKIP_MIN_REMAINING_SECONDS = 60L
     const val MIN_YOUTUBE_ROTATION_DELAY_MS = 5 * 60_000L
     const val DEFAULT_MAX_YOUTUBE_ROTATION_MINUTES = 8
+    const val DEFAULT_BATCH_SIZE = 8
+    const val DEFAULT_BATCH_LOOKAHEAD = 16
+
+    /**
+     * Collects up to [maxExtraCount] already-ready unique candidates without blocking on
+     * uncached extraction, returning the collected items and the number of candidates scanned.
+     */
+    suspend fun <T> collectAdditionalReadyBatch(
+        remainingCandidates: List<T>,
+        primaryKey: String,
+        historyKeySelector: (T) -> String,
+        maxExtraCount: Int = DEFAULT_BATCH_SIZE - 1,
+        maxLookahead: Int = DEFAULT_BATCH_LOOKAHEAD,
+        tryResolveReady: suspend (T) -> T?,
+    ): Pair<List<T>, Int> {
+        if (maxExtraCount <= 0 || maxLookahead <= 0 || remainingCandidates.isEmpty()) {
+            return emptyList<T>() to 0
+        }
+        val seenKeys = mutableSetOf<String>()
+        if (primaryKey.isNotBlank()) {
+            seenKeys += primaryKey
+        }
+        val collected = mutableListOf<T>()
+        var scanned = 0
+        for (candidate in remainingCandidates.take(maxLookahead)) {
+            scanned += 1
+            val key = historyKeySelector(candidate)
+            if (key.isNotBlank() && key in seenKeys) {
+                continue
+            }
+            val resolved = tryResolveReady(candidate) ?: continue
+            if (key.isNotBlank()) {
+                seenKeys += key
+            }
+            collected += resolved
+            if (collected.size >= maxExtraCount) {
+                break
+            }
+        }
+        return collected to scanned
+    }
 
     data class PlaybackWindow(
         val startSeconds: Long = 0L,
@@ -145,6 +186,23 @@ internal object ProjectivyWallpaperPlanner {
         return startSeconds to endSeconds
     }
 
+    fun resolveStartOffsetSeconds(
+        approvedSegmentId: String,
+        approvedStartMs: Long,
+        approvedEndMs: Long,
+        knownDurationSeconds: Long,
+        playbackLengthMode: String,
+        playbackMaxMinutes: Int,
+    ): Long =
+        resolveAdjustedWindow(
+            approvedSegmentId = approvedSegmentId,
+            approvedStartMs = approvedStartMs,
+            approvedEndMs = approvedEndMs,
+            knownDurationSeconds = knownDurationSeconds,
+            playbackLengthMode = playbackLengthMode,
+            playbackMaxMinutes = playbackMaxMinutes,
+        ).startSeconds
+
     fun buildTimeFragment(
         approvedSegmentId: String,
         approvedStartMs: Long,
@@ -153,13 +211,33 @@ internal object ProjectivyWallpaperPlanner {
         playbackLengthMode: String,
         playbackMaxMinutes: Int,
     ): String? {
+        val adjusted =
+            resolveAdjustedWindow(
+                approvedSegmentId = approvedSegmentId,
+                approvedStartMs = approvedStartMs,
+                approvedEndMs = approvedEndMs,
+                knownDurationSeconds = knownDurationSeconds,
+                playbackLengthMode = playbackLengthMode,
+                playbackMaxMinutes = playbackMaxMinutes,
+            )
+        return when {
+            adjusted.endSeconds != null -> "t=${adjusted.startSeconds},${adjusted.endSeconds}"
+            adjusted.startSeconds > 0L -> "t=${adjusted.startSeconds}"
+            else -> null
+        }
+    }
+
+    private fun resolveAdjustedWindow(
+        approvedSegmentId: String,
+        approvedStartMs: Long,
+        approvedEndMs: Long,
+        knownDurationSeconds: Long,
+        playbackLengthMode: String,
+        playbackMaxMinutes: Int,
+    ): PlaybackWindow {
         if (approvedSegmentId.isNotBlank()) {
             val (startSeconds, endSeconds) = adjustedCuratedStartSeconds(approvedStartMs, approvedEndMs)
-            return when {
-                endSeconds != null -> "t=$startSeconds,$endSeconds"
-                startSeconds > 0L -> "t=$startSeconds"
-                else -> null
-            }
+            return PlaybackWindow(startSeconds = startSeconds, endSeconds = endSeconds)
         }
 
         val window =
@@ -176,11 +254,7 @@ internal object ProjectivyWallpaperPlanner {
                 knownDurationSeconds = knownDurationSeconds,
             )
         val adjustedEnd = window.endSeconds?.takeIf { it > adjustedStart }
-        return when {
-            adjustedEnd != null -> "t=$adjustedStart,$adjustedEnd"
-            adjustedStart > 0L -> "t=$adjustedStart"
-            else -> null
-        }
+        return PlaybackWindow(startSeconds = adjustedStart, endSeconds = adjustedEnd)
     }
 
     fun resolvePlaybackWindow(

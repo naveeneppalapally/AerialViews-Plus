@@ -206,6 +206,81 @@ internal class YouTubeSourceRepositoryTest {
     }
 
     @Test
+    @DisplayName("Should cache and reuse DASH byte-range metadata for Projectivy playback")
+    fun testProjectivyPreloadCachesDashMetadata() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val dashSpec =
+                YouTubeDashMediaSpec(
+                    video =
+                        YouTubeDashTrackSpec(
+                            url = "https://rr3---sn-gwpa.googlevideo.com/videoplayback?itag=315&mime=video%2Fwebm",
+                            mimeType = "video/webm",
+                            codecs = "vp9",
+                            bandwidth = 12_000_000,
+                            width = 3840,
+                            height = 2160,
+                            frameRate = 60,
+                            initStart = 0,
+                            initEnd = 200,
+                            indexStart = 201,
+                            indexEnd = 1200,
+                        ),
+                    durationMs = 600_000L,
+                )
+            val cacheDao =
+                FakeYouTubeCacheDao(
+                    mutableListOf(
+                        YouTubeCacheEntity(
+                            videoId = "dashvid1",
+                            videoPageUrl = "https://www.youtube.com/watch?v=dashvid1",
+                            streamUrl = "https://rr3---sn-gwpa.googlevideo.com/videoplayback?itag=315&mime=video%2Fwebm",
+                            title = "DASH Video",
+                            durationSeconds = 600,
+                            streamUrlExpiresAt = now + 86_400_000L,
+                            searchCachedAt = now,
+                            dashMetadataJson = "",
+                        ),
+                    ),
+                )
+            val extractor =
+                object : StreamExtractor {
+                    var calls = 0
+
+                    override suspend fun extractPlaybackStreams(
+                        videoPageUrl: String,
+                        preferredQuality: String,
+                        preferVideoOnly: Boolean,
+                        allowAdaptiveManifests: Boolean,
+                        preferAdaptiveManifests: Boolean,
+                        preferManifests: Boolean,
+                    ): YouTubePlaybackUrls {
+                        calls += 1
+                        return YouTubePlaybackUrls(
+                            videoUrl = dashSpec.video.url,
+                            dashMediaSpec = dashSpec,
+                        )
+                    }
+                }
+            val repository =
+                YouTubeSourceRepository(
+                    context = mockk(),
+                    cacheDao = cacheDao,
+                    watchHistoryDao = FakeYouTubeWatchHistoryDao(),
+                    sharedPreferences = freshPrefs(),
+                    extractor = extractor,
+                )
+
+            val first = repository.preloadProjectivyPlayback("https://www.youtube.com/watch?v=dashvid1")
+            assertEquals(1, extractor.calls)
+            assertEquals(dashSpec, first?.dashMediaSpec)
+
+            val second = repository.getCachedProjectivyPlayback("https://www.youtube.com/watch?v=dashvid1")
+            assertEquals(1, extractor.calls)
+            assertEquals(dashSpec, second?.dashMediaSpec)
+        }
+
+    @Test
     @DisplayName("Should invalidate cached stream URLs when HDR playback mode changes")
     fun preloadingInvalidatesStreamUrlsWhenHdrModeChanges() =
         runTest {

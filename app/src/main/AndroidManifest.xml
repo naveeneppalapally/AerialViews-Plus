@@ -196,6 +196,12 @@
                 android:value="1"/>
         </service>
 
+        <provider
+            android:name=".services.projectivy.ProjectivyDashContentProvider"
+            android:authorities="${applicationId}.projectivy.mpd"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
         <!-- Firebase Analytics and Crashlytics options -->
         <meta-data
             android:name="google_analytics_default_allow_analytics_storage"

@@ -48,6 +48,7 @@ object NewPipeHelper {
     data class PlaybackStreams(
         val videoUrl: String,
         val audioUrl: String = "",
+        val dashMediaSpec: YouTubeDashMediaSpec? = null,
     )
 
     @Volatile
@@ -233,6 +234,7 @@ object NewPipeHelper {
         }
         val screenHeight = getScreenHeight(context)
         val hdrSupported = shouldUseHdrForYouTube(context)
+        val durationMs = streamExtractor.length.takeIf { it > 0L }?.times(1000L) ?: 0L
 
         return selectBestStreamUrl(
             progressiveStreams = streamExtractor.videoStreams,
@@ -247,6 +249,7 @@ object NewPipeHelper {
             preferAdaptiveManifests = preferAdaptiveManifests,
             preferManifests = preferManifests,
             hdrSupported = hdrSupported,
+            videoDurationMs = durationMs,
         )?.takeIf { playback -> playback.videoUrl.isNotBlank() }
             ?: throw YouTubeExtractionException("No playable stream found for $videoPageUrl")
     }
@@ -264,6 +267,7 @@ object NewPipeHelper {
         preferAdaptiveManifests: Boolean,
         preferManifests: Boolean,
         hdrSupported: Boolean = true,
+        videoDurationMs: Long = 0L,
     ): PlaybackStreams? {
         // Adaptive-first (like the official YouTube/TizenTube player): a DASH
         // manifest starts quickly without parsing thousands of multi-hour HLS DVR
@@ -305,6 +309,7 @@ object NewPipeHelper {
             allowAdaptiveManifests = allowAdaptiveManifests,
             preferAdaptiveManifests = preferAdaptiveManifests,
             hdrSupported = hdrSupported,
+            videoDurationMs = videoDurationMs,
         )?.let { return it }
 
         selectCandidatePlayback(
@@ -315,6 +320,7 @@ object NewPipeHelper {
             allowAdaptiveManifests = allowAdaptiveManifests,
             preferAdaptiveManifests = preferAdaptiveManifests,
             hdrSupported = hdrSupported,
+            videoDurationMs = videoDurationMs,
         )?.let { return it }
 
         return selectFallbackPlayback(
@@ -329,6 +335,7 @@ object NewPipeHelper {
             preferVideoOnly = preferVideoOnly,
             allowAdaptiveManifests = allowAdaptiveManifests,
             hdrSupported = hdrSupported,
+            videoDurationMs = videoDurationMs,
         )
     }
 
@@ -435,13 +442,14 @@ object NewPipeHelper {
         allowAdaptiveManifests: Boolean,
         preferAdaptiveManifests: Boolean,
         hdrSupported: Boolean = true,
+        videoDurationMs: Long = 0L,
     ): PlaybackStreams? {
         val selection = selectPreferredStream(candidates, targetHeight, hdrSupported) ?: return null
         if (shouldPreferDashManifest(dashUrl, selection, targetHeight, allowAdaptiveManifests, preferAdaptiveManifests)) {
             Log.i(TAG, "STREAM PICKED: DASH manifest preferred for ${targetHeight}p over ${describeStream(selection)}")
             return PlaybackStreams(videoUrl = checkNotNull(dashUrl))
         }
-        return playbackStreamsFor(selection, audioStreams)?.also {
+        return playbackStreamsFor(selection, audioStreams, videoDurationMs)?.also {
             logSelectedStream(selection)
         }
     }
@@ -458,6 +466,7 @@ object NewPipeHelper {
         preferVideoOnly: Boolean,
         allowAdaptiveManifests: Boolean,
         hdrSupported: Boolean = true,
+        videoDurationMs: Long = 0L,
     ): PlaybackStreams? {
         val progressiveBudget =
             preferSdrWhenUnsupported(
@@ -479,7 +488,10 @@ object NewPipeHelper {
             .firstOrNull()
             ?.let { stream ->
                 Log.w(TAG, "STREAM FALLBACK 1 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
-                PlaybackStreams(videoUrl = stream.getContent())
+                PlaybackStreams(
+                    videoUrl = stream.getContent(),
+                    dashMediaSpec = buildDashMediaSpec(stream, null, videoDurationMs),
+                )
             }
             ?: anyBudget
                 .filter(::meetsBitrateFloor)
@@ -487,7 +499,11 @@ object NewPipeHelper {
                 .firstOrNull()
                 ?.let { stream ->
                     Log.w(TAG, "STREAM FALLBACK 2 (quality floor ${minimumFallbackHeight}p): ${describeStream(stream)}")
-                    playbackStreamsFor(stream, audioStreams) ?: PlaybackStreams(videoUrl = stream.getContent())
+                    playbackStreamsFor(stream, audioStreams, videoDurationMs)
+                        ?: PlaybackStreams(
+                            videoUrl = stream.getContent(),
+                            dashMediaSpec = buildDashMediaSpec(stream, null, videoDurationMs),
+                        )
                 }
             ?: dashUrl?.takeIf { allowAdaptiveManifests && it.isNotBlank() }?.let {
                 Log.w(TAG, "STREAM FALLBACK 3 (dash): using DASH manifest URL")
@@ -515,9 +531,13 @@ object NewPipeHelper {
     private fun playbackStreamsFor(
         stream: VideoStream,
         audioStreams: List<AudioStream>,
+        videoDurationMs: Long = 0L,
     ): PlaybackStreams? {
         if (!stream.isVideoOnly()) {
-            return PlaybackStreams(videoUrl = stream.getContent())
+            return PlaybackStreams(
+                videoUrl = stream.getContent(),
+                dashMediaSpec = buildDashMediaSpec(stream, null, videoDurationMs),
+            )
         }
 
         val audioStream = selectBestAudioStream(audioStreams)
@@ -533,7 +553,86 @@ object NewPipeHelper {
         return PlaybackStreams(
             videoUrl = stream.getContent(),
             audioUrl = audioStream.getContent(),
+            dashMediaSpec = buildDashMediaSpec(stream, audioStream, videoDurationMs),
         )
+    }
+
+    internal fun buildDashMediaSpec(
+        videoStream: VideoStream,
+        audioStream: AudioStream?,
+        videoDurationMs: Long = 0L,
+    ): YouTubeDashMediaSpec? {
+        val videoTrack = buildDashVideoTrackSpec(videoStream) ?: return null
+        val audioTrack = audioStream?.let(::buildDashAudioTrackSpec)
+        val resolvedDurationMs =
+            videoDurationMs.takeIf { it > 0L }
+                ?: runCatching { videoStream.getItagItem()?.getApproxDurationMs() }.getOrNull()?.takeIf { it > 0L }
+                ?: 0L
+        return YouTubeDashMediaSpec(
+            video = videoTrack,
+            audio = audioTrack,
+            durationMs = resolvedDurationMs,
+        )
+    }
+
+    private fun buildDashVideoTrackSpec(stream: VideoStream): YouTubeDashTrackSpec? {
+        val url = runCatching { stream.getContent() }.getOrNull().orEmpty()
+        if (!stream.isUrl() || url.isBlank()) return null
+        val initStart = stream.getInitStart()
+        val initEnd = stream.getInitEnd()
+        val indexStart = stream.getIndexStart()
+        val indexEnd = stream.getIndexEnd()
+        val codecs = stream.getCodec().orEmpty()
+        val mimeType =
+            YouTubeDashSpecCodec.resolveVideoMimeType(
+                formatMimeType = stream.getFormat()?.mimeType,
+                codecs = codecs,
+                streamUrl = url,
+            )
+        val track =
+            YouTubeDashTrackSpec(
+                url = url,
+                mimeType = mimeType,
+                codecs = codecs,
+                bandwidth = stream.getBitrate().coerceAtLeast(0),
+                width = stream.getWidth().coerceAtLeast(0),
+                height = streamHeight(stream).coerceAtLeast(0),
+                frameRate = stream.getFps().coerceAtLeast(0),
+                initStart = initStart,
+                initEnd = initEnd,
+                indexStart = indexStart,
+                indexEnd = indexEnd,
+            )
+        return track.takeIf { it.hasValidRanges() }
+    }
+
+    private fun buildDashAudioTrackSpec(stream: AudioStream): YouTubeDashTrackSpec? {
+        val url = runCatching { stream.getContent() }.getOrNull().orEmpty()
+        if (!stream.isUrl() || url.isBlank()) return null
+        val itagItem = runCatching { stream.getItagItem() }.getOrNull() ?: return null
+        val initStart = itagItem.getInitStart()
+        val initEnd = itagItem.getInitEnd()
+        val indexStart = itagItem.getIndexStart()
+        val indexEnd = itagItem.getIndexEnd()
+        val codecs = stream.getCodec().orEmpty()
+        val mimeType =
+            YouTubeDashSpecCodec.resolveAudioMimeType(
+                formatMimeType = stream.getFormat()?.mimeType,
+                codecs = codecs,
+                streamUrl = url,
+            )
+        val track =
+            YouTubeDashTrackSpec(
+                url = url,
+                mimeType = mimeType,
+                codecs = codecs,
+                bandwidth = audioBitrate(stream),
+                initStart = initStart,
+                initEnd = initEnd,
+                indexStart = indexStart,
+                indexEnd = indexEnd,
+            )
+        return track.takeIf { it.hasValidRanges() }
     }
 
     private fun selectPreferredStream(

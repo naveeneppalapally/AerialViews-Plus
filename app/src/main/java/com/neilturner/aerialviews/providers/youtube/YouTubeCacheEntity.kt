@@ -24,4 +24,5 @@ data class YouTubeCacheEntity(
     val endTime: Int = 0,
     val biome: String = "",
     val oledBurnInSafety: String = "SAFE",
+    val dashMetadataJson: String = "",
 )

@@ -11,7 +11,7 @@ import androidx.sqlite.execSQL
 
 @Database(
     entities = [YouTubeCacheEntity::class, YouTubeWatchHistoryEntity::class],
-    version = 10,
+    version = 11,
     exportSchema = false,
 )
 abstract class YouTubeCacheDatabase : RoomDatabase() {
@@ -125,6 +125,14 @@ abstract class YouTubeCacheDatabase : RoomDatabase() {
                     )
                 }
             }
+        private val MIGRATION_10_11 =
+            object : Migration(10, 11) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL(
+                        "ALTER TABLE youtube_cache ADD COLUMN dashMetadataJson TEXT NOT NULL DEFAULT ''",
+                    )
+                }
+            }
 
         @Volatile
         private var instance: YouTubeCacheDatabase? = null
@@ -148,6 +156,7 @@ abstract class YouTubeCacheDatabase : RoomDatabase() {
                                 MIGRATION_7_8,
                                 MIGRATION_8_9,
                                 MIGRATION_9_10,
+                                MIGRATION_10_11,
                             )
                             // All upgrade paths have explicit migrations; only wipe on
                             // downgrade (e.g. beta back to stable), never on upgrade.

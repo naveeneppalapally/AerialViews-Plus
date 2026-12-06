@@ -14,7 +14,10 @@ internal data class PreparedWallpaperEntry<M, W>(
     val configSignature: String,
     val preparedAtMs: Long,
     val maxAgeMs: Long,
+    val additionalItems: List<Pair<M, W>> = emptyList(),
 ) {
+    fun allItems(): List<Pair<M, W>> = listOf(media to wallpaper) + additionalItems
+
     fun isValid(
         expectedSignature: String,
         nowMs: Long,
