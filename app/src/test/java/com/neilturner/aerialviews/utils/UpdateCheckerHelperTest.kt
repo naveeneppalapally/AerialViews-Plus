@@ -24,4 +24,14 @@ internal class UpdateCheckerHelperTest {
     fun testEquivalentSemanticVersions() {
         assertTrue(UpdateCheckerHelper.isSameVersion("v1.0.0", "1.0"))
     }
+
+    @Test
+    @DisplayName("Should clean up downloaded APK only when version is already installed")
+    fun testShouldCleanupInstalledDownload() {
+        assertTrue(UpdateCheckerHelper.shouldCleanupInstalledDownload(42L, "v1.5.1", "1.5.1"))
+        assertTrue(UpdateCheckerHelper.shouldCleanupInstalledDownload(42L, "v1.5.1", "1.5.2"))
+        assertFalse(UpdateCheckerHelper.shouldCleanupInstalledDownload(42L, "v1.5.2", "1.5.1"))
+        assertFalse(UpdateCheckerHelper.shouldCleanupInstalledDownload(-1L, "v1.5.1", "1.5.1"))
+        assertFalse(UpdateCheckerHelper.shouldCleanupInstalledDownload(42L, "", "1.5.1"))
+    }
 }

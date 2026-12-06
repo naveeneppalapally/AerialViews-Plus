@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import com.neilturner.aerialviews.BuildConfig
 import com.neilturner.aerialviews.models.prefs.UpdatePrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -175,6 +176,10 @@ object UpdateCheckerHelper {
         context: Context,
         updateInfo: UpdateInfo,
     ): Long {
+        val previousDownloadId = UpdatePrefs.activeUpdateDownloadId
+        if (previousDownloadId > 0L) {
+            cancelDownload(context, previousDownloadId)
+        }
         val fileName = "AerialViews-${updateInfo.tagName}.apk"
         val request =
             DownloadManager
@@ -270,6 +275,30 @@ object UpdateCheckerHelper {
         UpdatePrefs.activeUpdateDownloadUrl = ""
         UpdatePrefs.activeUpdateReleaseNotes = ""
         UpdatePrefs.installerLaunchedForDownloadId = -1L
+    }
+
+    fun shouldCleanupInstalledDownload(
+        downloadId: Long,
+        downloadedTagName: String,
+        currentVersion: String,
+    ): Boolean =
+        downloadId > 0L &&
+            downloadedTagName.isNotBlank() &&
+            !isNewerVersion(downloadedTagName, currentVersion)
+
+    /** Removes a previously downloaded update APK from DownloadManager once installed. */
+    fun cleanupInstalledUpdateDownload(
+        context: Context,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+    ): Boolean {
+        val activeId = UpdatePrefs.activeUpdateDownloadId
+        val activeTag = UpdatePrefs.activeUpdateTagName
+        if (!shouldCleanupInstalledDownload(activeId, activeTag, currentVersion)) {
+            return false
+        }
+        Timber.i("UpdateChecker: removing installed update APK download id=$activeId tag=$activeTag")
+        cancelDownload(context, activeId)
+        return true
     }
 
     fun installDownloadedApk(

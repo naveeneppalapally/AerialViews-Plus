@@ -3488,18 +3488,17 @@
       "channel_id": "UCywUM0TmBpo5IhlBc0AU4kQ",
       "channel": "The Ambient Arc",
       "default_theme": "WEATHER,DRONE",
-      "pool": "good",
-      "pass_vids": [
-        "WjM3uUPFQNM",
-        "8_0GAZ5o_24",
-        "EhZrM8wR2-I"
-      ],
+      "pool": "bad",
+      "pass_vids": [],
       "fail_vids": [
         "me4OV3vsZnE",
-        "s3tfm0rTOyY"
+        "s3tfm0rTOyY",
+        "EhZrM8wR2-I",
+        "WjM3uUPFQNM",
+        "8_0GAZ5o_24"
       ],
-      "passes": 3,
-      "fails": 2
+      "passes": 0,
+      "fails": 5
     },
     "UCyPr1PR70LgnjCfz6KhLAYg": {
       "channel_id": "UCyPr1PR70LgnjCfz6KhLAYg",

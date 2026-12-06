@@ -144,6 +144,7 @@ class AboutFragment : MenuStateFragment() {
             return
         }
 
+        UpdateCheckerHelper.cleanupInstalledUpdateDownload(requireContext())
         val activeId = UpdatePrefs.activeUpdateDownloadId
         val activeInfo = UpdateCheckerHelper.activeUpdateInfo()
         if (activeId > 0L && activeInfo != null) {

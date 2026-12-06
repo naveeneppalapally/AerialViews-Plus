@@ -399,26 +399,47 @@ def _grab_frames(stream_url: str, duration_s: float) -> list[tuple[float, Image.
     return frames
 
 
+def _uniform_edge_bars(gray: np.ndarray, luma_threshold: float, pct: float) -> tuple[float, float, float, float]:
+    h, w = gray.shape
+    row_p = np.percentile(gray, pct, axis=1)
+    col_p = np.percentile(gray, pct, axis=0)
+    t = int(np.argmax(row_p > luma_threshold)) if np.any(row_p > luma_threshold) else h // 2
+    b = int(np.argmax(row_p[::-1] > luma_threshold)) if np.any(row_p > luma_threshold) else h // 2
+    l = int(np.argmax(col_p > luma_threshold)) if np.any(col_p > luma_threshold) else w // 2
+    r = int(np.argmax(col_p[::-1] > luma_threshold)) if np.any(col_p > luma_threshold) else w // 2
+    return (t / h, b / h, l / w, r / w)
+
+
 def _check_black_bars(frames: list[Image.Image]) -> dict[str, Any]:
-    """Check if persistent uniform black bars exist across ALL sampled frames."""
+    """Check for persistent black bars across frames or solid bars in bright frames."""
     if not frames:
         return {"has_bars": None}
     stack = np.stack([np.asarray(img.convert("L"), dtype=np.float32) for img in frames], axis=0)
     # Pixel-wise max across frames: true baked-in black bars stay dark in EVERY frame.
     max_frame = np.max(stack, axis=0)
-    h, w = max_frame.shape
-    row_p95 = np.percentile(max_frame, 95, axis=1)
-    col_p95 = np.percentile(max_frame, 95, axis=0)
-    t = int(np.argmax(row_p95 > 18.0)) if np.any(row_p95 > 18.0) else h // 2
-    b = int(np.argmax(row_p95[::-1] > 18.0)) if np.any(row_p95 > 18.0) else h // 2
-    l = int(np.argmax(col_p95 > 18.0)) if np.any(col_p95 > 18.0) else w // 2
-    r = int(np.argmax(col_p95[::-1] > 18.0)) if np.any(col_p95 > 18.0) else w // 2
-    has_letterbox = (t / h) >= 0.04 and (b / h) >= 0.04
-    has_pillarbox = (l / w) >= 0.04 and (r / w) >= 0.04
+    t, b, l, r = _uniform_edge_bars(max_frame, luma_threshold=18.0, pct=95)
+    persistent_bars = (
+        (t >= 0.04 and b >= 0.04)
+        or (l >= 0.04 and r >= 0.04)
+        or max(t, b, l, r) >= 0.03
+    )
+
+    frame_bar_ratios = (0.0, 0.0, 0.0, 0.0)
+    per_frame_bars = False
+    for frame in stack:
+        if float(np.percentile(frame, 95)) <= 40.0:
+            continue
+        ft, fb, fl, fr = _uniform_edge_bars(frame, luma_threshold=12.0, pct=99)
+        if max(ft, fb, fl, fr) >= 0.03 and (ft + fb + fl + fr) >= 0.06:
+            per_frame_bars = True
+            frame_bar_ratios = tuple(max(prev, cur) for prev, cur in zip(frame_bar_ratios, (ft, fb, fl, fr)))
+
+    letterbox_ratio = max(t + b, frame_bar_ratios[0] + frame_bar_ratios[1])
+    pillarbox_ratio = max(l + r, frame_bar_ratios[2] + frame_bar_ratios[3])
     return {
-        "has_bars": bool(has_letterbox or has_pillarbox),
-        "letterbox_ratio": round((t + b) / h, 3),
-        "pillarbox_ratio": round((l + r) / w, 3),
+        "has_bars": bool(persistent_bars or per_frame_bars),
+        "letterbox_ratio": round(letterbox_ratio, 3),
+        "pillarbox_ratio": round(pillarbox_ratio, 3),
     }
 
 

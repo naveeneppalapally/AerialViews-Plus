@@ -456,8 +456,7 @@ class MainActivity :
             updateDownloadId = -1L
             return
         }
-        if (!UpdateCheckerHelper.isNewerVersion(activeInfo.tagName, BuildConfig.VERSION_NAME)) {
-            UpdateCheckerHelper.clearActiveDownload()
+        if (UpdateCheckerHelper.cleanupInstalledUpdateDownload(this)) {
             updateDownloadId = -1L
             dismissUpdateBanner()
             return

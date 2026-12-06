@@ -363,7 +363,7 @@ The original AerialViews license prohibits any fork from being uploaded to the P
 <summary>Does this replace AerialViews or work alongside it?</summary>
 &nbsp;
 
-It replaces it. Both apps cannot be installed at the same time. All original AerialViews features are included in this fork.
+It installs alongside the original AerialViews app (`com.naveen.aerialviewsplus` uses its own package ID and Projectivy plugin ID), so both can stay installed at the same time. All original AerialViews features are included in this fork.
 </details>
 
 <details>

@@ -8,7 +8,7 @@
     "videoId": "5MtaQzFseho"
   },
   {
-    "channel": "Ввысь, в космос!",
+    "channel": "\u0412\u0432\u044b\u0441\u044c, \u0432 \u043a\u043e\u0441\u043c\u043e\u0441!",
     "endMs": 290000,
     "startMs": 65000,
     "theme": "SPACE,WEATHER",
@@ -16,15 +16,7 @@
     "videoId": "hIwyUDzpYfo"
   },
   {
-    "channel": "Mark Sojourns",
-    "endMs": 425000,
-    "startMs": 5000,
-    "theme": "NATURE,DRONE",
-    "title": "Norwegian Fjords Scenery - Ambient Experience",
-    "videoId": "NYZB2JPQN9A"
-  },
-  {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 315000,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
@@ -32,7 +24,7 @@
     "videoId": "EColTNIbOko"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 13873000,
     "startMs": 13573000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
@@ -40,7 +32,7 @@
     "videoId": "EColTNIbOko"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 27446000,
     "startMs": 27146000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
@@ -48,7 +40,7 @@
     "videoId": "EColTNIbOko"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 315000,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
@@ -56,7 +48,7 @@
     "videoId": "5-d218HdpKg"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 12947000,
     "startMs": 12647000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
@@ -64,44 +56,12 @@
     "videoId": "5-d218HdpKg"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 25595000,
     "startMs": 25295000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
     "title": "Fall Colors",
     "videoId": "5-d218HdpKg"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 315000,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH,FOREST,ANIMALS",
-    "title": "ALLIGATORS and Other Wild Animals of Everglades National Park",
-    "videoId": "4IFn0t0rkiE"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 14899000,
-    "startMs": 14599000,
-    "theme": "OCEAN_BEACH,FOREST,ANIMALS",
-    "title": "ALLIGATORS and Other Wild Animals of Everglades National Park",
-    "videoId": "4IFn0t0rkiE"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 315000,
-    "startMs": 15000,
-    "theme": "NATURE,ANIMALS",
-    "title": "Journey along the Khwai River - Cinematic Safari with Close-Up Wildlife",
-    "videoId": "YCvSsozBvos"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 2723000,
-    "startMs": 2423000,
-    "theme": "NATURE,ANIMALS",
-    "title": "Journey along the Khwai River - Cinematic Safari with Close-Up Wildlife",
-    "videoId": "YCvSsozBvos"
   },
   {
     "channel": "Adventures Ahead",
@@ -150,30 +110,6 @@
     "theme": "NATURE,DRONE",
     "title": "A Beautiful Sunrise Over a Destroyed Landscape - Cinematic Drone Sunrise",
     "videoId": "I_0JcG-88Mk"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 315000,
-    "startMs": 15000,
-    "theme": "NATURE,ANIMALS,DRONE",
-    "title": "Bird's Eye View of Okavango Delta Area - Aerial Scenery of the Largest Inland Delta, South Africa",
-    "videoId": "96imQW-5IMA"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 4860000,
-    "startMs": 4560000,
-    "theme": "NATURE,ANIMALS,DRONE",
-    "title": "Bird's Eye View of Okavango Delta Area - Aerial Scenery of the Largest Inland Delta, South Africa",
-    "videoId": "96imQW-5IMA"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 9421000,
-    "startMs": 9121000,
-    "theme": "NATURE,ANIMALS,DRONE",
-    "title": "Bird's Eye View of Okavango Delta Area - Aerial Scenery of the Largest Inland Delta, South Africa",
-    "videoId": "96imQW-5IMA"
   },
   {
     "channel": "Glow & Relax",
@@ -248,7 +184,7 @@
     "videoId": "YBLHAm-3aJM"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 315000,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
@@ -256,28 +192,12 @@
     "videoId": "n1mOxhYdYVQ"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 2100000,
     "startMs": 1800000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Soaring Over Mountains of the World",
     "videoId": "n1mOxhYdYVQ"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 420000,
-    "startMs": 120000,
-    "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
-    "title": "Fascinating Aerial Views of Canada",
-    "videoId": "Zo5aDMbn4io"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 12300000,
-    "startMs": 12000000,
-    "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
-    "title": "Fascinating Aerial Views of Canada",
-    "videoId": "Zo5aDMbn4io"
   },
   {
     "channel": "Earth Relaxation",
@@ -296,7 +216,7 @@
     "videoId": "NoEIriuS0H8"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 335000,
     "startMs": 35000,
     "theme": "NATURE,WEATHER,DRONE",
@@ -304,7 +224,7 @@
     "videoId": "MLm07I49RiE"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 3900000,
     "startMs": 3600000,
     "theme": "NATURE,WEATHER,DRONE",
@@ -312,7 +232,7 @@
     "videoId": "MLm07I49RiE"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 315000,
     "startMs": 15000,
     "theme": "NATURE,WEATHER,DRONE",
@@ -320,7 +240,7 @@
     "videoId": "1VMI7nffU-Q"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 18300000,
     "startMs": 18000000,
     "theme": "NATURE,WEATHER,DRONE",
@@ -328,7 +248,7 @@
     "videoId": "1VMI7nffU-Q"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 335000,
     "startMs": 35000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
@@ -336,7 +256,7 @@
     "videoId": "HTfTTMz4ROI"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 18300000,
     "startMs": 18000000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
@@ -360,7 +280,7 @@
     "videoId": "wnhvanMdx4s"
   },
   {
-    "channel": "Seán Doran",
+    "channel": "Se\u00e1n Doran",
     "endMs": 315000,
     "startMs": 15000,
     "theme": "SPACE",
@@ -368,60 +288,12 @@
     "videoId": "alJMoaKpV_E"
   },
   {
-    "channel": "Seán Doran",
+    "channel": "Se\u00e1n Doran",
     "endMs": 13300000,
     "startMs": 13000000,
     "theme": "SPACE",
     "title": "Ambient Earth ( Real Time) ISS",
     "videoId": "alJMoaKpV_E"
-  },
-  {
-    "channel": "Kalyan 4k",
-    "endMs": 4300000,
-    "startMs": 4000000,
-    "theme": "NATURE,SPACE",
-    "title": "A Journey Around Earth in Real Time",
-    "videoId": "oKDq18JLIIU"
-  },
-  {
-    "channel": "Kalyan 4k",
-    "endMs": 3000000,
-    "startMs": 2700000,
-    "theme": "NATURE,SPACE",
-    "title": "A Journey Around Earth in Real Time",
-    "videoId": "oKDq18JLIIU"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 315000,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS,ANIMALS",
-    "title": "Wildlife of Gondwana Game Reserve, Africa",
-    "videoId": "lXoH1oQJvHo"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 13300000,
-    "startMs": 13000000,
-    "theme": "SNOW_MOUNTAINS,ANIMALS",
-    "title": "Wildlife of Gondwana Game Reserve, Africa",
-    "videoId": "lXoH1oQJvHo"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 315000,
-    "startMs": 15000,
-    "theme": "NATURE,ANIMALS",
-    "title": "Amazing Wildlife of Chobe National Park - Incredible South Africa",
-    "videoId": "M-WADbIX42s"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 18300000,
-    "startMs": 18000000,
-    "theme": "NATURE,ANIMALS",
-    "title": "Amazing Wildlife of Chobe National Park - Incredible South Africa",
-    "videoId": "M-WADbIX42s"
   },
   {
     "channel": "Relaxing Nature In 4K",
@@ -472,14 +344,6 @@
     "videoId": "s8ctjBfWHBk"
   },
   {
-    "channel": "Dmitry Pisanko",
-    "endMs": 220000,
-    "startMs": 15000,
-    "theme": "SPACE",
-    "title": "ISS Symphony - Timelapse of Earth from International Space Station",
-    "videoId": "wgdbZhnFD5g"
-  },
-  {
     "channel": "Earth Relaxation",
     "endMs": 1500000,
     "startMs": 1200000,
@@ -504,27 +368,11 @@
     "videoId": "IHMXz7psRjg"
   },
   {
-    "channel": "4K Relaxation Channel",
-    "endMs": 550000,
-    "startMs": 250000,
-    "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,CITIES,DRONE",
-    "title": "Winter Norway - Senja Fjords, Arctic Mountains",
-    "videoId": "8DXMZbJQjUQ"
-  },
-  {
-    "channel": "4K Relaxation Channel",
-    "endMs": 1850000,
-    "startMs": 1550000,
-    "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,CITIES,DRONE",
-    "title": "Winter Norway - Senja Fjords, Arctic Mountains",
-    "videoId": "8DXMZbJQjUQ"
-  },
-  {
     "channel": "4K Planet by Aros",
     "endMs": 989000,
     "startMs": 11000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
-    "title": "Thailand as You’ve NEVER Seen It - Hidden Gems & Wonders Beyond the Tourist Trail",
+    "title": "Thailand as You\u2019ve NEVER Seen It - Hidden Gems & Wonders Beyond the Tourist Trail",
     "videoId": "-_JVIb8Hrbc"
   },
   {
@@ -580,7 +428,7 @@
     "endMs": 422000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Amalfi Coast: Italy’s Most Beautiful Coastline",
+    "title": "Amalfi Coast: Italy\u2019s Most Beautiful Coastline",
     "videoId": "0DWZH2ZbNmY"
   },
   {
@@ -590,14 +438,6 @@
     "theme": "FOREST,NATURE,CITIES,DRONE",
     "title": "Aerial Landscapes",
     "videoId": "0IBhz7UCG38"
-  },
-  {
-    "channel": "Daniel Gavrilas",
-    "endMs": 211000,
-    "startMs": 5000,
-    "theme": "SNOW_MOUNTAINS,FOREST,NATURE,DRONE",
-    "title": "Oeschinen Lake Switzerland",
-    "videoId": "0sVbz6qRt2E"
   },
   {
     "channel": "Silent Field",
@@ -768,36 +608,12 @@
     "videoId": "7o5w7rqH3oo"
   },
   {
-    "channel": "Gaëtan Piolot",
+    "channel": "Ga\u00ebtan Piolot",
     "endMs": 240000,
     "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "The Beauty of NAMIBIA",
     "videoId": "7onof7fawgA"
-  },
-  {
-    "channel": "The Ambient Arc",
-    "endMs": 1026099,
-    "startMs": 5000,
-    "theme": "SNOW_MOUNTAINS,DRONE",
-    "title": "Serene River Journey though Majestic Mountains, No",
-    "videoId": "8_0GAZ5o_24"
-  },
-  {
-    "channel": "The Ambient Arc",
-    "endMs": 1434500,
-    "startMs": 1026099,
-    "theme": "NATURE,DRONE",
-    "title": "Serene River Journey though Majestic Mountains, No",
-    "videoId": "8_0GAZ5o_24"
-  },
-  {
-    "channel": "The Ambient Arc",
-    "endMs": 2864000,
-    "startMs": 1434500,
-    "theme": "SNOW_MOUNTAINS,DRONE",
-    "title": "Serene River Journey though Majestic Mountains, No",
-    "videoId": "8_0GAZ5o_24"
   },
   {
     "channel": "HAIMAZ",
@@ -840,7 +656,7 @@
     "videoId": "B-G-e-DDlwk"
   },
   {
-    "channel": "Gaëtan Piolot",
+    "channel": "Ga\u00ebtan Piolot",
     "endMs": 297000,
     "startMs": 5000,
     "theme": "NATURE,DRONE",
@@ -904,20 +720,12 @@
     "videoId": "C64IB36LzCQ"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 4362000,
     "startMs": 15000,
     "theme": "NATURE,DRONE",
     "title": "Grand Canyon from Above",
     "videoId": "CslwiU5Qazs"
-  },
-  {
-    "channel": "Ophidian",
-    "endMs": 349000,
-    "startMs": 5000,
-    "theme": "OCEAN_BEACH,DRONE",
-    "title": "12 km along Varna coast",
-    "videoId": "DXjB5JaQsQM"
   },
   {
     "channel": "Scott Aspinall",
@@ -976,36 +784,12 @@
     "videoId": "DcdPvASD-7Q"
   },
   {
-    "channel": "Across America",
-    "endMs": 1260000,
-    "startMs": 16000,
-    "theme": "OCEAN_BEACH,FOREST,NATURE,CITIES,DRONE",
-    "title": "Back to Summer: Waikiki, Hawaii - Tropical Beaches, Palm Trees & City Streets Drone",
-    "videoId": "Ec0FwOQxBvo"
-  },
-  {
     "channel": "Epic Destinations",
     "endMs": 553000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
-    "title": "Barcelona - The City You’ll Want to Explore",
+    "title": "Barcelona - The City You\u2019ll Want to Explore",
     "videoId": "Ee8wyq8C0K0"
-  },
-  {
-    "channel": "The Ambient Arc",
-    "endMs": 1160000,
-    "startMs": 5000,
-    "theme": "WEATHER,DRONE",
-    "title": "Epic Journey of Storm to Rainbow to Sunset , Multi-Scene with Wind",
-    "videoId": "EhZrM8wR2-I"
-  },
-  {
-    "channel": "The Ambient Arc",
-    "endMs": 2315000,
-    "startMs": 1160000,
-    "theme": "NATURE,WEATHER,DRONE",
-    "title": "Epic Journey of Storm to Rainbow to Sunset , Multi-Scene with Wind",
-    "videoId": "EhZrM8wR2-I"
   },
   {
     "channel": "Horizon Hover",
@@ -1096,7 +880,7 @@
     "videoId": "Jz1o6Dw6fgo"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 5305799,
     "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
@@ -1104,7 +888,7 @@
     "videoId": "KEQFROIGcmo"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 7426100,
     "startMs": 5305799,
     "theme": "OCEAN_BEACH,DRONE",
@@ -1112,7 +896,7 @@
     "videoId": "KEQFROIGcmo"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 9193000,
     "startMs": 7426100,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
@@ -1188,7 +972,7 @@
     "endMs": 1011349,
     "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "South Africa’s Wild Cape Coast",
+    "title": "South Africa\u2019s Wild Cape Coast",
     "videoId": "L73ASk7E4Ik"
   },
   {
@@ -1196,7 +980,7 @@
     "endMs": 3024050,
     "startMs": 1011349,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "South Africa’s Wild Cape Coast",
+    "title": "South Africa\u2019s Wild Cape Coast",
     "videoId": "L73ASk7E4Ik"
   },
   {
@@ -1204,7 +988,7 @@
     "endMs": 3695000,
     "startMs": 3024050,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "South Africa’s Wild Cape Coast",
+    "title": "South Africa\u2019s Wild Cape Coast",
     "videoId": "L73ASk7E4Ik"
   },
   {
@@ -1212,7 +996,7 @@
     "endMs": 4365950,
     "startMs": 3695000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "South Africa’s Wild Cape Coast",
+    "title": "South Africa\u2019s Wild Cape Coast",
     "videoId": "L73ASk7E4Ik"
   },
   {
@@ -1220,7 +1004,7 @@
     "endMs": 5707750,
     "startMs": 4365950,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "South Africa’s Wild Cape Coast",
+    "title": "South Africa\u2019s Wild Cape Coast",
     "videoId": "L73ASk7E4Ik"
   },
   {
@@ -1228,7 +1012,7 @@
     "endMs": 6378650,
     "startMs": 5707750,
     "theme": "CITIES,DRONE",
-    "title": "South Africa’s Wild Cape Coast",
+    "title": "South Africa\u2019s Wild Cape Coast",
     "videoId": "L73ASk7E4Ik"
   },
   {
@@ -1236,7 +1020,7 @@
     "endMs": 7385000,
     "startMs": 6378650,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "South Africa’s Wild Cape Coast",
+    "title": "South Africa\u2019s Wild Cape Coast",
     "videoId": "L73ASk7E4Ik"
   },
   {
@@ -1256,7 +1040,7 @@
     "videoId": "LKXmITF_vI4"
   },
   {
-    "channel": "Aerial Earth 🌎",
+    "channel": "Aerial Earth \ud83c\udf0e",
     "endMs": 8694000,
     "startMs": 5000,
     "theme": "NATURE,DRONE",
@@ -1268,7 +1052,7 @@
     "endMs": 3389500,
     "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Maui Drone - Hawaii’s Breathtaking Island Paradise",
+    "title": "Maui Drone - Hawaii\u2019s Breathtaking Island Paradise",
     "videoId": "Lqr79-ush2w"
   },
   {
@@ -1276,7 +1060,7 @@
     "endMs": 4356500,
     "startMs": 3389500,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Maui Drone - Hawaii’s Breathtaking Island Paradise",
+    "title": "Maui Drone - Hawaii\u2019s Breathtaking Island Paradise",
     "videoId": "Lqr79-ush2w"
   },
   {
@@ -1284,7 +1068,7 @@
     "endMs": 5323500,
     "startMs": 4356500,
     "theme": "CITIES,DRONE",
-    "title": "Maui Drone - Hawaii’s Breathtaking Island Paradise",
+    "title": "Maui Drone - Hawaii\u2019s Breathtaking Island Paradise",
     "videoId": "Lqr79-ush2w"
   },
   {
@@ -1292,7 +1076,7 @@
     "endMs": 11125500,
     "startMs": 5323500,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Maui Drone - Hawaii’s Breathtaking Island Paradise",
+    "title": "Maui Drone - Hawaii\u2019s Breathtaking Island Paradise",
     "videoId": "Lqr79-ush2w"
   },
   {
@@ -1300,7 +1084,7 @@
     "endMs": 12576000,
     "startMs": 11125500,
     "theme": "CITIES,DRONE",
-    "title": "Maui Drone - Hawaii’s Breathtaking Island Paradise",
+    "title": "Maui Drone - Hawaii\u2019s Breathtaking Island Paradise",
     "videoId": "Lqr79-ush2w"
   },
   {
@@ -1390,14 +1174,6 @@
     "theme": "SNOW_MOUNTAINS,FOREST,NATURE,WEATHER,DRONE",
     "title": "Best Timelapse Videos",
     "videoId": "NonduUej6g4"
-  },
-  {
-    "channel": "Ophidian",
-    "endMs": 314000,
-    "startMs": 5000,
-    "theme": "OCEAN_BEACH,WEATHER,DRONE",
-    "title": "Fig Tree Bay by drone",
-    "videoId": "O3uuuSakQ8I"
   },
   {
     "channel": "Relax Vista Nature",
@@ -1564,7 +1340,7 @@
     "endMs": 5330299,
     "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Navagio - Greece’s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
+    "title": "Navagio - Greece\u2019s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
     "videoId": "R7aI9GcAhJI"
   },
   {
@@ -1572,7 +1348,7 @@
     "endMs": 9203200,
     "startMs": 5330299,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Navagio - Greece’s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
+    "title": "Navagio - Greece\u2019s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
     "videoId": "R7aI9GcAhJI"
   },
   {
@@ -1580,7 +1356,7 @@
     "endMs": 11139650,
     "startMs": 9203200,
     "theme": "CITIES,DRONE",
-    "title": "Navagio - Greece’s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
+    "title": "Navagio - Greece\u2019s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
     "videoId": "R7aI9GcAhJI"
   },
   {
@@ -1588,7 +1364,7 @@
     "endMs": 12592000,
     "startMs": 11139650,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Navagio - Greece’s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
+    "title": "Navagio - Greece\u2019s Hidden Blue Paradise, Dramatic Cliffs & Mediterranean",
     "videoId": "R7aI9GcAhJI"
   },
   {
@@ -1704,7 +1480,7 @@
     "videoId": "StlBt89-NHI"
   },
   {
-    "channel": "Explorer’s World Unveiled",
+    "channel": "Explorer\u2019s World Unveiled",
     "endMs": 454000,
     "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
@@ -1776,7 +1552,7 @@
     "videoId": "U4TKO-nNELI"
   },
   {
-    "channel": "Gaëtan Piolot",
+    "channel": "Ga\u00ebtan Piolot",
     "endMs": 250000,
     "startMs": 5000,
     "theme": "NATURE,DRONE",
@@ -1816,14 +1592,6 @@
     "videoId": "UavAPFZtJIo"
   },
   {
-    "channel": "Discover Earth 4K",
-    "endMs": 916000,
-    "startMs": 5000,
-    "theme": "NATURE,DRONE",
-    "title": "Japan Drone - Journey Through the Land of Timeless Beauty",
-    "videoId": "UjILW23v_jI"
-  },
-  {
     "channel": "8K Clarity",
     "endMs": 620000,
     "startMs": 7000,
@@ -1840,7 +1608,7 @@
     "videoId": "Uw6QXgl3J_w"
   },
   {
-    "channel": "Gaëtan Piolot",
+    "channel": "Ga\u00ebtan Piolot",
     "endMs": 207000,
     "startMs": 6000,
     "theme": "SNOW_MOUNTAINS,DRONE",
@@ -1926,14 +1694,6 @@
     "theme": "OCEAN_BEACH,NATURE,CITIES,DRONE",
     "title": "Jordan Drone - The Most Beautiful Places in Jordan from Above",
     "videoId": "WK_j69hLR08"
-  },
-  {
-    "channel": "The Ambient Arc",
-    "endMs": 1875000,
-    "startMs": 5000,
-    "theme": "SNOW_MOUNTAINS,FOREST,NATURE,WEATHER,DRONE",
-    "title": "Stirring Blend of Nature and , Mountain Pass and into the Valley Multi-Scene",
-    "videoId": "WjM3uUPFQNM"
   },
   {
     "channel": "8K Clarity",
@@ -2164,7 +1924,7 @@
     "endMs": 8647050,
     "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Maya Bay Drone - Thailand’s Turquoise Paradise",
+    "title": "Maya Bay Drone - Thailand\u2019s Turquoise Paradise",
     "videoId": "_ETzVrtbsWU"
   },
   {
@@ -2172,7 +1932,7 @@
     "endMs": 9556750,
     "startMs": 8647050,
     "theme": "NATURE,DRONE",
-    "title": "Maya Bay Drone - Thailand’s Turquoise Paradise",
+    "title": "Maya Bay Drone - Thailand\u2019s Turquoise Paradise",
     "videoId": "_ETzVrtbsWU"
   },
   {
@@ -2180,7 +1940,7 @@
     "endMs": 11831000,
     "startMs": 9556750,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Maya Bay Drone - Thailand’s Turquoise Paradise",
+    "title": "Maya Bay Drone - Thailand\u2019s Turquoise Paradise",
     "videoId": "_ETzVrtbsWU"
   },
   {
@@ -2308,11 +2068,11 @@
     "endMs": 570000,
     "startMs": 7000,
     "theme": "NATURE,CITIES,DRONE",
-    "title": "The Magic of Tuscany - Italy’s Most Scenic Landscapes",
+    "title": "The Magic of Tuscany - Italy\u2019s Most Scenic Landscapes",
     "videoId": "cVb9ERon-lo"
   },
   {
-    "channel": "Gaëtan Piolot",
+    "channel": "Ga\u00ebtan Piolot",
     "endMs": 328000,
     "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
@@ -2374,22 +2134,6 @@
     "theme": "NATURE,CITIES,DRONE",
     "title": "Chicago - The Most Beautiful Views of Chicago from Above",
     "videoId": "fMCoZqc2Ba0"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 9241000,
-    "startMs": 5000,
-    "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
-    "title": "Winter in Finland A Fairytale Journey Through the Frozen Wonders of Lapland",
-    "videoId": "fm2-3NLv1tU"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 11440000,
-    "startMs": 9241000,
-    "theme": "SNOW_MOUNTAINS,CITIES,DRONE",
-    "title": "Winter in Finland A Fairytale Journey Through the Frozen Wonders of Lapland",
-    "videoId": "fm2-3NLv1tU"
   },
   {
     "channel": "Earth Relaxation",
@@ -2534,14 +2278,6 @@
     "theme": "OCEAN_BEACH,NATURE,CITIES,DRONE",
     "title": "Porto from Above - Stunning Drone Views",
     "videoId": "iDHsS6yvi-8"
-  },
-  {
-    "channel": "Discover Earth 4K",
-    "endMs": 892000,
-    "startMs": 5000,
-    "theme": "FOREST,DRONE",
-    "title": "The Most BREATHTAKING Fall Colors You'll Ever See - Autumn",
-    "videoId": "ihT9wUzMBd4"
   },
   {
     "channel": "Omar",
@@ -2712,14 +2448,6 @@
     "videoId": "nei_CiFJmN8"
   },
   {
-    "channel": "Discover Earth 4K",
-    "endMs": 994000,
-    "startMs": 5000,
-    "theme": "NATURE,DRONE",
-    "title": "Utah Drone - The Wild Beauty of Red Rock Country",
-    "videoId": "noQBaRId5SE"
-  },
-  {
     "channel": "8K Earth",
     "endMs": 975500,
     "startMs": 5000,
@@ -2884,7 +2612,7 @@
     "endMs": 2998000,
     "startMs": 5000,
     "theme": "CITIES,DRONE",
-    "title": "Megacities of the World - The World’s Greatest Cities From Above",
+    "title": "Megacities of the World - The World\u2019s Greatest Cities From Above",
     "videoId": "p0jCoa1a1f4"
   },
   {
@@ -3136,14 +2864,6 @@
     "videoId": "uJGoSBMYUgQ"
   },
   {
-    "channel": "Wonder Nature 4K",
-    "endMs": 11703000,
-    "startMs": 5000,
-    "theme": "SNOW_MOUNTAINS,DRONE",
-    "title": "Winter in Slovakia Europe's Hidden Winter Paradise - A Cinematic Journey Through Snow",
-    "videoId": "vVA56Xea6do"
-  },
-  {
     "channel": "8K Clarity",
     "endMs": 599000,
     "startMs": 5000,
@@ -3164,7 +2884,7 @@
     "endMs": 4226000,
     "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Navagio Beach - Greece’s Iconic Shipwreck Cove, Turquoise Waters & Escape",
+    "title": "Navagio Beach - Greece\u2019s Iconic Shipwreck Cove, Turquoise Waters & Escape",
     "videoId": "w3tUpyuuTYA"
   },
   {
@@ -3172,7 +2892,7 @@
     "endMs": 7040000,
     "startMs": 4226000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Navagio Beach - Greece’s Iconic Shipwreck Cove, Turquoise Waters & Escape",
+    "title": "Navagio Beach - Greece\u2019s Iconic Shipwreck Cove, Turquoise Waters & Escape",
     "videoId": "w3tUpyuuTYA"
   },
   {
@@ -3180,7 +2900,7 @@
     "endMs": 12199000,
     "startMs": 7040000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Navagio Beach - Greece’s Iconic Shipwreck Cove, Turquoise Waters & Escape",
+    "title": "Navagio Beach - Greece\u2019s Iconic Shipwreck Cove, Turquoise Waters & Escape",
     "videoId": "w3tUpyuuTYA"
   },
   {
@@ -3244,72 +2964,8 @@
     "endMs": 910000,
     "startMs": 6000,
     "theme": "OCEAN_BEACH,NATURE,CITIES,DRONE",
-    "title": "Braga from Above - Vistas Incríveis de Drone em",
+    "title": "Braga from Above - Vistas Incr\u00edveis de Drone em",
     "videoId": "xvmXZIB_1sQ"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 1494850,
-    "startMs": 5000,
-    "theme": "SNOW_MOUNTAINS,CITIES,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 2488100,
-    "startMs": 1494850,
-    "theme": "SNOW_MOUNTAINS,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 4474550,
-    "startMs": 2488100,
-    "theme": "SNOW_MOUNTAINS,NATURE,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 5467799,
-    "startMs": 4474550,
-    "theme": "SNOW_MOUNTAINS,FOREST,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 7454200,
-    "startMs": 5467799,
-    "theme": "SNOW_MOUNTAINS,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 8447450,
-    "startMs": 7454200,
-    "theme": "SNOW_MOUNTAINS,NATURE,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 11427150,
-    "startMs": 8447450,
-    "theme": "SNOW_MOUNTAINS,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
-  },
-  {
-    "channel": "Wonder Nature 4K",
-    "endMs": 12917000,
-    "startMs": 11427150,
-    "theme": "SNOW_MOUNTAINS,NATURE,WEATHER,DRONE",
-    "title": "Alaska Winter Majestic Snowy Mountains, Frozen Lakes & Northern Lights",
-    "videoId": "y3NCUmcMguc"
   },
   {
     "channel": "Frontiero Sphere",
@@ -3396,7 +3052,7 @@
     "endMs": 11700000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Koh Samui Drone - Thailand’s Turquoise Island Paradise",
+    "title": "Koh Samui Drone - Thailand\u2019s Turquoise Island Paradise",
     "videoId": "9hPHiNv3fIQ"
   },
   {
@@ -3404,7 +3060,7 @@
     "endMs": 12065000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH",
-    "title": "Phi Phi Islands - Thailand’s Turquoise Waters",
+    "title": "Phi Phi Islands - Thailand\u2019s Turquoise Waters",
     "videoId": "jZK1Ie3zcaU"
   },
   {
@@ -3528,7 +3184,7 @@
     "videoId": "RqtNSGAV2xM"
   },
   {
-    "channel": "Gaëtan Piolot",
+    "channel": "Ga\u00ebtan Piolot",
     "endMs": 271000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
@@ -3876,7 +3532,7 @@
     "endMs": 12104000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH",
-    "title": "Mykonos - Greece’s Iconic Aegean Island, Blue Waters",
+    "title": "Mykonos - Greece\u2019s Iconic Aegean Island, Blue Waters",
     "videoId": "EKrliyKHyUU"
   },
   {
@@ -4132,7 +3788,7 @@
     "endMs": 22324000,
     "startMs": 15000,
     "theme": "NATURE,ANIMALS",
-    "title": "The Wild World in : of Africa’s Predators and Giants",
+    "title": "The Wild World in : of Africa\u2019s Predators and Giants",
     "videoId": "4f2tFQIlbKY"
   },
   {
@@ -4332,7 +3988,7 @@
     "endMs": 2430000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Barcelona - Sagrada Família, Park Güell & The Ultimate Mediterranean Escape",
+    "title": "Barcelona - Sagrada Fam\u00edlia, Park G\u00fcell & The Ultimate Mediterranean Escape",
     "videoId": "NfP5aRpvf3w"
   },
   {
@@ -4340,7 +3996,7 @@
     "endMs": 4362000,
     "startMs": 2430000,
     "theme": "CITIES,DRONE",
-    "title": "Barcelona - Sagrada Família, Park Güell & The Ultimate Mediterranean Escape",
+    "title": "Barcelona - Sagrada Fam\u00edlia, Park G\u00fcell & The Ultimate Mediterranean Escape",
     "videoId": "NfP5aRpvf3w"
   },
   {
@@ -4348,7 +4004,7 @@
     "endMs": 6294000,
     "startMs": 4362000,
     "theme": "NATURE,DRONE",
-    "title": "Barcelona - Sagrada Família, Park Güell & The Ultimate Mediterranean Escape",
+    "title": "Barcelona - Sagrada Fam\u00edlia, Park G\u00fcell & The Ultimate Mediterranean Escape",
     "videoId": "NfP5aRpvf3w"
   },
   {
@@ -4356,7 +4012,7 @@
     "endMs": 12573000,
     "startMs": 6294000,
     "theme": "CITIES,DRONE",
-    "title": "Barcelona - Sagrada Família, Park Güell & The Ultimate Mediterranean Escape",
+    "title": "Barcelona - Sagrada Fam\u00edlia, Park G\u00fcell & The Ultimate Mediterranean Escape",
     "videoId": "NfP5aRpvf3w"
   },
   {
@@ -5124,7 +4780,7 @@
     "endMs": 3362050,
     "startMs": 15000,
     "theme": "OCEAN_BEACH",
-    "title": "Koh Phangan - Thailand’s Stunning Beaches, Jungles",
+    "title": "Koh Phangan - Thailand\u2019s Stunning Beaches, Jungles",
     "videoId": "nCpeB6x8ua0"
   },
   {
@@ -5132,7 +4788,7 @@
     "endMs": 11012550,
     "startMs": 3362050,
     "theme": "OCEAN_BEACH,NATURE",
-    "title": "Koh Phangan - Thailand’s Stunning Beaches, Jungles",
+    "title": "Koh Phangan - Thailand\u2019s Stunning Beaches, Jungles",
     "videoId": "nCpeB6x8ua0"
   },
   {
@@ -5140,7 +4796,7 @@
     "endMs": 12447000,
     "startMs": 11012550,
     "theme": "OCEAN_BEACH",
-    "title": "Koh Phangan - Thailand’s Stunning Beaches, Jungles",
+    "title": "Koh Phangan - Thailand\u2019s Stunning Beaches, Jungles",
     "videoId": "nCpeB6x8ua0"
   },
   {
@@ -5252,7 +4908,7 @@
     "endMs": 12089000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH",
-    "title": "Cabo San Lucas - Golden Beaches, Turquoise Waters & Mexico’s Coastal Paradise",
+    "title": "Cabo San Lucas - Golden Beaches, Turquoise Waters & Mexico\u2019s Coastal Paradise",
     "videoId": "oswTRFvfszM"
   },
   {
@@ -5516,7 +5172,7 @@
     "endMs": 12457000,
     "startMs": 15000,
     "theme": "NATURE,CITIES",
-    "title": "NORWAY ɴ - Norway's Most Beautiful Fjords, Red Fishing Villages & Majestic Waterfalls",
+    "title": "NORWAY \u0274 - Norway's Most Beautiful Fjords, Red Fishing Villages & Majestic Waterfalls",
     "videoId": "CNVN_9lbcRI"
   },
   {
@@ -5808,11 +5464,11 @@
     "videoId": "s_j6OhhjWqM"
   },
   {
-    "channel": "Petr Podroužek",
+    "channel": "Petr Podrou\u017eek",
     "endMs": 286000,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Brúarfoss Waterfall, Iceland - Cinematic Nature",
+    "title": "Br\u00faarfoss Waterfall, Iceland - Cinematic Nature",
     "videoId": "HN0FhxPxH2Y"
   },
   {
@@ -5872,7 +5528,7 @@
     "videoId": "h4BP-rd2tzU"
   },
   {
-    "channel": "Petr Podroužek",
+    "channel": "Petr Podrou\u017eek",
     "endMs": 226000,
     "startMs": 15000,
     "theme": "NATURE",
@@ -5976,11 +5632,11 @@
     "videoId": "Xjkwwm148sg"
   },
   {
-    "channel": "Petr Podroužek",
+    "channel": "Petr Podrou\u017eek",
     "endMs": 198000,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
-    "title": "Iceland From Above - The Magical Sigöldufoss Waterfall ( Drone)",
+    "title": "Iceland From Above - The Magical Sig\u00f6ldufoss Waterfall ( Drone)",
     "videoId": "C7rnVIwqLSw"
   },
   {
@@ -6196,7 +5852,7 @@
     "endMs": 1220000,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Winter Japan Snowy Landscapes, Frozen Lakes, and Japan’s Winter Wonderland",
+    "title": "Winter Japan Snowy Landscapes, Frozen Lakes, and Japan\u2019s Winter Wonderland",
     "videoId": "qgJzMCrGcNo"
   },
   {
@@ -6388,7 +6044,7 @@
     "endMs": 770350,
     "startMs": 15000,
     "theme": "WEATHER,DRONE",
-    "title": "India’s Hidden Beauty: Breathtaking Aerial",
+    "title": "India\u2019s Hidden Beauty: Breathtaking Aerial",
     "videoId": "psb96KnGnac"
   },
   {
@@ -6396,7 +6052,7 @@
     "endMs": 1273900,
     "startMs": 770350,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "India’s Hidden Beauty: Breathtaking Aerial",
+    "title": "India\u2019s Hidden Beauty: Breathtaking Aerial",
     "videoId": "psb96KnGnac"
   },
   {
@@ -6404,7 +6060,7 @@
     "endMs": 1777500,
     "startMs": 1273900,
     "theme": "CITIES,DRONE",
-    "title": "India’s Hidden Beauty: Breathtaking Aerial",
+    "title": "India\u2019s Hidden Beauty: Breathtaking Aerial",
     "videoId": "psb96KnGnac"
   },
   {
@@ -6412,7 +6068,7 @@
     "endMs": 2281100,
     "startMs": 1777500,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "India’s Hidden Beauty: Breathtaking Aerial",
+    "title": "India\u2019s Hidden Beauty: Breathtaking Aerial",
     "videoId": "psb96KnGnac"
   },
   {
@@ -6420,7 +6076,7 @@
     "endMs": 2784650,
     "startMs": 2281100,
     "theme": "NATURE,DRONE",
-    "title": "India’s Hidden Beauty: Breathtaking Aerial",
+    "title": "India\u2019s Hidden Beauty: Breathtaking Aerial",
     "videoId": "psb96KnGnac"
   },
   {
@@ -6428,7 +6084,7 @@
     "endMs": 3540000,
     "startMs": 2784650,
     "theme": "CITIES,DRONE",
-    "title": "India’s Hidden Beauty: Breathtaking Aerial",
+    "title": "India\u2019s Hidden Beauty: Breathtaking Aerial",
     "videoId": "psb96KnGnac"
   },
   {
@@ -6436,7 +6092,7 @@
     "endMs": 3495050,
     "startMs": 15000,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Flying Over Croatia’s Breathtaking Landscapes",
+    "title": "Flying Over Croatia\u2019s Breathtaking Landscapes",
     "videoId": "TXtL1nbShJ8"
   },
   {
@@ -6444,7 +6100,7 @@
     "endMs": 4489350,
     "startMs": 3495050,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Flying Over Croatia’s Breathtaking Landscapes",
+    "title": "Flying Over Croatia\u2019s Breathtaking Landscapes",
     "videoId": "TXtL1nbShJ8"
   },
   {
@@ -6452,7 +6108,7 @@
     "endMs": 10455250,
     "startMs": 4489350,
     "theme": "OCEAN_BEACH,DRONE",
-    "title": "Flying Over Croatia’s Breathtaking Landscapes",
+    "title": "Flying Over Croatia\u2019s Breathtaking Landscapes",
     "videoId": "TXtL1nbShJ8"
   },
   {
@@ -6460,7 +6116,7 @@
     "endMs": 12941000,
     "startMs": 10455250,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Flying Over Croatia’s Breathtaking Landscapes",
+    "title": "Flying Over Croatia\u2019s Breathtaking Landscapes",
     "videoId": "TXtL1nbShJ8"
   },
   {
@@ -6564,7 +6220,7 @@
     "endMs": 12743000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH",
-    "title": "Tuamotu - Turquoise Lagoons, Coral Atolls & French Polynesia’s Tropical Paradise",
+    "title": "Tuamotu - Turquoise Lagoons, Coral Atolls & French Polynesia\u2019s Tropical Paradise",
     "videoId": "Q1P5CmTeCuk"
   },
   {
@@ -6660,7 +6316,7 @@
     "endMs": 10955900,
     "startMs": 15000,
     "theme": "NATURE",
-    "title": "Lugano ʜ - Lake Lugano Majesty, Pastel Old Town & Palm-Lined Promenades",
+    "title": "Lugano \u029c - Lake Lugano Majesty, Pastel Old Town & Palm-Lined Promenades",
     "videoId": "ue4hVDQrXeA"
   },
   {
@@ -6668,7 +6324,7 @@
     "endMs": 12383000,
     "startMs": 10955900,
     "theme": "SNOW_MOUNTAINS",
-    "title": "Lugano ʜ - Lake Lugano Majesty, Pastel Old Town & Palm-Lined Promenades",
+    "title": "Lugano \u029c - Lake Lugano Majesty, Pastel Old Town & Palm-Lined Promenades",
     "videoId": "ue4hVDQrXeA"
   },
   {
@@ -6676,7 +6332,7 @@
     "endMs": 1478100,
     "startMs": 15000,
     "theme": "FOREST",
-    "title": "Bavaria - Germany’s Fairytale Paradise in Autumn",
+    "title": "Bavaria - Germany\u2019s Fairytale Paradise in Autumn",
     "videoId": "Fvsv0IRNNgo"
   },
   {
@@ -6684,7 +6340,7 @@
     "endMs": 2453500,
     "startMs": 1478100,
     "theme": "SNOW_MOUNTAINS",
-    "title": "Bavaria - Germany’s Fairytale Paradise in Autumn",
+    "title": "Bavaria - Germany\u2019s Fairytale Paradise in Autumn",
     "videoId": "Fvsv0IRNNgo"
   },
   {
@@ -6692,7 +6348,7 @@
     "endMs": 12695000,
     "startMs": 2453500,
     "theme": "NATURE",
-    "title": "Bavaria - Germany’s Fairytale Paradise in Autumn",
+    "title": "Bavaria - Germany\u2019s Fairytale Paradise in Autumn",
     "videoId": "Fvsv0IRNNgo"
   },
   {
@@ -6972,7 +6628,7 @@
     "endMs": 298000,
     "startMs": 15000,
     "theme": "NATURE",
-    "title": "Dubaï (& Abu Dhabi) Timelapse",
+    "title": "Duba\u00ef (& Abu Dhabi) Timelapse",
     "videoId": "jEF_0k2Vul8"
   },
   {
@@ -7044,7 +6700,7 @@
     "endMs": 283000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,DRONE",
-    "title": "Steaming Lava Fields of Sundhnúkur near Blue Lagoon, Iceland - Cinematic Ambient Drone Flight",
+    "title": "Steaming Lava Fields of Sundhn\u00fakur near Blue Lagoon, Iceland - Cinematic Ambient Drone Flight",
     "videoId": "wxGRLzKSaDA"
   },
   {
@@ -7180,7 +6836,7 @@
     "endMs": 837000,
     "startMs": 15000,
     "theme": "NATURE,DRONE",
-    "title": "KAŞ, TURKEY by Drone. TEXAGONIA",
+    "title": "KA\u015e, TURKEY by Drone. TEXAGONIA",
     "videoId": "wKe5fx19F7s"
   },
   {
@@ -7576,54 +7232,6 @@
     "videoId": "Vy8eqjl8ukc"
   },
   {
-    "channel": "8K Scenic World",
-    "endMs": 228000,
-    "startMs": 15000,
-    "theme": "NATURE",
-    "title": "Fire Salamander - Creature Features",
-    "videoId": "FGfmKQH3eCM"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 4389500,
-    "startMs": 15000,
-    "theme": "NATURE,DRONE",
-    "title": "Cinematic Landscapes - Drone Aerial FPV",
-    "videoId": "wjasRs0Xsdg"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 5399000,
-    "startMs": 4389500,
-    "theme": "OCEAN_BEACH,DRONE",
-    "title": "Cinematic Landscapes - Drone Aerial FPV",
-    "videoId": "wjasRs0Xsdg"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 1302500,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH",
-    "title": "Cities of the World",
-    "videoId": "O8VbaFKkFrs"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 2332500,
-    "startMs": 1302500,
-    "theme": "NATURE",
-    "title": "Cities of the World",
-    "videoId": "O8VbaFKkFrs"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 3620000,
-    "startMs": 2332500,
-    "theme": "CITIES",
-    "title": "Cities of the World",
-    "videoId": "O8VbaFKkFrs"
-  },
-  {
     "channel": "Cat Trumpet",
     "endMs": 10788000,
     "startMs": 15000,
@@ -7638,22 +7246,6 @@
     "theme": "OCEAN_BEACH,ANIMALS",
     "title": "Giant Sea Turtles Amazing Coral Reef Fish & Stunning Ocean Life",
     "videoId": "M4frkeCrCVo"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 5389000,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH,NATURE",
-    "title": "Underwater Relaxation - Scenic Nature",
-    "videoId": "DJwsB9QB7P8"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 195000,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS,ANIMALS",
-    "title": "Polar Bear - Apex Predator of the Arctic",
-    "videoId": "_9_5XFBLGE8"
   },
   {
     "channel": "Cat Trumpet",
@@ -7678,22 +7270,6 @@
     "theme": "OCEAN_BEACH",
     "title": "Most Amazing Places on Earth - Nature & World Wonders",
     "videoId": "00WX6ZnOv2k"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 1301100,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH",
-    "title": "Yellowstone Relaxation - Scenic Nature",
-    "videoId": "K8JvsWfXSNc"
-  },
-  {
-    "channel": "8K Scenic World",
-    "endMs": 3616000,
-    "startMs": 1301100,
-    "theme": "NATURE",
-    "title": "Yellowstone Relaxation - Scenic Nature",
-    "videoId": "K8JvsWfXSNc"
   },
   {
     "channel": "SafarisQuest",
@@ -7740,7 +7316,7 @@
     "endMs": 4517000,
     "startMs": 15000,
     "theme": "OCEAN_BEACH",
-    "title": "Scenic Coastlines - World’s Most Stunning Coastlines - Mediterranean, Indonesia, Pacific, etc",
+    "title": "Scenic Coastlines - World\u2019s Most Stunning Coastlines - Mediterranean, Indonesia, Pacific, etc",
     "videoId": "PNoULkpPk4g"
   },
   {
@@ -7924,7 +7500,7 @@
     "endMs": 627000,
     "startMs": 15000,
     "theme": "NATURE",
-    "title": "Snake Compilation That’ll Leave You Mesmerized - Jaw Dropping Snakes",
+    "title": "Snake Compilation That\u2019ll Leave You Mesmerized - Jaw Dropping Snakes",
     "videoId": "edBm8WJ5Xqk"
   },
   {
@@ -8212,7 +7788,7 @@
     "endMs": 3509050,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS",
-    "title": "Tromsø Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
+    "title": "Troms\u00f8 Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
     "videoId": "YBAWVp0H4q8"
   },
   {
@@ -8220,7 +7796,7 @@
     "endMs": 4507350,
     "startMs": 3509050,
     "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Tromsø Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
+    "title": "Troms\u00f8 Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
     "videoId": "YBAWVp0H4q8"
   },
   {
@@ -8228,7 +7804,7 @@
     "endMs": 5505650,
     "startMs": 4507350,
     "theme": "SNOW_MOUNTAINS",
-    "title": "Tromsø Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
+    "title": "Troms\u00f8 Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
     "videoId": "YBAWVp0H4q8"
   },
   {
@@ -8236,7 +7812,7 @@
     "endMs": 6504000,
     "startMs": 5505650,
     "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Tromsø Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
+    "title": "Troms\u00f8 Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
     "videoId": "YBAWVp0H4q8"
   },
   {
@@ -8244,7 +7820,7 @@
     "endMs": 11495550,
     "startMs": 6504000,
     "theme": "SNOW_MOUNTAINS",
-    "title": "Tromsø Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
+    "title": "Troms\u00f8 Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
     "videoId": "YBAWVp0H4q8"
   },
   {
@@ -8252,7 +7828,7 @@
     "endMs": 12993000,
     "startMs": 11495550,
     "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Tromsø Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
+    "title": "Troms\u00f8 Winter Follow the Husky Trail Into Norway's Frozen Wonderland",
     "videoId": "YBAWVp0H4q8"
   },
   {
@@ -8532,7 +8108,7 @@
     "endMs": 436000,
     "startMs": 15000,
     "theme": "SNOW_MOUNTAINS,DRONE",
-    "title": "BEAUTIFUL NORTHERN NORWAY (Senja / Troms / Vesterålen / Arctic Circle) AERIAL DRONE + FPV",
+    "title": "BEAUTIFUL NORTHERN NORWAY (Senja / Troms / Vester\u00e5len / Arctic Circle) AERIAL DRONE + FPV",
     "videoId": "EYJEguFZ0BA"
   },
   {
