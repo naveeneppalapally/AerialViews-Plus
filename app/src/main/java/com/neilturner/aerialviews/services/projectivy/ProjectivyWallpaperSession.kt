@@ -1358,12 +1358,12 @@ internal class ProjectivyWallpaperSession private constructor(
         private const val KEY_PROJECTIVY_SERVED_WALLPAPER_HISTORY_VERSION = "projectivy_served_wallpaper_history_version"
         private const val KEY_PROJECTIVY_SERVED_ROTATION_CURSOR = "projectivy_served_rotation_cursor"
         private const val MAX_SERVED_WALLPAPER_HISTORY = 1_000
-        private const val MAX_SERVED_CREATOR_HISTORY = 12
-        private const val MAX_SERVED_THEME_HISTORY = 4
+        private const val MAX_SERVED_CREATOR_HISTORY = 32
+        private const val MAX_SERVED_THEME_HISTORY = 8
         private const val SERVED_WALLPAPER_SEPARATOR = "|"
         private const val PROJECTIVY_SERVED_WALLPAPER_HISTORY_VERSION = 3
         private const val PLAYBACK_RECORD_COOLDOWN_MS = 2_000L
-        private const val PROJECTIVY_WALLPAPER_LIMIT = 80
+        private const val PROJECTIVY_WALLPAPER_LIMIT = 120
         private const val PROJECTIVY_SYNC_RESOLVE_ATTEMPTS = 6
         private const val PROJECTIVY_BACKGROUND_PREWARM_COUNT = 6
         private const val PROJECTIVY_BATCH_MAX_SIZE = ProjectivyWallpaperPlanner.DEFAULT_BATCH_SIZE

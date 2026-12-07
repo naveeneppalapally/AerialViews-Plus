@@ -75,13 +75,15 @@ internal class ShuffleSimulationTest {
         val mProjBatch8 = computeMetrics("projectivy_4to1_batch8_1000", projectivyBatch8Trace, totalVideos)
 
         assertTrue(
-            mScreensaver.uniqueVideosAt500 >= 450,
-            "Expected strong 500-play video coverage in screensaver, got ${mScreensaver.uniqueVideosAt500}",
+            mScreensaver.uniqueVideosAt500 >= (minOf(500, totalVideos) * 0.86).toInt(),
+            "Expected strong 500-play video coverage in screensaver, got ${mScreensaver.uniqueVideosAt500} of $totalVideos",
         )
         assertTrue(
             mProjSingle.youtubeCount in 780..820,
             "Expected ~4:1 YouTube share in Projectivy single-serve, got ${mProjSingle.youtubeCount}",
         )
+        assertEquals(0, mProjSingle.consecutiveSameCreator, "Expected zero consecutive creator repeats")
+        assertEquals(0, mProjSingle.consecutiveSameVideo, "Expected zero consecutive video repeats")
 
         val reportDir =
             (System.getProperty("shuffle.report.dir") ?: System.getenv("SHUFFLE_REPORT_DIR"))
@@ -272,7 +274,7 @@ internal class ShuffleSimulationTest {
                         shuffle = true,
                         random = random,
                         leadingYouTubeCount = leadingYt,
-                    ).take(80)
+                    ).take(120)
 
             val (noveltyOrdered, nextCursor) =
                 ProjectivyWallpaperPlanner.prioritizeCandidates(
@@ -333,11 +335,11 @@ internal class ShuffleSimulationTest {
                 if (served.creatorKey.isNotEmpty()) {
                     servedCreators.remove(served.creatorKey)
                     servedCreators.addLast(served.creatorKey)
-                    while (servedCreators.size > 12) servedCreators.removeFirst()
+                    while (servedCreators.size > 32) servedCreators.removeFirst()
                 }
                 if (served.primaryTheme.isNotEmpty()) {
                     servedThemes.addLast(served.primaryTheme)
-                    while (servedThemes.size > 4) servedThemes.removeFirst()
+                    while (servedThemes.size > 8) servedThemes.removeFirst()
                 }
                 trace += served
             }

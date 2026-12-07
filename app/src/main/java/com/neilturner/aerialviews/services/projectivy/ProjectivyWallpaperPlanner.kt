@@ -503,12 +503,14 @@ internal object ProjectivyWallpaperPlanner {
         return mixed
     }
 
-    private const val MAX_DIVERSITY_REORDER_ITEMS = 24
-    private const val MAX_CREATOR_COOLDOWN_WINDOW = 6
+    private const val MAX_DIVERSITY_REORDER_ITEMS = 120
+    private const val MAX_CREATOR_COOLDOWN_WINDOW = 28
+    private const val MAX_THEME_COOLDOWN_WINDOW = 5
 
     /**
-     * Reorders at most the leading unseen (or all-seen) candidates so consecutive Projectivy
-     * serves avoid repeating the same video ID, recent channels/creators, or previous primary theme.
+     * Reorders leading candidates so consecutive Projectivy serves avoid repeating
+     * the same video ID, recent channels/creators, high-frequency mega-channels, or
+     * clumping the same primary theme late in a pool cycle.
      */
     fun <T> applyRecentDiversity(
         candidates: List<T>,
@@ -523,15 +525,8 @@ internal object ProjectivyWallpaperPlanner {
         if (candidates.size <= 1) {
             return candidates
         }
-        val firstSeenIndex = candidates.indexOfFirst(isSeen)
-        val tierSize =
-            when {
-                firstSeenIndex < 0 -> candidates.size
-                firstSeenIndex > 1 -> firstSeenIndex
-                else -> candidates.size
-            }
-        val tier = candidates.subList(0, tierSize).toMutableList()
-        val tail = candidates.subList(tierSize, candidates.size)
+        val tier = candidates.toMutableList()
+        val tail = emptyList<T>()
 
         var prevVideoId = lastServedVideoId?.trim()?.takeIf(String::isNotBlank)
         val recentVideos = ArrayDeque<String>(MAX_CREATOR_COOLDOWN_WINDOW)
@@ -552,37 +547,64 @@ internal object ProjectivyWallpaperPlanner {
             .toList()
             .takeLast(MAX_CREATOR_COOLDOWN_WINDOW)
             .forEach(creatorWindow::addLast)
-        var prevTheme =
-            recentPrimaryThemes
-                .lastOrNull()
-                ?.trim()
-                ?.uppercase()
-                .orEmpty()
+        val themeWindow = ArrayDeque<String>(MAX_THEME_COOLDOWN_WINDOW)
+        recentPrimaryThemes
+            .asSequence()
+            .map { it.trim().uppercase() }
+            .filter(String::isNotEmpty)
+            .toList()
+            .takeLast(MAX_THEME_COOLDOWN_WINDOW)
+            .forEach(themeWindow::addLast)
+        var prevTheme = themeWindow.lastOrNull().orEmpty()
         var prev2Theme =
             recentPrimaryThemes
                 .getOrNull(recentPrimaryThemes.lastIndex - 1)
                 ?.trim()
                 ?.uppercase()
                 .orEmpty()
+        val creatorCounts = HashMap<String, Int>()
+        val themeCounts = HashMap<String, Int>()
 
         val pickCount = minOf(tier.size, MAX_DIVERSITY_REORDER_ITEMS)
         val reordered = ArrayList<T>(candidates.size)
         repeat(pickCount) {
             var bestIdx = 0
             var bestPenalty = Int.MAX_VALUE
-            val scanLimit = minOf(tier.size, 80)
+            val scanLimit = minOf(tier.size, 300)
             for (i in 0 until scanLimit) {
                 val item = tier[i]
                 val vid = videoIdSelector(item)?.trim()?.takeIf(String::isNotBlank)
                 val creator = creatorSelector(item).trim().lowercase()
                 val theme = primaryThemeSelector(item).trim().uppercase()
                 var penalty = 0
-                if (vid != null && prevVideoId != null && vid == prevVideoId) penalty += 10_000
-                if (creator.isNotEmpty() && prevCreator.isNotEmpty() && creator == prevCreator) penalty += 1_000
-                if (theme.isNotEmpty() && prevTheme.isNotEmpty() && theme == prevTheme) penalty += 100
-                if (vid != null && recentVideos.contains(vid)) penalty += 50
-                if (creator.isNotEmpty() && creatorWindow.contains(creator)) penalty += 10
-                if (theme.isNotEmpty() && prev2Theme.isNotEmpty() && theme == prev2Theme) penalty += 1
+                if (isSeen(item)) penalty += 10_000
+                if (vid != null && prevVideoId != null && vid == prevVideoId) penalty += 100_000
+                if (creator.isNotEmpty() && prevCreator.isNotEmpty() && creator == prevCreator) penalty += 20_000
+                if (vid != null && recentVideos.contains(vid)) penalty += 5_000
+                if (theme.isNotEmpty() && prevTheme.isNotEmpty() && theme == prevTheme) penalty += 3_000
+                if (creator.isNotEmpty()) {
+                    val creatorRecency = lastPositionInDeque(creatorWindow, creator)
+                    if (creatorRecency >= 0) {
+                        val distanceFromEnd = creatorWindow.size - 1 - creatorRecency
+                        // Treat distance 0..1 cleanly so non-YouTube entries (e.g. Apple between two YT clips) never mask prevCreator.
+                        if (distanceFromEnd == 0 && creator != prevCreator) {
+                            penalty += 20_000
+                        } else if (distanceFromEnd == 1) {
+                            penalty += 15_000
+                        } else {
+                            penalty += 400 + (creatorRecency + 1) * 40
+                        }
+                    }
+                    penalty += (creatorCounts[creator] ?: 0) * 250
+                }
+                if (theme.isNotEmpty()) {
+                    if (prev2Theme.isNotEmpty() && theme == prev2Theme) penalty += 300
+                    val themeRecency = lastPositionInDeque(themeWindow, theme)
+                    if (themeRecency >= 0) {
+                        penalty += 80 + (themeRecency + 1) * 30
+                    }
+                    penalty += (themeCounts[theme] ?: 0) * 15
+                }
                 if (penalty < bestPenalty) {
                     bestPenalty = penalty
                     bestIdx = i
@@ -605,6 +627,7 @@ internal object ProjectivyWallpaperPlanner {
             val chosenCreator = creatorSelector(chosen).trim().lowercase()
             if (chosenCreator.isNotEmpty()) {
                 prevCreator = chosenCreator
+                creatorCounts[chosenCreator] = (creatorCounts[chosenCreator] ?: 0) + 1
                 creatorWindow.remove(chosenCreator)
                 creatorWindow.addLast(chosenCreator)
                 while (creatorWindow.size > MAX_CREATOR_COOLDOWN_WINDOW) {
@@ -615,11 +638,31 @@ internal object ProjectivyWallpaperPlanner {
             if (chosenTheme.isNotEmpty()) {
                 prev2Theme = prevTheme
                 prevTheme = chosenTheme
+                themeCounts[chosenTheme] = (themeCounts[chosenTheme] ?: 0) + 1
+                themeWindow.addLast(chosenTheme)
+                while (themeWindow.size > MAX_THEME_COOLDOWN_WINDOW) {
+                    themeWindow.removeFirst()
+                }
             }
         }
         reordered.addAll(tier)
         reordered.addAll(tail)
         return reordered
+    }
+
+    private fun lastPositionInDeque(
+        deque: ArrayDeque<String>,
+        target: String,
+    ): Int {
+        var idx = 0
+        var lastMatch = -1
+        for (item in deque) {
+            if (item == target) {
+                lastMatch = idx
+            }
+            idx += 1
+        }
+        return lastMatch
     }
 
     private fun extractFragmentOrQueryParameter(
