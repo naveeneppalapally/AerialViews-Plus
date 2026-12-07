@@ -175,7 +175,12 @@ def main() -> int:
     manifest_bytes = json.dumps(manifest_out, separators=(",", ":"), sort_keys=True).encode("utf-8")
     manifest_path.write_bytes(manifest_bytes)
 
-    readme_path = root.parent.parent.parent.parent / "README.md"
+    repo_root = Path(__file__).resolve().parent.parent
+    readme_path = (
+        repo_root / "README.md"
+        if root.resolve() == (repo_root / DEFAULT_ROOT).resolve()
+        else root.parent.parent.parent.parent / "README.md"
+    )
     if readme_path.exists():
         import re
 

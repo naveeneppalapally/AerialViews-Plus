@@ -2,9 +2,12 @@ package com.neilturner.aerialviews.services.projectivy
 
 import android.content.Context
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
+import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashMediaSpec
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashSpecCodec
+import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.File
 
@@ -15,9 +18,28 @@ import java.io.File
 internal object ProjectivyDashManifestStore {
     private const val DIR_NAME = "projectivy_mpd"
     private const val MAX_CACHED_MPD_FILES = 40
+    private const val STREAM_REFRESH_TIMEOUT_MS = 8_000L
     private val fileLock = Any()
 
     fun authorityFor(context: Context): String = "${context.packageName}.projectivy.mpd"
+
+    internal fun isManifestExpired(
+        expiresAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean = expiresAtMs > 0L && nowMs >= expiresAtMs
+
+    internal fun resolveFreshSpec(
+        entry: YouTubeCacheEntity?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): YouTubeDashMediaSpec? {
+        if (entry == null || entry.isBad) {
+            return null
+        }
+        if (entry.streamUrlExpiresAt <= nowMs) {
+            return null
+        }
+        return YouTubeDashSpecCodec.decodeOrNull(entry.dashMetadataJson)
+    }
 
     fun prepareMpdUri(
         context: Context,
@@ -58,31 +80,58 @@ internal object ProjectivyDashManifestStore {
         fileName: String,
     ): File? {
         val parsed = ProjectivyDashManifestBuilder.parseMpdFileName(fileName) ?: return null
-        val dir = manifestDir(context)
+        val appContext = context.applicationContext
+        val dir = manifestDir(appContext)
         val target = File(dir, fileName)
+        val nowMs = System.currentTimeMillis()
+        val uriExpired = isManifestExpired(parsed.expiresAtMs, nowMs)
         synchronized(fileLock) {
             if (target.isFile && target.length() > 0L) {
-                return target
+                if (!uriExpired) {
+                    return target
+                }
+                // Evict stale manifest XML once the URI's stream expiry has passed.
+                target.delete()
             }
         }
 
-        // If the OS evicted cacheDir after Projectivy received the URI, rebuild from Room cache.
+        // Rebuild from Room cache when fresh, or re-extract via NewPipe if streams expired.
         val rebuiltXml =
             runCatching {
                 runBlocking {
-                    val dao = YouTubeCacheDatabase.getInstance(context.applicationContext).youtubeCacheDao()
+                    val dao = YouTubeCacheDatabase.getInstance(appContext).youtubeCacheDao()
                     val watchUrl = "https://www.youtube.com/watch?v=${parsed.videoId}"
-                    val entry = dao.getByVideoPageUrl(watchUrl) ?: return@runBlocking null
-                    val spec = YouTubeDashSpecCodec.decodeOrNull(entry.dashMetadataJson) ?: return@runBlocking null
+                    val entry = dao.getByVideoPageUrl(watchUrl)
+                    val freshSpec = resolveFreshSpec(entry, nowMs)
+                    val fallbackDurationMs =
+                        entry
+                            ?.durationSeconds
+                            ?.toLong()
+                            ?.coerceAtLeast(0L)
+                            ?.times(1000L) ?: 0L
+                    if (freshSpec != null) {
+                        return@runBlocking ProjectivyDashManifestBuilder.buildMpdXml(
+                            spec = freshSpec,
+                            startMs = parsed.startMs,
+                            fallbackDurationMs = fallbackDurationMs,
+                        )
+                    }
+
+                    YouTubeFeature.initialize(appContext)
+                    val refreshed =
+                        withTimeoutOrNull(STREAM_REFRESH_TIMEOUT_MS) {
+                            YouTubeFeature.repository(appContext).preloadProjectivyPlayback(watchUrl)
+                        } ?: return@runBlocking null
+                    val refreshedSpec = refreshed.dashMediaSpec ?: return@runBlocking null
                     ProjectivyDashManifestBuilder.buildMpdXml(
-                        spec = spec,
+                        spec = refreshedSpec,
                         startMs = parsed.startMs,
-                        fallbackDurationMs = entry.durationSeconds.toLong().coerceAtLeast(0L) * 1000L,
+                        fallbackDurationMs = fallbackDurationMs,
                     )
                 }
             }.getOrNull() ?: return null
 
-        return writeManifestFile(context, fileName, rebuiltXml)
+        return writeManifestFile(appContext, fileName, rebuiltXml, overwrite = uriExpired)
     }
 
     private fun manifestDir(context: Context): File = File(context.applicationContext.cacheDir, DIR_NAME)
@@ -91,6 +140,7 @@ internal object ProjectivyDashManifestStore {
         context: Context,
         fileName: String,
         xml: String,
+        overwrite: Boolean = false,
     ): File? =
         synchronized(fileLock) {
             runCatching {
@@ -99,7 +149,7 @@ internal object ProjectivyDashManifestStore {
                     dir.mkdirs()
                 }
                 val target = File(dir, fileName)
-                if (!target.isFile || target.length() == 0L) {
+                if (overwrite || !target.isFile || target.length() == 0L) {
                     val tmp = File(dir, "$fileName.tmp")
                     tmp.writeText(xml, Charsets.UTF_8)
                     if (!tmp.renameTo(target)) {

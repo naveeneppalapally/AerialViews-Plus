@@ -2,10 +2,12 @@ package com.neilturner.aerialviews.services.projectivy
 
 import android.net.Uri
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashMediaSpec
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashSpecCodec
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashTrackSpec
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -139,5 +141,36 @@ internal class ProjectivyDashManifestBuilderTest {
         val invalidSpec = validSpec.copy(video = invalidTrack)
         assertEquals("", YouTubeDashSpecCodec.encode(invalidSpec))
         assertNull(ProjectivyDashManifestBuilder.buildMpdXml(invalidSpec, startMs = 30_000L))
+    }
+
+    @Test
+    @DisplayName("Should reject expired or bad cache entries when rebuilding DASH manifests")
+    fun testDashManifestExpiryAndFreshSpecGuard() {
+        assertFalse(ProjectivyDashManifestStore.isManifestExpired(0L, nowMs = 1_000L))
+        assertFalse(ProjectivyDashManifestStore.isManifestExpired(2_000L, nowMs = 1_999L))
+        assertTrue(ProjectivyDashManifestStore.isManifestExpired(2_000L, nowMs = 2_000L))
+        assertTrue(ProjectivyDashManifestStore.isManifestExpired(2_000L, nowMs = 5_000L))
+
+        val spec = YouTubeDashMediaSpec(video = sampleVideoTrack, audio = sampleAudioTrack, durationMs = 600_000L)
+        val dashJson = YouTubeDashSpecCodec.encode(spec)
+        val freshEntry =
+            YouTubeCacheEntity(
+                videoId = "abc",
+                videoPageUrl = "https://www.youtube.com/watch?v=abc",
+                streamUrl = sampleVideoTrack.url,
+                audioStreamUrl = sampleAudioTrack.url,
+                title = "Sample",
+                durationSeconds = 600,
+                streamUrlExpiresAt = 10_000L,
+                searchCachedAt = 1_000L,
+                isBad = false,
+                dashMetadataJson = dashJson,
+            )
+
+        assertEquals(spec, ProjectivyDashManifestStore.resolveFreshSpec(freshEntry, nowMs = 9_999L))
+        assertNull(ProjectivyDashManifestStore.resolveFreshSpec(freshEntry, nowMs = 10_000L))
+        assertNull(ProjectivyDashManifestStore.resolveFreshSpec(freshEntry.copy(isBad = true), nowMs = 5_000L))
+        assertNull(ProjectivyDashManifestStore.resolveFreshSpec(freshEntry.copy(dashMetadataJson = ""), nowMs = 5_000L))
+        assertNull(ProjectivyDashManifestStore.resolveFreshSpec(null, nowMs = 5_000L))
     }
 }
