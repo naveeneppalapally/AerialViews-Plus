@@ -90,6 +90,14 @@ THEME_QUERY_BANK: dict[str, list[str]] = {
         "patagonia storm clouds wind mountains 4k",
         "snowfall mountain forest winter storm 4k 1 hour",
         "golden hour sea of clouds aerial 4k",
+        "clouds above mountain peaks 4k aerial no narration",
+        "supercell lightning clouds timelapse 4k uhd",
+        "morning mist fog autumn valley 4k drone",
+        "alpine cloud inversion sunrise 4k drone",
+        "heavy snowfall pine trees winter 4k silent",
+        "monsoon storm clouds hills 4k timelapse",
+        "dramatic shelf cloud thunderstorm timelapse 4k",
+        "ocean storm waves gale clouds 4k aerial",
     ],
     "SPACE": [
         "4k milky way night sky timelapse no talking 1 hour",
@@ -169,6 +177,16 @@ THEME_QUERY_BANK: dict[str, list[str]] = {
         "serengeti wildlife migration 4k nature no narration",
         "whales dolphins ocean 4k drone aerial",
         "african lions leopards 4k wildlife footage",
+        "humpback whales orcas ocean 4k drone aerial",
+        "alaska grizzly bears salmon river 4k wildlife",
+        "yellowstone bison elk wildlife 4k nature",
+        "wild horses running plains 4k aerial drone",
+        "antarctica penguins seals wildlife 4k nature",
+        "costa rica macaws rainforest birds wildlife 4k",
+        "namibia desert elephants oryx 4k wildlife",
+        "norway sea eagles puffins arctic birds 4k",
+        "african wildlife waterhole safari 4k uhd",
+        "flamingo flock wetlands 4k aerial drone",
     ],
     "CITIES,DRONE": [
         "tokyo twilight skyline 4k drone aerial no music",
@@ -302,6 +320,11 @@ NON_VIDEO_TERMS = (
     "channel introduction",
     "welcome to my channel",
     "showreel",
+    "360°",
+    "360 vr",
+    "vr360",
+    "vr journey",
+    "hill bomb",
 )
 
 SPAM_CHANNEL_TERMS = (
