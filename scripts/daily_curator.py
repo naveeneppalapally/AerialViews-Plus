@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
+import urllib.parse
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -23,9 +25,21 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 try:
-    from local_cpu_audit import DEFAULT_BLOCKED_CHANNELS, match_ai_keywords
+    from local_cpu_audit import (
+        DEFAULT_BLOCKED_CHANNELS,
+        is_channel_blocked,
+        load_shared_blocked_channels,
+        match_ai_keywords,
+    )
 except Exception:
     DEFAULT_BLOCKED_CHANNELS = set()
+
+    def load_shared_blocked_channels(*_args: Any, **_kwargs: Any) -> set[str]:
+        return set(DEFAULT_BLOCKED_CHANNELS)
+
+    def is_channel_blocked(cid: str = "", cname: str = "", blocked: set[str] | None = None) -> bool:
+        bset = {x.lower() for x in (blocked or DEFAULT_BLOCKED_CHANNELS)}
+        return (cid and cid.lower() in bset) or (cname and cname.strip().lower() in bset)
 
     def match_ai_keywords(*_args: Any, **_kwargs: Any) -> list[str]:
         return []
@@ -34,66 +48,131 @@ DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_REGISTRY = SCRIPT_DIR / "channels" / "channel_registry.json"
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
 MIN_DURATION_S = 180
+MAX_SEARCH_DURATION_S = 18_000  # Avoid 6-12h static sleep/rain black-screen loops during search
 
-# Rotating theme queries (avoids repeating the exact same search every run).
+# YouTube server-side search filter protobufs (`sp=` query param): Video + 4K + Duration bucket.
+YT_SP_4K_4TO20M = "EgYQARgDcAE%3D"
+YT_SP_4K_GT20M = "EgYQARgCcAE%3D"
+YT_SP_4K_ALL = "EgQQAXAB"
+
+# Rotating bright daytime / scenic aerial queries (avoid aquarium loops, dark night auroras, and music/sleep loops).
 THEME_QUERY_BANK: dict[str, list[str]] = {
     "WEATHER,DRONE": [
-        "4k thunderstorm lightning timelapse",
-        "4k supercell storm clouds drone",
-        "4k clouds timelapse aerial nature",
-        "4k mist fog mountains drone",
-        "4k northern lights aurora real time",
-        "4k rainbow storm sunset clouds",
-        "4k tornado shelf cloud timelapse",
-    ],
-    "SNOW_MOUNTAINS,DRONE": [
-        "dolomites 4k drone aerial",
-        "patagonia 4k drone nature",
-        "alaska glacier 4k aerial",
-        "iceland winter 4k drone",
-        "swiss alps winter 4k aerial",
-        "himalayas snow mountains 4k drone",
-        "banff rocky mountains winter 4k",
-    ],
-    "OCEAN_BEACH,DRONE": [
-        "great barrier reef 4k underwater",
-        "hawaii coastline 4k drone aerial",
-        "amalfi coast 4k drone aerial",
-        "maldives turquoise ocean 4k drone",
-        "big sur california coast 4k drone",
-        "norway fjords aerial 4k uhd",
-        "bora bora tahiti 4k drone aerial",
+        "cumulus clouds timelapse 4k uhd sky",
+        "4k clouds rolling mountain peaks aerial no music",
+        "4k dramatic clouds fog sunset mountain aerial",
+        "4k storm clouds lightning timelapse landscape 1 hour",
+        "sea of clouds mountains 4k uhd sunrise",
+        "foggy pine mountains clouds 4k drone",
+        "winter snowstorm mountain trees 4k scenic",
+        "dramatic weather clouds ocean sunset 4k drone",
+        "cloud inversion alpine peaks 4k drone aerial",
+        "iceland mist fog clouds 4k drone aerial",
+        "4k supercell storm clouds timelapse cinematography",
+        "dolomites mist clouds 4k drone aerial",
+        "8k storm clouds lightning timelapse landscape",
+        "8k dramatic clouds mountain peaks aerial",
+        "cumulus cloudscape 4k aerial relaxation no music",
+        "clouds timelapse 4k 1 hour sky relaxation",
+        "dramatic fog mist mountain aerial 4k 1 hour",
+        "thunderstorm supercell clouds 4k timelapse no talking",
+        "clouds drifting valley aerial 4k no music",
+        "alpine mist sea of clouds 4k 1 hour",
+        "autumn fog mountain ridges 4k drone",
+        "heavy snowfall pine forest 4k scenic",
+        "monsoon rain desert clouds 4k timelapse",
+        "morning clouds misty valley 4k drone 1 hour",
+        "overcast fog mountains aerial 4k uhd scenery",
+        "sunset clouds timelapse 4k landscape 1 hour",
+        "foggy mountain peaks morning clouds 4k aerial",
+        "thunderstorm lightning storm clouds 4k 1 hour",
+        "rainforest mist fog clouds 4k drone",
+        "patagonia storm clouds wind mountains 4k",
+        "snowfall mountain forest winter storm 4k 1 hour",
+        "golden hour sea of clouds aerial 4k",
     ],
     "SPACE": [
-        "nasa iss 4k earth timelapse",
-        "spacewalk earth 4k real time nasa",
-        "aurora from space 4k iss",
-        "earth horizon orbit 4k uhd",
-        "moon orbit earth 4k nasa",
-        "milky way desert 4k night timelapse",
-        "international space station flyover 4k",
+        "4k milky way night sky timelapse no talking 1 hour",
+        "4k earth from space iss uhd timelapse",
+        "4k stargazing milky way desert night timelapse",
+        "4k planet earth orbit clouds iss timelapse",
+        "4k milky way mountains night sky relaxation",
+        "nasa 4k uhd earth from space silent",
+        "eso milky way chile atacama 4k timelapse",
+        "tenerife teide milky way sea of clouds 4k timelapse",
+        "namibia desert milky way stars 4k timelapse",
+        "patagonia milky way mountains stars 4k timelapse",
+        "utah monument valley milky way 4k timelapse",
+        "starry night milky way alpine mountains 4k timelapse no music",
+        "8k earth from space iss uhd timelapse",
+        "8k milky way night sky stars timelapse",
+        "northern lights aurora borealis 4k timelapse no music",
+        "earth from space 4k 1 hour iss relaxation",
+        "milky way stars night sky 4k 2 hours timelapse",
+        "aurora borealis iceland 4k 1 hour no music",
+        "northern lights norway 4k timelapse night sky",
+        "atacama night sky milky way 4k uhd",
+        "night sky stars mountains 4k screensaver 1 hour",
+        "earth orbit moonlight sunrise 4k uhd",
+        "single orbit of earth in real time 4k iss",
+        "aurora borealis green sky 4k uhd scenic",
+        "desert night sky milky way 4k relaxation 1 hour",
+        "milky way timelapse 8k uhd dark sky",
+        "aurora borealis green northern lights 4k iceland",
+        "perseid meteor shower night sky 4k timelapse",
+        "moon earth orbit dark space 4k uhd",
+        "stargazing milky way mountain reflection 4k 1 hour",
+        "night sky cosmos stars clouds 4k 1 hour relaxation",
+    ],
+    "SNOW_MOUNTAINS,DRONE": [
+        "dolomites 4k drone aerial no music",
+        "patagonia 4k drone aerial nature",
+        "alaska glacier 4k aerial drone",
+        "iceland winter mountains 4k drone",
+        "swiss alps winter 4k aerial drone",
+        "himalayas snow mountains 4k drone",
+        "banff rocky mountains winter 4k drone",
+    ],
+    "OCEAN_BEACH,DRONE": [
+        "tropical islands coastline 4k drone aerial no music",
+        "hawaii coastline cliffs 4k drone aerial",
+        "amalfi coast 4k drone aerial no music",
+        "maldives turquoise ocean 4k drone aerial",
+        "big sur california coast 4k drone",
+        "norway fjords aerial 4k uhd drone",
+        "bora bora tahiti 4k drone aerial",
     ],
     "FOREST,DRONE": [
-        "pacific northwest forest 4k drone",
-        "autumn forest canopy 4k aerial",
-        "amazon rainforest 4k aerial drone",
-        "redwood forest 4k drone footage",
-        "black forest germany 4k drone",
-        "new england autumn foliage 4k drone",
-        "costa rica cloud forest 4k drone",
+        "pacific northwest pine forest mist 4k drone no music",
+        "autumn forest canopy foliage 4k aerial drone no music",
+        "amazon rainforest canopy 4k aerial drone footage",
+        "redwood forest fog morning 4k aerial drone",
+        "black forest germany aerial 4k drone footage",
+        "new england fall foliage forest 4k drone",
+        "olympic national park temperate rainforest 4k drone",
+        "scottish pine forest misty valley 4k drone",
+        "canada boreal forest autumn lake 4k drone",
+        "costa rica misty jungle canopy 4k drone aerial",
+        "vermont autumn forest trees 4k drone footage",
+        "carpathian forest mountains mist 4k drone",
+        "bavarian forest autumn aerial 4k drone",
+        "yakushima ancient cedar forest 4k aerial",
+        "taiga pine forest river bend 4k drone",
+        "blue ridge mountains autumn forest canopy 4k drone",
+        "8k autumn forest canopy aerial drone",
+        "8k misty pine forest mountain aerial",
     ],
     "ANIMALS": [
-        "africa wildlife safari 4k real sound",
-        "african savanna elephants 4k wildlife",
-        "arctic wildlife polar bear 4k",
-        "coral reef sea turtles 4k underwater",
-        "serengeti wildlife 4k nature documentary",
-        "whales dolphins ocean 4k drone",
-        "african lions leopards 4k wildlife",
+        "africa wildlife safari 4k sunlit no talking",
+        "african savanna elephants 4k wildlife footage",
+        "arctic wildlife polar bear 4k footage",
+        "serengeti wildlife migration 4k nature no narration",
+        "whales dolphins ocean 4k drone aerial",
+        "african lions leopards 4k wildlife footage",
     ],
     "CITIES,DRONE": [
-        "tokyo night skyline 4k drone",
-        "new york manhattan 4k aerial drone",
+        "tokyo twilight skyline 4k drone aerial no music",
+        "new york manhattan 4k aerial drone no music",
         "paris architecture 4k drone footage",
         "chicago skyline 4k drone aerial",
         "london thames skyline 4k drone",
@@ -101,29 +180,50 @@ THEME_QUERY_BANK: dict[str, list[str]] = {
         "hong kong victoria harbour 4k drone",
     ],
     "NATURE,DRONE": [
-        "scottish highlands 4k drone aerial",
-        "new zealand fiordland 4k drone",
-        "grand canyon sunrise 4k aerial",
-        "faroe islands 4k drone footage",
+        "scottish highlands 4k drone aerial no music",
+        "new zealand fiordland 4k drone aerial",
+        "grand canyon sunrise 4k aerial drone",
+        "faroe islands 4k drone footage no music",
         "yosemite valley 4k drone aerial",
         "madeira portugal 4k drone nature",
         "lofoten islands 4k drone aerial",
     ],
 }
 
-# Only filter out non-video / audio-only / short formats (never judge scenery by title words).
+# Filter out non-video / audio-only / sleep-loop / aquarium / dark-night-aurora / narrated doc terms.
 NON_VIDEO_TERMS = (
     "#shorts",
     "432hz",
     "528hz",
     "binaural",
     "black screen",
-    "rain sounds for sleeping",
+    "rain sounds",
+    "rain sound",
+    "thunderstorm sound",
+    "thunder sound",
+    "for sleep",
+    "for sleeping",
+    "deep sleep",
+    "sleep music",
+    "meditation",
+    "healing music",
+    "relaxing music",
+    "ambient music",
+    "piano",
+    "lofi",
+    "lo-fi",
+    "study music",
+    "white noise",
+    "brown noise",
+    "pink noise",
+    "asmr",
     "fireplace",
     "vlog",
     "dashcam",
     "dash cam",
     "walking tour",
+    "driving tour",
+    "scenic drive",
     "family travel",
     "roadtrip",
     "road trip",
@@ -137,12 +237,89 @@ NON_VIDEO_TERMS = (
     "walkthrough",
     "gta vi",
     "beamng",
+    "unreal engine",
+    "blender",
     "halloween",
     "scary",
     "spooky",
     "haunted",
     "horror sounds",
+    "aquarium",
+    "coral reef",
+    "goldfish",
+    "betta fish",
+    "angelfish",
+    "jellyfish",
+    "clownfish",
+    "whale shark",
+    "scuba",
+    "aurora borealis",
+    "northern lights",
+    "how to paint",
+    "tutorial",
+    "full documentary",
+    "nature documentary",
+    "oled test",
+    "hdr test",
+    "hdr demo",
+    "travel video",
+    "travel film",
+    "travel guide",
+    "travel vlog",
+    "lunar eclipse",
+    "solar eclipse",
+    "telescope",
+    "space ambient",
+    "dream music",
+    "relaxation film",
+    "stock footage",
+    "flood footage",
+    "flooding",
+    "storm hits",
+    "storm chase",
+    "storm chaser",
+    "blows out",
+    "libration",
+    "celtic music",
+    "fall asleep",
+    "documentary",
+    "4k city",
+    "rainbow mountain",
+    "mountain ride",
+    "bike ride",
+    "hiking",
+    "trail hike",
+    "gorge trail",
+    "day hike",
+    "walking through",
+    "walking tour",
+    "driving tour",
+    "scenic drive",
+    "nature walk",
+    "space needle",
+    "channel trailer",
+    "channel intro",
+    "channel introduction",
+    "welcome to my channel",
+    "showreel",
 )
+
+SPAM_CHANNEL_TERMS = (
+    "ordo news",
+    "news",
+    "travel channel",
+    "go places",
+    "getaway",
+    "primomedia",
+    "vlog",
+    "dashcam",
+    "banjara",
+    "scenic drives",
+    "21aerials",
+    "travels",
+    "scenic serenade",
+)
+_SPAM_CHANNEL_RE = re.compile(r"(?:road|ride|hiking|walks|vlog|dashcam)\b", re.IGNORECASE)
 
 PET_TV_TERMS = (
     "for cats",
@@ -154,15 +331,68 @@ PET_TV_TERMS = (
     "dogs with anxiety",
 )
 
+_THEME_MATCH_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "WEATHER": ("storm", "lightning", "thunder", "supercell", "tornado", "clouds", "cloudscape", "cumulus", "weather", "monsoon", "rainbow sky", "double rainbow", "rainbow clouds", "blizzard", "snowstorm", "fog", "mist"),
+    "SPACE": ("from space", "outer space", "deep space", "space station", "iss", "earth from", "orbit", "nasa", "esa", "planet earth", "moon", "galaxy", "milky way", "stars", "stargazing", "nebula", "cosmos", "comet", "astro"),
+    "FOREST": ("forest", "woods", "rainforest", "woodland", "canopy", "trees", "redwood", "foliage", "autumn", "pine", "taiga", "jungle"),
+    "SNOW_MOUNTAINS": ("snow", "winter", "glacier", "alps", "alpine", "dolomites", "arctic", "iceland", "himalaya", "mountain", "patagonia", "peak", "banff"),
+    "OCEAN_BEACH": ("ocean", "sea", "coast", "coastline", "beach", "island", "fjord", "cliff", "wave", "lagoon", "maldives", "hawaii", "amalfi"),
+    "ANIMALS": ("wildlife", "animal", "safari", "elephant", "lion", "leopard", "whale", "dolphin", "bear", "bird", "africa", "serengeti"),
+    "CITIES": ("city", "skyline", "manhattan", "tokyo", "paris", "london", "chicago", "dubai", "harbour", "downtown", "night", "architecture"),
+    "NATURE": ("nature", "landscape", "valley", "canyon", "highlands", "waterfall", "meadow", "desert", "scenic", "aerial", "drone"),
+}
 
-def _is_blocked_channel(cid: str = "", cname: str = "", ch_entry: dict[str, Any] | None = None) -> bool:
+
+_THEME_WORD_RES: dict[str, re.Pattern[str]] = {
+    theme: re.compile(
+        r"\b(?:" + "|".join(re.escape(k) for k in kws) + r")\b",
+        re.IGNORECASE,
+    )
+    for theme, kws in _THEME_MATCH_KEYWORDS.items()
+}
+
+
+def infer_theme_from_title(title: str, fallback: str = "NATURE,DRONE") -> str:
+    """Infer canonical catalog theme from a video title before falling back to channel default."""
+    t = title.lower()
+    if "space needle" not in t and _THEME_WORD_RES["SPACE"].search(t):
+        return "SPACE"
+    if _THEME_WORD_RES["WEATHER"].search(t):
+        return "WEATHER,DRONE"
+    if _THEME_WORD_RES["FOREST"].search(t):
+        return "FOREST,DRONE"
+    if _THEME_WORD_RES["SNOW_MOUNTAINS"].search(t):
+        return "SNOW_MOUNTAINS,DRONE"
+    if _THEME_WORD_RES["OCEAN_BEACH"].search(t):
+        return "OCEAN_BEACH,DRONE"
+    if _THEME_WORD_RES["ANIMALS"].search(t):
+        return "ANIMALS"
+    if _THEME_WORD_RES["CITIES"].search(t):
+        return "CITIES,DRONE"
+    return fallback
+
+
+def _title_matches_theme(title: str, target_theme: str) -> bool:
+    """Return True if title contains whole-word keywords for target_theme's primary base category."""
+    base = target_theme.split(",")[0].strip().upper()
+    pat = _THEME_WORD_RES.get(base)
+    if not pat:
+        return True
+    if base == "SPACE" and "space needle" in title.lower():
+        return False
+    return bool(pat.search(title))
+
+
+def _is_blocked_channel(
+    cid: str = "",
+    cname: str = "",
+    ch_entry: dict[str, Any] | None = None,
+    shared_blocked: set[str] | None = None,
+) -> bool:
     if ch_entry and ch_entry.get("blocked"):
         return True
-    blocked_lower = {b.strip().lower() for b in DEFAULT_BLOCKED_CHANNELS}
-    return bool(
-        (cid and (cid in DEFAULT_BLOCKED_CHANNELS or cid.lower() in blocked_lower))
-        or (cname and cname.strip().lower() in blocked_lower)
-    )
+    bset = shared_blocked if shared_blocked is not None else DEFAULT_BLOCKED_CHANNELS
+    return is_channel_blocked(cid, cname, bset)
 
 
 def _load_json(path: Path, default: Any) -> Any:
@@ -190,11 +420,27 @@ def _extract_flat(url: str, playlistend: int) -> list[dict[str, Any]]:
     return [e for e in (info.get("entries") or []) if isinstance(e, dict)]
 
 
+def _youtube_search_4k(query: str, per_query: int = 28, sp: str = YT_SP_4K_4TO20M) -> list[dict[str, Any]]:
+    """Search YouTube using server-side 4K + duration filters, falling back to plain ytsearch only if empty."""
+    url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}&sp={sp}"
+    hits = _extract_flat(url, per_query)
+    if len(hits) < 3 and sp != YT_SP_4K_ALL:
+        hits.extend(_extract_flat(
+            f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}&sp={YT_SP_4K_ALL}",
+            per_query,
+        ))
+    if not hits:
+        hits = _extract_flat(f"ytsearch{min(20, per_query)}:{query}", min(20, per_query))
+    return hits
+
+
 def _eligible_entry(
     entry: dict[str, Any],
     seen_vids: set[str],
     cname: str = "",
     pet_tv_budget: list[int] | None = None,
+    require_duration: bool = False,
+    max_duration_s: float | None = None,
 ) -> bool:
     vid = entry.get("id")
     if not vid or len(vid) != 11 or vid in seen_vids:
@@ -202,8 +448,15 @@ def _eligible_entry(
     if entry.get("live_status") in ("is_live", "is_upcoming"):
         return False
     dur = entry.get("duration")
-    if dur is not None and float(dur) < MIN_DURATION_S:
-        return False
+    if dur is None:
+        if require_duration:
+            return False
+    else:
+        dur_f = float(dur)
+        if dur_f < MIN_DURATION_S:
+            return False
+        if max_duration_s is not None and dur_f > max_duration_s:
+            return False
     title = entry.get("title") or ""
     title_low = title.lower()
     if any(term in title_low for term in NON_VIDEO_TERMS):
@@ -213,6 +466,8 @@ def _eligible_entry(
             if pet_tv_budget[0] <= 0:
                 return False
             pet_tv_budget[0] -= 1
+        else:
+            return False
     channel_name = cname or entry.get("channel") or entry.get("uploader") or ""
     return not match_ai_keywords(title=title, channel=channel_name)
 
@@ -233,13 +488,23 @@ def _to_candidate(entry: dict[str, Any], theme: str, source: str, cid: str = "",
     }
 
 
-def _ranked_weakest_themes(catalog_rows: list[dict[str, Any]]) -> list[str]:
-    counts: Counter[str] = Counter({theme: 0 for theme in THEME_QUERY_BANK})
-    for row in catalog_rows:
-        t = row.get("theme", "")
-        if t in counts:
-            counts[t] += 1
-    return [theme for theme, _ in sorted(counts.items(), key=lambda item: (item[1], item[0]))]
+def _ranked_weakest_themes(
+    catalog_rows: list[dict[str, Any]],
+    extra_winners: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    hours_by_theme: dict[str, float] = {theme: 0.0 for theme in THEME_QUERY_BANK}
+    base_to_bank = {theme.split(",")[0].strip(): theme for theme in THEME_QUERY_BANK}
+    for row in [*catalog_rows, *(extra_winners or [])]:
+        if "endMs" in row and "startMs" in row:
+            dur_h = max(0.0, (float(row.get("endMs", 0)) - float(row.get("startMs", 0))) / 3_600_000.0)
+        else:
+            dur_s = float(row.get("duration_s", 0) or 0)
+            dur_h = min(max(dur_s - 15.0, 180.0), 1800.0) / 3600.0 if dur_s >= MIN_DURATION_S else 0.0
+        for part in str(row.get("theme", "")).split(","):
+            key = base_to_bank.get(part.strip().upper())
+            if key:
+                hours_by_theme[key] += dur_h
+    return [theme for theme, _ in sorted(hours_by_theme.items(), key=lambda item: (item[1], item[0]))]
 
 
 def _already_known_channels(reg: dict[str, Any]) -> tuple[set[str], set[str]]:
@@ -260,6 +525,10 @@ def _collect_from_pool(
     seen_vids: set[str],
     per_channel_fetch: int = 8,
     max_per_channel: int = 2,
+    target_themes: list[str] | None = None,
+    strict_target: bool = False,
+    pet_tv_budget: list[int] | None = None,
+    shared_blocked: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     if quota <= 0:
         return []
@@ -267,7 +536,7 @@ def _collect_from_pool(
         v for v in reg.get("channels", {}).values()
         if v.get("pool") == pool_name
         and v.get("channel_id")
-        and not _is_blocked_channel(v.get("channel_id", ""), v.get("channel", ""), v)
+        and not _is_blocked_channel(v.get("channel_id", ""), v.get("channel", ""), v, shared_blocked)
     ]
     if not pool_items:
         return []
@@ -275,7 +544,17 @@ def _collect_from_pool(
     start_idx = int(cursors.get(pool_name, 0)) % len(pool_items)
     ordered = pool_items[start_idx:] + pool_items[:start_idx]
 
+    target_order = [t.split(",")[0].strip().upper() for t in (target_themes or [])]
+    target_bases = set(target_order)
+    if target_order:
+        def _ch_priority(ch: dict[str, Any]) -> tuple[int, int]:
+            ch_bases = {p.strip().upper() for p in str(ch.get("default_theme", "")).split(",")}
+            best_rank = min((target_order.index(b) for b in (ch_bases & target_bases)), default=len(target_order))
+            return (best_rank, -int(ch.get("passes", 0) or 0))
+        ordered = sorted(ordered, key=_ch_priority)
+
     picked: list[dict[str, Any]] = []
+    fallback_picked: list[tuple[dict[str, Any], str, str, str]] = []
     scanned = 0
     for ch in ordered:
         if len(picked) >= quota:
@@ -283,18 +562,42 @@ def _collect_from_pool(
         scanned += 1
         cid = ch["channel_id"]
         cname = ch.get("channel", cid)
+        ch_default = ch.get("default_theme", "NATURE,DRONE")
         already_audited = set(ch.get("pass_vids", [])) | set(ch.get("fail_vids", []))
         entries = _extract_flat(f"https://www.youtube.com/channel/{cid}/videos", per_channel_fetch)
         added_here = 0
         for ent in entries:
-            if not _eligible_entry(ent, seen_vids | already_audited, cname):
+            if not _eligible_entry(
+                ent, seen_vids | already_audited, cname,
+                pet_tv_budget=pet_tv_budget, max_duration_s=MAX_SEARCH_DURATION_S,
+            ):
+                continue
+            ent_title = ent.get("title") or ""
+            inferred = infer_theme_from_title(ent_title, "OTHER" if target_bases else ch_default)
+            inferred_bases = {p.strip().upper() for p in inferred.split(",")}
+            matched_weak_by_title = any(_title_matches_theme(ent_title, t) for t in (target_themes or []))
+            is_target = not target_bases or bool(inferred_bases & target_bases) or matched_weak_by_title
+            if is_target:
+                if target_bases and not (inferred_bases & target_bases):
+                    # Title matched a weak keyword explicitly; map to the first matching target theme.
+                    inferred = next((t for t in (target_themes or []) if _title_matches_theme(ent_title, t)), inferred)
+                seen_vids.add(ent["id"])
+                picked.append(_to_candidate(ent, inferred, f"pool_{pool_name}", cid, cname))
+                added_here += 1
+                if len(picked) >= quota or added_here >= max_per_channel:
+                    break
+            elif not strict_target and len(fallback_picked) < quota:
+                fallback_picked.append((ent, inferred, cid, cname))
+        time.sleep(0.2)
+
+    if not strict_target and len(picked) < quota:
+        for ent, inferred, cid, cname in fallback_picked:
+            if len(picked) >= quota:
+                break
+            if ent["id"] in seen_vids:
                 continue
             seen_vids.add(ent["id"])
-            picked.append(_to_candidate(ent, ch.get("default_theme", "NATURE,DRONE"), f"pool_{pool_name}", cid, cname))
-            added_here += 1
-            if len(picked) >= quota or added_here >= max_per_channel:
-                break
-        time.sleep(0.25)
+            picked.append(_to_candidate(ent, inferred, f"pool_{pool_name}", cid, cname))
 
     cursors[pool_name] = (start_idx + max(1, scanned)) % len(pool_items)
     return picked
@@ -306,78 +609,142 @@ def _collect_new_channels(
     quota: int,
     seen_vids: set[str],
     videos_per_new_channel: int = 2,
+    pet_tv_budget: list[int] | None = None,
+    shared_blocked: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    if quota <= 0:
+    """Search 4K filtered YouTube results across weakest themes, keeping matching hits and on-topic uploads."""
+    if quota <= 0 or not weakest_themes:
         return []
     known_cids, known_names = _already_known_channels(reg)
+    bad_cids = {
+        v.get("channel_id")
+        for v in reg.get("channels", {}).values()
+        if v.get("channel_id") and (v.get("pool") == "bad" or v.get("blocked"))
+    }
+    bad_names = {
+        v.get("channel", "").strip().lower()
+        for v in reg.get("channels", {}).values()
+        if v.get("channel") and (v.get("pool") == "bad" or v.get("blocked"))
+    }
     query_cursors = reg.setdefault("query_cursors", {})
     picked: list[dict[str, Any]] = []
     discovered_cids: set[str] = set()
 
-    for theme in weakest_themes:
+    # Share new-channel search budget evenly across up to 3 weakest themes so round 1 covers all weak spots.
+    active_themes = [t for t in weakest_themes if THEME_QUERY_BANK.get(t)][:3]
+    if not active_themes:
+        return []
+    base_share = max(1, quota // len(active_themes))
+    remainder = max(0, quota - base_share * len(active_themes))
+
+    for t_idx, theme in enumerate(active_themes):
         if len(picked) >= quota:
             break
+        theme_budget = min(quota - len(picked), base_share + (1 if t_idx < remainder else 0))
         queries = THEME_QUERY_BANK.get(theme, [])
-        if not queries:
-            continue
-        q_idx = int(query_cursors.get(theme, 0)) % len(queries)
-        query = queries[q_idx]
-        query_cursors[theme] = (q_idx + 1) % len(queries)
-        print(f"[new-search] theme={theme} query='{query}'", flush=True)
-
-        search_hits = _extract_flat(f"ytsearch12:{query}", 12)
-        for hit in search_hits:
-            if len(picked) >= quota:
+        theme_picked = 0
+        for _attempt in range(min(5, len(queries))):
+            if len(picked) >= quota or theme_picked >= theme_budget:
                 break
-            if not _eligible_entry(hit, seen_vids):
-                continue
-            cid = hit.get("channel_id")
-            cname = (hit.get("channel") or hit.get("uploader") or "").strip()
-            if _is_blocked_channel(cid or "", cname) or match_ai_keywords(channel=cname):
-                continue
-            if (cid and cid in known_cids) or (cname and cname.lower() in known_names):
-                continue
+            q_idx = int(query_cursors.get(theme, 0)) % len(queries)
+            query = queries[q_idx]
+            query_cursors[theme] = (q_idx + 1) % len(queries)
+            sp_filter = YT_SP_4K_4TO20M if (q_idx % 2 == 0) else YT_SP_4K_GT20M
+            print(f"[search-4k] theme={theme} budget={theme_budget - theme_picked} sp={'4-20m' if sp_filter == YT_SP_4K_4TO20M else '>20m'} query='{query}'", flush=True)
 
-            # Resolve channel_id when search omitted it, then inspect 2-3 uploads from that channel.
-            if not cid:
-                try:
-                    with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "cachedir": False}) as ydl:
-                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={hit['id']}", download=False)
-                        cid = (info or {}).get("channel_id")
-                        cname = (info or {}).get("channel") or cname
-                except Exception:
-                    continue
-            if not cid or cid in known_cids or cid in discovered_cids or _is_blocked_channel(cid, cname) or match_ai_keywords(channel=cname):
-                continue
-            discovered_cids.add(cid)
-            known_cids.add(cid)
-
-            uploads = _extract_flat(f"https://www.youtube.com/channel/{cid}/videos", 8)
-            added_from_ch = 0
-            for ent in uploads:
-                if not _eligible_entry(ent, seen_vids, cname):
-                    continue
-                seen_vids.add(ent["id"])
-                picked.append(_to_candidate(ent, theme, "new_channel", cid, cname))
-                added_from_ch += 1
-                if len(picked) >= quota or added_from_ch >= videos_per_new_channel:
+            search_hits = _youtube_search_4k(query, per_query=75, sp=sp_filter)
+            for hit in search_hits:
+                if len(picked) >= quota or theme_picked >= theme_budget:
                     break
-            print(f"  [new-channel] {cname} ({cid}): queued={added_from_ch}", flush=True)
-            time.sleep(0.25)
+                if not _eligible_entry(
+                    hit, seen_vids, pet_tv_budget=pet_tv_budget,
+                    require_duration=True, max_duration_s=MAX_SEARCH_DURATION_S,
+                ):
+                    continue
+                hit_title = (hit.get("title") or "").strip()
+                hit_theme = infer_theme_from_title(hit_title, "OTHER")
+                if not _title_matches_theme(hit_title, theme) and hit_theme.split(",")[0] != theme.split(",")[0]:
+                    continue
+
+                cid = hit.get("channel_id")
+                cname = (hit.get("channel") or hit.get("uploader") or "").strip()
+                cname_low = cname.lower()
+                if any(term in cname_low for term in SPAM_CHANNEL_TERMS) or _SPAM_CHANNEL_RE.search(cname):
+                    continue
+                if _is_blocked_channel(cid or "", cname, shared_blocked=shared_blocked) or match_ai_keywords(channel=cname):
+                    continue
+                if (cid and cid in bad_cids) or (cname and cname.lower() in bad_names):
+                    continue
+
+                # If this channel is already known (good/mixed), keep this specific on-topic 4K hit!
+                is_known = bool((cid and cid in known_cids) or (cname and cname.lower() in known_names))
+                if is_known:
+                    seen_vids.add(hit["id"])
+                    picked.append(_to_candidate(hit, theme, "search_known_channel", cid or "", cname))
+                    theme_picked += 1
+                    print(f"  [known-hit] {cname or '?'} | {hit['id']} | {hit_title[:55]}", flush=True)
+                    continue
+
+                # Resolve channel_id if extract_flat omitted it on search result
+                if not cid:
+                    try:
+                        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "cachedir": False}) as ydl:
+                            info = ydl.extract_info(f"https://www.youtube.com/watch?v={hit['id']}", download=False)
+                            cid = (info or {}).get("channel_id")
+                            cname = (info or {}).get("channel") or cname
+                    except Exception:
+                        continue
+                if not cid or cid in bad_cids or (cname and cname.lower() in bad_names) or _is_blocked_channel(cid, cname, shared_blocked=shared_blocked) or match_ai_keywords(channel=cname):
+                    continue
+
+                # Queue the actual search hit FIRST (never throw it away!)
+                seen_vids.add(hit["id"])
+                picked.append(_to_candidate(hit, theme, "new_channel_hit", cid, cname))
+                theme_picked += 1
+                added_from_ch = 1
+
+                # Inspect recent channel uploads only for additional videos matching THIS weak theme.
+                if cid not in discovered_cids and added_from_ch < videos_per_new_channel and theme_picked < theme_budget and len(picked) < quota:
+                    discovered_cids.add(cid)
+                    known_cids.add(cid)
+                    uploads = _extract_flat(f"https://www.youtube.com/channel/{cid}/videos", 10)
+                    for ent in uploads:
+                        if len(picked) >= quota or theme_picked >= theme_budget or added_from_ch >= videos_per_new_channel:
+                            break
+                        if not _eligible_entry(
+                            ent, seen_vids, cname, pet_tv_budget=pet_tv_budget,
+                            require_duration=True, max_duration_s=MAX_SEARCH_DURATION_S,
+                        ):
+                            continue
+                        ent_title = (ent.get("title") or "").strip()
+                        if not _title_matches_theme(ent_title, theme):
+                            continue
+                        seen_vids.add(ent["id"])
+                        picked.append(_to_candidate(ent, theme, "new_channel_extra", cid, cname))
+                        theme_picked += 1
+                        added_from_ch += 1
+                    time.sleep(0.2)
+                print(f"  [new-channel] {cname} ({cid}): queued={added_from_ch} for {theme}", flush=True)
     return picked
 
 
 def _compute_pool(passes: int, fails: int) -> str:
     if passes == 0:
         return "bad" if fails >= 1 else "mixed"
-    if fails == 0:
-        return "good"
-    if passes >= 2 and (passes / (passes + fails)) >= 0.60:
+    total = passes + fails
+    # Demote low-yield traps (e.g. 1/8 or 4/12) so poor mixed channels stop consuming search slots.
+    if (passes == 1 and fails >= 3) or (total >= 5 and (passes / total) <= 0.25):
+        return "bad"
+    if fails == 0 or (passes >= 2 and (passes / total) >= 0.60):
         return "good"
     return "mixed"
 
 
-def update_registry_from_audit(reg: dict[str, Any], audit_rows: list[dict[str, Any]]) -> list[str]:
+def update_registry_from_audit(
+    reg: dict[str, Any],
+    audit_rows: list[dict[str, Any]],
+    shared_blocked: set[str] | None = None,
+) -> list[str]:
     """Update per-channel scores from real audit outcomes and shift pools dynamically."""
     channels = reg.setdefault("channels", {})
     shifts: list[str] = []
@@ -414,7 +781,11 @@ def update_registry_from_audit(reg: dict[str, Any], audit_rows: list[dict[str, A
         row_flags = row.get("flags") or []
         if "AI_DISCLOSED" in row_flags:
             ent["ai_disclosed_count"] = int(ent.get("ai_disclosed_count", 0)) + 1
-        if _is_blocked_channel(cid or "", ent.get("channel", ""), ent) or match_ai_keywords(channel=cname) or int(ent.get("ai_disclosed_count", 0)) >= 2:
+        if (
+            _is_blocked_channel(cid or "", ent.get("channel", ""), ent, shared_blocked=shared_blocked)
+            or match_ai_keywords(channel=cname)
+            or int(ent.get("ai_disclosed_count", 0)) >= 1
+        ):
             ent["blocked"] = True
             new_pool = "bad"
         else:
@@ -434,20 +805,22 @@ def _all_audited_ids(reg: dict[str, Any]) -> set[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run 2:1 daily or multi-hour marathon curation.")
+    parser = argparse.ArgumentParser(description="Run balanced daily or multi-hour marathon curation.")
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR)
-    parser.add_argument("--existing-quota", type=int, default=10, help="2-part existing channel slots per round (default 10)")
-    parser.add_argument("--new-quota", type=int, default=5, help="1-part new channel slots per round (default 5)")
+    parser.add_argument("--existing-quota", type=int, default=5, help="Existing good/mixed pool slots per round (default 5)")
+    parser.add_argument("--new-quota", type=int, default=10, help="Weak-theme 4K search slots per round (default 10)")
+    parser.add_argument("--focus-theme", action="append", default=[], help="Optional explicit theme priority (e.g. WEATHER,DRONE)")
     parser.add_argument("--per-channel-fetch", type=int, default=8, help="Recent uploads fetched per existing channel")
     parser.add_argument("--rounds", type=int, default=1, help="Max rounds to run (0 = unlimited until --hours)")
     parser.add_argument("--hours", type=float, default=0.0, help="Time budget in hours for marathon mode (0 = 1 round)")
     parser.add_argument("--delay", type=float, default=0.5, help="Cool-down seconds between videos in audit")
     parser.add_argument("--preserve-previews", action="store_true", help="Keep passing previews across rounds (marathon mode)")
-    parser.add_argument("--plan-only", action="store_true", help="Build 2:1 batch without running local_cpu_audit.py")
+    parser.add_argument("--plan-only", action="store_true", help="Build batch without running local_cpu_audit.py")
     args = parser.parse_args()
 
+    shared_blocked = load_shared_blocked_channels()
     catalog_rows = _load_json(args.catalog, [])
     reg = _load_json(args.registry, {"query_cursors": {}, "channel_cursor": {"good": 0, "mixed": 0}, "channels": {}})
     seen_vids = {r["videoId"] for r in catalog_rows if r.get("videoId")} | _all_audited_ids(reg)
@@ -467,6 +840,12 @@ def main() -> int:
     all_results: dict[str, dict[str, Any]] = {
         row["videoId"]: row for row in _load_json(all_results_path, []) if row.get("videoId")
     }
+    seen_vids |= (
+        set(all_winners.keys())
+        | set(all_results.keys())
+        | {r["videoId"] for r in _load_json(args.out / "vision_rejected.json", []) if r.get("videoId")}
+        | {r["videoId"] for r in _load_json(args.out / "audit_results.json", []) if r.get("videoId")}
+    )
     consec_rate_limits = 0
 
     for round_idx in range(1, max_rounds + 1):
@@ -474,36 +853,44 @@ def main() -> int:
             print(f"Reached {args.hours}h time budget cleanly after {round_idx - 1} round(s).", flush=True)
             break
 
-        weakest = _ranked_weakest_themes(catalog_rows)
-        # Rotate theme priorities slightly across marathon rounds so winners feed balance cleanly.
-        if marathon_mode and len(weakest) > 1:
-            rot = (round_idx - 1) % min(3, len(weakest))
-            weakest = weakest[rot:] + weakest[:rot]
-
+        if args.focus_theme:
+            focus_clean = [t for t in args.focus_theme if t in THEME_QUERY_BANK]
+            weakest = focus_clean if focus_clean else _ranked_weakest_themes(catalog_rows, list(all_winners.values()))
+        else:
+            weakest = _ranked_weakest_themes(catalog_rows, list(all_winners.values()))
+        weak_targets = weakest[:3]
         good_target = max(1, (args.existing_quota * 4) // 5) if args.existing_quota else 0
         mixed_target = max(0, args.existing_quota - good_target)
 
-        batch: list[dict[str, Any]] = []
         pet_tv_seen = sum(
             1 for w in all_winners.values() if any(t in (w.get("title") or "").lower() for t in PET_TV_TERMS)
         )
         pet_tv_budget = [max(0, 1 - pet_tv_seen)]
-        # Temporarily pass budget by filtering post-pick or passing through helpers
-        raw_batch: list[dict[str, Any]] = []
-        raw_batch.extend(_collect_from_pool(reg, "good", good_target, seen_vids, per_channel_fetch=args.per_channel_fetch))
-        raw_batch.extend(_collect_from_pool(reg, "mixed", mixed_target, seen_vids, per_channel_fetch=args.per_channel_fetch))
-        if len(raw_batch) < args.existing_quota:
-            raw_batch.extend(
-                _collect_from_pool(reg, "good", args.existing_quota - len(raw_batch), seen_vids, per_channel_fetch=args.per_channel_fetch)
-            )
-        raw_batch.extend(_collect_new_channels(reg, weakest, args.new_quota, seen_vids))
-        for item in raw_batch:
-            tlow = (item.get("title") or "").lower()
-            if any(term in tlow for term in PET_TV_TERMS):
-                if pet_tv_budget[0] <= 0:
-                    continue
-                pet_tv_budget[0] -= 1
-            batch.append(item)
+        batch: list[dict[str, Any]] = []
+        batch.extend(_collect_from_pool(
+            reg, "good", good_target, seen_vids,
+            per_channel_fetch=args.per_channel_fetch, target_themes=weak_targets,
+            strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
+            shared_blocked=shared_blocked,
+        ))
+        batch.extend(_collect_from_pool(
+            reg, "mixed", mixed_target, seen_vids,
+            per_channel_fetch=args.per_channel_fetch, target_themes=weak_targets,
+            strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
+            shared_blocked=shared_blocked,
+        ))
+        if len(batch) < args.existing_quota:
+            batch.extend(_collect_from_pool(
+                reg, "good", args.existing_quota - len(batch), seen_vids,
+                per_channel_fetch=args.per_channel_fetch, target_themes=weak_targets,
+                strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
+                shared_blocked=shared_blocked,
+            ))
+        search_quota = args.new_quota + max(0, args.existing_quota - len(batch))
+        batch.extend(_collect_new_channels(
+            reg, weakest, search_quota, seen_vids,
+            pet_tv_budget=pet_tv_budget, shared_blocked=shared_blocked,
+        ))
 
         batch_path = args.out / "daily_batch.json"
         _save_json(batch_path, batch)
@@ -528,11 +915,14 @@ def main() -> int:
         if not args.preserve_previews:
             cmd.append("--fresh")
         rc = subprocess.call(cmd)
+        if rc not in (0, 2):
+            print(f"[round {round_idx}] local_cpu_audit.py crashed with exit code {rc}; aborting marathon.", flush=True)
+            return rc
 
         audit_rows = _load_json(args.out / "audit_results.json", [])
         round_vids = {x["videoId"] for x in batch}
         round_results = [r for r in audit_rows if r.get("videoId") in round_vids]
-        shifts = update_registry_from_audit(reg, round_results)
+        shifts = update_registry_from_audit(reg, round_results, shared_blocked=shared_blocked)
         _save_json(args.registry, reg)
 
         passed_now = [r for r in round_results if r.get("status") == "PASS_80"]

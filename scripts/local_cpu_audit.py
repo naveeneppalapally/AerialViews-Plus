@@ -13,10 +13,12 @@ import argparse
 import concurrent.futures
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -29,6 +31,7 @@ from PIL import Image, ImageDraw, ImageOps
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
 try:
     from clip_helper import is_clip_available, score_frames_clip
 except Exception:
@@ -40,9 +43,27 @@ except Exception:
 
 DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
+DEFAULT_BLOCKED_JSON = SCRIPT_DIR / "channels" / "blocked_channels.json"
+DEFAULT_REGISTRY_JSON = SCRIPT_DIR / "channels" / "channel_registry.json"
 MIN_DURATION_S = 180
 CORNER_STATIC_EDGE_PCT_THRESHOLD = 1.00
 OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD = 0.62
+CAPTION_STATIC_EDGE_PCT_THRESHOLD = 1.20
+CAPTION_BAND_HI_PCT_THRESHOLD = 10.5
+CAPTION_BAND_EXCESS_THRESHOLD = 6.0
+MAX_DARK_FRAME_PCT = 50.0
+MIN_MEAN_SHARPNESS = 4.5
+MAX_BLOWN_FRAME_PCT = 38.0
+MAX_OVERSAT_FRAME_PCT = 26.0
+MIN_PAIR_MOTION_L1 = 0.85
+OCR_CONFIDENCE_THRESHOLD = 76.0
+_OCR_WORD_RE = re.compile(
+    r"^(?:(?=(?:[^A-Za-z]*[A-Za-z]){3,})[A-Za-z0-9'_-]{3,}|\d{1,2}:\d{2}|@[A-Za-z0-9_]{3,}|[A-Za-z0-9-]+\.(?:com|org|net|tv))$",
+)
+_OCR_WATERMARK_RE = re.compile(
+    r"(?:subscribe|youtube|instagram|tiktok|facebook|shutterstock|getty|\d{1,2}:\d{2}|^@[A-Za-z0-9_]{3,}|\.(?:com|org|net|tv)$)",
+    re.IGNORECASE,
+)
 _NEGATED_AI_RE = re.compile(
     r"\b(?:no|not|never|zero|without|free\s+of|non|real,?\s*no)[-\s]+(?:an?\s+)?(?:ai|synthetic)\b[^.!?\n]*",
     re.IGNORECASE,
@@ -130,7 +151,118 @@ DEFAULT_BLOCKED_CHANNELS = {
     "WILD NATURE - Nature animal documentary",
     "Wander Thread",
     "WildVerse",
+    # Burned-in location captions, watermarks, aquarium loops, and dark night/doc channels
+    "Neo Scenic Films",
+    "Peaceful Soul",
+    "AquaLush 4K",
+    "OceanRelax.",
+    "AquaLife 4K",
+    "4k Ocean Unknown",
+    "Ocean Joy 4K",
+    "Reef Fish 4K",
+    "Ocean 4k - Relaxation Film",
+    "DreamLoop",
+    "Cat Trumpet",
+    "Spotted Serenity",
+    "Tom Park",
+    "8K Clarity",
+    "earthflow",
+    "Skyspy",
+    "Earth natural BD",
+    "Beneath the Blue",
+    "Unseen Planet DC",
+    "Arctic Audio",
+    # Wave 1 rejected channels (burned-in text, travel vlogs, AI slop, news, dashcams, dark stills)
+    "PrimoMedia - Chris Biela",
+    "Travel Channel - OneSmallPlanet",
+    "Go Places with Tati & Brennan",
+    "GetawayGirl",
+    "ORDO News",
+    "Lost Earth Visuals",
+    "LuxDalet",
+    "soothing relaxation by SGH",
+    "skyshowtv",
+    "Deep Sky Dude",
+    "Manny Bharathi",
+    "Pure Nature Relaxing",
+    "TL",
+    "Beautiful World 4K Film Music",
+    # Wave 2 rejected channels (watermarks, flooded streets, documentaries, city/road bloat, dark ends)
+    "21Aerials",
+    "Dreamy Destinations and Billion Events",
+    "space and science",
+    "603 Travels",
+    "Love Dream & Drone",
+    "Nature inspires",
+    "Zomboni",
+    "ENDLESS 4K",
+    # Wave 3 rejected channels (oversaturation, hikers/people, road/hiking vlogs)
+    "SCENIC SERENADE 4K",
+    "Aleksander Matusiak",
+    "Timefly Films",
+    "ChinaRoad",
+    "Mountain Ride Vibes",
+    "The Art of Hiking",
+    # Wave 4 rejected channels (AI slop, overlays, kayak/dashcam POV, watermark)
+    "Collective Vibe",
+    "World Of Photography",
+    "Project Stardust",
+    "MindfulMeditations365",
+    "Ray Cleveland",
+    "Scenic 4K 8K",
+    "JeffHK",
+    "Luxury Richland Travel",
+    "Ian Lauer Astro",
+    "Voyage To Void",
+    # Wave 7-9 rejected channels (CGI space/firefly loops, corner watermarks, logo overlays)
+    "John Finney",
+    "Soul Serenity Lifestyle",
+    "Rev [R] Unofficial",
+    "Ayrton Borges",
+    "Robert Arnold",
+    "Sky Hike Adventures",
 }
+
+
+def load_shared_blocked_channels(
+    extra: set[str] | list[str] | None = None,
+    blocked_json: Path = DEFAULT_BLOCKED_JSON,
+    registry_json: Path = DEFAULT_REGISTRY_JSON,
+) -> set[str]:
+    """Merge hardcoded, blocked_channels.json, and channel_registry.json blocked sets."""
+    merged: set[str] = {c.strip() for c in DEFAULT_BLOCKED_CHANNELS if c and c.strip()}
+    if extra:
+        merged.update(c.strip() for c in extra if c and c.strip())
+    if blocked_json.exists():
+        try:
+            for row in json.loads(blocked_json.read_text(encoding="utf-8")):
+                if row.get("channel_id"):
+                    merged.add(str(row["channel_id"]).strip())
+                if row.get("channel"):
+                    merged.add(str(row["channel"]).strip())
+        except Exception:
+            pass
+    if registry_json.exists():
+        try:
+            reg = json.loads(registry_json.read_text(encoding="utf-8"))
+            for ch in (reg.get("channels") or {}).values():
+                if ch.get("blocked"):
+                    if ch.get("channel_id"):
+                        merged.add(str(ch["channel_id"]).strip())
+                    if ch.get("channel"):
+                        merged.add(str(ch["channel"]).strip())
+        except Exception:
+            pass
+    return {x for x in merged if x}
+
+
+def is_channel_blocked(channel_id: str, channel_name: str, blocked_channels: set[str]) -> bool:
+    """Case-insensitive match against shared blocked channel IDs and names."""
+    blocked_lower = {b.strip().lower() for b in blocked_channels if b}
+    return bool(
+        (channel_id and (channel_id in blocked_channels or channel_id.strip().lower() in blocked_lower))
+        or (channel_name and channel_name.strip().lower() in blocked_lower)
+    )
 
 
 def _nice_cmd(cmd: list[str]) -> list[str]:
@@ -375,28 +507,45 @@ def _pick_audio_url(formats: list[dict[str, Any]]) -> str | None:
     return muxed[0]["url"] if muxed else None
 
 
-def _grab_frames(stream_url: str, duration_s: float) -> list[tuple[float, Image.Image]]:
-    """Seek to 6 distributed timestamps and decode single frames with 1 thread."""
-    end_limit = max(30.0, float(duration_s) - 10.0)
-    fractions = (0.10, 0.26, 0.42, 0.58, 0.74, 0.90)
-    timestamps = [round(min(end_limit, max(12.0, duration_s * p)), 1) for p in fractions]
+def _grab_frames_and_motion(
+    stream_url: str,
+    duration_s: float,
+) -> tuple[list[tuple[float, Image.Image]], list[float]]:
+    """Seek to 6 distributed timestamps inside playback window and capture 1s pairs for freeze detection."""
+    end_limit = max(35.0, float(duration_s) - 12.0)
+    fractions = (0.04, 0.22, 0.40, 0.58, 0.76, 0.92)
+    timestamps = [round(min(end_limit, max(20.0, duration_s * p)), 1) for p in fractions]
     frames: list[tuple[float, Image.Image]] = []
-    for ts in timestamps:
-        cmd = _nice_cmd([
-            "ffmpeg", "-threads", "1", "-y", "-ss", f"{ts:.1f}",
-            "-i", stream_url, "-vframes", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
-        ])
-        try:
-            res = subprocess.run(cmd, capture_output=True, timeout=20)
-        except subprocess.TimeoutExpired:
-            continue
-        if len(res.stdout) > 4000:
+    pair_diffs: list[float] = []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        for idx, ts in enumerate(timestamps):
+            pattern = tmp / f"s{idx}_%02d.jpg"
+            cmd = _nice_cmd([
+                "ffmpeg", "-threads", "1", "-y", "-ss", f"{ts:.1f}",
+                "-i", stream_url, "-t", "2.2", "-vf", "fps=1", "-vframes", "2",
+                "-q:v", "3", str(pattern),
+            ])
             try:
-                img = Image.open(io.BytesIO(res.stdout)).convert("RGB")
-                frames.append((ts, img))
+                subprocess.run(cmd, capture_output=True, timeout=22)
+            except subprocess.TimeoutExpired:
+                continue
+            p1 = tmp / f"s{idx}_01.jpg"
+            p2 = tmp / f"s{idx}_02.jpg"
+            if not p1.exists() or p1.stat().st_size <= 4000:
+                continue
+            try:
+                img1 = Image.open(p1).convert("RGB")
+                img1.load()
+                frames.append((ts, img1))
+                if p2.exists() and p2.stat().st_size > 4000:
+                    img2 = Image.open(p2).convert("RGB")
+                    a = np.asarray(img1.convert("L").resize((320, 180), Image.Resampling.BILINEAR), dtype=np.float32)
+                    b = np.asarray(img2.convert("L").resize((320, 180), Image.Resampling.BILINEAR), dtype=np.float32)
+                    pair_diffs.append(float(np.mean(np.abs(a - b))))
             except Exception:
                 pass
-    return frames
+    return frames, pair_diffs
 
 
 def _uniform_edge_bars(gray: np.ndarray, luma_threshold: float, pct: float) -> tuple[float, float, float, float]:
@@ -445,10 +594,11 @@ def _check_black_bars(frames: list[Image.Image]) -> dict[str, Any]:
 
 def _compute_fullframe_watermark_grid(
     frames: list[Image.Image],
-) -> tuple[dict[str, float], dict[str, float], Image.Image, list[Image.Image]]:
-    """Measure static-edge persistence across 16 tiles (4x4 grid) plus the 4 outer corners.
+) -> tuple[dict[str, float], dict[str, float], dict[str, float], Image.Image, list[Image.Image]]:
+    """Measure static-edge persistence across 16 tiles (4x4 grid), outer corners, and center caption bands.
 
-    Catches full-frame overlays and faint thin corner script/badges (e.g. cursive channel names).
+    Catches full-frame overlays, faint thin corner script/badges, and centered burned-in
+    location captions at the bottom/top center of scenic videos.
     """
     arrs = [np.asarray(f.convert("L"), dtype=np.float32) for f in frames]
     gxs = [a[:-1, 1:] - a[:-1, :-1] for a in arrs]
@@ -470,10 +620,11 @@ def _compute_fullframe_watermark_grid(
             tile = static_mask[y0:y1, x0:x1]
             tile_scores[f"R{r}C{c}"] = round(100.0 * float(np.sum(tile)) / max(1, tile.size), 2)
 
+    edge_strength = np.clip(dgc * mean_mag * 8.0, 0, 255)
     edge_map = ImageOps.autocontrast(
-        Image.fromarray(np.clip(dgc * mean_mag * 8.0, 0, 255).astype(np.uint8))
+        Image.fromarray(edge_strength.astype(np.uint8))
     )
-    cw, ch = int(gw * 0.25), int(gh * 0.14)
+    cw, ch = int(gw * 0.26), int(gh * 0.17)
     corner_boxes = (
         ("TL", (0, 0, cw, ch)),
         ("TR", (gw - cw, 0, gw, ch)),
@@ -484,9 +635,211 @@ def _compute_fullframe_watermark_grid(
     corner_visuals: list[Image.Image] = []
     for label, (x0, y0, x1, y1) in corner_boxes:
         sub = faint_static_mask[y0:y1, x0:x1]
-        corner_scores[label] = round(100.0 * float(np.sum(sub)) / max(1, sub.size), 2)
+        full_pct = 100.0 * float(np.sum(sub)) / max(1, sub.size)
+        # Also check 2x2 sub-quadrants so compact corner logos/titles (like 'OLYMPIC') still stand out.
+        sh, sw = sub.shape
+        quad_max = 0.0
+        for qy in range(2):
+            for qx in range(2):
+                q = sub[(qy * sh) // 2:((qy + 1) * sh) // 2, (qx * sw) // 2:((qx + 1) * sw) // 2]
+                if q.size:
+                    quad_max = max(quad_max, 100.0 * float(np.sum(q)) / q.size)
+        effective_pct = max(full_pct, quad_max * 0.55)
+        corner_scores[label] = round(effective_pct, 2)
         corner_visuals.append(edge_map.crop((x0, y0, x1, y1)))
-    return tile_scores, corner_scores, edge_map, corner_visuals
+
+    # Bottom-center and top-center bands catch burned-in place/location captions even when text rotates.
+    cx0, cx1 = int(gw * 0.20), int(gw * 0.80)
+    mid_hi_pct = 100.0 * float(np.mean(edge_strength[int(gh * 0.28):int(gh * 0.72), cx0:cx1] > 80.0))
+    bc_box = (int(gh * 0.84), int(gh * 0.98))
+    tc_box = (int(gh * 0.02), int(gh * 0.15))
+    caption_scores: dict[str, float] = {}
+    for label, (y0, y1) in (("BC", bc_box), ("TC", tc_box)):
+        static_pct = 100.0 * float(np.mean(faint_static_mask[y0:y1, cx0:cx1]))
+        hi_pct = 100.0 * float(np.mean(edge_strength[y0:y1, cx0:cx1] > 80.0))
+        caption_scores[f"{label}_static_pct"] = round(static_pct, 2)
+        caption_scores[f"{label}_hi_pct"] = round(hi_pct, 2)
+        caption_scores[f"{label}_excess_pct"] = round(hi_pct - mid_hi_pct, 2)
+    return tile_scores, corner_scores, caption_scores, edge_map, corner_visuals
+
+
+def _find_eng_tessdata_dir() -> Path | None:
+    candidates: list[Path] = []
+    env_dir = os.environ.get("TESSDATA_PREFIX")
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.extend([
+        Path.home() / ".local" / "share" / "tessdata",
+        Path("/usr/share/tessdata"),
+        Path("/usr/share/tesseract-ocr/5/tessdata"),
+        Path("/usr/share/tesseract-ocr/4.00/tessdata"),
+    ])
+    for d in candidates:
+        if (d / "eng.traineddata").exists():
+            return d
+    return None
+
+
+def _run_ocr_overlay_check(frames: list[Image.Image]) -> dict[str, Any]:
+    """Run polarity-separated English Tesseract TSV passes over bottom and top caption zones."""
+    tess_bin = shutil.which("tesseract")
+    tess_dir = _find_eng_tessdata_dir()
+    if not tess_bin or not tess_dir or not frames:
+        return {"available": False, "flagged": False, "hits": []}
+
+    strip_w, strip_h, gap = 960, 112, 24
+    word_frames: dict[str, set[int]] = {}
+    multi_word_strips: list[str] = []
+    watermark_hits: list[str] = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for mode in ("inv", "norm"):
+            strips: list[tuple[int, Image.Image]] = []
+            for f_idx, f in enumerate(frames):
+                w, h = f.size
+                for y0, y1 in ((0.76, 0.99), (0.01, 0.22)):
+                    band = f.crop((int(w * 0.01), int(h * y0), int(w * 0.99), int(h * y1))).resize(
+                        (strip_w, strip_h), Image.Resampling.BICUBIC
+                    )
+                    gray = ImageOps.autocontrast(band.convert("L"))
+                    strips.append((f_idx, ImageOps.invert(gray) if mode == "inv" else gray))
+
+            canvas = Image.new("L", (strip_w, len(strips) * (strip_h + gap)), 255)
+            for s_idx, (_, sim) in enumerate(strips):
+                canvas.paste(sim, (0, s_idx * (strip_h + gap)))
+
+            img_path = Path(tmpdir) / f"ocr_{mode}.png"
+            canvas.save(img_path)
+            cmd = _nice_cmd([
+                tess_bin, "--tessdata-dir", str(tess_dir), str(img_path), "stdout",
+                "-l", "eng", "--psm", "11",
+                "-c", "tessedit_create_txt=0", "-c", "tessedit_create_tsv=1",
+            ])
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+            except subprocess.TimeoutExpired:
+                return {"available": True, "flagged": False, "hits": [], "timeout": True}
+
+            per_strip_words: dict[int, list[str]] = {}
+            for line in res.stdout.splitlines()[1:]:
+                cols = line.split("\t")
+                if len(cols) < 12:
+                    continue
+                try:
+                    conf = float(cols[10])
+                    top_px = int(cols[7])
+                    height_px = int(cols[9])
+                except ValueError:
+                    continue
+                txt = cols[11].strip().strip(".,!?;:\"()[]")
+                if conf < OCR_CONFIDENCE_THRESHOLD or not _OCR_WORD_RE.match(txt):
+                    continue
+                if txt.upper() in ("III", "OOO", "LLL", "WWW"):
+                    continue
+                s_idx = min(len(strips) - 1, max(0, (top_px + height_px // 2) // (strip_h + gap)))
+                f_idx = strips[s_idx][0]
+                per_strip_words.setdefault(s_idx, [])
+                if txt not in per_strip_words[s_idx]:
+                    per_strip_words[s_idx].append(txt)
+                low = txt.lower()
+                if len(low) >= 4 and any(c.isalpha() for c in low):
+                    word_frames.setdefault(low, set()).add(f_idx)
+                if conf >= 82.0 and _OCR_WATERMARK_RE.search(txt) and txt not in watermark_hits:
+                    watermark_hits.append(txt)
+            multi_word_strips.extend(" ".join(words[:5]) for words in per_strip_words.values() if len(words) >= 2)
+
+    repeated_words = sorted(w for w, fset in word_frames.items() if len(fset) >= 2)
+    flagged = bool(multi_word_strips or repeated_words or watermark_hits)
+    hits = (multi_word_strips + watermark_hits + repeated_words)[:6]
+    return {"available": True, "flagged": flagged, "hits": hits}
+
+
+def _compute_frame_quality_metrics(
+    frames: list[Image.Image],
+    pair_diffs: list[float] | None = None,
+) -> dict[str, float]:
+    """Compute global/peak sharpness, per-frame dark/blown/oversat metrics, and 1s motion delta."""
+    sharp_vals: list[float] = []
+    top_q_sharp_vals: list[float] = []
+    dark_vals: list[float] = []
+    blown_vals: list[float] = []
+    oversat_vals: list[float] = []
+    for f in frames:
+        small_rgb = f.resize((640, 360), Image.Resampling.BILINEAR)
+        arr = np.asarray(small_rgb.convert("L"), dtype=np.float32)
+        hsv = np.asarray(small_rgb.convert("HSV"), dtype=np.uint8)
+        gx_map = np.abs(np.diff(arr, axis=1))[:-1, :]
+        gy_map = np.abs(np.diff(arr, axis=0))[:, :-1]
+        grad = gx_map + gy_map
+        sharp_vals.append(float(grad.mean()))
+        # Top-25% block sharpness separates crisp stars/Earth-limb from globally blurry footage.
+        gh, gw = grad.shape
+        block_sharps = [
+            float(grad[(r * gh) // 4:((r + 1) * gh) // 4, (c * gw) // 4:((c + 1) * gw) // 4].mean())
+            for r in range(4) for c in range(4)
+        ]
+        block_sharps.sort(reverse=True)
+        top_q_sharp_vals.append(float(np.mean(block_sharps[:4])))
+        dark_vals.append(float((arr < 25.0).mean() * 100.0))
+        blown_vals.append(float((arr >= 248.0).mean() * 100.0))
+        oversat_vals.append(float(((hsv[:, :, 1] >= 215) & (hsv[:, :, 2] >= 60)).mean() * 100.0))
+    diffs = pair_diffs or []
+    return {
+        "mean_sharpness": round(float(np.mean(sharp_vals)), 2) if sharp_vals else 0.0,
+        "top_quarter_sharpness": round(float(np.mean(top_q_sharp_vals)), 2) if top_q_sharp_vals else 0.0,
+        "mean_dark_pct": round(float(np.mean(dark_vals)), 2) if dark_vals else 0.0,
+        "max_dark_pct": round(float(np.max(dark_vals)), 2) if dark_vals else 0.0,
+        "dark_frames_75": int(sum(1 for d in dark_vals if d >= 75.0)),
+        "mean_blown_pct": round(float(np.mean(blown_vals)), 2) if blown_vals else 0.0,
+        "max_blown_pct": round(float(np.max(blown_vals)), 2) if blown_vals else 0.0,
+        "blown_frames_45": int(sum(1 for b in blown_vals if b >= 45.0)),
+        "mean_oversat_pct": round(float(np.mean(oversat_vals)), 2) if oversat_vals else 0.0,
+        "max_oversat_pct": round(float(np.max(oversat_vals)), 2) if oversat_vals else 0.0,
+        "motion_pairs": len(diffs),
+        "mean_pair_diff": round(float(np.mean(diffs)), 3) if diffs else -1.0,
+        "max_pair_diff": round(float(np.max(diffs)), 3) if diffs else -1.0,
+    }
+
+
+def _detect_spoken_narration(info: dict[str, Any], duration_s: float) -> dict[str, Any]:
+    """Detect sustained spoken commentary via English subtitles/ASR when no [music] markers are present."""
+    for key in ("subtitles", "automatic_captions"):
+        tracks = info.get(key) or {}
+        for lang in ("en-orig", "en", "en-US", "en-GB"):
+            fmt_list = tracks.get(lang) or []
+            j3_urls = [x.get("url") for x in fmt_list if x.get("ext") == "json3" and x.get("url")]
+            if not j3_urls:
+                continue
+            try:
+                req = urllib.request.Request(j3_urls[0], headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            except Exception:
+                continue
+            segs = [
+                "".join(s.get("utf8", "") for s in ev.get("segs", [])).strip()
+                for ev in (data.get("events") or [])
+            ]
+            segs = [s for s in segs if s]
+            if not segs:
+                continue
+            joined = " ".join(segs).lower()
+            music_markers = joined.count("[music]") + joined.count("[singing")
+            if music_markers >= 3:
+                return {"checked": True, "is_speech": False, "music_markers": music_markers}
+            clean_text = re.sub(r"\[[^\]]+\]", " ", joined)
+            spoken_words = len(re.findall(r"\b[a-z]{2,}\b", clean_text))
+            mins = max(1.0, float(duration_s) / 60.0)
+            wpm = spoken_words / mins
+            is_speech = spoken_words >= 90 and wpm >= 35.0 and music_markers == 0
+            return {
+                "checked": True,
+                "is_speech": is_speech,
+                "spoken_words": spoken_words,
+                "wpm": round(wpm, 1),
+                "source": key,
+            }
+    return {"checked": False, "is_speech": False}
 
 
 def _probe_audio(audio_url: str | None, duration_s: float) -> dict[str, Any]:
@@ -603,7 +956,7 @@ def audit_video(
         for f in v_formats
     )
 
-    if channel in blocked_channels or channel_id in blocked_channels:
+    if is_channel_blocked(channel_id, channel, blocked_channels):
         flags.append("BLOCKED_CHANNEL")
     title_low = (title or "").lower()
     if any(term in title_low for term in ("halloween", "scary", "spooky", "haunted", "horror sounds")):
@@ -628,9 +981,13 @@ def audit_video(
         flags.append("CATALOG_WINDOW_UNDER_180S")
 
     stream_url = _pick_stream_url(formats)
-    frames_with_ts = _grab_frames(stream_url, duration_s) if stream_url else []
+    frames_with_ts, pair_diffs = _grab_frames_and_motion(stream_url, duration_s) if stream_url else ([], [])
     tile_scores: dict[str, float] = {}
     corner_scores: dict[str, float] = {}
+    caption_scores: dict[str, float] = {}
+    quality_metrics: dict[str, float] = {}
+    ocr_info: dict[str, Any] = {}
+    speech_info: dict[str, Any] = {}
     bars: dict[str, Any] = {"has_bars": None}
     clip_info: dict[str, Any] = {}
     full_edge_map: Image.Image | None = None
@@ -641,13 +998,63 @@ def audit_video(
         bars = _check_black_bars(raw_imgs)
         if bars.get("has_bars"):
             flags.append("BLACK_BARS")
-        tile_scores, corner_scores, full_edge_map, corner_edges = _compute_fullframe_watermark_grid(raw_imgs)
+        tile_scores, corner_scores, caption_scores, full_edge_map, corner_edges = _compute_fullframe_watermark_grid(raw_imgs)
+        quality_metrics = _compute_frame_quality_metrics(raw_imgs, pair_diffs)
+        ocr_info = _run_ocr_overlay_check(raw_imgs)
         bad_tiles = [k for k, v in tile_scores.items() if v >= CORNER_STATIC_EDGE_PCT_THRESHOLD]
         if bad_tiles:
             flags.append(f"STATIC_OVERLAY({','.join(bad_tiles[:3])})")
         bad_corners = [k for k, v in corner_scores.items() if v >= OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD]
         if bad_corners:
             flags.append(f"CORNER_OVERLAY({','.join(bad_corners)})")
+        bad_captions = [
+            label
+            for label in ("BC", "TC")
+            if caption_scores.get(f"{label}_static_pct", 0.0) >= CAPTION_STATIC_EDGE_PCT_THRESHOLD
+            or (
+                caption_scores.get(f"{label}_hi_pct", 0.0) >= CAPTION_BAND_HI_PCT_THRESHOLD
+                and caption_scores.get(f"{label}_excess_pct", 0.0) >= CAPTION_BAND_EXCESS_THRESHOLD
+            )
+        ]
+        if bad_captions:
+            flags.append(f"CAPTION_OVERLAY({','.join(bad_captions)})")
+        if ocr_info.get("flagged"):
+            flags.append(f"OCR_CAPTION_OVERLAY({';'.join(ocr_info.get('hits', [])[:2])})")
+        item_theme_up = str(item.get("theme", "")).upper()
+        is_space_item = "SPACE" in item_theme_up
+        is_sky_theme = is_space_item or ("WEATHER" in item_theme_up)
+        if is_space_item:
+            if (
+                (quality_metrics.get("mean_dark_pct", 0.0) >= 84.0 and quality_metrics.get("top_quarter_sharpness", 0.0) < 8.0)
+                or quality_metrics.get("dark_frames_75", 0) >= 3
+            ):
+                flags.append(f"TOO_DARK({quality_metrics['mean_dark_pct']:.0f}%,max={quality_metrics.get('max_dark_pct', 0.0):.0f}%)")
+        else:
+            if (
+                quality_metrics.get("mean_dark_pct", 0.0) >= MAX_DARK_FRAME_PCT
+                or (quality_metrics.get("dark_frames_75", 0) >= 2 and quality_metrics.get("max_dark_pct", 0.0) >= 80.0)
+            ):
+                flags.append(f"TOO_DARK({quality_metrics['mean_dark_pct']:.0f}%,max={quality_metrics.get('max_dark_pct', 0.0):.0f}%)")
+        if quality_metrics.get("mean_blown_pct", 0.0) >= 38.0 or quality_metrics.get("blown_frames_45", 0) >= 2:
+            flags.append(f"BLOWN_OUT({quality_metrics['mean_blown_pct']:.0f}%)")
+        sat_peak_limit = 55.0 if is_space_item else 34.0
+        if quality_metrics.get("mean_oversat_pct", 0.0) >= MAX_OVERSAT_FRAME_PCT or quality_metrics.get("max_oversat_pct", 0.0) >= sat_peak_limit:
+            flags.append(f"OVERSATURATED({quality_metrics['mean_oversat_pct']:.0f}%,max={quality_metrics.get('max_oversat_pct', 0.0):.0f}%)")
+        # Clouds, storms, fog, and night skies have naturally smooth gradients even in sharp 4K/8K.
+        # Block muddy <1.8 footage on CPU and let Flash visual review verify [1.8..4.5) sky frames.
+        sharp_floor = 1.8 if is_sky_theme else MIN_MEAN_SHARPNESS
+        low_sharp = (
+            quality_metrics.get("mean_sharpness", 0.0) < sharp_floor
+            and (not is_sky_theme or quality_metrics.get("top_quarter_sharpness", 0.0) < 9.5)
+        )
+        if low_sharp:
+            flags.append(f"LOW_SHARPNESS({quality_metrics['mean_sharpness']:.1f})")
+        if (
+            quality_metrics.get("motion_pairs", 0) >= 3
+            and quality_metrics.get("mean_pair_diff", 99.0) < MIN_PAIR_MOTION_L1
+            and quality_metrics.get("max_pair_diff", 99.0) < 2.2
+        ):
+            flags.append(f"FREEZE_OR_STILL({quality_metrics['mean_pair_diff']:.2f})")
         if use_clip and is_clip_available():
             clip_info = score_frames_clip(raw_imgs)
             if clip_info.get("flagged_non_scenic"):
@@ -656,7 +1063,13 @@ def audit_video(
         flags.append("FRAME_DECODE_FAILED")
 
     audio_info = _probe_audio(_pick_audio_url(formats), duration_s) if check_audio else {}
-    if audio_info.get("mean_db") is not None and audio_info["mean_db"] < -65.0:
+    if check_audio:
+        speech_info = _detect_spoken_narration(info, duration_s)
+        if speech_info.get("is_speech"):
+            flags.append(f"SPOKEN_NARRATION({speech_info.get('wpm', 0)}wpm)")
+    if speech_info.get("is_speech"):
+        audio_info["audio_class"] = "SPEECH"
+    elif audio_info.get("mean_db") is not None and audio_info["mean_db"] < -65.0:
         audio_info["audio_class"] = "SILENT"
     elif audio_info.get("has_audio") is False:
         audio_info["audio_class"] = "SILENT"
@@ -683,7 +1096,11 @@ def audit_video(
         "bars": bars,
         "grid_static_edge_pct": tile_scores,
         "corner_static_edge_pct": corner_scores,
+        "caption_band_metrics": caption_scores,
+        "ocr_overlay": ocr_info,
+        "frame_quality_metrics": quality_metrics,
         "audio": audio_info,
+        "speech_probe": speech_info,
         "ai_disclosure": watch_meta.get("disclosure_body") or None,
         "ai_keyword_hits": ai_hits,
         "clip_scene": clip_info.get("top_scene"),
@@ -850,7 +1267,7 @@ def main() -> int:
         for row in json.loads(results_path.read_text(encoding="utf-8")):
             existing[row["videoId"]] = row
 
-    blocked = DEFAULT_BLOCKED_CHANNELS | set(args.block_channel)
+    blocked = load_shared_blocked_channels(args.block_channel)
     processed_now = 0
     consec_errors = 0
     aborted_rate_limit = False

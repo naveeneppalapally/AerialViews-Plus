@@ -302,8 +302,8 @@ def build_segments_for_video(item: dict[str, Any], min_ms: int = 180_000) -> lis
 
     vid_theme = classify_scene_themes(f"{title} {first_desc}", channel)
     vid_tags_set = set(vid_theme.split(","))
-    # Only chapter-split multi-environment scenic compilations (not single-subject SPACE/ANIMALS films).
-    if _is_scenic_chapter_list(chapters) and "SPACE" not in vid_tags_set and "ANIMALS" not in vid_tags_set:
+    # Chapter-split all multi-environment scenic compilations (line 332 still guards >= 2 distinct scenes).
+    if _is_scenic_chapter_list(chapters):
         # Compute bounded [s, e) spans per chapter and drop non-scenic intro/outro cards.
         raw_spans: list[tuple[int, int, str]] = []
         for idx, ch in enumerate(chapters):

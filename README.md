@@ -9,7 +9,7 @@
 [![Catalog Hours](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.hours&suffix=%2B%20hrs&label=Hours&color=orange)](app/src/main/assets/youtube_catalog/catalog.json)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/naveeneppalapally)
 
-A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by Naveen Eppalapally that adds YouTube as a native video source. Plays <!-- CATALOG_HOURS -->1,193+<!-- /CATALOG_HOURS --> hours of reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No YouTube API key, account, or server required.
+A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by Naveen Eppalapally that adds YouTube as a native video source. Plays <!-- CATALOG_HOURS -->976+<!-- /CATALOG_HOURS --> hours of reviewed nature, aerial, and ambient clips from YouTube directly on your Android TV. No YouTube API key, account, or server required.
 
 ## Everything from AerialViews
 
@@ -24,7 +24,7 @@ A fork of [AerialViews](https://github.com/theothernt/AerialViews) maintained by
 
 ## New in this fork
 
-- Curated YouTube catalog (<!-- CATALOG_COUNTS -->`611` videos / `1,068`<!-- /CATALOG_COUNTS --> scene-tagged segments) with trimmed intros and outros (new videos and hours are added regularly)
+- Curated YouTube catalog (<!-- CATALOG_COUNTS -->`543` videos / `974`<!-- /CATALOG_COUNTS --> scene-tagged segments) with trimmed intros and outros (new videos and hours are added regularly)
 - Verified-only playback, 9 scenery categories (plus Other), and a queue that cycles by default
 - Automatic GitHub catalog updates (new catalog additions sync in-app without needing an APK update) and on-device stream resolution with NewPipeExtractor v0.27.1
 - Mixed playlists with other enabled sources and Projectivy Launcher integration

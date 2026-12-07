@@ -15,28 +15,64 @@ import argparse
 import json
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
 import yt_dlp
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+try:
+    from local_cpu_audit import is_channel_blocked, load_shared_blocked_channels, match_ai_keywords
+    from daily_curator import (
+        MAX_SEARCH_DURATION_S,
+        NON_VIDEO_TERMS,
+        THEME_QUERY_BANK,
+        YT_SP_4K_4TO20M,
+        YT_SP_4K_GT20M,
+        infer_theme_from_title,
+    )
+except Exception:
+    NON_VIDEO_TERMS = ()
+    THEME_QUERY_BANK = {}
+    MAX_SEARCH_DURATION_S = 18_000
+    YT_SP_4K_4TO20M = "EgYQARgDcAE%3D"
+    YT_SP_4K_GT20M = "EgYQARgCcAE%3D"
+
+    def load_shared_blocked_channels(*_args: Any, **_kwargs: Any) -> set[str]:
+        return set()
+
+    def is_channel_blocked(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+    def match_ai_keywords(*_args: Any, **_kwargs: Any) -> list[str]:
+        return []
+
+    def infer_theme_from_title(title: str, fallback: str = "NATURE,DRONE") -> str:
+        return fallback
+
 DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_TRUSTED = SCRIPT_DIR / "channels" / "trusted_channels.json"
 DEFAULT_BLOCKED = SCRIPT_DIR / "channels" / "blocked_channels.json"
 DEFAULT_OUT = Path("curation_output/local_audit/candidates.json")
 MIN_DURATION_S = 180
 
-# Targeted theme queries used only when `--mode keywords` or `--mode both` is requested.
+# Shared primary query bank synced with daily_curator.py when `--mode keywords` or `--mode both` is used.
 THEME_SEARCH_QUERIES: dict[str, str] = {
-    "WEATHER,DRONE": "4k storm lightning clouds aerial timelapse -relaxation -piano -music",
-    "SNOW_MOUNTAINS,DRONE": "4k snow mountains alpine drone aerial footage -relaxation -piano",
-    "SPACE": "4k earth from space iss nasa timelapse",
-    "OCEAN_BEACH,DRONE": "4k aerial ocean coastline waves drone -relaxation -piano -music",
-    "FOREST,DRONE": "4k aerial forest canopy drone footage no sound -relaxation -music",
-    "ANIMALS": "4k wildlife animals africa safari footage no music -relaxation",
-    "CITIES,DRONE": "4k city skyline night aerial drone footage no music -relaxation",
-    "NATURE,DRONE": "4k landscape nature aerial drone footage no sound -relaxation -piano",
+    theme: queries[0]
+    for theme, queries in THEME_QUERY_BANK.items()
+    if queries
+} or {
+    "WEATHER,DRONE": "4k thunderstorm lightning storm clouds timelapse no music",
+    "SNOW_MOUNTAINS,DRONE": "dolomites 4k drone aerial no music",
+    "SPACE": "nasa iss 4k earth from space orbital timelapse",
+    "OCEAN_BEACH,DRONE": "tropical islands coastline 4k drone aerial no music",
+    "FOREST,DRONE": "pacific northwest pine forest mist 4k drone no music",
+    "ANIMALS": "africa wildlife safari 4k sunlit no talking",
+    "CITIES,DRONE": "tokyo twilight skyline 4k drone aerial no music",
+    "NATURE,DRONE": "scottish highlands 4k drone aerial no music",
 }
 
 SPAM_TITLE_TERMS = (
@@ -116,22 +152,7 @@ SCENIC_NAME_HINTS = (
 
 
 def _infer_theme_from_title(title: str, fallback: str) -> str:
-    t = title.lower()
-    if any(k in t for k in ("space", "iss", "planet earth", "aurora", "orbit", "galaxy")):
-        return "SPACE"
-    if any(k in t for k in ("storm", "lightning", "thunder", "tornado", "clouds", "weather", "rain")):
-        return "WEATHER,DRONE"
-    if any(k in t for k in ("snow", "winter", "alps", "glacier", "arctic", "iceland", "mountain")):
-        return "SNOW_MOUNTAINS,DRONE"
-    if any(k in t for k in ("ocean", "beach", "coast", "fjord", "coral", "sea", "island", "underwater")):
-        return "OCEAN_BEACH,DRONE"
-    if any(k in t for k in ("forest", "autumn", "fall ", "jungle", "woods", "trees")):
-        return "FOREST,DRONE"
-    if any(k in t for k in ("wildlife", "animal", "safari", "elephant", "lion", "bird", "whale", "africa")):
-        return "ANIMALS"
-    if any(k in t for k in ("city", "nyc", "new york", "tokyo", "london", "paris", "dubai", "skyline", "spain", "alicante")):
-        return "CITIES,DRONE"
-    return fallback
+    return infer_theme_from_title(title, fallback)
 
 
 def _load_json(path: Path, default: Any) -> Any:
@@ -159,6 +180,8 @@ def _passes_metadata_filter(
     blocked_cids: set[str],
     blocked_names: set[str],
     scenic_names_only: bool = False,
+    require_duration: bool = False,
+    max_duration_s: float | None = None,
 ) -> tuple[bool, str]:
     vid = entry.get("id")
     if not vid or len(vid) != 11:
@@ -168,15 +191,25 @@ def _passes_metadata_filter(
     if entry.get("live_status") in ("is_live", "is_upcoming"):
         return False, "live"
     dur = entry.get("duration")
-    if dur is not None and float(dur) < MIN_DURATION_S:
-        return False, "too_short"
+    if dur is None:
+        if require_duration:
+            return False, "missing_duration"
+    else:
+        dur_f = float(dur)
+        if dur_f < MIN_DURATION_S:
+            return False, "too_short"
+        if max_duration_s is not None and dur_f > max_duration_s:
+            return False, "too_long"
     cid = entry.get("channel_id")
     cname = entry.get("channel") or entry.get("uploader")
     if _is_blocked(cid, cname, blocked_cids, blocked_names):
         return False, "blocked_channel"
-    title_low = (entry.get("title") or "").lower()
-    if any(term in title_low for term in SPAM_TITLE_TERMS):
+    title = entry.get("title") or ""
+    title_low = title.lower()
+    if any(term in title_low for term in SPAM_TITLE_TERMS) or any(term in title_low for term in NON_VIDEO_TERMS):
         return False, "spam_title"
+    if match_ai_keywords(title=title, channel=cname or ""):
+        return False, "ai_keywords"
     if scenic_names_only and not any(hint in title_low for hint in SCENIC_NAME_HINTS):
         return False, "non_scenic_name"
     return True, "ok"
@@ -300,6 +333,11 @@ def main() -> int:
     known_vids = {r["videoId"] for r in catalog_rows if r.get("videoId")}
     blocked_rows: list[dict[str, Any]] = _load_json(args.blocked, [])
     blocked_cids, blocked_names = _blocked_sets(blocked_rows)
+    for item in load_shared_blocked_channels(blocked_json=args.blocked):
+        if item.startswith("UC") and len(item) >= 20:
+            blocked_cids.add(item)
+        else:
+            blocked_names.add(item.lower())
 
     candidates: list[dict[str, Any]] = []
     seen_vids: set[str] = set()
@@ -343,11 +381,17 @@ def main() -> int:
         queries = [(t, q) for t, q in THEME_SEARCH_QUERIES.items() if t in wanted]
         seen_new_cids: set[str] = set()
         for idx, (theme, query) in enumerate(queries, 1):
-            entries = _extract_flat(f"ytsearch{args.per_query}:{query}", args.per_query)
+            entries: list[dict[str, Any]] = []
+            for sp_filter in (YT_SP_4K_4TO20M, YT_SP_4K_GT20M):
+                url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}&sp={sp_filter}"
+                entries.extend(_extract_flat(url, args.per_query))
+            if not entries:
+                entries = _extract_flat(f"ytsearch{args.per_query}:{query}", args.per_query)
             added_here = 0
             for ent in entries:
                 ok, reason = _passes_metadata_filter(
-                    ent, known_vids, seen_vids, blocked_cids, blocked_names, args.scenic_names_only
+                    ent, known_vids, seen_vids, blocked_cids, blocked_names, args.scenic_names_only,
+                    require_duration=True, max_duration_s=MAX_SEARCH_DURATION_S,
                 )
                 if not ok or not _consume_pet_budget(ent.get("title") or ""):
                     if not ok:
@@ -362,7 +406,8 @@ def main() -> int:
                         continue
                     seen_new_cids.add(ch_key)
                 seen_vids.add(ent["id"])
-                candidates.append(_candidate_row(ent, theme, "keyword_search"))
+                resolved_theme = _infer_theme_from_title(ent.get("title") or "", theme)
+                candidates.append(_candidate_row(ent, resolved_theme, "keyword_search"))
                 added_here += 1
             print(f"[search {idx}/{len(queries)}] {theme}: checked={len(entries)} kept={added_here}", flush=True)
             time.sleep(0.3)

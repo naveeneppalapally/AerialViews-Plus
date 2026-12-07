@@ -202,6 +202,7 @@ def main() -> int:
     parser.add_argument("--clip-cache", type=Path, default=DEFAULT_CLIP_CACHE)
     parser.add_argument("--limit", type=int, default=0, help="Max new un-chaptered videos to scan in Phase 2 (0=all)")
     parser.add_argument("--dry-run", action="store_true", help="Do not overwrite catalog.json")
+    parser.add_argument("--keep-clip-junk", action="store_true", help="Warn instead of dropping CLIP-flagged non-scenic videos")
     parser.add_argument("--delay", type=float, default=0.4, help="Cool-down seconds between videos")
     args = parser.parse_args()
 
@@ -297,11 +298,16 @@ def main() -> int:
 
     for r in p1_rows:
         vid = r["videoId"]
-        if len(p1_by_vid[vid]) > 1 or vid not in cache or not cache[vid].get("ok"):
+        cinfo = cache.get(vid)
+        if cinfo and cinfo.get("ok") and cinfo.get("flagged_non_scenic") and not args.keep_clip_junk:
+            msg = f"{vid} ({cinfo.get('top_junk_category')}, prob={cinfo.get('mean_junk_prob')}): {r['title'][:50]}"
+            if msg not in clip_junk_alerts:
+                clip_junk_alerts.append(msg)
+            continue
+        if len(p1_by_vid[vid]) > 1 or not cinfo or not cinfo.get("ok"):
             final_rows.append(r)
             continue
 
-        cinfo = cache[vid]
         if cinfo.get("flagged_non_scenic"):
             clip_junk_alerts.append(f"{vid} ({cinfo.get('top_junk_category')}, prob={cinfo.get('mean_junk_prob')}): {r['title'][:50]}")
 
@@ -322,15 +328,11 @@ def main() -> int:
             if vis_tag == "ANIMALS" and "ANIMALS" not in orig_tags:
                 vis_tag = fallback_scenic
             tags = {vis_tag}
-            # Preserve winter snow/mountain identity when traversing snowy alpine towns/valleys
-            if is_winter_title and "SNOW_MOUNTAINS" in orig_tags:
+            # Preserve winter snow identity only on natural/forest/alpine scenes, never forced everywhere.
+            if is_winter_title and "SNOW_MOUNTAINS" in orig_tags and vis_tag in ("NATURE", "FOREST", "SNOW_MOUNTAINS"):
                 tags.add("SNOW_MOUNTAINS")
-            if "OCEAN_BEACH" in orig_tags and vis_tag == "NATURE" and any(k in r["title"].lower() for k in ("island", "beach", "ocean", "maui", "bali", "caribbean", "maldives", "greece", "ibiza", "amalfi", "tulum", "croatia", "rio", "monaco", "hawaii")):
-                tags.add("OCEAN_BEACH")
             if "DRONE" in orig_tags and "ANIMALS" not in tags and "SPACE" not in tags:
                 tags.add("DRONE")
-            if "WEATHER" in orig_tags:
-                tags.add("WEATHER")
             theme_str = ",".join(t for t in cc.CANONICAL_THEME_ORDER if t in tags)
             if norm_tl and norm_tl[-1]["theme"] == theme_str and norm_tl[-1]["endMs"] == tseg["startMs"]:
                 norm_tl[-1]["endMs"] = tseg["endMs"]
@@ -348,12 +350,20 @@ def main() -> int:
                     "endMs": tseg["endMs"],
                 })
         else:
-            # Enrich single segment with high-confidence CLIP visual categories (excluding spurious ANIMALS)
+            scenic_scores = cinfo.get("mean_scenic") or {}
             added = {
-                k for k, v in (cinfo.get("mean_scenic") or {}).items()
+                k for k, v in scenic_scores.items()
                 if v >= 0.30 and k in cc.CANONICAL_THEME_ORDER and k not in ("SPACE", "ANIMALS", "NATURE")
             }
-            new_tags = set(orig_tags) | added
+            kept_orig = set(orig_tags)
+            # Prune weakly-supported non-meta orig tags when CLIP strongly supports a distinct scenery type.
+            if added and any(scenic_scores.get(k, 0.0) >= 0.35 for k in added):
+                for tag in list(kept_orig - {"DRONE", "NATURE", "SPACE", "ANIMALS"}):
+                    if scenic_scores.get(tag, 0.0) < 0.12:
+                        kept_orig.discard(tag)
+            new_tags = kept_orig | added
+            if not new_tags or new_tags == {"DRONE"}:
+                new_tags = set(orig_tags) | added
             new_theme = ",".join(t for t in cc.CANONICAL_THEME_ORDER if t in new_tags)
             if new_theme != r["theme"]:
                 clip_enriched += 1

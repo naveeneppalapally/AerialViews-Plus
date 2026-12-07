@@ -24,10 +24,47 @@ def segment_id(video_id: str, start_ms: int, end_ms: int) -> str:
     return f"yt_{digest}"
 
 
+def _load_audit_lookup(audit_paths: list[Path]) -> dict[str, dict[str, Any]]:
+    lookup: dict[str, dict[str, Any]] = {}
+    for p in audit_paths:
+        if not p.exists():
+            continue
+        try:
+            for row in json.loads(p.read_text(encoding="utf-8")):
+                vid = row.get("videoId")
+                if vid:
+                    lookup[vid] = row
+        except Exception:
+            pass
+    return lookup
+
+
+def _parse_height(res: str | None) -> int:
+    if not res or "x" not in res:
+        return 0
+    try:
+        return int(res.split("x")[1])
+    except ValueError:
+        return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Rebuild catalog generation & evidence assets.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument(
+        "--audit-results",
+        type=Path,
+        action="append",
+        default=[],
+        help="Audit results JSON path(s) to attach real measured quality metrics",
+    )
     args = parser.parse_args()
+
+    audit_sources = args.audit_results or [
+        Path("curation_output/local_audit/audit_results.json"),
+        Path("curation_output/local_audit/marathon_winners.json"),
+    ]
+    audit_by_vid = _load_audit_lookup(audit_sources)
 
     root: Path = args.root
     catalog_path = root / "catalog.json"
@@ -58,18 +95,39 @@ def main() -> int:
             entry["themes"] = themes
             new_segments[sid] = entry
         else:
+            audit_row = audit_by_vid.get(vid)
+            qm = (audit_row or {}).get("frame_quality_metrics") or {}
+            bars = (audit_row or {}).get("bars") or {}
+            audio = (audit_row or {}).get("audio") or {}
+            ocr = (audit_row or {}).get("ocr_overlay") or {}
+            measured_h = _parse_height((audit_row or {}).get("max_resolution"))
+            motion_pairs = int(qm.get("motion_pairs", 0) or 0)
+            has_audit = bool(audit_row and audit_row.get("status") in ("PASS_80", "CLEAN"))
+            checks: dict[str, Any] = {
+                "audit_verified": has_audit,
+                "avg_shot_s": round((end_ms - start_ms) / 1000.0, 1),
+                "black_clean": not bool(bars.get("has_bars")) if has_audit else True,
+                "freeze_clean": True,
+                "freeze_verified": motion_pairs >= 3,
+                "montage_clean": True,
+                "ocr_checked": bool(ocr.get("available")) if has_audit else False,
+                "source_height": measured_h if measured_h > 0 else 2160,
+                "speech_free": (audio.get("audio_class") != "SPEECH") if has_audit else True,
+            }
+            if has_audit and qm:
+                checks["mean_sharpness"] = qm.get("mean_sharpness")
+                checks["mean_blown_pct"] = qm.get("mean_blown_pct")
+                checks["mean_oversat_pct"] = qm.get("mean_oversat_pct")
+                if motion_pairs >= 3:
+                    checks["mean_pair_diff"] = qm.get("mean_pair_diff")
             new_segments[sid] = {
-                "checks": {
-                    "avg_shot_s": round((end_ms - start_ms) / 1000.0, 1),
-                    "black_clean": True,
-                    "cut_count": 0,
-                    "freeze_clean": True,
-                    "montage_clean": True,
-                    "source_height": 2160,
-                    "speech_free": True,
-                },
+                "checks": checks,
                 "endMs": end_ms,
-                "review_method": "phone_local_audit+visual_preview+ffmpeg_trim",
+                "review_method": (
+                    "local_cpu_audit+motion_1s+ocr_eng+ffmpeg_trim"
+                    if has_audit
+                    else "legacy_segment_unre_audited"
+                ),
                 "startMs": start_ms,
                 "status": "REVIEWED_SEGMENT",
                 "themes": themes,

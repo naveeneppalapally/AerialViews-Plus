@@ -238,8 +238,8 @@ class YouTubeCatalogReviewedSegmentTest {
                 .first { it.isDirectory }
         val manifestBytes = File(root, "current.json").readBytes()
         val catalog = YouTubeCatalog.readGeneration(manifestBytes) { path -> File(root, path).readBytes() }
-        assertEquals(1015, catalog.segments.size)
-        assertEquals(582, catalog.sources.size)
+        assertEquals(974, catalog.segments.size)
+        assertEquals(543, catalog.sources.size)
         assertTrue(catalog.sources.none { it.creatorName == "YouTube" || it.creatorName.isBlank() })
         assertTrue(catalog.sources.none { '—' in it.title })
         assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" && !it.legacyShort })
@@ -251,6 +251,12 @@ class YouTubeCatalogReviewedSegmentTest {
         assertTrue(catalog.segments.none { it.sourceId == "youtube:MnGxrw1Offo" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:UuG1xQtw_yA" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:taejLFZUNnc" })
+        assertTrue(catalog.segments.none { it.sourceId == "youtube:yMvoe-8OyJg" })
+        assertTrue(catalog.segments.none { it.sourceId == "youtube:VbzLoL12gF4" })
+        assertTrue(catalog.segments.none { it.sourceId == "youtube:5uwn0mBAW54" })
+        assertTrue(catalog.segments.none { it.sourceId == "youtube:OXCmgK1RZ9A" })
+        assertTrue(catalog.segments.none { it.sourceId == "youtube:1L54moM3GaY" })
+        assertTrue(catalog.segments.any { it.sourceId == "youtube:7-ax7cFS1aw" })
         assertTrue(
             File(root, "catalog.json").readBytes().contentEquals(
                 File(

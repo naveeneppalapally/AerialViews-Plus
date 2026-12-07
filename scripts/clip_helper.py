@@ -27,11 +27,11 @@ SCENIC_PROMPTS: tuple[tuple[str, str], ...] = (
 
 NON_SCENIC_PROMPTS: tuple[tuple[str, str], ...] = (
     ("vlog_person", "close-up selfie of a person talking or posing directly for a camera"),
-    ("car_dashcam", "driving POV through a car windshield looking down an asphalt road or dashboard"),
+    ("car_dashcam", "driving POV inside a car cabin looking through windshield and dashboard on a road"),
     ("indoor_room", "indoor bedroom living room kitchen hotel room restaurant dinner or office interior"),
-    ("ui_screen", "computer monitor screen software interface diagram infographic text slide or game hud"),
-    ("crowd_concert", "crowded street concert stage festival fireworks crowd or busy shopping mall"),
-    ("window_cabin", "view shot from behind a train cabin window or airplane cabin with glass reflection"),
+    ("ui_screen", "computer monitor screen software interface diagram infographic map graphic or game hud"),
+    ("crowd_concert", "dense crowd of people at a busy city street market concert stage festival or stadium"),
+    ("window_cabin", "view shot from behind a train car window or airplane cabin with glass reflection"),
 )
 
 _CLIP_CACHE: dict[str, Any] = {}
@@ -114,8 +114,8 @@ def score_frames_clip(
             scenic_totals[lbl] += float(p)
         top_s_idx = max(range(n_scenic), key=lambda i: s_probs[i])
         top_j_idx = max(range(len(junk_labels)), key=lambda i: j_probs[i])
-        # High-precision guard: require overwhelming non-scenic confidence before flagging.
-        is_junk = j_sum >= 0.78 and float(j_probs[top_j_idx]) >= 0.45
+        # Reject strong non-scenic frames (crowded streets, cars/roads, vloggers, UI graphics).
+        is_junk = j_sum >= 0.65 and float(j_probs[top_j_idx]) >= 0.35
         if is_junk:
             junk_frame_hits.append(junk_labels[top_j_idx])
         per_frame.append({
@@ -131,11 +131,11 @@ def score_frames_clip(
     top_scene = max(mean_scenic, key=lambda k: mean_scenic[k])
     mean_junk = round(sum(junk_sums) / n, 3)
 
-    # Require >=2 junk frames (or >=1 when <=3 frames sampled) or >=0.46 video-wide junk confidence.
+    # Require >=2 junk frames (or >=1 when <=3 frames sampled) or >=0.36 video-wide junk confidence.
     min_hits = 2 if len(images) >= 4 else 1
     top_junk_cat = None
     flagged = False
-    if len(junk_frame_hits) >= min_hits or mean_junk >= 0.46:
+    if len(junk_frame_hits) >= min_hits or mean_junk >= 0.36:
         counts: dict[str, int] = {}
         for h in junk_frame_hits:
             counts[h] = counts.get(h, 0) + 1
