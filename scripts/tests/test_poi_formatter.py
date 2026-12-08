@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Unit tests for automatic YouTube catalog POI formatting."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from poi_formatter import format_poi_title, needs_poi_rewrite  # noqa: E402
+
+
+class PoiFormatterTest(unittest.TestCase):
+    def test_strips_promo_tech_hashtags_emojis_and_small_caps(self) -> None:
+        cases = [
+            (
+                "Pine Lake's Visual Symphony: A Drone Experience with Epic Tunes 4K #jerseyshore #mavic3 #subscribe",
+                "Pine Lake",
+            ),
+            (
+                "APEX PREDATORS - Crocodiles in Cinematic 4K Ultra HD | Dolby Vision OLED (30-Minute Special TV Demo)",
+                "Apex Predators - Crocodiles",
+            ),
+            (
+                "NORWAY ɴ - Norway's Most Beautiful Fjords & Waterfalls 4K 🇦🇴",
+                "Norway - Norway's Fjords & Waterfalls",
+            ),
+            (
+                "FLYING OVER PHILIPPINES (4K UHD) - Relaxing Music",
+                "Philippines",
+            ),
+            (
+                "Earth From Space in 4K : Real ISS Views (No Talking)",
+                "Earth from Space",
+            ),
+            (
+                "The Beauty of NAMIBIA | Drone 4k",
+                "The Beauty of Namibia",
+            ),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(expected, format_poi_title(raw))
+
+    def test_preserves_clean_apple_tv_pois_and_is_idempotent(self) -> None:
+        clean_samples = [
+            "Toledo, Spain - Ancient Walls",
+            "Earth Orbit from the ISS",
+            "Bora Bora & Tahiti, French Polynesia",
+            "Semuc Champey Waterfalls & Pools",
+            "Hwange National Park, Zimbabwe",
+            "Grand Canyon & Saguaro Desert, Arizona",
+        ]
+        for sample in clean_samples:
+            with self.subTest(sample=sample):
+                self.assertFalse(needs_poi_rewrite(sample))
+                formatted = format_poi_title(sample)
+                self.assertEqual(sample, formatted)
+                self.assertEqual(formatted, format_poi_title(formatted))
+
+    def test_publish_catalog_auto_formats_new_noisy_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "app/src/main/assets/youtube_catalog"
+            root.mkdir(parents=True)
+            sample_catalog = [
+                {
+                    "videoId": "abc12345678",
+                    "title": "Yosemite Winter 4K 🐻 Relaxing Music (HDR10+)",
+                    "theme": "FOREST",
+                    "startMs": 15000,
+                    "endMs": 315000,
+                    "channel": "Sample Channel",
+                },
+            ]
+            (root / "catalog.json").write_text(json.dumps(sample_catalog), encoding="utf-8")
+            rc = subprocess.call(
+                [sys.executable, str(SCRIPTS_DIR / "publish_catalog.py"), "--root", str(root)],
+            )
+            self.assertEqual(0, rc)
+            published = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
+            self.assertEqual("Yosemite Winter", published[0]["title"])
+
+
+if __name__ == "__main__":
+    unittest.main()

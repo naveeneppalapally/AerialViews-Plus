@@ -96,9 +96,12 @@ class VideoPlayerView
             }
         private val approvedPollRunnable = Runnable { if (!isDestroyed) setupAlmostFinishedRunnable() }
         private var canChangePlaybackSpeedRunnable = Runnable { this.canChangePlaybackSpeed = true }
+        private var pendingErrorIsDecoderFailure = false
         private var onErrorRunnable =
             Runnable {
-                listener?.onVideoError()
+                val decoderFailure = pendingErrorIsDecoderFailure
+                pendingErrorIsDecoderFailure = false
+                listener?.onVideoError(decoderFailure)
             }
         private val refreshRateHelper by lazy { RefreshRateHelper(context) }
         private val mainScopeJob = SupervisorJob()
@@ -224,6 +227,7 @@ class VideoPlayerView
             removeCallbacks(approvedPollRunnable)
             removeCallbacks(canChangePlaybackSpeedRunnable)
             removeCallbacks(onErrorRunnable)
+            pendingErrorIsDecoderFailure = false
             state.currentMedia = null
             cancelVolumeFade()
             listener = null
@@ -475,6 +479,7 @@ class VideoPlayerView
             state.pendingApprovedSeekJob = null
             state.resumeAfterApprovedSeek = null
             removeCallbacks(onErrorRunnable)
+            pendingErrorIsDecoderFailure = false
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
             exoPlayer.playWhenReady = false
@@ -644,7 +649,8 @@ class VideoPlayerView
             removeCallbacks(approvedPollRunnable)
             Log.e("VideoPlayerView", "onPlayerError: ${error.errorCodeName} ${error.localizedMessage}", error)
 
-            if (retryWithoutSeparateAudio()) return
+            val decoderFailure = DecoderFailureTracker.isDecoderError(error.errorCode)
+            if (!decoderFailure && retryWithoutSeparateAudio()) return
 
             FirebaseHelper.crashlyticsException(error.cause)
             val captured = state
@@ -653,7 +659,9 @@ class VideoPlayerView
                 // allegedly unused tail from incomplete observations; quarantine only this portion.
                 captured.historyClosed = true
                 finalHistoryCommit = historyWriter.record(captured.reservationId, 0, uncertain = true)
-                captured.currentMedia?.let { CuratedRepository.get(context).invalidatePlayback(it) }
+                if (!decoderFailure) {
+                    captured.currentMedia?.let { CuratedRepository.get(context).invalidatePlayback(it) }
+                }
             }
 
             if (GeneralPrefs.showMediaErrorToasts) {
@@ -663,9 +671,10 @@ class VideoPlayerView
                 }
             }
 
-            if (tryStaleYouTubeUrlRetry()) {
+            if (!decoderFailure && tryStaleYouTubeUrlRetry()) {
                 return
             }
+            pendingErrorIsDecoderFailure = decoderFailure
             post(onErrorRunnable)
         }
 
@@ -1273,7 +1282,7 @@ class VideoPlayerView
         interface OnVideoPlayerEventListener {
             fun onVideoAlmostFinished()
 
-            fun onVideoError()
+            fun onVideoError(isDecoderFailure: Boolean = false)
 
             fun onApprovedFootageExhausted() {
                 onVideoError()

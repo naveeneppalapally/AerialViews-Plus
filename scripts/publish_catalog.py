@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from poi_formatter import format_poi_title, needs_poi_rewrite
+
 DEFAULT_ROOT = Path("app/src/main/assets/youtube_catalog")
 
 
@@ -59,6 +61,11 @@ def main() -> int:
         default=[],
         help="Audit results JSON path(s) to attach real measured quality metrics",
     )
+    parser.add_argument(
+        "--keep-raw-titles",
+        action="store_true",
+        help="Do not automatically clean/rewrite new or noisy catalog POI titles on publish",
+    )
     args = parser.parse_args()
 
     audit_sources = args.audit_results or [
@@ -83,6 +90,22 @@ def main() -> int:
             prior_ev = json.loads(ev_file.read_text(encoding="utf-8"))
             prior_segments = prior_ev.get("segments", {})
             revocations = prior_ev.get("revocations", [])
+
+    if not args.keep_raw_titles:
+        titles_changed = 0
+        for row in catalog_rows:
+            sid = segment_id(row["videoId"], int(row["startMs"]), int(row["endMs"]))
+            raw_title = (row.get("title") or "").strip()
+            if sid not in prior_segments or needs_poi_rewrite(raw_title):
+                cleaned_title = format_poi_title(raw_title)
+                if cleaned_title and cleaned_title != raw_title:
+                    row["title"] = cleaned_title
+                    titles_changed += 1
+        if titles_changed:
+            formatted = (json.dumps(catalog_rows, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            catalog_path.write_bytes(formatted)
+            catalog_bytes = formatted
+            print(f"Auto-formatted {titles_changed} catalog POI title(s) in {catalog_path}")
 
     new_segments: dict[str, dict[str, Any]] = {}
     for row in catalog_rows:

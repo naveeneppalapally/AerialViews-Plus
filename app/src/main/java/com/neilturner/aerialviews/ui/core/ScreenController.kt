@@ -91,6 +91,7 @@ class ScreenController(
     private var overlayHelper: OverlayHelper
     private val resources by lazy { context.resources }
     private var isStopped = false
+    private val decoderFailureTracker = DecoderFailureTracker()
 
     private var nowPlayingService: NowPlayingService? = null
     private var sonosService: SonosService? = null
@@ -1008,13 +1009,21 @@ class ScreenController(
             }.start()
     }
 
-    private fun showLoadingError(fetchSummary: String? = lastFetchErrorSummary) {
+    private fun showLoadingError(
+        fetchSummary: String? = lastFetchErrorSummary,
+        overrideMessage: String? = null,
+    ) {
         loadingView.animate().cancel()
         loadingView.alpha = 1f
         loadingView.visibility = View.VISIBLE
         loadingContainer.animate().cancel()
         loadingContainer.alpha = 1f
         loadingContainer.visibility = View.VISIBLE
+        if (overrideMessage != null) {
+            loadingText.text = overrideMessage
+            loadingSpinner.visibility = View.GONE
+            return
+        }
         val fallbackMessage = resources.getString(R.string.loading_error)
         val throttlingReason = YouTubeThrottling.unavailableReason()
         loadingText.text =
@@ -1480,8 +1489,20 @@ class ScreenController(
         }
     }
 
-    private fun handleError() {
+    private fun handleError(isDecoderFailure: Boolean = false) {
         if (blackOutMode) return
+
+        if (isDecoderFailure) {
+            if (decoderFailureTracker.recordFailure()) {
+                Timber.e("Stopping playback after consecutive hardware decoder failures")
+                videoPlayer.stop()
+                videoViewBinding.root.visibility = View.INVISIBLE
+                showLoadingError(overrideMessage = resources.getString(R.string.loading_error_decoder_busy))
+                return
+            }
+        } else {
+            decoderFailureTracker.reset()
+        }
 
         recreateVideoPlayer()
 
@@ -1556,6 +1577,7 @@ class ScreenController(
 
     override fun onVideoPrepared() {
         if (blackOutMode || !PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
+        decoderFailureTracker.reset()
 
         if (!upcomingPreloadTriggered) {
             upcomingPreloadTriggered = true
@@ -1597,10 +1619,10 @@ class ScreenController(
         }
     }
 
-    override fun onVideoError() {
+    override fun onVideoError(isDecoderFailure: Boolean) {
         // A late error from a video must not skip the photo that replaced it.
         if (!PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
-        handleError()
+        handleError(isDecoderFailure)
     }
 
     override fun onVideoMetadataExtracted(metadata: ExtractedVideoMetadata) {

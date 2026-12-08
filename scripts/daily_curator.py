@@ -19,6 +19,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from poi_formatter import format_poi_title
+
 import yt_dlp
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -996,6 +998,9 @@ def main() -> int:
         for r in round_results:
             all_results[r["videoId"]] = r
         for r in passed_now:
+            if r.get("title") and not r.get("poi_title"):
+                r = dict(r)
+                r["poi_title"] = format_poi_title(r["title"])
             all_winners[r["videoId"]] = r
         _save_json(all_results_path, list(all_results.values()))
         _save_json(winners_path, list(all_winners.values()))

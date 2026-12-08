@@ -470,7 +470,14 @@ internal class MetadataResolver(
         if (original.isEmpty()) return ""
         var text = original
         text = text.replace(YOUTUBE_INVISIBLE_SYMBOL_REGEX, " ")
-        text = text.replace("™", "").replace("®", "")
+        text = text.replace(YOUTUBE_EMOJI_REGEX, " ")
+        text = text.replace(YOUTUBE_HASHTAG_REGEX, " ")
+        text =
+            text
+                .replace("™", "")
+                .replace("®", "")
+                .replace("：", ": ")
+                .replace("｜", " | ")
         text = text.replace(YOUTUBE_SOUNDTRACK_REGEX, "")
         text = text.replace(YOUTUBE_CAMERA_REGEX, " ")
         text = text.replace(YOUTUBE_PARENS_NOISE_REGEX, " ")
@@ -528,13 +535,19 @@ internal class MetadataResolver(
 
     private companion object {
         private val YOUTUBE_INVISIBLE_SYMBOL_REGEX = Regex("[\\u200B-\\u200D\\uFEFF\\uFE0E\\uFE0F]+")
+        private val YOUTUBE_EMOJI_REGEX = Regex("[\\uD83C-\\uDBFF][\\uDC00-\\uDFFF]|[\\u2600-\\u27BF]|[ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ]+")
+        private val YOUTUBE_HASHTAG_REGEX = Regex("#\\w+\\b")
         private val YOUTUBE_SOUNDTRACK_REGEX =
             Regex(",?\\s*(?:soundtrack\\s+Mozart|music\\s+Serenade in Capri|Music\\s+Mozart).*$", RegexOption.IGNORE_CASE)
         private val YOUTUBE_CAMERA_REGEX =
-            Regex(",?\\s*(?:Filmed on|Shot on)\\s+[^|—–]+|\\bRED\\s+V[-\\s]?Raptor\\b", RegexOption.IGNORE_CASE)
+            Regex(
+                ",?\\s*(?:Filmed on|Shot on)\\s+[^|—–]+|\\bRED\\s+V[-\\s]?Raptor\\b|" +
+                    "\\b(?:DJI\\s+(?:Mini|Mavic|Air|Avata|Inspire|Osmo|Action|Pocket)(?:\\s+\\w+){0,2}|Mavic\\s+\\d(?:\\s+Pro)?)\\b",
+                RegexOption.IGNORE_CASE,
+            )
         private val YOUTUBE_PARENS_NOISE_REGEX =
             Regex(
-                "\\((?:dolby vision|hdr\\d*\\+?|oled test|2100 pq|no ads[^)]*|filmed on[^)]*|(?:432|528|852)\\s*hz[^)]*|loop)\\)",
+                "\\((?:dolby vision|hdr\\d*\\+?|oled test|2100 pq|no ads[^)]*|no talking|filmed on[^)]*|(?:432|528|852)\\s*hz[^)]*|loop)\\)",
                 RegexOption.IGNORE_CASE,
             )
         private val YOUTUBE_LEADING_HOURS_REGEX =
@@ -549,12 +562,12 @@ internal class MetadataResolver(
             Regex("\\b(?:in\\s+)?(?:\\d+\\s*k\\s+)?(?:video\\s+)?ultra\\s*hd\\b", RegexOption.IGNORE_CASE)
         private val YOUTUBE_RESOLUTION_FPS_REGEX =
             Regex(
-                "\\b(?:12|8|4)\\s*k(?:\\s*hdr|\\s*uhd)?\\b|\\buhd(?:\\s*hdr)?\\b|\\bhdr\\d*\\+?\\b|\\b(?:24|30|50|60|120)\\s*(?:fps|p)\\b",
+                "\\b(?:16|12|8|6|5|4)\\s*k(?:\\s*hdr|\\s*uhd)?\\b|\\buhd(?:\\s*hdr)?\\b|\\bhdr\\d*\\+?\\b|\\b(?:24|30|50|60|120|240)\\s*(?:fps|p)\\b",
                 RegexOption.IGNORE_CASE,
             )
         private val YOUTUBE_TECH_NOISE_REGEX =
             Regex(
-                "\\b(?:dolby\\s*vision™?|oled\\s*test|tv\\s*demo|no\\s*ads(?:\\s*mid-video)?|no\\s*ai|stock\\s*footage|remastered|extended|version|visual\\s*escape|cinematic\\s*experience|screen\\s*saver)\\b",
+                "\\b(?:dolby\\s*vision™?|oled\\s*(?:display\\s*)?(?:test|demo|showcase)?|tv\\s*demo|no\\s*ads(?:\\s*mid-video)?|no\\s*talk(?:ing)?|no\\s*ai|stock\\s*footage|remastered|extended|version|visual\\s*(?:escape|journey)|to\\s+escape\\s+daily\\s+life|cinematic\\s*experience|screen\\s*saver|hidden\\s*gems)\\b",
                 RegexOption.IGNORE_CASE,
             )
         private val YOUTUBE_DURATION_REGEX =
