@@ -10,11 +10,13 @@ import com.neilturner.aerialviews.providers.curated.CuratedRepository
 import com.neilturner.aerialviews.providers.curated.RemoteCatalogUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
@@ -34,8 +36,9 @@ class YouTubeSettingsViewModel(
     application: Application,
 ) : AndroidViewModel(application) {
     private val reloads = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    private val _syncEvents = MutableSharedFlow<CatalogSyncResult>(extraBufferCapacity = 1)
-    val syncEvents = _syncEvents.asSharedFlow()
+    private val _syncEvents = Channel<CatalogSyncResult>(Channel.BUFFERED)
+    val syncEvents = _syncEvents.receiveAsFlow()
+    private var refreshJob: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val catalogState =
@@ -55,18 +58,20 @@ class YouTubeSettingsViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CatalogCountState.Loading)
 
     fun refreshNow() {
-        viewModelScope.launch {
-            val result =
-                try {
-                    RemoteCatalogUpdater.get(getApplication()).sync(force = true)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (exception: Exception) {
-                    Timber.e(exception, "Remote catalog refresh failed")
-                    CatalogSyncResult.Failed(exception.message ?: exception.javaClass.simpleName, exception)
-                }
-            _syncEvents.tryEmit(result)
-            reloads.tryEmit(Unit)
-        }
+        if (refreshJob?.isActive == true) return
+        refreshJob =
+            viewModelScope.launch {
+                val result =
+                    try {
+                        RemoteCatalogUpdater.get(getApplication()).sync(force = true, emitUpdateNotice = false)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (exception: Exception) {
+                        Timber.e(exception, "Remote catalog refresh failed")
+                        CatalogSyncResult.Failed(exception.message ?: exception.javaClass.simpleName, exception)
+                    }
+                _syncEvents.send(result)
+                reloads.tryEmit(Unit)
+            }
     }
 }

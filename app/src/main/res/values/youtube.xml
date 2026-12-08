@@ -35,6 +35,11 @@
     <string name="catalog_strict_no_repeat_title">Strict no-repeat mode</string>
     <string name="catalog_strict_no_repeat_summary">Never replay watched segments even after the whole catalog has been seen</string>
     <string name="catalog_sync_updated">Catalog updated (%1$d segments)</string>
+    <string name="catalog_sync_updated_summary">Catalog updated (%1$d videos, %2$d hrs)</string>
+    <plurals name="catalog_sync_updated_new_videos">
+        <item quantity="one">Catalog updated: +%1$d new video (%2$d total, %3$d hrs)</item>
+        <item quantity="other">Catalog updated: +%1$d new videos (%2$d total, %3$d hrs)</item>
+    </plurals>
     <string name="catalog_sync_up_to_date">Catalog is already up to date</string>
     <string name="catalog_sync_failed">Catalog update unavailable; keeping current catalog</string>
 

@@ -1261,6 +1261,8 @@ class ScreenController(
     }
 
     fun skipItem(previous: Boolean = false) {
+        if (isStopped) return
+        decoderFailureTracker.reset()
         explicitSkip = true
         previousItem = previous
         fadeOutCurrentItem()
@@ -1490,7 +1492,7 @@ class ScreenController(
     }
 
     private fun handleError(isDecoderFailure: Boolean = false) {
-        if (blackOutMode) return
+        if (isStopped || blackOutMode) return
 
         if (isDecoderFailure) {
             if (decoderFailureTracker.recordFailure()) {

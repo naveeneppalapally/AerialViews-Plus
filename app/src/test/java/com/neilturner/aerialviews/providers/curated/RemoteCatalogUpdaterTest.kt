@@ -126,7 +126,7 @@ class RemoteCatalogUpdaterTest {
 
                 // First sync installs generation atomically.
                 val first = updater.sync(force = false)
-                assertEquals(CatalogSyncResult.Updated(bundle1.generation, 1), first)
+                assertEquals(CatalogSyncResult.Updated(bundle1.generation, 1, addedVideos = 1, totalVideos = 1, totalHours = 0), first)
                 val installedDir = File(filesDir, "youtube_catalog")
                 assertTrue(File(installedDir, "current.json").exists())
                 assertFalse(File(filesDir, "youtube_catalog.staged").exists())
@@ -334,7 +334,16 @@ class RemoteCatalogUpdaterTest {
                 assertFalse(File(filesDir, "youtube_catalog/current.json").exists())
 
                 activeMap = prunedNewerRemote.asUrlMap(baseUrl)
-                assertEquals(CatalogSyncResult.Updated(prunedNewerRemote.generation, 2), updater.sync(force = true))
+                assertEquals(
+                    CatalogSyncResult.Updated(
+                        generation = prunedNewerRemote.generation,
+                        entries = 2,
+                        addedVideos = 2,
+                        totalVideos = 2,
+                        totalHours = 0,
+                    ),
+                    updater.sync(force = true),
+                )
                 assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
             } finally {
                 filesDir.deleteRecursively()
@@ -368,8 +377,71 @@ class RemoteCatalogUpdaterTest {
 
                 activeMap = newerBundle.asUrlMap(baseUrl)
                 val result = updater.sync(force = true)
-                assertEquals(CatalogSyncResult.Updated(newerBundle.generation, 1), result)
+                assertEquals(CatalogSyncResult.Updated(newerBundle.generation, 1, addedVideos = 1, totalVideos = 1, totalHours = 0), result)
                 assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `tracks added video count across snapshots, consumes pending notice once, and enforces foreground cooldown`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("remote_catalog_notice_test").toFile()
+            try {
+                val baseUrl = "https://example.invalid/catalog/"
+                val prefs = LocalTestSharedPreferences()
+                var now = 1_000_000L
+
+                val v1 = createMultiEntryBundle(listOf("vidAAAAAAAA" to "Clip A"))
+                val v2 =
+                    createMultiEntryBundle(listOf("vidAAAAAAAA" to "Clip A Clean", "vidBBBBBBBB" to "Clip B", "vidCCCCCCCC" to "Clip C"))
+                val v3 =
+                    createMultiEntryBundle(
+                        listOf(
+                            "vidAAAAAAAA" to "Clip A Clean",
+                            "vidBBBBBBBB" to "Clip B POI",
+                            "vidCCCCCCCC" to "Clip C",
+                        ),
+                    )
+
+                var activeMap = v1.asUrlMap(baseUrl)
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
+                        clockMs = { now },
+                        minSyncIntervalMs = 6 * 3_600_000L,
+                    )
+
+                // Background sync installs v1 with emitUpdateNotice=true and queues a pending notice.
+                assertTrue(updater.sync(force = false, emitUpdateNotice = true) is CatalogSyncResult.Updated)
+                val firstNotice = updater.consumePendingUpdateNotice()
+                assertEquals(CatalogUpdateNotice(v1.generation, addedVideos = 1, totalVideos = 1, totalHours = 0), firstNotice)
+                assertEquals(null, updater.consumePendingUpdateNotice())
+
+                // Immediate syncIfDue within cooldown skips without network work.
+                now += 60_000L
+                activeMap = v2.asUrlMap(baseUrl)
+                assertEquals(CatalogSyncResult.SkippedRateLimited, updater.syncIfDue(minIntervalMs = 300_000L))
+
+                // Once foreground cooldown elapses, syncIfDue discovers 2 newly added videos out of 3 total.
+                now += 300_000L
+                val second = updater.syncIfDue(minIntervalMs = 300_000L) as CatalogSyncResult.Updated
+                assertEquals(2, second.addedVideos)
+                assertEquals(3, second.totalVideos)
+                val secondNotice = updater.consumePendingUpdateNotice()
+                assertEquals(2, secondNotice?.addedVideos)
+                assertEquals(3, secondNotice?.totalVideos)
+
+                // Manual refresh (emitUpdateNotice=false) on metadata-only change reports 0 addedVideos and clears pending notice.
+                activeMap = v3.asUrlMap(baseUrl)
+                val third = updater.sync(force = true, emitUpdateNotice = false) as CatalogSyncResult.Updated
+                assertEquals(0, third.addedVideos)
+                assertEquals(3, third.totalVideos)
+                assertEquals(null, updater.consumePendingUpdateNotice())
             } finally {
                 filesDir.deleteRecursively()
             }

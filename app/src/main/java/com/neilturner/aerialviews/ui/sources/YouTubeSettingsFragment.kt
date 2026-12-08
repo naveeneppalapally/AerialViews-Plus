@@ -19,6 +19,7 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.services.Display
 import com.neilturner.aerialviews.ui.controls.MenuStateFragment
+import com.neilturner.aerialviews.ui.helpers.CatalogUpdateToastHelper
 import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import kotlinx.coroutines.launch
 
@@ -88,7 +89,7 @@ class YouTubeSettingsFragment : MenuStateFragment() {
                     val message =
                         when (result) {
                             is CatalogSyncResult.Updated -> {
-                                getString(R.string.catalog_sync_updated, result.entries)
+                                CatalogUpdateToastHelper.formatMessage(requireContext(), result.toNotice())
                             }
 
                             CatalogSyncResult.UpToDate -> {

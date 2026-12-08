@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import com.neilturner.aerialviews.BuildConfig
@@ -223,7 +224,7 @@ class AboutFragment : MenuStateFragment() {
 
     private fun buildVersionSummary(packageInfo: PackageInfo?): String {
         val appName = getString(R.string.app_name)
-        val versionCode = packageInfo?.longVersionCode ?: BuildConfig.VERSION_CODE.toLong()
+        val versionCode = packageInfo?.let(PackageInfoCompat::getLongVersionCode) ?: BuildConfig.VERSION_CODE.toLong()
         return "$appName ${BuildConfig.VERSION_NAME} (code $versionCode, ${BuildConfig.FLAVOR}.${BuildConfig.BUILD_TYPE})"
     }
 

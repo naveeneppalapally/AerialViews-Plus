@@ -11,13 +11,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.commit
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import com.neilturner.aerialviews.BuildConfig
@@ -25,6 +28,10 @@ import com.neilturner.aerialviews.R
 import com.neilturner.aerialviews.databinding.MainActivityBinding
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.prefs.UpdatePrefs
+import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
+import com.neilturner.aerialviews.providers.curated.CatalogUpdateNotice
+import com.neilturner.aerialviews.providers.curated.RemoteCatalogUpdater
+import com.neilturner.aerialviews.ui.helpers.CatalogUpdateToastHelper
 import com.neilturner.aerialviews.ui.helpers.PreferenceHelper
 import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.ui.screensaver.TestActivity
@@ -35,11 +42,14 @@ import com.neilturner.aerialviews.utils.UpdateCheckerHelper
 import com.neilturner.aerialviews.utils.UpdateDownloadSnapshot
 import com.neilturner.aerialviews.utils.UpdateDownloadStatus
 import com.neilturner.aerialviews.utils.UpdateInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 class MainActivity :
@@ -53,6 +63,8 @@ class MainActivity :
     private var isDownloadReceiverRegistered = false
     private var bannerDismissJob: Job? = null
     private var downloadProgressJob: Job? = null
+    private var catalogOpenSyncJob: Job? = null
+    private var lastAnnouncedCatalogGeneration: String? = null
     private var activeUpdateDialogHandle: HomeUpdatePromptHelper.UpdateDialogHandle? = null
     private var activeBannerView: View? = null
 
@@ -104,6 +116,17 @@ class MainActivity :
                     }
                 }
             }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                RemoteCatalogUpdater.catalogUpdateNotices.collect { notice ->
+                    withContext(Dispatchers.IO) {
+                        RemoteCatalogUpdater.get(this@MainActivity).clearPendingUpdateNotice()
+                    }
+                    showCatalogUpdateNoticeToast(notice)
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -114,6 +137,7 @@ class MainActivity :
             val shouldShowStartupPrompt = handleCustomLaunching()
             if (shouldShowStartupPrompt) {
                 maybeShowStartupUpdatePrompt()
+                checkCatalogUpdatesOnOpen()
             }
         }
     }
@@ -213,6 +237,34 @@ class MainActivity :
         }
         fromScreensaver = false
         return true
+    }
+
+    private suspend fun checkCatalogUpdatesOnOpen() {
+        val (updater, pendingNotice) =
+            withContext(Dispatchers.IO) {
+                val instance = RemoteCatalogUpdater.get(this@MainActivity)
+                instance to instance.consumePendingUpdateNotice()
+            }
+        pendingNotice?.let { showCatalogUpdateNoticeToast(it) }
+        if (!YouTubeVideoPrefs.enabled) return
+        catalogOpenSyncJob?.cancel()
+        catalogOpenSyncJob =
+            lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) { updater.syncIfDue() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Timber.w(error, "Background catalog check on open failed")
+                }
+            }
+    }
+
+    private suspend fun showCatalogUpdateNoticeToast(notice: CatalogUpdateNotice) {
+        if (lastAnnouncedCatalogGeneration == notice.generation) return
+        lastAnnouncedCatalogGeneration = notice.generation
+        val message = CatalogUpdateToastHelper.formatMessage(this, notice)
+        ToastHelper.show(this, message, Toast.LENGTH_LONG)
     }
 
     fun openUpdateFromAbout(fallbackReleaseUrl: String) {

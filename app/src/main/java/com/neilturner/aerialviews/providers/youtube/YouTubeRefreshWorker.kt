@@ -28,7 +28,9 @@ class YouTubeRefreshWorker(
         return try {
             when (val syncResult = RemoteCatalogUpdater.get(applicationContext).sync(force = forceSync)) {
                 is CatalogSyncResult.Updated -> {
-                    Timber.tag(TAG).i("Installed remote catalog generation=${syncResult.generation} entries=${syncResult.entries}")
+                    Timber.tag(TAG).i(
+                        "Installed remote catalog generation=${syncResult.generation} entries=${syncResult.entries} addedVideos=${syncResult.addedVideos}",
+                    )
                 }
 
                 CatalogSyncResult.UpToDate -> {
