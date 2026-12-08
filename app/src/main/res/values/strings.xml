@@ -7,7 +7,7 @@
     <string name="loading_building">Building playlist…</string>
     <string name="loading_resuming">Resuming playlist…</string>
     <string name="loading_error">No videos or photos found, please check your settings</string>
-    <string name="loading_error_decoder_busy">Hardware video decoder is busy — close other video apps or restart the TV</string>
+    <string name="loading_error_decoder_busy">Hardware video decoder is busy - close other video apps or restart the TV</string>
 
     <!-- Projectivy Integration -->
     <string name="projectivy_local_videos_options_title">Local or USB storage options</string>
