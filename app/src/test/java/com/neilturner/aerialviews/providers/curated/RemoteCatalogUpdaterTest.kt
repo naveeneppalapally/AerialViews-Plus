@@ -236,7 +236,10 @@ class RemoteCatalogUpdaterTest {
             }
         }
 
-    private fun createMultiEntryBundle(videos: List<Pair<String, String>>): RemoteBundle {
+    private fun createMultiEntryBundle(
+        videos: List<Pair<String, String>>,
+        publishedAtMs: Long? = null,
+    ): RemoteBundle {
         val rows =
             videos.map { (videoId, title) ->
                 buildJsonObject {
@@ -289,20 +292,28 @@ class RemoteCatalogUpdaterTest {
                 put("evidence_sha256", evidenceHash)
                 put("evidence_file", evidenceFile)
                 put("entries", videos.size)
+                if (publishedAtMs != null) {
+                    put("published_at_ms", publishedAtMs)
+                }
             }.toString().toByteArray()
         return RemoteBundle(generation, manifestBytes, catalogBytes, gzipBytes, evidenceBytes, evidenceFile)
     }
 
     @Test
-    fun `sync skips smaller unpushed remote catalog when bundled APK has more entries`() =
+    fun `sync skips older published remote catalog when bundled APK is newer and accepts newer pruned catalog`() =
         runTest {
             val filesDir = Files.createTempDirectory("catalog_bundled_guard_test").toFile()
             val prefs = LocalTestSharedPreferences()
-            val olderRemote = createMultiEntryBundle(listOf("AAAAAAAAAAA" to "Old 1"))
-            val bundled = createMultiEntryBundle(listOf("AAAAAAAAAAA" to "New 1", "BBBBBBBBBBB" to "New 2"))
-            val newerRemote =
+            val olderRemote = createMultiEntryBundle(listOf("AAAAAAAAAAA" to "Old 1"), publishedAtMs = 1_000L)
+            val bundled =
                 createMultiEntryBundle(
-                    listOf("AAAAAAAAAAA" to "New 1", "BBBBBBBBBBB" to "New 2", "CCCCCCCCCCC" to "New 3"),
+                    listOf("AAAAAAAAAAA" to "New 1", "BBBBBBBBBBB" to "New 2", "DDDDDDDDDDD" to "New 3"),
+                    publishedAtMs = 2_000L,
+                )
+            val prunedNewerRemote =
+                createMultiEntryBundle(
+                    listOf("AAAAAAAAAAA" to "New 1", "CCCCCCCCCCC" to "Verified Replacement"),
+                    publishedAtMs = 3_000L,
                 )
             val baseUrl = "https://example.invalid/catalog/"
             var activeMap = olderRemote.asUrlMap(baseUrl)
@@ -322,8 +333,8 @@ class RemoteCatalogUpdaterTest {
                 assertEquals(CatalogSyncResult.UpToDate, updater.sync(force = true))
                 assertFalse(File(filesDir, "youtube_catalog/current.json").exists())
 
-                activeMap = newerRemote.asUrlMap(baseUrl)
-                assertEquals(CatalogSyncResult.Updated(newerRemote.generation, 3), updater.sync(force = true))
+                activeMap = prunedNewerRemote.asUrlMap(baseUrl)
+                assertEquals(CatalogSyncResult.Updated(prunedNewerRemote.generation, 2), updater.sync(force = true))
                 assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
             } finally {
                 filesDir.deleteRecursively()

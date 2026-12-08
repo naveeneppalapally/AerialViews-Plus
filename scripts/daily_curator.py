@@ -325,6 +325,10 @@ NON_VIDEO_TERMS = (
     "vr360",
     "vr journey",
     "hill bomb",
+    "psytrance",
+    "color background",
+    "background video",
+    "slow tv",
 )
 
 SPAM_CHANNEL_TERMS = (
@@ -463,6 +467,7 @@ def _eligible_entry(
     cname: str = "",
     pet_tv_budget: list[int] | None = None,
     require_duration: bool = False,
+    min_duration_s: float = MIN_DURATION_S,
     max_duration_s: float | None = None,
 ) -> bool:
     vid = entry.get("id")
@@ -476,7 +481,7 @@ def _eligible_entry(
             return False
     else:
         dur_f = float(dur)
-        if dur_f < MIN_DURATION_S:
+        if dur_f < min_duration_s:
             return False
         if max_duration_s is not None and dur_f > max_duration_s:
             return False
@@ -548,6 +553,8 @@ def _collect_from_pool(
     seen_vids: set[str],
     per_channel_fetch: int = 8,
     max_per_channel: int = 2,
+    zero_fail_max_per_channel: int = 8,
+    min_duration_s: float = MIN_DURATION_S,
     target_themes: list[str] | None = None,
     strict_target: bool = False,
     pet_tv_budget: list[int] | None = None,
@@ -589,10 +596,18 @@ def _collect_from_pool(
         already_audited = set(ch.get("pass_vids", [])) | set(ch.get("fail_vids", []))
         entries = _extract_flat(f"https://www.youtube.com/channel/{cid}/videos", per_channel_fetch)
         added_here = 0
+        per_ch_limit = (
+            max(max_per_channel, zero_fail_max_per_channel)
+            if pool_name == "good" and int(ch.get("fails", 0) or 0) == 0 and int(ch.get("passes", 0) or 0) >= 2
+            else max_per_channel
+        )
         for ent in entries:
             if not _eligible_entry(
                 ent, seen_vids | already_audited, cname,
-                pet_tv_budget=pet_tv_budget, max_duration_s=MAX_SEARCH_DURATION_S,
+                pet_tv_budget=pet_tv_budget,
+                require_duration=min_duration_s > MIN_DURATION_S,
+                min_duration_s=min_duration_s,
+                max_duration_s=MAX_SEARCH_DURATION_S,
             ):
                 continue
             ent_title = ent.get("title") or ""
@@ -607,7 +622,7 @@ def _collect_from_pool(
                 seen_vids.add(ent["id"])
                 picked.append(_to_candidate(ent, inferred, f"pool_{pool_name}", cid, cname))
                 added_here += 1
-                if len(picked) >= quota or added_here >= max_per_channel:
+                if len(picked) >= quota or added_here >= per_ch_limit:
                     break
             elif not strict_target and len(fallback_picked) < quota:
                 fallback_picked.append((ent, inferred, cid, cname))
@@ -632,6 +647,8 @@ def _collect_new_channels(
     quota: int,
     seen_vids: set[str],
     videos_per_new_channel: int = 2,
+    min_duration_s: float = MIN_DURATION_S,
+    search_sp_mode: str = "auto",
     pet_tv_budget: list[int] | None = None,
     shared_blocked: set[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -672,7 +689,12 @@ def _collect_new_channels(
             q_idx = int(query_cursors.get(theme, 0)) % len(queries)
             query = queries[q_idx]
             query_cursors[theme] = (q_idx + 1) % len(queries)
-            sp_filter = YT_SP_4K_4TO20M if (q_idx % 2 == 0) else YT_SP_4K_GT20M
+            if search_sp_mode == "gt20m":
+                sp_filter = YT_SP_4K_GT20M
+            elif search_sp_mode == "4to20m":
+                sp_filter = YT_SP_4K_4TO20M
+            else:
+                sp_filter = YT_SP_4K_4TO20M if (q_idx % 2 == 0) else YT_SP_4K_GT20M
             print(f"[search-4k] theme={theme} budget={theme_budget - theme_picked} sp={'4-20m' if sp_filter == YT_SP_4K_4TO20M else '>20m'} query='{query}'", flush=True)
 
             search_hits = _youtube_search_4k(query, per_query=75, sp=sp_filter)
@@ -681,7 +703,9 @@ def _collect_new_channels(
                     break
                 if not _eligible_entry(
                     hit, seen_vids, pet_tv_budget=pet_tv_budget,
-                    require_duration=True, max_duration_s=MAX_SEARCH_DURATION_S,
+                    require_duration=True,
+                    min_duration_s=min_duration_s,
+                    max_duration_s=MAX_SEARCH_DURATION_S,
                 ):
                     continue
                 hit_title = (hit.get("title") or "").strip()
@@ -736,7 +760,9 @@ def _collect_new_channels(
                             break
                         if not _eligible_entry(
                             ent, seen_vids, cname, pet_tv_budget=pet_tv_budget,
-                            require_duration=True, max_duration_s=MAX_SEARCH_DURATION_S,
+                            require_duration=True,
+                            min_duration_s=min_duration_s,
+                            max_duration_s=MAX_SEARCH_DURATION_S,
                         ):
                             continue
                         ent_title = (ent.get("title") or "").strip()
@@ -836,6 +862,10 @@ def main() -> int:
     parser.add_argument("--new-quota", type=int, default=10, help="Weak-theme 4K search slots per round (default 10)")
     parser.add_argument("--focus-theme", action="append", default=[], help="Optional explicit theme priority (e.g. WEATHER,DRONE)")
     parser.add_argument("--per-channel-fetch", type=int, default=8, help="Recent uploads fetched per existing channel")
+    parser.add_argument("--max-per-channel", type=int, default=2, help="Max queued videos per channel per round (default 2)")
+    parser.add_argument("--zero-fail-max-per-channel", type=int, default=8, help="Max queued videos per zero-fail good channel per round (default 8)")
+    parser.add_argument("--min-duration-s", type=float, default=MIN_DURATION_S, help="Minimum video duration seconds (default 180)")
+    parser.add_argument("--search-sp", choices=("auto", "gt20m", "4to20m"), default="auto", help="YouTube 4K duration filter mode")
     parser.add_argument("--rounds", type=int, default=1, help="Max rounds to run (0 = unlimited until --hours)")
     parser.add_argument("--hours", type=float, default=0.0, help="Time budget in hours for marathon mode (0 = 1 round)")
     parser.add_argument("--delay", type=float, default=0.5, help="Cool-down seconds between videos in audit")
@@ -892,26 +922,40 @@ def main() -> int:
         batch: list[dict[str, Any]] = []
         batch.extend(_collect_from_pool(
             reg, "good", good_target, seen_vids,
-            per_channel_fetch=args.per_channel_fetch, target_themes=weak_targets,
+            per_channel_fetch=args.per_channel_fetch,
+            max_per_channel=args.max_per_channel,
+            zero_fail_max_per_channel=args.zero_fail_max_per_channel,
+            min_duration_s=args.min_duration_s,
+            target_themes=weak_targets,
             strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
             shared_blocked=shared_blocked,
         ))
         batch.extend(_collect_from_pool(
             reg, "mixed", mixed_target, seen_vids,
-            per_channel_fetch=args.per_channel_fetch, target_themes=weak_targets,
+            per_channel_fetch=args.per_channel_fetch,
+            max_per_channel=args.max_per_channel,
+            zero_fail_max_per_channel=args.zero_fail_max_per_channel,
+            min_duration_s=args.min_duration_s,
+            target_themes=weak_targets,
             strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
             shared_blocked=shared_blocked,
         ))
         if len(batch) < args.existing_quota:
             batch.extend(_collect_from_pool(
                 reg, "good", args.existing_quota - len(batch), seen_vids,
-                per_channel_fetch=args.per_channel_fetch, target_themes=weak_targets,
+                per_channel_fetch=args.per_channel_fetch,
+                max_per_channel=args.max_per_channel,
+                zero_fail_max_per_channel=args.zero_fail_max_per_channel,
+                min_duration_s=args.min_duration_s,
+                target_themes=weak_targets,
                 strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
                 shared_blocked=shared_blocked,
             ))
         search_quota = args.new_quota + max(0, args.existing_quota - len(batch))
         batch.extend(_collect_new_channels(
             reg, weakest, search_quota, seen_vids,
+            min_duration_s=args.min_duration_s,
+            search_sp_mode=args.search_sp,
             pet_tv_budget=pet_tv_budget, shared_blocked=shared_blocked,
         ))
 

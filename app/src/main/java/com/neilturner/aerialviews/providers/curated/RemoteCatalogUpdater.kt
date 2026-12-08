@@ -124,13 +124,18 @@ class RemoteCatalogUpdater internal constructor(
                         return@withLock CatalogSyncResult.UpToDate
                     }
 
+                    val isOlderPublished =
+                        bundledValidManifest != null &&
+                            parsedManifest.publishedAtMs != null &&
+                            bundledValidManifest.publishedAtMs != null &&
+                            parsedManifest.publishedAtMs < bundledValidManifest.publishedAtMs
                     if (bundledValidManifest != null &&
-                        (parsedManifest == bundledValidManifest || parsedManifest.entries < bundledValidManifest.entries)
+                        (parsedManifest.generation == bundledValidManifest.generation || isOlderPublished)
                     ) {
                         val updatedSuperseded =
                             buildSet {
                                 addAll(superseded)
-                                if (parsedManifest.entries < bundledValidManifest.entries) {
+                                if (isOlderPublished) {
                                     add(parsedManifest.generation)
                                 }
                             }
@@ -145,7 +150,7 @@ class RemoteCatalogUpdater internal constructor(
                         return@withLock CatalogSyncResult.UpToDate
                     }
 
-                    if (localValidManifest != null && localValidManifest == parsedManifest) {
+                    if (localValidManifest != null && localValidManifest.generation == parsedManifest.generation) {
                         prefs
                             .edit()
                             .putLong(KEY_LAST_SUCCESS_MS, now)
@@ -245,6 +250,7 @@ class RemoteCatalogUpdater internal constructor(
         val evidenceSha256: String,
         val evidenceFile: String,
         val entries: Int,
+        val publishedAtMs: Long? = null,
     )
 
     private fun parseAndValidateManifest(manifestBytes: ByteArray): ManifestSummary {
@@ -255,6 +261,7 @@ class RemoteCatalogUpdater internal constructor(
         val evidenceSha256 = requireString(root, "evidence_sha256")
         val evidenceFile = requireString(root, "evidence_file")
         val entries = requireInt(root, "entries")
+        val publishedAtMs = optionalPositiveLong(root, "published_at_ms")
 
         require(generation.matches(SHA256_REGEX)) { "Invalid generation hash" }
         require(catalogSha256 == generation) { "catalog_sha256 must match generation" }
@@ -270,6 +277,7 @@ class RemoteCatalogUpdater internal constructor(
             evidenceSha256 = evidenceSha256,
             evidenceFile = evidenceFile,
             entries = entries,
+            publishedAtMs = publishedAtMs,
         )
     }
 
@@ -361,6 +369,15 @@ class RemoteCatalogUpdater internal constructor(
         return value.toInt()
     }
 
+    private fun optionalPositiveLong(
+        obj: JsonObject,
+        key: String,
+    ): Long? {
+        val primitive = obj[key]?.jsonPrimitive ?: return null
+        if (primitive.isString) return null
+        return primitive.content.toLongOrNull()?.takeIf { it > 0L }
+    }
+
     companion object {
         private const val TAG = "RemoteCatalogUpdater"
         const val DEFAULT_CATALOG_BASE_URL =
@@ -433,7 +450,12 @@ class RemoteCatalogUpdater internal constructor(
                         Json.parseToJsonElement(installedManifest.readText()).jsonObject
                     }.getOrNull() ?: return
                 val installedGen = installedObj["generation"]?.jsonPrimitive?.content
-                val installedEntries = installedObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
+                val installedPublishedAtMs =
+                    installedObj["published_at_ms"]
+                        ?.jsonPrimitive
+                        ?.takeUnless { it.isString }
+                        ?.content
+                        ?.toLongOrNull()
 
                 val bundledObj =
                     runCatching {
@@ -442,13 +464,20 @@ class RemoteCatalogUpdater internal constructor(
                         }
                     }.getOrNull() ?: return
                 val bundledGen = bundledObj["generation"]?.jsonPrimitive?.content
-                val bundledEntries = bundledObj["entries"]?.jsonPrimitive?.content?.toIntOrNull()
+                val bundledPublishedAtMs =
+                    bundledObj["published_at_ms"]
+                        ?.jsonPrimitive
+                        ?.takeUnless { it.isString }
+                        ?.content
+                        ?.toLongOrNull()
                 if (bundledGen.isNullOrBlank() || installedGen == bundledGen) return
 
                 val apkIsNewer = apkUpdatedAt > 0L && installedManifest.lastModified() < apkUpdatedAt
-                val remoteShrankBelowBundled =
-                    installedEntries != null && bundledEntries != null && installedEntries < bundledEntries
-                if (!apkIsNewer && !remoteShrankBelowBundled) return
+                val bundledIsNewer =
+                    installedPublishedAtMs != null &&
+                        bundledPublishedAtMs != null &&
+                        bundledPublishedAtMs > installedPublishedAtMs
+                if (!apkIsNewer && !bundledIsNewer) return
 
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val updatedSuperseded =

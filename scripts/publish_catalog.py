@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -170,6 +171,7 @@ def main() -> int:
         "generation": cat_sha,
         "gzip_sha256": gz_sha,
         "hours": total_hours,
+        "published_at_ms": int(time.time() * 1000),
         "videos": unique_videos,
     }
     manifest_bytes = json.dumps(manifest_out, separators=(",", ":"), sort_keys=True).encode("utf-8")

@@ -1,16 +1,16 @@
 {
   "query_cursors": {
     "WEATHER,DRONE": 38,
-    "FOREST,DRONE": 13,
+    "FOREST,DRONE": 4,
     "OCEAN_BEACH,DRONE": 6,
     "SNOW_MOUNTAINS,DRONE": 3,
-    "SPACE": 14,
-    "ANIMALS": 4,
+    "SPACE": 25,
+    "ANIMALS": 13,
     "CITIES,DRONE": 5
   },
   "channel_cursor": {
-    "good": 69,
-    "mixed": 16
+    "good": 18,
+    "mixed": 0
   },
   "channels": {
     "UCg72Hd6UZAgPBAUZplnmPMQ": {
@@ -1050,10 +1050,11 @@
         "k2Xghc_nNLE"
       ],
       "fail_vids": [
-        "TJA_TTUJVG0"
+        "TJA_TTUJVG0",
+        "GceLx9p2I38"
       ],
       "passes": 14,
-      "fails": 1
+      "fails": 2
     },
     "UCGStL6a5MCwT8wsWry05iWg": {
       "channel_id": "UCGStL6a5MCwT8wsWry05iWg",
@@ -1072,10 +1073,11 @@
         "fS2H0RGwKH0"
       ],
       "fail_vids": [
-        "adSEuGanWzc"
+        "adSEuGanWzc",
+        "sR9xhDbxcZg"
       ],
       "passes": 9,
-      "fails": 1
+      "fails": 2
     },
     "UC2YRSZip_tmQqrz2gy8gjmw": {
       "channel_id": "UC2YRSZip_tmQqrz2gy8gjmw",
@@ -1758,10 +1760,14 @@
         "P3pjDG76ra0",
         "ilkIZad2NnY",
         "qMoBSqVXDUA",
-        "psv5bQ0wcSw"
+        "psv5bQ0wcSw",
+        "SxLIKn3ZVIA",
+        "B_CobxEAHno",
+        "n3IrJl9tB5A",
+        "OWlm8cKXhUg"
       ],
       "passes": 4,
-      "fails": 6
+      "fails": 10
     },
     "UCrJSQkbaGN8k9xx-6U1aF5A": {
       "channel_id": "UCrJSQkbaGN8k9xx-6U1aF5A",
@@ -1903,17 +1909,18 @@
         "oGmxP9Iwh5k",
         "-yqNI2GfXMQ",
         "II6A61bhYTE",
-        "RbFnv0BYipk"
+        "RbFnv0BYipk",
+        "wQECrpamlQk"
       ],
       "fail_vids": [],
-      "passes": 9,
+      "passes": 10,
       "fails": 0
     },
     "UCNX5xjCbiuY5kR-SXXyt0QQ": {
       "channel_id": "UCNX5xjCbiuY5kR-SXXyt0QQ",
       "channel": "Listening to Earth",
       "default_theme": "FOREST,DRONE",
-      "pool": "mixed",
+      "pool": "bad",
       "pass_vids": [
         "2tkBdGrkbR0",
         "ie8qWQz-LR8"
@@ -1923,10 +1930,11 @@
         "pRo856R3BUM",
         "D-wPqgI0EZ8",
         "bfUWkF64JIE",
-        "IBy51v_FYZk"
+        "IBy51v_FYZk",
+        "TlYJHbSO8rU"
       ],
       "passes": 2,
-      "fails": 5
+      "fails": 6
     },
     "UCs4ag7ql5K_gmIxvHN5GCDA": {
       "channel_id": "UCs4ag7ql5K_gmIxvHN5GCDA",
@@ -2311,7 +2319,8 @@
       "pass_vids": [
         "x62z9INu9B4",
         "mBVDc4NP7Mg",
-        "Xe_KbZ7lRCg"
+        "Xe_KbZ7lRCg",
+        "fbZaQt0_AVU"
       ],
       "fail_vids": [
         "LN3ZFJun3mI",
@@ -2320,10 +2329,11 @@
         "MUkyg5TtoWg",
         "uPdys0YHiNU",
         "jEREgLROkwE",
-        "TUrWQ5t05Do"
+        "TUrWQ5t05Do",
+        "-SwMp7vJSO8"
       ],
-      "passes": 3,
-      "fails": 7
+      "passes": 4,
+      "fails": 8
     },
     "UCBiW2ntOESWq4bpEsW7-IpA": {
       "channel_id": "UCBiW2ntOESWq4bpEsW7-IpA",
@@ -2433,10 +2443,11 @@
       "fail_vids": [
         "S5HlIH5Z9hI",
         "wFFIzy5KBbg",
-        "GdVm5Bq0YgU"
+        "GdVm5Bq0YgU",
+        "fSGlfQ98ruk"
       ],
       "passes": 8,
-      "fails": 3
+      "fails": 4
     },
     "UCtGqQSpH-GMs6SjhgC_MPHg": {
       "channel_id": "UCtGqQSpH-GMs6SjhgC_MPHg",
@@ -3978,11 +3989,19 @@
         "fWbBdsBlLYc",
         "9YPvwotouyY",
         "IUcSQ7Bt4ks",
-        "S9ZT-3fjSq8"
+        "S9ZT-3fjSq8",
+        "SdxxKSeECqg",
+        "BOf8jGgxUgE",
+        "iaAAyIWeE3w",
+        "A4qW-I094Y8",
+        "ghNgsIDPkSI"
       ],
-      "fail_vids": [],
-      "passes": 9,
-      "fails": 0
+      "fail_vids": [
+        "xEuhtmJZKSY",
+        "6GiXD-XjkG0"
+      ],
+      "passes": 14,
+      "fails": 2
     },
     "UCWUXG8C6FJYH4p4QI8crH_Q": {
       "channel_id": "UCWUXG8C6FJYH4p4QI8crH_Q",
@@ -4232,20 +4251,30 @@
         "CsOgkZw7kMw",
         "yIdqOVgOtao",
         "gUaUX1VBDsI",
-        "ws2yzOKUx-c"
+        "ws2yzOKUx-c",
+        "wogj9mPEYXQ",
+        "GS-oRg0XB7Q",
+        "Axs3pd0LqZw",
+        "9ubpggGYJ80",
+        "x_VFBe-ZqzU",
+        "SLHdeRJ63Fk",
+        "ktpHmhJvoRk"
       ],
       "fail_vids": [
         "FEugSzWT3DM",
-        "vnefZ-4Fk8k"
+        "vnefZ-4Fk8k",
+        "f3LMH1YmtZQ",
+        "aDe9R3g3CZo",
+        "TCnfmvn7PRQ"
       ],
-      "passes": 7,
-      "fails": 2
+      "passes": 14,
+      "fails": 5
     },
     "UCsxQCFPkeCMLhbHq04gRQZQ": {
       "channel_id": "UCsxQCFPkeCMLhbHq04gRQZQ",
       "channel": "Domenic Biagini",
       "default_theme": "ANIMALS",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
         "A0TMaDxIEQY",
         "Mp30Wr94T6o",
@@ -4253,10 +4282,19 @@
         "Mshtrl8P6ls"
       ],
       "fail_vids": [
-        "HxF4MLfqfNQ"
+        "HxF4MLfqfNQ",
+        "fCNYQyEWNfo",
+        "fU6uEUkzxk8",
+        "fCx2iqjQ2_c",
+        "J4pvCkxNlYI",
+        "KiYrwgTnhvA",
+        "LQCQbZ7wJ1I",
+        "mB_dwYrsSvw",
+        "rEhVyMO5agM",
+        "1SeHl6uPaUQ"
       ],
       "passes": 4,
-      "fails": 1
+      "fails": 10
     },
     "UCUbBFXOjipMddJ-FG_siSiw": {
       "channel_id": "UCUbBFXOjipMddJ-FG_siSiw",
@@ -4661,10 +4699,11 @@
       ],
       "fail_vids": [
         "WwtuNa5Z61c",
-        "fO_yGOah4ys"
+        "fO_yGOah4ys",
+        "I6YGckgY4i0"
       ],
       "passes": 5,
-      "fails": 2
+      "fails": 3
     },
     "UCaSaPjZllUzwIvulpsG3Z1g": {
       "channel_id": "UCaSaPjZllUzwIvulpsG3Z1g",
@@ -4954,10 +4993,12 @@
       "fail_vids": [
         "1JZKnkjUdMA",
         "1Ptk3ZNmaT0",
-        "rUia-cvRCpM"
+        "rUia-cvRCpM",
+        "qr3_fEp_mrs",
+        "XvbQkzz5zzo"
       ],
       "passes": 3,
-      "fails": 3
+      "fails": 5
     },
     "UC_U64crGye7HfqQ6iXNHhvQ": {
       "channel_id": "UC_U64crGye7HfqQ6iXNHhvQ",
@@ -5482,10 +5523,11 @@
       "fail_vids": [
         "5ZqwL_NpVzI",
         "MMf0vKSkONA",
-        "Sk8Ne9HHlJg"
+        "Sk8Ne9HHlJg",
+        "2TB1eky-oQw"
       ],
       "passes": 6,
-      "fails": 3
+      "fails": 4
     },
     "UCxMuSsQ1dVgCCRHNhnw_jgA": {
       "channel_id": "UCxMuSsQ1dVgCCRHNhnw_jgA",
@@ -5648,7 +5690,7 @@
       "channel_id": "UCs33-nIUai_ijmtAiAq5xNA",
       "channel": "4K Relaxation Film",
       "default_theme": "SNOW_MOUNTAINS,DRONE",
-      "pool": "mixed",
+      "pool": "good",
       "pass_vids": [
         "00B2Vp8yX6E",
         "oG8a2jshCq8",
@@ -5656,7 +5698,8 @@
         "jAxVuMPF05c",
         "qgJzMCrGcNo",
         "-7r5ZQWX3v4",
-        "KhJg4cHvrTc"
+        "KhJg4cHvrTc",
+        "0PawpmwLmpI"
       ],
       "fail_vids": [
         "CAfbOoNoYJU",
@@ -5665,7 +5708,7 @@
         "R2xQLDykH9c",
         "x3-1E8Jg3WQ"
       ],
-      "passes": 7,
+      "passes": 8,
       "fails": 5
     },
     "UCE05ejEbyaVhr8M7EPBM3tw": {
@@ -5820,9 +5863,11 @@
         "RseCJxrgWH0",
         "1L54moM3GaY"
       ],
-      "fail_vids": [],
+      "fail_vids": [
+        "-C_ezIc8A6A"
+      ],
       "passes": 6,
-      "fails": 0
+      "fails": 1
     },
     "UCSCRLrQnlH9RR50BI8RFYXg": {
       "channel_id": "UCSCRLrQnlH9RR50BI8RFYXg",
@@ -5835,10 +5880,11 @@
         "psb96KnGnac",
         "TXtL1nbShJ8",
         "uc0PxNFzU5A",
-        "Yk0UPlw98UE"
+        "Yk0UPlw98UE",
+        "M6VdOEAFU8g"
       ],
       "fail_vids": [],
-      "passes": 6,
+      "passes": 7,
       "fails": 0
     },
     "UCBlTJYdK-qRMDwizmU-C13g": {
@@ -6582,19 +6628,31 @@
       "channel_id": "UCOBYF0i57jDwEE6pgOsLzTg",
       "channel": "Healing Peaceful Piano",
       "default_theme": "FOREST,DRONE",
-      "pool": "mixed",
+      "pool": "good",
       "pass_vids": [
         "UGVKvZQxeqM",
-        "KLecVrwzTtU"
+        "KLecVrwzTtU",
+        "U_bG584QhnQ",
+        "YUMJgkFRJgg",
+        "RNzO353tNlU",
+        "8ubMCv0qF9I",
+        "RaPHJg-VOFA",
+        "okrwQvPTQ3A",
+        "clkjStISccM",
+        "zphoq7YsyOo",
+        "upNiC0ZT40w"
       ],
       "fail_vids": [
         "At2_GX_dMT8",
         "rWHNIA55Ies",
         "Mluuyuo9x7k",
-        "4Z_Vf4Occ98"
+        "4Z_Vf4Occ98",
+        "gja5ANsKu-8",
+        "7BN_2hKszPQ",
+        "yoaK5zaIC_M"
       ],
-      "passes": 2,
-      "fails": 4
+      "passes": 11,
+      "fails": 7
     },
     "UCTwtAPLzYSrqNCtmMw0YrRQ": {
       "channel_id": "UCTwtAPLzYSrqNCtmMw0YrRQ",
@@ -7459,13 +7517,15 @@
       "channel_id": "UC30aevgbTTmj5fBEE3Gs9dA",
       "channel": "RelaxingVideos4U",
       "default_theme": "WEATHER,DRONE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
         "6e8jTTWIQ88"
       ],
-      "fail_vids": [],
+      "fail_vids": [
+        "qgMjg8qi_Sg"
+      ],
       "passes": 1,
-      "fails": 0
+      "fails": 1
     },
     "UCWp3sbGLK_CaqiKag0koz8A": {
       "channel_id": "UCWp3sbGLK_CaqiKag0koz8A",
@@ -7934,12 +7994,15 @@
       "pass_vids": [
         "z-1f1O8s_qI",
         "44eFGKmgS9Q",
-        "zFV54EFbIfU"
+        "zFV54EFbIfU",
+        "B-lo5SSc4_k",
+        "zC8tqhsmYU8",
+        "9VOoCVNTALw"
       ],
       "fail_vids": [
         "pyHYqIiWK6E"
       ],
-      "passes": 3,
+      "passes": 6,
       "fails": 1
     },
     "UCWaoJzBJp5JWopo-6eTL_cw": {
@@ -8249,10 +8312,11 @@
         "NFix47JdrL0",
         "vDx1I1KjTY8",
         "X2ZI1D8JNV0",
-        "ZyX8iujL0pw"
+        "ZyX8iujL0pw",
+        "VeyXUsgfHCg"
       ],
       "passes": 2,
-      "fails": 4
+      "fails": 5
     },
     "UCPPdlJrXiS0M9FE58UUVC1w": {
       "channel_id": "UCPPdlJrXiS0M9FE58UUVC1w",
@@ -9111,10 +9175,17 @@
         "7HiVynusFJM",
         "ILEwQwZurQA",
         "wlqSgcwuCLs",
-        "PuvIb8WgYXY"
+        "PuvIb8WgYXY",
+        "1DOSKxfRX_0",
+        "5l0jj8jcL1M",
+        "2mRsKMUysPE",
+        "jSQBqVvkKHA",
+        "-bAqlOPYc2c",
+        "IV0RHkWjzlk",
+        "7DyOycoCfKY"
       ],
       "passes": 5,
-      "fails": 7
+      "fails": 14
     },
     "UCHpEpmVelt-5pZYMAS8u3nQ": {
       "channel_id": "UCHpEpmVelt-5pZYMAS8u3nQ",
@@ -10034,13 +10105,15 @@
       "channel_id": "UCSiIs-WuuG4Esmuii43WZnA",
       "channel": "Adventure Sports TV",
       "default_theme": "WEATHER,DRONE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
         "a3crw6FipaM"
       ],
-      "fail_vids": [],
+      "fail_vids": [
+        "ZLhv_RJ5bfk"
+      ],
       "passes": 1,
-      "fails": 0
+      "fails": 1
     },
     "UCssjqf5w6sSISmCQlkVzBGw": {
       "channel_id": "UCssjqf5w6sSISmCQlkVzBGw",
@@ -10932,10 +11005,11 @@
         "URK-_LpA3yU"
       ],
       "fail_vids": [
-        "wWGPDxJ3iKM"
+        "wWGPDxJ3iKM",
+        "I7cBXOCV5ZY"
       ],
       "passes": 1,
-      "fails": 1
+      "fails": 2
     },
     "UC5nVgAS0K7rUi1nTEoJrK8w": {
       "channel_id": "UC5nVgAS0K7rUi1nTEoJrK8w",
@@ -11137,13 +11211,17 @@
       "channel_id": "UC80-Un7E3zOmIvGZgA3oOcQ",
       "channel": "Flyadeal",
       "default_theme": "WEATHER,DRONE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
-        "wm8u3olST08"
+        "wm8u3olST08",
+        "-RkeTdyH7E4"
       ],
-      "fail_vids": [],
-      "passes": 1,
-      "fails": 0
+      "fail_vids": [
+        "rBRdaoA0YRQ",
+        "kEmD330fYCo"
+      ],
+      "passes": 2,
+      "fails": 2
     },
     "UCvV3Q6LtN_IPvY5AOvP_Row": {
       "channel_id": "UCvV3Q6LtN_IPvY5AOvP_Row",
@@ -11945,13 +12023,15 @@
       "channel_id": "UCBtoGY2lfOpuUe4RJCk-QxA",
       "channel": "Earth Gazing",
       "default_theme": "WEATHER,DRONE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
         "d0H1u6s1rwk"
       ],
-      "fail_vids": [],
+      "fail_vids": [
+        "q9BkV5cAJxE"
+      ],
       "passes": 1,
-      "fails": 0
+      "fails": 1
     },
     "UC2FmqASu592MzIUwi2aUxGQ": {
       "channel_id": "UC2FmqASu592MzIUwi2aUxGQ",
@@ -12159,13 +12239,15 @@
       "channel_id": "UCjFrkZQHCjmdkzLcHdvmnOw",
       "channel": "DUTCHUFO4REAL",
       "default_theme": "SPACE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
         "2h25vTeYRo4"
       ],
-      "fail_vids": [],
+      "fail_vids": [
+        "_BDvlgomMEI"
+      ],
       "passes": 1,
-      "fails": 0
+      "fails": 1
     },
     "UC-7GpfLSbiM3KvSMcSR3Nog": {
       "channel_id": "UC-7GpfLSbiM3KvSMcSR3Nog",
@@ -12203,16 +12285,17 @@
       "channel_id": "UC8o11zwUQcrhfxigxJ7-Qxw",
       "channel": "Above and Beyond",
       "default_theme": "FOREST,DRONE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
         "jl8yPxbzvQQ",
         "u6IGmGBwJlY"
       ],
       "fail_vids": [
-        "QF1I8fbEIC4"
+        "QF1I8fbEIC4",
+        "MI17GnIVHnM"
       ],
       "passes": 2,
-      "fails": 1
+      "fails": 2
     },
     "UCvIqVAaqpx1Q_e9DzIxgk1A": {
       "channel_id": "UCvIqVAaqpx1Q_e9DzIxgk1A",
@@ -12399,10 +12482,11 @@
       "default_theme": "WEATHER,DRONE",
       "pool": "good",
       "pass_vids": [
-        "8qau1DlrYFk"
+        "8qau1DlrYFk",
+        "M51qXIDjGwk"
       ],
       "fail_vids": [],
-      "passes": 1,
+      "passes": 2,
       "fails": 0
     },
     "UCcbV4Jgta6qtrDMG8yty1zg": {
@@ -12458,25 +12542,27 @@
       "channel_id": "UC4kpo290tlkmuF4xI3n93sw",
       "channel": "Armand Hielkema",
       "default_theme": "SPACE",
-      "pool": "good",
+      "pool": "bad",
       "pass_vids": [
         "ZRqDIMKzibg"
       ],
       "fail_vids": [],
       "passes": 1,
-      "fails": 0
+      "fails": 0,
+      "blocked": true
     },
     "UCP1hGh6tV50pS_5yTPi0mgQ": {
       "channel_id": "UCP1hGh6tV50pS_5yTPi0mgQ",
       "channel": "TANA channell solo camp & camp cooking in Japan",
       "default_theme": "SPACE",
-      "pool": "good",
+      "pool": "bad",
       "pass_vids": [
         "PMpZI6FWMV8"
       ],
       "fail_vids": [],
       "passes": 1,
-      "fails": 0
+      "fails": 0,
+      "blocked": true
     },
     "UCoJv2IlK1t1DKmEtInmYYxA": {
       "channel_id": "UCoJv2IlK1t1DKmEtInmYYxA",
@@ -12548,23 +12634,40 @@
       "pool": "good",
       "pass_vids": [
         "kQXu-A1HDIY",
-        "HuXgDbKCRCU"
+        "HuXgDbKCRCU",
+        "oOAMzP7w-kw",
+        "Yt7xORHLG9k",
+        "BA4AfjqarKI",
+        "K_qKh8nxb74",
+        "bUmSa4Zsl6c",
+        "Wf55IpunsGo"
       ],
-      "fail_vids": [],
-      "passes": 2,
-      "fails": 0
+      "fail_vids": [
+        "_wyQurx7Er8",
+        "fYQfDExLarI",
+        "rKJLnPji_qk",
+        "jcG-Qd4TbAc",
+        "5VmOTEQpjHo"
+      ],
+      "passes": 8,
+      "fails": 5
     },
     "UC5V6ljk2F0ezNokiARZKYig": {
       "channel_id": "UC5V6ljk2F0ezNokiARZKYig",
       "channel": "DRONE EXPLORER - Relaxing sound & Aerial views",
       "default_theme": "WEATHER,DRONE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
-        "UZ7BDrL2n5g"
+        "UZ7BDrL2n5g",
+        "cJr5xtv5E34"
       ],
-      "fail_vids": [],
-      "passes": 1,
-      "fails": 0
+      "fail_vids": [
+        "uCgI8JgUwmw",
+        "qW-4BZF__iM",
+        "QN3JUgLKLMU"
+      ],
+      "passes": 2,
+      "fails": 3
     },
     "UCdQ1f2qCL5LA81AcDugKOUg": {
       "channel_id": "UCdQ1f2qCL5LA81AcDugKOUg",
@@ -12632,16 +12735,18 @@
       "channel_id": "UCLr2Dn-wAtO8jxrj8MZ58cg",
       "channel": "I Need More Space",
       "default_theme": "SPACE",
-      "pool": "mixed",
+      "pool": "bad",
       "pass_vids": [
         "NjS2X6joAJ0"
       ],
       "fail_vids": [
         "xjcDEQ5Fyq4",
-        "Y9vrl7d5nuk"
+        "Y9vrl7d5nuk",
+        "K4z8evBMJU8",
+        "IMfzynO1bqk"
       ],
       "passes": 1,
-      "fails": 2
+      "fails": 4
     },
     "UCce4aPm1aACILej1cDXFIQw": {
       "channel_id": "UCce4aPm1aACILej1cDXFIQw",
@@ -12663,11 +12768,23 @@
       "pass_vids": [
         "8p4TdjGXJWg",
         "tVGLoIwKMG4",
-        "kF6A2LEy9PM"
+        "kF6A2LEy9PM",
+        "GiZ5UycR1dI",
+        "7qQDLnN8xGI",
+        "4G4PoEu0bas",
+        "71O5gatlTeI",
+        "EpNDPynBREg",
+        "SKPFzAqlQR0"
       ],
-      "fail_vids": [],
-      "passes": 3,
-      "fails": 0
+      "fail_vids": [
+        "QUJ6Fi1_5aI",
+        "ghEXNzlsTGA",
+        "5T5Pfg9QTKk",
+        "iyj7NvMr-Fc",
+        "9SMNeGWVSdw"
+      ],
+      "passes": 9,
+      "fails": 5
     },
     "UCJV5WTm3XYb8wF_2r8rj5Ww": {
       "channel_id": "UCJV5WTm3XYb8wF_2r8rj5Ww",
@@ -12701,13 +12818,14 @@
       "channel_id": "UCWZB2qHsPtdUwPmQnnpf8cQ",
       "channel": "JIŘÍ SOURAL PHOTO",
       "default_theme": "ANIMALS",
-      "pool": "good",
+      "pool": "bad",
       "pass_vids": [
         "B5T9X01XkVk"
       ],
       "fail_vids": [],
       "passes": 1,
-      "fails": 0
+      "fails": 0,
+      "blocked": true
     },
     "UC2M8buYn-wRK1k0sQGT7Dlw": {
       "channel_id": "UC2M8buYn-wRK1k0sQGT7Dlw",
@@ -12815,13 +12933,15 @@
       "channel_id": "UCDU-5PiI2pPmpfZLXHJb5qw",
       "channel": "Our Little Aquarium: Find Your Balance experiences",
       "default_theme": "SPACE",
-      "pool": "good",
+      "pool": "mixed",
       "pass_vids": [
         "UeSNwQwudy4"
       ],
-      "fail_vids": [],
+      "fail_vids": [
+        "1dBDo8Jh2cA"
+      ],
       "passes": 1,
-      "fails": 0
+      "fails": 1
     },
     "UCXg3SOYkzOgxNToCAV2dVEQ": {
       "channel_id": "UCXg3SOYkzOgxNToCAV2dVEQ",
@@ -12906,6 +13026,2435 @@
       "pass_vids": [],
       "fail_vids": [
         "XaTa156NXeU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCrtOswBc289Bd0Tcxp-Q9PQ": {
+      "channel_id": "UCrtOswBc289Bd0Tcxp-Q9PQ",
+      "channel": "Kilauea Productions",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "erZvC9d2u98",
+        "vMZtWWHta6g"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCedYY3U9y6wLV4ByuSHvYdg": {
+      "channel_id": "UCedYY3U9y6wLV4ByuSHvYdg",
+      "channel": "Joshua Angnoe",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "-TswKi-0tbQ"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCmgwkKfYMRk9j6XeADNlI6A": {
+      "channel_id": "UCmgwkKfYMRk9j6XeADNlI6A",
+      "channel": "Madden Science",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "SvP09a2X0bA"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC52Il8CuMfLdcujJ4vDm3IA": {
+      "channel_id": "UC52Il8CuMfLdcujJ4vDm3IA",
+      "channel": "Mallacoota2020",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "3IWTbVHApCQ"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCxmA9WPq_ixYMGRKGVvN8Ig": {
+      "channel_id": "UCxmA9WPq_ixYMGRKGVvN8Ig",
+      "channel": "WallpaperFit",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "9P8ICexUAU4"
+      ],
+      "passes": 0,
+      "fails": 1,
+      "ai_disclosed_count": 1,
+      "blocked": true
+    },
+    "UCh4fyF__3LzarLD-lQQwdNA": {
+      "channel_id": "UCh4fyF__3LzarLD-lQQwdNA",
+      "channel": "PhotonCraft",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "W8Pc2P-5aMs"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UChih4ppU6Rn-OGwYYdMD61A": {
+      "channel_id": "UChih4ppU6Rn-OGwYYdMD61A",
+      "channel": "Dream. Live. Action",
+      "default_theme": "SPACE",
+      "pool": "good",
+      "pass_vids": [
+        "XRRkuli_tdY"
+      ],
+      "fail_vids": [],
+      "passes": 1,
+      "fails": 0
+    },
+    "UCaO0Y1pvn4t3Q7165g9CE1g": {
+      "channel_id": "UCaO0Y1pvn4t3Q7165g9CE1g",
+      "channel": "TheRenderedArchives",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "A4_cz5fCYx0",
+        "ev2PSY9Vxxs"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 2,
+      "blocked": true
+    },
+    "UCJjyETue0TBhFLTqfVp19QQ": {
+      "channel_id": "UCJjyETue0TBhFLTqfVp19QQ",
+      "channel": "keerthi",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "M8LspqwGJYc"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC2vo-Kz2tSKMg1juqP_d-Jg": {
+      "channel_id": "UC2vo-Kz2tSKMg1juqP_d-Jg",
+      "channel": "1HarryH",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "YFHXl7Yqqrw"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC3GcxT69lyH3eyf4ptDjzgw": {
+      "channel_id": "UC3GcxT69lyH3eyf4ptDjzgw",
+      "channel": "Kanchan Ghosh",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "g935cOnsc-0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCI04--oTmXzM-rpuPzUP0Aw": {
+      "channel_id": "UCI04--oTmXzM-rpuPzUP0Aw",
+      "channel": "Karen Petrosyan",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Q8HfdwdIpys"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCP0HHtE8A36jMTW3A6GEptg": {
+      "channel_id": "UCP0HHtE8A36jMTW3A6GEptg",
+      "channel": "Breath of Wildlife",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "iy2cnIwt-x8"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCj5aXwLaYFN73vZAruabaEw": {
+      "channel_id": "UCj5aXwLaYFN73vZAruabaEw",
+      "channel": "4K Terra Vibes",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ht-4_koyEN0",
+        "xqmN3kyvyMw"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UC1CGeTmp5iIRVvMr3AxDSdQ": {
+      "channel_id": "UC1CGeTmp5iIRVvMr3AxDSdQ",
+      "channel": "Richard van Haght",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "QVTl_LFAXcM",
+        "B706yTFPh14"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCgyYxSlbjEXiwEbGRJL39xw": {
+      "channel_id": "UCgyYxSlbjEXiwEbGRJL39xw",
+      "channel": "chill conductor",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "bNZzfJTP3xg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCSyiriXGuReKpijnx0WFGGQ": {
+      "channel_id": "UCSyiriXGuReKpijnx0WFGGQ",
+      "channel": "Edward Solomon",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "r3_ESnbsfKI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCnl-WjINtxvCmSeqo1W08aw": {
+      "channel_id": "UCnl-WjINtxvCmSeqo1W08aw",
+      "channel": "Aarti's Clicks",
+      "default_theme": "SPACE",
+      "pool": "mixed",
+      "pass_vids": [
+        "OBAIKf9gE54"
+      ],
+      "fail_vids": [
+        "3hxLwiw_mj4"
+      ],
+      "passes": 1,
+      "fails": 1
+    },
+    "UCHKYcMXsMNW-dLh2fHlkjvg": {
+      "channel_id": "UCHKYcMXsMNW-dLh2fHlkjvg",
+      "channel": "LumenHaven",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "j__ujM5WFqU",
+        "ST0_KPZ8HoQ"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 1,
+      "blocked": true
+    },
+    "UC7HcxBEbUz_xlR3MrY48Dfw": {
+      "channel_id": "UC7HcxBEbUz_xlR3MrY48Dfw",
+      "channel": "Play Right",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "W5nLC9DHDG8"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCDmNgJ7Yp9KNdLs-Kg6nw1g": {
+      "channel_id": "UCDmNgJ7Yp9KNdLs-Kg6nw1g",
+      "channel": "Sleep Inspiration Meditation",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "FbE6UGkXZik"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC_PtHV2TDNcClCI7tZNW2sw": {
+      "channel_id": "UC_PtHV2TDNcClCI7tZNW2sw",
+      "channel": "HEARTS IN COLORS TV Art",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "NbwHXP5ved0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCtuChcu9F1hUJ6aX2c958kA": {
+      "channel_id": "UCtuChcu9F1hUJ6aX2c958kA",
+      "channel": "Sights of Scotland",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "NU-LSXe4pNg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC3Lnn-nMtHueWyesrDBfZ8g": {
+      "channel_id": "UC3Lnn-nMtHueWyesrDBfZ8g",
+      "channel": "Josu Relax",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "R1r6adCjslE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCiBH1QecN0wLG10fYZcgdQg": {
+      "channel_id": "UCiBH1QecN0wLG10fYZcgdQg",
+      "channel": "Matt Wilkins",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "mixed",
+      "pass_vids": [
+        "OC9nnSbQebU"
+      ],
+      "fail_vids": [
+        "uB8H-nF3rqs"
+      ],
+      "passes": 1,
+      "fails": 1
+    },
+    "UCFdCyet3OudAgzH6YEpKxFQ": {
+      "channel_id": "UCFdCyet3OudAgzH6YEpKxFQ",
+      "channel": "synesthetics",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "-6uoNFgdnNE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCsykMfh4KIAf_B8Wnx7hzNA": {
+      "channel_id": "UCsykMfh4KIAf_B8Wnx7hzNA",
+      "channel": "TheMalibuArtist",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "JrKZlbD4ZgE",
+        "S84wfL6fk6I"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCoXswbgGIVqqPVcCdcrqpJQ": {
+      "channel_id": "UCoXswbgGIVqqPVcCdcrqpJQ",
+      "channel": "Byron Bay – Jindabyne POVs | Surf, Snow, Drone",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "SlSW8p7Eess",
+        "_DqIyPsiC8o"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCTIksMtrhe3_vApmM9IQOkQ": {
+      "channel_id": "UCTIksMtrhe3_vApmM9IQOkQ",
+      "channel": "Framework Films",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "i311mT_metI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCLyIivB5IFB2t24nKnNB2hg": {
+      "channel_id": "UCLyIivB5IFB2t24nKnNB2hg",
+      "channel": "LGL Photography",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "3vKIqW_q0i4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC_gQmnd7k42S-jKE1Tqyyzw": {
+      "channel_id": "UC_gQmnd7k42S-jKE1Tqyyzw",
+      "channel": "Ryan and Michelle",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "5hWCoxDSHQk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCdTbqCSPUr9whkpt5kSxPFQ": {
+      "channel_id": "UCdTbqCSPUr9whkpt5kSxPFQ",
+      "channel": "photos by chris",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "_HXGgUphsxA",
+        "T_1pBHXsMiU"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCuhNKbuGq4ap1b-NNlMndGg": {
+      "channel_id": "UCuhNKbuGq4ap1b-NNlMndGg",
+      "channel": "Ani Male",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "iOFMPrcsZQs"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC_TK0TWDezWoXgntyF6I8Tw": {
+      "channel_id": "UC_TK0TWDezWoXgntyF6I8Tw",
+      "channel": "JAYKAY PHOTOGRAPHY",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Z-ntsUEvHSM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCiSuWLMoF-350pMoC04yw9Q": {
+      "channel_id": "UCiSuWLMoF-350pMoC04yw9Q",
+      "channel": "SpaceMenFive",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "3adzTFTdIzs",
+        "gzx6DEARsD4"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UC0ivfk7DJmBrFVXwohcEpAQ": {
+      "channel_id": "UC0ivfk7DJmBrFVXwohcEpAQ",
+      "channel": "The World Traveler",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "20pDM_flrPY"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC9Nxa_WzuNDOpvD7nvnybOQ": {
+      "channel_id": "UC9Nxa_WzuNDOpvD7nvnybOQ",
+      "channel": "Serkan Hanjin",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "6moT0gQkIFE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCbZ8DGuM7-zwPn4kZ7BnXVA": {
+      "channel_id": "UCbZ8DGuM7-zwPn4kZ7BnXVA",
+      "channel": "Meribah Brown",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ejcgeT2IcJI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC8981B_-sBRYHhnVCVs92DA": {
+      "channel_id": "UC8981B_-sBRYHhnVCVs92DA",
+      "channel": "Kath Leen",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "PVJF0S8PDpk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCBnwsss4pK7vhn0UZFZR38w": {
+      "channel_id": "UCBnwsss4pK7vhn0UZFZR38w",
+      "channel": "Nature Relax 4K",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "DjU7W-y5Uxs"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCFXjuR1_Tt1orxdAjxnpTzg": {
+      "channel_id": "UCFXjuR1_Tt1orxdAjxnpTzg",
+      "channel": "CatBuzz",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "UWKe5Ia6l98"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC8k8N5rlN1Qrb5mchkKLk8A": {
+      "channel_id": "UC8k8N5rlN1Qrb5mchkKLk8A",
+      "channel": "To Do in Swiss",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "3AUMDjRURQI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCAU84olASrYQNm4l9uk0sKg": {
+      "channel_id": "UCAU84olASrYQNm4l9uk0sKg",
+      "channel": "Wildlife Scenic 4k",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "LchSWLBolwU",
+        "oP2eO6McSWA"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 2,
+      "blocked": true
+    },
+    "UC-2KSeUU5SMCX6XLRD-AEvw": {
+      "channel_id": "UC-2KSeUU5SMCX6XLRD-AEvw",
+      "channel": "Explore Live Nature Cams",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "mRcrFI8JbVU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCLVNYmGwiObIAexwCbYzf3w": {
+      "channel_id": "UCLVNYmGwiObIAexwCbYzf3w",
+      "channel": "Watts Wildlife",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "aeCdvvciVkA",
+        "ckRV5dUEuo4"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCbquO1RzsRq2R84GAfC5HxQ": {
+      "channel_id": "UCbquO1RzsRq2R84GAfC5HxQ",
+      "channel": "Cosy Club",
+      "default_theme": "ANIMALS",
+      "pool": "good",
+      "pass_vids": [
+        "qG5WWmQLQqo",
+        "lrbvZ81OnTY"
+      ],
+      "fail_vids": [],
+      "passes": 2,
+      "fails": 0
+    },
+    "UC-XA3CiO_utkL9yh80GU85Q": {
+      "channel_id": "UC-XA3CiO_utkL9yh80GU85Q",
+      "channel": "S̳̿͟͞a̳̿͟͞v̳̿͟͞e̳̿͟͞ T̳̿͟͞h̳̿͟͞e̳̿͟͞ E̳̿͟͞a̳̿͟͞r̳̿͟͞t̳̿͟͞h̳̿͟͞",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "XRZfs8Oxl5Y"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCz0Wj2tCGNec5nuaT3Pz0xw": {
+      "channel_id": "UCz0Wj2tCGNec5nuaT3Pz0xw",
+      "channel": "Zenergy Music",
+      "default_theme": "SPACE",
+      "pool": "mixed",
+      "pass_vids": [
+        "p0q_2Opnrrk"
+      ],
+      "fail_vids": [
+        "XsJ798zDIHE",
+        "1iz4T5OQuB8"
+      ],
+      "passes": 1,
+      "fails": 2
+    },
+    "UCpJCoEM8BDah_crcwwmGRMQ": {
+      "channel_id": "UCpJCoEM8BDah_crcwwmGRMQ",
+      "channel": "Nancy Mjally",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "NtNF148X6tU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCps3aG8b2j8oYvzPIofkrmg": {
+      "channel_id": "UCps3aG8b2j8oYvzPIofkrmg",
+      "channel": "Verse",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "xjMJ3Z7DR9o"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC1wk96r57DHMd0_iGCm6XaA": {
+      "channel_id": "UC1wk96r57DHMd0_iGCm6XaA",
+      "channel": "Superior Wilds",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "f0kqeOOD0ME"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCWVky1raSUKv2lQax6XuvVw": {
+      "channel_id": "UCWVky1raSUKv2lQax6XuvVw",
+      "channel": "Everything In 4K",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "XQ4MSZk14rM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCxrjMrKOSSvmiLZFK2EGdYw": {
+      "channel_id": "UCxrjMrKOSSvmiLZFK2EGdYw",
+      "channel": "Random Guy",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "s9t3GuN_91A"
+      ],
+      "fail_vids": [],
+      "passes": 1,
+      "fails": 0
+    },
+    "UCljy-c0eKJ-BwzhFUNo7dZg": {
+      "channel_id": "UCljy-c0eKJ-BwzhFUNo7dZg",
+      "channel": "Rebecca & Sean: The Grand Expedition",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "hKHmCqb5R20"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC0vQW0xzUyKZGKFHzvDBd6g": {
+      "channel_id": "UC0vQW0xzUyKZGKFHzvDBd6g",
+      "channel": "Free Video Background loops",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "2KmnjT3OKJg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCTg7nbfX7AQT0mnK0k3Dvhg": {
+      "channel_id": "UCTg7nbfX7AQT0mnK0k3Dvhg",
+      "channel": "The Calm Cast",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "fXGbWbjlB6U"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC9qn4_qX5hnukqgnVe4DfPg": {
+      "channel_id": "UC9qn4_qX5hnukqgnVe4DfPg",
+      "channel": "UkeeTube",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "PDHhZ2PXWKs",
+        "quAeThZl2sI",
+        "dWZh5z2BHOY",
+        "eU856ZfK9uo",
+        "ck15NhM4F_c"
+      ],
+      "fail_vids": [
+        "J92PaE5u9hU",
+        "XUWV4C0tJgo",
+        "XVBDqPOaDqg"
+      ],
+      "passes": 5,
+      "fails": 3
+    },
+    "UCGpPbdVAtTUgW_w98lXC9nw": {
+      "channel_id": "UCGpPbdVAtTUgW_w98lXC9nw",
+      "channel": "HIGH RISK Chris",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "FoG2WEYR-Gc",
+        "4ugfbJ6HOPk"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCri9Wr8e5rjVNeIwIQVhWcA": {
+      "channel_id": "UCri9Wr8e5rjVNeIwIQVhWcA",
+      "channel": "Tornado Titans",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "j37Grcp7kx0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCkTp9mqLKI4MsVG75xwnOPw": {
+      "channel_id": "UCkTp9mqLKI4MsVG75xwnOPw",
+      "channel": "Goutham Travelogue",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "zGEv662ynFA",
+        "wCsXaS2y168"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCrOyPD0l-GiJC8ANxvNRQtQ": {
+      "channel_id": "UCrOyPD0l-GiJC8ANxvNRQtQ",
+      "channel": "Maid in Swiss",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "_AM7IhEQEHk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCpX3EFUdbrdiWW4M7MnDx3g": {
+      "channel_id": "UCpX3EFUdbrdiWW4M7MnDx3g",
+      "channel": "TravelGuideCZ",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "_GydZf-cK6I"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC5o0sGulNfRcznbtTjuQndQ": {
+      "channel_id": "UC5o0sGulNfRcznbtTjuQndQ",
+      "channel": "Cinematic Travel Videos",
+      "default_theme": "FOREST,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "obDLIJAVDwo"
+      ],
+      "fail_vids": [],
+      "passes": 1,
+      "fails": 0
+    },
+    "UCPgJpS5wZgr26dRC-Y04bhw": {
+      "channel_id": "UCPgJpS5wZgr26dRC-Y04bhw",
+      "channel": "Henry David Hamilton IV",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "VW2J8jwb6qo"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCoPp2H6ZF0KT-Ij432rwjVg": {
+      "channel_id": "UCoPp2H6ZF0KT-Ij432rwjVg",
+      "channel": "ForFilm Creation",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "r-DUQbe16-4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCMilYcBmQXlEZppxUm0e1Dg": {
+      "channel_id": "UCMilYcBmQXlEZppxUm0e1Dg",
+      "channel": "Gordon Haynes",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "cKXuAQEqlTk",
+        "xAzdxA41IAU"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCId3youSX40OkLD3PloQnIA": {
+      "channel_id": "UCId3youSX40OkLD3PloQnIA",
+      "channel": "SelfStudy",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [
+        "w2X5jxy0kxE"
+      ],
+      "fail_vids": [
+        "El0ny_EaF2A"
+      ],
+      "passes": 1,
+      "fails": 1,
+      "ai_disclosed_count": 1,
+      "blocked": true
+    },
+    "UCIhYoC2VIAJqCkoIWNHBQ3Q": {
+      "channel_id": "UCIhYoC2VIAJqCkoIWNHBQ3Q",
+      "channel": "European Southern Observatory (ESO)",
+      "default_theme": "SPACE",
+      "pool": "mixed",
+      "pass_vids": [],
+      "fail_vids": [],
+      "passes": 0,
+      "fails": 0
+    },
+    "UCAY-SMFNfynqz1bdoaV8BeQ": {
+      "channel_id": "UCAY-SMFNfynqz1bdoaV8BeQ",
+      "channel": "NASA Goddard",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "01xgEYtko7s",
+        "NF638cenIyY"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UC-E7_XFWHkkCoOAsume5O1w": {
+      "channel_id": "UC-E7_XFWHkkCoOAsume5O1w",
+      "channel": "StarScapeTV",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "JXUa_DyNbYc",
+        "-y83XjBg-po"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UC7W8gA7oR41ajRZz3q2OzJw": {
+      "channel_id": "UC7W8gA7oR41ajRZz3q2OzJw",
+      "channel": "Amateurish Adventures",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "n9MuGhxUh_k"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCi28JAWuQJjCi7m1l_j66kQ": {
+      "channel_id": "UCi28JAWuQJjCi7m1l_j66kQ",
+      "channel": "Ozthunder Storm Chasing",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [
+        "ILx87F7ZPzU"
+      ],
+      "fail_vids": [
+        "HbwF2iDNcnc",
+        "p77jtuR59SY",
+        "npX9lonY2kg",
+        "fWQ-3OJwUEU"
+      ],
+      "passes": 1,
+      "fails": 4
+    },
+    "UCZaPIWy8f3L_UZH7d_Gl2ng": {
+      "channel_id": "UCZaPIWy8f3L_UZH7d_Gl2ng",
+      "channel": "NatureNexus",
+      "default_theme": "ANIMALS",
+      "pool": "mixed",
+      "pass_vids": [
+        "sqWPUfaC_KM"
+      ],
+      "fail_vids": [
+        "tNRx6RZnuHc"
+      ],
+      "passes": 1,
+      "fails": 1
+    },
+    "UCX25iXpBf8Vldta03wDYmSQ": {
+      "channel_id": "UCX25iXpBf8Vldta03wDYmSQ",
+      "channel": "My Flying Eyes *",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "rX2GXylvhEY",
+        "ft3dwLpcp6Y"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCRvn4OF66AToS7rzBZqedPQ": {
+      "channel_id": "UCRvn4OF66AToS7rzBZqedPQ",
+      "channel": "Star Titan",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "xL2cjvg4v80",
+        "WqSaCAbL9rs"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCRS63rFiJbRrGaTciFUT_vA": {
+      "channel_id": "UCRS63rFiJbRrGaTciFUT_vA",
+      "channel": "Stephen and Yhana - History and Adventure Hunters",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "jJmYbQfO6gM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCBQfhj_5eK1ihiBOXwQkPIQ": {
+      "channel_id": "UCBQfhj_5eK1ihiBOXwQkPIQ",
+      "channel": "Dare To Trail",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "9vw4ItGFG-A"
+      ],
+      "passes": 0,
+      "fails": 1,
+      "ai_disclosed_count": 1,
+      "blocked": true
+    },
+    "UCAVTJlTQMf7pVl80rvX8tEg": {
+      "channel_id": "UCAVTJlTQMf7pVl80rvX8tEg",
+      "channel": "soothingcosysounds",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "S157fpQDOFU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCFDv4rAY892zCv8xcn38RYQ": {
+      "channel_id": "UCFDv4rAY892zCv8xcn38RYQ",
+      "channel": "STELLAR LIGHT",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "xptcUDl3LEs",
+        "gbs3842tu6g"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 1,
+      "blocked": true
+    },
+    "UCk-QcTJ3SzkmqZ2OFqJSHyw": {
+      "channel_id": "UCk-QcTJ3SzkmqZ2OFqJSHyw",
+      "channel": "Eriks Clouds",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "PopWl_6bEO8",
+        "Y2w8Gr0i1gU"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCk8JUroizbWUJL7-bPTwwaQ": {
+      "channel_id": "UCk8JUroizbWUJL7-bPTwwaQ",
+      "channel": "The Sonic Sizzle - Perfect Ambience",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "xIPjiZeNyK4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCM4b1dSXcNxGVMLaT3-NlSQ": {
+      "channel_id": "UCM4b1dSXcNxGVMLaT3-NlSQ",
+      "channel": "Top Scenic World",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "AFqDYBjVFcg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCBMIukj1MyxzmnkBk6BwnrA": {
+      "channel_id": "UCBMIukj1MyxzmnkBk6BwnrA",
+      "channel": "Animal Park",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Jkv3x81dFNk",
+        "J3EonlXUZKY"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 2,
+      "blocked": true
+    },
+    "UCC6QxAKr8IdlXBVOMlYmQGw": {
+      "channel_id": "UCC6QxAKr8IdlXBVOMlYmQGw",
+      "channel": "Cool Wildlife Videos",
+      "default_theme": "ANIMALS",
+      "pool": "mixed",
+      "pass_vids": [
+        "-K4w7BvCxCg"
+      ],
+      "fail_vids": [
+        "_4l3O6VPkxo"
+      ],
+      "passes": 1,
+      "fails": 1
+    },
+    "UChtlROfiYhEhj4uXH7UpZNw": {
+      "channel_id": "UChtlROfiYhEhj4uXH7UpZNw",
+      "channel": "Sovereign Digital",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "uVC9HSJTeW0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCyMCQlJ47Qs_aVX3mgaMvZw": {
+      "channel_id": "UCyMCQlJ47Qs_aVX3mgaMvZw",
+      "channel": "Cinematic Serenity 4K",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "jzVRnSIADb0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC5k9mS5hpcMWAYQ1hTPDHuw": {
+      "channel_id": "UC5k9mS5hpcMWAYQ1hTPDHuw",
+      "channel": "Joe has a camera",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "w5V9BzyAKzc"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCCagpGebmHc1mLXVlctUslw": {
+      "channel_id": "UCCagpGebmHc1mLXVlctUslw",
+      "channel": "Rain and Nature Ambience – Relaxing Sleep Sounds",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "8RN_57L-WME"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCTNBMixZhK6sGkjMk-PRAnA": {
+      "channel_id": "UCTNBMixZhK6sGkjMk-PRAnA",
+      "channel": "Lake Hopatcong Horizons",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "cbEaid61U3Y",
+        "18OsloDXGPo"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCKs5eaOtXu39TOyIVHZCrNw": {
+      "channel_id": "UCKs5eaOtXu39TOyIVHZCrNw",
+      "channel": "Turquoise Hours",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "n1mIH4vKbUM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCjHfXff8Ueg7_M7TbzH_nfg": {
+      "channel_id": "UCjHfXff8Ueg7_M7TbzH_nfg",
+      "channel": "Endless Wonders 4K",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "9f8Kk4Uy_SY",
+        "ogFDwl2jV10"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCT707lOmV1ByzXeri55RX9A": {
+      "channel_id": "UCT707lOmV1ByzXeri55RX9A",
+      "channel": "Infi Studio - Free Stock Video Library",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "OP2ZzBjxr5w"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCiZzpx-KIP5pfan6d8Gm1Xg": {
+      "channel_id": "UCiZzpx-KIP5pfan6d8Gm1Xg",
+      "channel": "Earth Music Theater",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "YVNvCUc4yUM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCDi88Bjm7iA_zAkAdsQoNiw": {
+      "channel_id": "UCDi88Bjm7iA_zAkAdsQoNiw",
+      "channel": "Mohtashim Rasheed",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "GdLIzMTIuzU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UChu0xCwujqm4WzC_avGUlEA": {
+      "channel_id": "UChu0xCwujqm4WzC_avGUlEA",
+      "channel": "ArtFrame Moments",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "9PLOhQ7Guho"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC_qC7TorSeD13lHoo2i9wkw": {
+      "channel_id": "UC_qC7TorSeD13lHoo2i9wkw",
+      "channel": "Astral Sleep",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "s-S-WxXluoA",
+        "06a0di-B3uA"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 1,
+      "blocked": true
+    },
+    "UCWP-qzrXiLGSEHqS7NwleIQ": {
+      "channel_id": "UCWP-qzrXiLGSEHqS7NwleIQ",
+      "channel": "Land of Wonders 4K",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "JGbl99wU0JE",
+        "AYCTKlYJTAE"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCoibbcVlG9sqQl28UlhuPdQ": {
+      "channel_id": "UCoibbcVlG9sqQl28UlhuPdQ",
+      "channel": "Uncaged Travel 4K",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "wVMUqpjBV20"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCzlGQeMa8pi5QoS_2SAyfBA": {
+      "channel_id": "UCzlGQeMa8pi5QoS_2SAyfBA",
+      "channel": "A Mad Production",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "vUc2cPzrX44"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCwXvtKAnCcQ5C-3QEsp-62A": {
+      "channel_id": "UCwXvtKAnCcQ5C-3QEsp-62A",
+      "channel": "Harmony Earth 4K",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [
+        "GXy6ZLCtLik",
+        "l447RhBLRLQ",
+        "KU53FXv7-58"
+      ],
+      "fail_vids": [
+        "-Xs9WaM8128",
+        "eA1aEkcVnfI",
+        "AynrKtawcHc"
+      ],
+      "passes": 3,
+      "fails": 3,
+      "blocked": true
+    },
+    "UCoqbf1kbIIJC_Jiz31dgSzw": {
+      "channel_id": "UCoqbf1kbIIJC_Jiz31dgSzw",
+      "channel": "FrameScena",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ko0-BPowxi4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCgiBhjbCsSNhrdAsgi7eNGQ": {
+      "channel_id": "UCgiBhjbCsSNhrdAsgi7eNGQ",
+      "channel": "American Glide",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Qmgiroevmpk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC_mzz_JnzArhhpGUy8KdGwg": {
+      "channel_id": "UC_mzz_JnzArhhpGUy8KdGwg",
+      "channel": "Watched Walker",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "H43glfbQEh4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCC-_DVdzcRoHVJ9MceNqKtQ": {
+      "channel_id": "UCC-_DVdzcRoHVJ9MceNqKtQ",
+      "channel": "RCS Aerial Imaging - Colorado Fall Colors",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "1uRc4j-gvpM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC88pNsKKfPtjuFSqDyuvcBg": {
+      "channel_id": "UC88pNsKKfPtjuFSqDyuvcBg",
+      "channel": "a moment of cozy",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "5-YgGBkWXPE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC2xLJ1sgCJEIhlkhztsYW4Q": {
+      "channel_id": "UC2xLJ1sgCJEIhlkhztsYW4Q",
+      "channel": "MADELINE",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "UAn4JzNpOXg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCr6t89L8ZlsDDvJWf-XO5Wg": {
+      "channel_id": "UCr6t89L8ZlsDDvJWf-XO5Wg",
+      "channel": "SLICE Earth",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "mKN_XeX17UU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCfZ19nvLCE-DHZMQbH4LPng": {
+      "channel_id": "UCfZ19nvLCE-DHZMQbH4LPng",
+      "channel": "StarArcade",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "2ZYpCKjBSuI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCyT-dZZ5XCDrC4eFrx1SggA": {
+      "channel_id": "UCyT-dZZ5XCDrC4eFrx1SggA",
+      "channel": "Jon Deneweth",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "xb1iEt3luP4",
+        "_yrPvpJ8Fj4"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCI_T41oJzlkIEu1CkmW-xaQ": {
+      "channel_id": "UCI_T41oJzlkIEu1CkmW-xaQ",
+      "channel": "Cosmic Drift Screen",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "jvWxUO2bP1I",
+        "C07C3SXMOyE"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 2,
+      "blocked": true
+    },
+    "UC6wNaBaFa5KL05xHbH1E8FA": {
+      "channel_id": "UC6wNaBaFa5KL05xHbH1E8FA",
+      "channel": "Interesting Video",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Ux1MtdpNQ1Q",
+        "smpnqaRTW5s"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCg4EN7EAbD5mdGpJ_O10TUw": {
+      "channel_id": "UCg4EN7EAbD5mdGpJ_O10TUw",
+      "channel": "Paintings TV Art",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ebL1kqtHeL0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCmT9F0cRXzCP64A6Qo6Potg": {
+      "channel_id": "UCmT9F0cRXzCP64A6Qo6Potg",
+      "channel": "Fine TV ART",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "LEuXOXnk5nI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC1oKNKGgvROuxp3h_FO16oA": {
+      "channel_id": "UC1oKNKGgvROuxp3h_FO16oA",
+      "channel": "Orbital Vistas",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "4IpXgnFGXYE",
+        "FmPouai1yiQ"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCV7kxAmK-HNLvHB_cJk4KJw": {
+      "channel_id": "UCV7kxAmK-HNLvHB_cJk4KJw",
+      "channel": "Brian Donaldson Photography",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "rexLSFi_y0I"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCrW9EIgW0K-93rzfvp1fUPw": {
+      "channel_id": "UCrW9EIgW0K-93rzfvp1fUPw",
+      "channel": "Quiet Canvas",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Ik0LbYASin8"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC4ktIxPFDtBhOQySiOfPVMg": {
+      "channel_id": "UC4ktIxPFDtBhOQySiOfPVMg",
+      "channel": "The Vasu Way",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "njOmf1F9XH4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCQ-JKqNo_T0yoeDZff1y7Kw": {
+      "channel_id": "UCQ-JKqNo_T0yoeDZff1y7Kw",
+      "channel": "4K Urban Life",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "twFZ9Jrzirc",
+        "ykCaEKX5F7w"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCVkDndNu_P62NvWheQvJBfA": {
+      "channel_id": "UCVkDndNu_P62NvWheQvJBfA",
+      "channel": "Beyond the Horizon - Calm Presence",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "MQIOdTnc43I",
+        "2MhcpiL8J4w"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCoh7cyirqqTwAITA3EibkNw": {
+      "channel_id": "UCoh7cyirqqTwAITA3EibkNw",
+      "channel": "My Soothing Room",
+      "default_theme": "FOREST,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "K_ULk-RM3p0"
+      ],
+      "fail_vids": [],
+      "passes": 1,
+      "fails": 0
+    },
+    "UCqkh2nIGJIrlMt7H6RuB4MA": {
+      "channel_id": "UCqkh2nIGJIrlMt7H6RuB4MA",
+      "channel": "White Noise Sleep Sounds by TMSOFT",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "YAGS6nE7Upk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCe_S9407W8wf7AAGwzd47lw": {
+      "channel_id": "UCe_S9407W8wf7AAGwzd47lw",
+      "channel": "Boss of Screensavers",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "KP6vzXhckZk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCBgaEsfADYWLf-9RkWC_BdQ": {
+      "channel_id": "UCBgaEsfADYWLf-9RkWC_BdQ",
+      "channel": "Lumi Flow 4K HDR by Rayed",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "uzYSzHkNtvQ"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCm2wmPEICJG5BH1lJEAKDQw": {
+      "channel_id": "UCm2wmPEICJG5BH1lJEAKDQw",
+      "channel": "Helvetic Walkers",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "hFPmehgzHsY"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCKOTifXCJeTYyWqXo2TLbJQ": {
+      "channel_id": "UCKOTifXCJeTYyWqXo2TLbJQ",
+      "channel": "Telephoto Towns",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "D1KsEOUqCEU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCZXFUl5TJG8Sof7pbPlPkWg": {
+      "channel_id": "UCZXFUl5TJG8Sof7pbPlPkWg",
+      "channel": "AFFT Productions",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "rGiEVWv3oS4",
+        "AeFHqIi1iOA"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCneju7b2iVI9BKfwg4GhTgQ": {
+      "channel_id": "UCneju7b2iVI9BKfwg4GhTgQ",
+      "channel": "VJBobbie | 4K Visuals",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "mzuxJk3-Lss"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCAvM85RyHxoAU3lrJPWIASg": {
+      "channel_id": "UCAvM85RyHxoAU3lrJPWIASg",
+      "channel": "LUCASTA",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "4rQvEqJIcQU"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCBljNSqgGUBxpinpQ9e8MLQ": {
+      "channel_id": "UCBljNSqgGUBxpinpQ9e8MLQ",
+      "channel": "EchoAtlas",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "YrqQde4yGzg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC8JtcV_EejccsUNXSK_ejcw": {
+      "channel_id": "UC8JtcV_EejccsUNXSK_ejcw",
+      "channel": "Springs of Eden",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "W9Z7Qv5_VIE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCLpIPaCgWMwy8z57ZQJrd6Q": {
+      "channel_id": "UCLpIPaCgWMwy8z57ZQJrd6Q",
+      "channel": "Gego Channel",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [
+        "0MaxnQz_Z50"
+      ],
+      "fail_vids": [
+        "9-SvBXi7ee4",
+        "Mf2A07r7f_Y",
+        "sWiJEjXP1a0",
+        "yvJoTRb3lhE"
+      ],
+      "passes": 1,
+      "fails": 4
+    },
+    "UCwedpZuegeTNftTe3uzBNWw": {
+      "channel_id": "UCwedpZuegeTNftTe3uzBNWw",
+      "channel": "Junk Central",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "I7VNS6B7syk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCsvIKOjrJvbjyJQclJwpklw": {
+      "channel_id": "UCsvIKOjrJvbjyJQclJwpklw",
+      "channel": "The Space",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "YzkOSZ0X4WE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCpOZmZrELoy4qQEKh630Nyg": {
+      "channel_id": "UCpOZmZrELoy4qQEKh630Nyg",
+      "channel": "RELAX.",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "QIMKRlJmtVw",
+        "mh-KwM9XSl0"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCJ9eEOFwYW8zGHIVC-eGMbw": {
+      "channel_id": "UCJ9eEOFwYW8zGHIVC-eGMbw",
+      "channel": "CHILLOUT BY NATURE",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Js3FaYuly-I"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCco8d8dKKOqjvYFjp247RWA": {
+      "channel_id": "UCco8d8dKKOqjvYFjp247RWA",
+      "channel": "Animalia Planet",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "dxSYR0cYBGM",
+        "sJeNDPrzciE"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 2,
+      "blocked": true
+    },
+    "UCaeb65XCUcNyEsSZ5h2qvKw": {
+      "channel_id": "UCaeb65XCUcNyEsSZ5h2qvKw",
+      "channel": "8K-4K-World",
+      "default_theme": "FOREST,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "WxpOIlpke_g"
+      ],
+      "fail_vids": [],
+      "passes": 1,
+      "fails": 0
+    },
+    "UC8SDdO7pylQYBFqtSiPeiog": {
+      "channel_id": "UC8SDdO7pylQYBFqtSiPeiog",
+      "channel": "Nature's Harmony",
+      "default_theme": "FOREST,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "1f0ZveVeGC4",
+        "fnyB9CSSjDk"
+      ],
+      "fail_vids": [],
+      "passes": 2,
+      "fails": 0
+    },
+    "UC8jXPgpujuIRRyn8QbOwg8A": {
+      "channel_id": "UC8jXPgpujuIRRyn8QbOwg8A",
+      "channel": "Scenic Vision Films",
+      "default_theme": "FOREST,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "fUuZP8xOvTQ",
+        "cnbzNHDXc8w"
+      ],
+      "fail_vids": [
+        "nDVH3JVHU6c"
+      ],
+      "passes": 2,
+      "fails": 1
+    },
+    "UCnxZHokufSnptiMkDpYgG8A": {
+      "channel_id": "UCnxZHokufSnptiMkDpYgG8A",
+      "channel": "Beautiful Earth 4k",
+      "default_theme": "FOREST,DRONE",
+      "pool": "good",
+      "pass_vids": [
+        "k4upqHgeIbI"
+      ],
+      "fail_vids": [],
+      "passes": 1,
+      "fails": 0
+    },
+    "UCu_SeyVIIwkHOspyTaBNt4w": {
+      "channel_id": "UCu_SeyVIIwkHOspyTaBNt4w",
+      "channel": "Smooth relaxation music",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [
+        "ZbcYgFxk9cs"
+      ],
+      "fail_vids": [],
+      "passes": 1,
+      "fails": 0,
+      "blocked": true
+    },
+    "UCD7byU2ofFN4lagOLoe3vWA": {
+      "channel_id": "UCD7byU2ofFN4lagOLoe3vWA",
+      "channel": "BrainFlow Videos",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "W7HaDOnJqWc"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC_tajw5ddamPg-BD3rlxsXA": {
+      "channel_id": "UC_tajw5ddamPg-BD3rlxsXA",
+      "channel": "BetweendBirds",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "PjOWqtu8mdI",
+        "wWHpOPsau28"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCZvxL2kJeWteXIah6bxI6Yg": {
+      "channel_id": "UCZvxL2kJeWteXIah6bxI6Yg",
+      "channel": "Calming Cove",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "9VHwBS2nK5Y"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCZ7zOoK_mwpvmErFeULY9uA": {
+      "channel_id": "UCZ7zOoK_mwpvmErFeULY9uA",
+      "channel": "Ambient Sanctuary",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "l2ZBKjkKVgk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCKBpKeRhhCQOQwbPz4aYZWg": {
+      "channel_id": "UCKBpKeRhhCQOQwbPz4aYZWg",
+      "channel": "Relaxing Sounds Of Nature",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [
+        "v2Zh0oGmmvo"
+      ],
+      "fail_vids": [
+        "LVanPoKh7Ew",
+        "xBGj4zh4R2g",
+        "LAFK1EvwulU",
+        "an0fbUOz918"
+      ],
+      "passes": 1,
+      "fails": 4
+    },
+    "UCAK8_Y4zLrJ8hwnk1vG0yMQ": {
+      "channel_id": "UCAK8_Y4zLrJ8hwnk1vG0yMQ",
+      "channel": "Lomo ambience of Nature",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "d8wRLBBj3-U"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC39a4SN9LlCOxgzO6H8oWoA": {
+      "channel_id": "UC39a4SN9LlCOxgzO6H8oWoA",
+      "channel": "Wonder in 4K",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "UQO4kSdI-uI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCyw6di3w1wK0aci6LvA5GPQ": {
+      "channel_id": "UCyw6di3w1wK0aci6LvA5GPQ",
+      "channel": "Nature in Silence",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "j2AsY7xcSM8"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCPRX6iMjXTdSzgjrJckjUyA": {
+      "channel_id": "UCPRX6iMjXTdSzgjrJckjUyA",
+      "channel": "Night Sky Escape",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "yEvdft3KLHg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCPPk47yHOvb0Qq3t695olXQ": {
+      "channel_id": "UCPPk47yHOvb0Qq3t695olXQ",
+      "channel": "VKiryuhin",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "jZ-_41ZEqkA"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCIe1gZedEYSMc2-kGErU8fw": {
+      "channel_id": "UCIe1gZedEYSMc2-kGErU8fw",
+      "channel": "Body, Mind & Soul",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "BBVySTIr0bI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC6OzNGip-CZRQoro-LFjp2A": {
+      "channel_id": "UC6OzNGip-CZRQoro-LFjp2A",
+      "channel": "Soothing Sleep Sounds",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "-X0SntFMmP8"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC5BZmcge24nsM7stgDqBYew": {
+      "channel_id": "UC5BZmcge24nsM7stgDqBYew",
+      "channel": "VJ Visual Loops",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ic7BQD7UpxE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCLgBksK2taZP5o_CvKIvD-Q": {
+      "channel_id": "UCLgBksK2taZP5o_CvKIvD-Q",
+      "channel": "Help Me Reach 100K Subscribers With Video Shorts",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [
+        "2-jJm1DNTZ0",
+        "sPnKiGxNsHc"
+      ],
+      "fail_vids": [],
+      "passes": 2,
+      "fails": 0,
+      "blocked": true
+    },
+    "UCRxgm8T6UDHJchAv1zKT2Qg": {
+      "channel_id": "UCRxgm8T6UDHJchAv1zKT2Qg",
+      "channel": "Paul Emus",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "N_DyDlv9kmI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCuJVbLjXrGbbGJ9oVMW-X0Q": {
+      "channel_id": "UCuJVbLjXrGbbGJ9oVMW-X0Q",
+      "channel": "Complete Trip",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "qmn2Nk7Ztgw"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC5jH0E5MmyMYltZlN0Bzh5g": {
+      "channel_id": "UC5jH0E5MmyMYltZlN0Bzh5g",
+      "channel": "VirtualXplorer",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "VH0YGPINm1g",
+        "JW9H2n20nUk"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCRIXeyX4WEITK-Bi9HpDEng": {
+      "channel_id": "UCRIXeyX4WEITK-Bi9HpDEng",
+      "channel": "Nature, Relaxation, Meditation",
+      "default_theme": "FOREST,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "XttYuqPWwB4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCPedHeX4WkvkZlvB9cSsp0Q": {
+      "channel_id": "UCPedHeX4WkvkZlvB9cSsp0Q",
+      "channel": "360 VR Video Around The World in 3D",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "wbkgF2iiFE4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCE15UK50MeeRIEhQPsv3Dvw": {
+      "channel_id": "UCE15UK50MeeRIEhQPsv3Dvw",
+      "channel": "Brian True",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "CkfZgzZDKtk"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCwdkAnQ1rU5x6xPO4ctD_ag": {
+      "channel_id": "UCwdkAnQ1rU5x6xPO4ctD_ag",
+      "channel": "Bryan Miller",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "dAebCuZi-i0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCg32TdReAbCxl3KzQVOl5pg": {
+      "channel_id": "UCg32TdReAbCxl3KzQVOl5pg",
+      "channel": "Spencer Dant",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "AlUApoTCwc4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCpw-BHqS4VEE64kSaXhhJ7g": {
+      "channel_id": "UCpw-BHqS4VEE64kSaXhhJ7g",
+      "channel": "Auto Auction Rebuilds",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "uT7l3Xi7-B4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCdmNPmp6tc-asu1sVbhv0bg": {
+      "channel_id": "UCdmNPmp6tc-asu1sVbhv0bg",
+      "channel": "ALIVE SCREENS - Motion Backgrounds and Video Loops",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "_9w6GrCwwy8"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCLkeQFVYY351lwGg_23-jHA": {
+      "channel_id": "UCLkeQFVYY351lwGg_23-jHA",
+      "channel": "Benji Doodle",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "m7PJWBG0u4M"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCYUGxQQHgHc-e9PnSIPfunw": {
+      "channel_id": "UCYUGxQQHgHc-e9PnSIPfunw",
+      "channel": "Animated Background Loops",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "HhV4KwM0Mgk",
+        "9tcA8-xEJyA",
+        "pZeWXF9qAMo"
+      ],
+      "passes": 0,
+      "fails": 3
+    },
+    "UCY7fW394OO1bdprfyE6dwlQ": {
+      "channel_id": "UCY7fW394OO1bdprfyE6dwlQ",
+      "channel": "Multiversal Sounds",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "HNRHV7efGGg"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCvkFx4-oQEeiWN49NVZF-Bw": {
+      "channel_id": "UCvkFx4-oQEeiWN49NVZF-Bw",
+      "channel": "Peaceful Portals",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "5J9KTQJcepE"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCHEgMJkstb46VuPyvPR6aCA": {
+      "channel_id": "UCHEgMJkstb46VuPyvPR6aCA",
+      "channel": "vfx naturally",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "a2YiORqM0bw"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCSmi9AQVgpfy-iP8omwd7vA": {
+      "channel_id": "UCSmi9AQVgpfy-iP8omwd7vA",
+      "channel": "Ultimate Nature Documentaries",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ALR0sjcfSQw"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCvc8ibxOiUubI98_9gMwqNg": {
+      "channel_id": "UCvc8ibxOiUubI98_9gMwqNg",
+      "channel": "❤️ Relax, Nature Sound and travel",
+      "default_theme": "ANIMALS",
+      "pool": "mixed",
+      "pass_vids": [
+        "IFkxdzCUIRU"
+      ],
+      "fail_vids": [
+        "uHAOydXy-dg"
+      ],
+      "passes": 1,
+      "fails": 1
+    },
+    "UCoJP9pYqZjiJOlR4UWdPhow": {
+      "channel_id": "UCoJP9pYqZjiJOlR4UWdPhow",
+      "channel": "PetaPixel",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "YvFo7VqYeGI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC-QIH5eNUplAMr3HShzni8w": {
+      "channel_id": "UC-QIH5eNUplAMr3HShzni8w",
+      "channel": "Wildlife Relaxation for Citylife",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "mLIz6hnGPUI",
+        "lbyAotnO6vc"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UC-fBozHDwV6sBDM9gybFmhQ": {
+      "channel_id": "UC-fBozHDwV6sBDM9gybFmhQ",
+      "channel": "RechargeScape - Relaxing Nature Sounds",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ury4D8Nhk_Q"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCLfjMsoGKGG6SZpWIJ814ag": {
+      "channel_id": "UCLfjMsoGKGG6SZpWIJ814ag",
+      "channel": "Before the World Wakes Up",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "MfD6L8fxx-8",
+        "Rv1E2VmE_8g"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCBlKHGwKdoDXnCrleKde-Bg": {
+      "channel_id": "UCBlKHGwKdoDXnCrleKde-Bg",
+      "channel": "Reverie Ambience",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "J1SZizKgDjw",
+        "88e2Zqdpsuo"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UCONsfBEEXGNrzKTNk9D9YyQ": {
+      "channel_id": "UCONsfBEEXGNrzKTNk9D9YyQ",
+      "channel": "Runaway to nature",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "eX_NkhIT278"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCgUooeD4l3z2OzHnhSMatFg": {
+      "channel_id": "UCgUooeD4l3z2OzHnhSMatFg",
+      "channel": "SOOTHING NATURE SOUNDS",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "VqqU_c7GllI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCWa6hY595LAhCf8OxQrPekg": {
+      "channel_id": "UCWa6hY595LAhCf8OxQrPekg",
+      "channel": "Indian Traveler",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "zjKJUO974tM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCbiARdyhSNRNmfFwNFGciVQ": {
+      "channel_id": "UCbiARdyhSNRNmfFwNFGciVQ",
+      "channel": "Foodaholic Travellers",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "rh9XD0SeCRI"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCcpk9gNNOk2A9h4aZWNgCqQ": {
+      "channel_id": "UCcpk9gNNOk2A9h4aZWNgCqQ",
+      "channel": "Big Bear Weather and More",
+      "default_theme": "WEATHER,DRONE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "ymLnyN9vyCA"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCGoxeUWHR00E0gjibgjK38w": {
+      "channel_id": "UCGoxeUWHR00E0gjibgjK38w",
+      "channel": "ISS Live Stream",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "AJEFOtbdJaI",
+        "naTaXpKVado",
+        "d1Uid7D0K58",
+        "v5J_voUJRjQ",
+        "wkwaAyYafgA",
+        "qApRDDXE-KE",
+        "uRrpi08MV5k",
+        "xkAKYKADc5k"
+      ],
+      "passes": 0,
+      "fails": 8
+    },
+    "UCfPNBsDPZql18GwwaIrz5Rw": {
+      "channel_id": "UCfPNBsDPZql18GwwaIrz5Rw",
+      "channel": "Lofi Sound Room",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "jhYDJ8uikj0"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCHZtiMbm-Ff6P8QCTn6wEEw": {
+      "channel_id": "UCHZtiMbm-Ff6P8QCTn6wEEw",
+      "channel": "Post Mischa Journeys",
+      "default_theme": "SPACE",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "L75CiTAyOTM"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCemQmgWFE_eC5yCOkM39D0A": {
+      "channel_id": "UCemQmgWFE_eC5yCOkM39D0A",
+      "channel": "Namibia SlowTV",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "vzl-GtvA-Z8"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCrUyos355rGmv_KZFK0aDhQ": {
+      "channel_id": "UCrUyos355rGmv_KZFK0aDhQ",
+      "channel": "Stillness in Motion",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "PieQ0iZajEs"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC-DotzYSEVDGquz_I-zbrRA": {
+      "channel_id": "UC-DotzYSEVDGquz_I-zbrRA",
+      "channel": "Wout of the World",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "Knsant4G3m4"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UCAFHGT5h5G8qgxczc-IuoWQ": {
+      "channel_id": "UCAFHGT5h5G8qgxczc-IuoWQ",
+      "channel": "Vida Salvaje Crónica",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "i-qBUWkRvLA",
+        "VBtlXfPkmDc"
+      ],
+      "passes": 0,
+      "fails": 2,
+      "ai_disclosed_count": 2,
+      "blocked": true
+    },
+    "UCkym-QYG04eKnUwxLn08yzw": {
+      "channel_id": "UCkym-QYG04eKnUwxLn08yzw",
+      "channel": "SLICE Wild",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "oFmFhepVozA"
+      ],
+      "passes": 0,
+      "fails": 1
+    },
+    "UC02SYOiw-kgft9r-Jpiw_vA": {
+      "channel_id": "UC02SYOiw-kgft9r-Jpiw_vA",
+      "channel": "Dave Mani",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "WZmnaxHBiCY",
+        "k3Tkc7U2l1s"
+      ],
+      "passes": 0,
+      "fails": 2
+    },
+    "UC5-5v_engRk4GzJp6RL_FUQ": {
+      "channel_id": "UC5-5v_engRk4GzJp6RL_FUQ",
+      "channel": "Reino Animal",
+      "default_theme": "ANIMALS",
+      "pool": "bad",
+      "pass_vids": [],
+      "fail_vids": [
+        "0M4-MNXauMM"
       ],
       "passes": 0,
       "fails": 1
