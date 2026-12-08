@@ -17,6 +17,7 @@
     <string name="youtube_mix_weight_disabled_summary">Used only in AerialViews + YouTube mode</string>
     <string name="youtube_refresh_now_title">Refresh Now</string>
     <string name="youtube_refresh_now_summary">Check for a catalog update from GitHub</string>
+    <string name="youtube_refresh_now_checking">Checking GitHub for updates…</string>
     <string name="youtube_cache_count_title">Video library</string>
     <string name="youtube_playback_length_mode_title">Long-video behavior</string>
     <string name="youtube_playback_length_mode_summary">How YouTube videos longer than the limit should play</string>

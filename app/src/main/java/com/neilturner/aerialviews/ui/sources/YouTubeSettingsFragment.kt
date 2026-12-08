@@ -85,6 +85,13 @@ class YouTubeSettingsFragment : MenuStateFragment() {
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.isRefreshing.collect { isRefreshing ->
+                    updateRefreshSummary(isRefreshing)
+                }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.syncEvents.collect { result ->
                     val message =
                         when (result) {
@@ -243,6 +250,18 @@ class YouTubeSettingsFragment : MenuStateFragment() {
         val enabled = YouTubeVideoPrefs.enabled && state != CatalogCountState.Loading
         refreshPreference.isEnabled = enabled
         refreshPreference.isSelectable = enabled
+    }
+
+    private fun updateRefreshSummary(isRefreshing: Boolean) {
+        val refreshPreference = findPreference<Preference>("yt_refresh_now") ?: return
+        refreshPreference.summary =
+            getString(
+                if (isRefreshing) {
+                    R.string.youtube_refresh_now_checking
+                } else {
+                    R.string.youtube_refresh_now_summary
+                },
+            )
     }
 
     private fun updateMixWeightLink() {
