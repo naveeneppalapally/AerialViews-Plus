@@ -1008,7 +1008,8 @@ def main() -> int:
         print(f"[round {round_idx}] Pool shifts ({len(shifts)}):", shifts or ["none"], flush=True)
         print(f"[round {round_idx}] Passed this round={len(passed_now)} | Total marathon winners={len(all_winners)}", flush=True)
         for r in passed_now:
-            print(f"  + {r['videoId']} | {r.get('channel')} | {r.get('theme')} | {r.get('title')}", flush=True)
+            start_s = int(r.get("startMs", 15_000)) // 1000
+            print(f"  + {r['videoId']} | {r.get('channel')} | start={start_s}s | {r.get('theme')} | {r.get('title')}", flush=True)
 
         if rc == 2:
             consec_rate_limits += 1

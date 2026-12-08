@@ -86,6 +86,55 @@ class PoiFormatterTest(unittest.TestCase):
             published = json.loads((root / "catalog.json").read_text(encoding="utf-8"))
             self.assertEqual("Yosemite Winter", published[0]["title"])
 
+    def test_publish_catalog_preserves_verified_checks_when_start_ms_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "app/src/main/assets/youtube_catalog"
+            root.mkdir(parents=True)
+            audit_path = Path(tmp) / "audit.json"
+            audit_path.write_text(
+                json.dumps([
+                    {
+                        "videoId": "abc12345678",
+                        "status": "PASS_80",
+                        "max_resolution": "3840x2160",
+                        "bars": {"has_bars": False},
+                        "audio": {"audio_class": "HAS_AUDIO"},
+                        "ocr_overlay": {"available": True},
+                        "frame_quality_metrics": {"motion_pairs": 6, "mean_sharpness": 12.0, "mean_blown_pct": 1.0, "mean_oversat_pct": 2.0, "mean_pair_diff": 4.0},
+                    },
+                ]),
+                encoding="utf-8",
+            )
+            sample_catalog = [
+                {
+                    "videoId": "abc12345678",
+                    "title": "Yosemite Winter",
+                    "theme": "FOREST",
+                    "startMs": 15000,
+                    "endMs": 315000,
+                    "channel": "Sample Channel",
+                },
+            ]
+            (root / "catalog.json").write_text(json.dumps(sample_catalog), encoding="utf-8")
+            rc1 = subprocess.call(
+                [sys.executable, str(SCRIPTS_DIR / "publish_catalog.py"), "--root", str(root), "--audit-results", str(audit_path)],
+            )
+            self.assertEqual(0, rc1)
+
+            # Now trim startMs without re-passing audit_results; proof must carry over.
+            sample_catalog[0]["startMs"] = 24000
+            (root / "catalog.json").write_text(json.dumps(sample_catalog), encoding="utf-8")
+            rc2 = subprocess.call(
+                [sys.executable, str(SCRIPTS_DIR / "publish_catalog.py"), "--root", str(root), "--audit-results", str(Path(tmp) / "missing.json")],
+            )
+            self.assertEqual(0, rc2)
+            manifest = json.loads((root / "current.json").read_text(encoding="utf-8"))
+            evidence = json.loads((root / manifest["evidence_file"]).read_text(encoding="utf-8"))
+            seg = next(iter(evidence["segments"].values()))
+            self.assertTrue(seg["checks"]["audit_verified"])
+            self.assertEqual(24000, seg["startMs"])
+            self.assertEqual("local_cpu_audit+motion_1s+ocr_eng+ffmpeg_trim", seg["review_method"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -107,6 +107,18 @@ def main() -> int:
             catalog_bytes = formatted
             print(f"Auto-formatted {titles_changed} catalog POI title(s) in {catalog_path}")
 
+    prior_by_vid: dict[str, dict[str, Any]] = {}
+    for seg_entry in prior_segments.values():
+        p_vid = seg_entry.get("videoId")
+        if not p_vid:
+            continue
+        existing = prior_by_vid.get(p_vid)
+        if existing is None or (
+            seg_entry.get("checks", {}).get("audit_verified")
+            and not existing.get("checks", {}).get("audit_verified")
+        ):
+            prior_by_vid[p_vid] = seg_entry
+
     new_segments: dict[str, dict[str, Any]] = {}
     for row in catalog_rows:
         vid = row["videoId"]
@@ -117,6 +129,13 @@ def main() -> int:
         if sid in prior_segments:
             entry = dict(prior_segments[sid])
             entry["themes"] = themes
+            new_segments[sid] = entry
+        elif vid in prior_by_vid and vid not in audit_by_vid:
+            entry = json.loads(json.dumps(prior_by_vid[vid]))
+            entry["startMs"] = start_ms
+            entry["endMs"] = end_ms
+            entry["themes"] = themes
+            entry.setdefault("checks", {})["avg_shot_s"] = round((end_ms - start_ms) / 1000.0, 1)
             new_segments[sid] = entry
         else:
             audit_row = audit_by_vid.get(vid)

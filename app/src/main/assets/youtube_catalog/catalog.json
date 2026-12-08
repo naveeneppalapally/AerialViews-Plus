@@ -34,7 +34,7 @@
   {
     "channel": "Aerial Earth 🌎",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 9000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
     "title": "Fall Colors",
     "videoId": "5-d218HdpKg"
@@ -74,7 +74,7 @@
   {
     "channel": "Peaceful Music",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Philippines",
     "videoId": "i0YYfOHJOJA"
@@ -106,7 +106,7 @@
   {
     "channel": "Glow & Relax",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Singapore - Marina Bay & Skyline",
     "videoId": "xmbVuczWLjA"
@@ -178,7 +178,7 @@
   {
     "channel": "Aerial Earth 🌎",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Mountains of the World",
     "videoId": "n1mOxhYdYVQ"
@@ -194,7 +194,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,CITIES,DRONE",
     "title": "Switzerland",
     "videoId": "NoEIriuS0H8"
@@ -226,7 +226,7 @@
   {
     "channel": "Aerial Earth 🌎",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,WEATHER,DRONE",
     "title": "Blue Sky",
     "videoId": "1VMI7nffU-Q"
@@ -258,7 +258,7 @@
   {
     "channel": "Relaxation Windows 4K Nature",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "SPACE",
     "title": "Earth from Space",
     "videoId": "wnhvanMdx4s"
@@ -274,7 +274,7 @@
   {
     "channel": "Seán Doran",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "Earth - ISS",
     "videoId": "alJMoaKpV_E"
@@ -290,7 +290,7 @@
   {
     "channel": "Relaxing Nature In 4K",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "African Elephants",
     "videoId": "ffvEv3zxiVI"
@@ -306,7 +306,7 @@
   {
     "channel": "Relax with TV Backgrounds",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,DRONE",
     "title": "Autumn Forests",
     "videoId": "6qxeqGEFDt4"
@@ -322,7 +322,7 @@
   {
     "channel": "the Dronalist",
     "endMs": 315000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "NYC at Night",
     "videoId": "s8ctjBfWHBk"
@@ -418,7 +418,7 @@
   {
     "channel": "Epic Destinations",
     "endMs": 422000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Amalfi Coast, Italy",
     "videoId": "0DWZH2ZbNmY"
@@ -433,8 +433,8 @@
   },
   {
     "channel": "Nordic Explorations",
-    "endMs": 207000,
-    "startMs": 15000,
+    "endMs": 205000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Volcano & Lava Landscapes, Iceland",
     "videoId": "1xIrHZvVK2c"
@@ -473,8 +473,8 @@
   },
   {
     "channel": "Cam Dan Drone",
-    "endMs": 216000,
-    "startMs": 15000,
+    "endMs": 213000,
+    "startMs": 5000,
     "theme": "FOREST,NATURE,DRONE",
     "title": "Summer in Central Oregon",
     "videoId": "5Wm_FVP4K2w"
@@ -482,7 +482,7 @@
   {
     "channel": "Henthorne Explores",
     "endMs": 7054000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Arizona - Grand Canyon, Saguaro Desert & Page",
     "videoId": "5iRNi3Pnoag"
@@ -522,7 +522,7 @@
   {
     "channel": "Epic Destinations",
     "endMs": 381000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Indonesia",
     "videoId": "777d-72yXOg"
@@ -538,7 +538,7 @@
   {
     "channel": "Epic Destinations",
     "endMs": 470000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Switzerland",
     "videoId": "7SESppaSRh8"
@@ -546,7 +546,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 9302350,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Alaska",
     "videoId": "7o5w7rqH3oo"
@@ -578,15 +578,15 @@
   {
     "channel": "Ramble On Air",
     "endMs": 729000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "WEATHER,FOREST,DRONE",
     "title": "Aachen Forest - Calm Before the Storm",
     "videoId": "9MhE5V8wpXI"
   },
   {
     "channel": "Cam Dan Drone",
-    "endMs": 207000,
-    "startMs": 15000,
+    "endMs": 203000,
+    "startMs": 5000,
     "theme": "FOREST,DRONE",
     "title": "Autumn Colors in New England",
     "videoId": "AV22x_lB4SE"
@@ -594,7 +594,7 @@
   {
     "channel": "Cam Dan Drone",
     "endMs": 268000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Oregon - Bend to Coast",
     "videoId": "AmRPBm8ko-U"
@@ -674,7 +674,7 @@
   {
     "channel": "Aerial Earth 🌎",
     "endMs": 4362000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Grand Canyon",
     "videoId": "CslwiU5Qazs"
@@ -722,7 +722,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 11893000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Bora Bora",
     "videoId": "DcCu30xws5E"
@@ -738,7 +738,7 @@
   {
     "channel": "Epic Destinations",
     "endMs": 553000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Barcelona",
     "videoId": "Ee8wyq8C0K0"
@@ -770,15 +770,15 @@
   {
     "channel": "Epic Destinations",
     "endMs": 462000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Poland",
     "videoId": "GYoMrCkuC2Q"
   },
   {
     "channel": "Josh Lehew",
-    "endMs": 216000,
-    "startMs": 15000,
+    "endMs": 213000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,ANIMALS,DRONE",
     "title": "Maui, Hawaii",
     "videoId": "H46AXAAPTiU"
@@ -786,7 +786,7 @@
   {
     "channel": "Epic Destinations",
     "endMs": 546000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Denmark",
     "videoId": "HAvDwBc5958"
@@ -890,7 +890,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 12409000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Maldives",
     "videoId": "KbrDc3lfXF4"
@@ -898,7 +898,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 10889000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Montenegro",
     "videoId": "L4yAe5VY-Yo"
@@ -1025,8 +1025,8 @@
   },
   {
     "channel": "Riga Frames",
-    "endMs": 227000,
-    "startMs": 15000,
+    "endMs": 224000,
+    "startMs": 5000,
     "theme": "NATURE,WEATHER,DRONE",
     "title": "After the Rain Time-lapse",
     "videoId": "MbYMX-61nZk"
@@ -1066,7 +1066,7 @@
   {
     "channel": "Explore The World 4K",
     "endMs": 216000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Portugal - Lisbon, Porto, Madeira & Azores",
     "videoId": "NaHcyZTkUnA"
@@ -1097,8 +1097,8 @@
   },
   {
     "channel": "Riga Frames",
-    "endMs": 1026000,
-    "startMs": 15000,
+    "endMs": 1024000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,FOREST,NATURE,WEATHER,DRONE",
     "title": "Nature & Weather Time-lapses",
     "videoId": "NonduUej6g4"
@@ -1138,7 +1138,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 2646350,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Georgia",
     "videoId": "P5qXFbKu5NQ"
@@ -1194,7 +1194,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 4922299,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "The Netherlands",
     "videoId": "PmqS6XmOLt0"
@@ -1210,7 +1210,7 @@
   {
     "channel": "the Dronalist",
     "endMs": 454000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,CITIES,DRONE",
     "title": "Downtown New York City - Civic Center",
     "videoId": "QF6WqQrKWLE"
@@ -1242,7 +1242,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 11479650,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "California",
     "videoId": "QXaP5PpIrD4"
@@ -1314,7 +1314,7 @@
   {
     "channel": "Slow Ocean 4K",
     "endMs": 5504000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Tropical Islands",
     "videoId": "S-Ppl0FVE_c"
@@ -1442,7 +1442,7 @@
   {
     "channel": "Josh Lehew",
     "endMs": 267000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "FOREST,NATURE,DRONE",
     "title": "Colorado Fall Landscapes",
     "videoId": "TgNeeVPwz5Q"
@@ -1522,7 +1522,7 @@
   {
     "channel": "Omar",
     "endMs": 482000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,NATURE,DRONE",
     "title": "Lake Vermilion - Hoodoo Point Fall Foliage",
     "videoId": "Uw6QXgl3J_w"
@@ -1553,8 +1553,8 @@
   },
   {
     "channel": "the Dronalist",
-    "endMs": 678000,
-    "startMs": 15000,
+    "endMs": 675000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Riverside Park, Manhattan, NYC",
     "videoId": "WFmR9yS3zNM"
@@ -1562,7 +1562,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 2355600,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Romania Landscapes",
     "videoId": "WGQhxk8Y1Lg"
@@ -1858,7 +1858,7 @@
   {
     "channel": "4K Relaxing Scenery",
     "endMs": 780000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,DRONE",
     "title": "Washington - Mountains, Rivers & Forests",
     "videoId": "_nCkHIG_dsQ"
@@ -1938,7 +1938,7 @@
   {
     "channel": "Earth Relaxation",
     "endMs": 1376400,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Slovakia Landscapes",
     "videoId": "c8_O75jvE_k"
@@ -2538,7 +2538,7 @@
   {
     "channel": "Evergreen Meadows 4K",
     "endMs": 1800000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "SNOW_MOUNTAINS,DRONE",
     "title": "Lake Tahoe - Winter Snowfall",
     "videoId": "r9_n4yK4rKc"
@@ -2626,7 +2626,7 @@
   {
     "channel": "Peaceful Music",
     "endMs": 2669250,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Ocean & Beach Landscapes",
     "videoId": "sT1SIrqq7dA"
@@ -2713,8 +2713,8 @@
   },
   {
     "channel": "Riga Frames",
-    "endMs": 197000,
-    "startMs": 15000,
+    "endMs": 194000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,WEATHER,DRONE",
     "title": "Ladram Bay, Otterton, UK",
     "videoId": "uJGoSBMYUgQ"
@@ -2778,7 +2778,7 @@
   {
     "channel": "Ramble On Air",
     "endMs": 243000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,NATURE,ANIMALS,DRONE",
     "title": "Lily Pads & Landscapes",
     "videoId": "wfe64pFNAdM"
@@ -2786,7 +2786,7 @@
   {
     "channel": "O2TK",
     "endMs": 220000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,NATURE,DRONE",
     "title": "Schluchsee, Germany",
     "videoId": "wsOw1BYKDp8"
@@ -2817,8 +2817,8 @@
   },
   {
     "channel": "Frontiero Sphere",
-    "endMs": 256000,
-    "startMs": 15000,
+    "endMs": 255000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Nashville, Tennessee",
     "videoId": "z3bcyZHdGdU"
@@ -2882,7 +2882,7 @@
   {
     "channel": "Horizon Hover",
     "endMs": 1158000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Warsaw, Poland",
     "videoId": "DzAp-4iHo2E"
@@ -2922,7 +2922,7 @@
   {
     "channel": "Matthew Barroner",
     "endMs": 325000,
-    "startMs": 15000,
+    "startMs": 17000,
     "theme": "FOREST,NATURE,DRONE",
     "title": "Autumn in Colorado",
     "videoId": "DkEXAS4YYFs"
@@ -2986,7 +2986,7 @@
   {
     "channel": "Scott Aspinall",
     "endMs": 277000,
-    "startMs": 15000,
+    "startMs": 24000,
     "theme": "WEATHER,NATURE",
     "title": "Saskatchewan Storm Time-lapse",
     "videoId": "5zA-5QIIMu4"
@@ -3010,7 +3010,7 @@
   {
     "channel": "Ocean Vibe Deep",
     "endMs": 1418900,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Mykonos, Greece - Whitewashed Villages",
     "videoId": "RqtNSGAV2xM"
@@ -3034,7 +3034,7 @@
   {
     "channel": "Gaëtan Piolot",
     "endMs": 271000,
-    "startMs": 15000,
+    "startMs": 14000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Malta",
     "videoId": "pP79UTPLxxU"
@@ -3090,7 +3090,7 @@
   {
     "channel": "Evergreen Meadows 4K",
     "endMs": 1800000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "Snowy Germany - Frozen Lakes & Castles",
     "videoId": "UaTNTlKN7gU"
@@ -3250,7 +3250,7 @@
   {
     "channel": "Dream Heaven 8K",
     "endMs": 12748000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "CITIES",
     "title": "Amsterdam, Netherlands",
     "videoId": "0d8RPtGK-A4"
@@ -3258,7 +3258,7 @@
   {
     "channel": "Drone Snap 4K",
     "endMs": 569000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Across Russia",
     "videoId": "bQ85H34pQ_A"
@@ -3266,7 +3266,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 31834650,
-    "startMs": 15000,
+    "startMs": 9000,
     "theme": "ANIMALS",
     "title": "Wildlife & Birdsong",
     "videoId": "MC0FP1i58so"
@@ -3282,7 +3282,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 18000000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Safari Wildlife",
     "videoId": "n8C1eX5vTZg"
@@ -3298,7 +3298,7 @@
   {
     "channel": "Listening to Earth",
     "endMs": 1636000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST",
     "title": "Southern California - Citrus Grove & Birdsong",
     "videoId": "ie8qWQz-LR8"
@@ -3306,7 +3306,7 @@
   {
     "channel": "Dennis Rethers",
     "endMs": 2485000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE",
     "title": "Holland Beach & Dunes",
     "videoId": "8KfcqOoNDDc"
@@ -3314,7 +3314,7 @@
   {
     "channel": "Deep Sea Paradise",
     "endMs": 3276500,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE",
     "title": "Portugal - Algarve Coast & Lisbon",
     "videoId": "2Y1sy8Ne-DY"
@@ -3330,7 +3330,7 @@
   {
     "channel": "Deep Sea Paradise",
     "endMs": 2917450,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "Dubai - Burj Khalifa & Palm Jumeirah",
     "videoId": "tJpbFR8MKxM"
@@ -3354,7 +3354,7 @@
   {
     "channel": "Ocean Vibe Deep",
     "endMs": 1407850,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Barcelona, Spain - Sagrada Familia & Coast",
     "videoId": "GMxV2q5sW-g"
@@ -3378,7 +3378,7 @@
   {
     "channel": "O2TK",
     "endMs": 465000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Oberwesel, Rhine, Germany",
     "videoId": "H7NhvfcZtXg"
@@ -3386,7 +3386,7 @@
   {
     "channel": "Evergreen Meadows 4K",
     "endMs": 1800000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,CITIES",
     "title": "Switzerland in Winter - Alpine Villages",
     "videoId": "ca_S2ipaTnQ"
@@ -3418,7 +3418,7 @@
   {
     "channel": "Evergreen Meadows 4K",
     "endMs": 1800000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,FOREST",
     "title": "Snowfall in an Evergreen Forest",
     "videoId": "zbIh7YmJwHY"
@@ -3474,7 +3474,7 @@
   {
     "channel": "PureWild 8K",
     "endMs": 4656150,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Grindelwald in Winter - Swiss Alps",
     "videoId": "cNAorYvtnyc"
@@ -3514,7 +3514,7 @@
   {
     "channel": "PureWild 8K",
     "endMs": 2119000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Italian Alps in Winter - Snowy Peaks",
     "videoId": "xKqmTCvuASc"
@@ -3554,7 +3554,7 @@
   {
     "channel": "Lumera Deep",
     "endMs": 9785599,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Rio de Janeiro - Sugarloaf Mountain & Copacabana",
     "videoId": "24zL2Z4SL4o"
@@ -3570,7 +3570,7 @@
   {
     "channel": "Animals and Pets",
     "endMs": 6076000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Wildlife of the World",
     "videoId": "pMB4rD_ojcM"
@@ -3594,7 +3594,7 @@
   {
     "channel": "Dream Heaven 8K",
     "endMs": 2444400,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,WEATHER",
     "title": "Misty Rainforest",
     "videoId": "3Ws7lkID35Y"
@@ -3618,7 +3618,7 @@
   {
     "channel": "Dream Heaven 8K",
     "endMs": 6729000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,ANIMALS",
     "title": "Ocean Wildlife",
     "videoId": "_bUoF0I4uGg"
@@ -3634,7 +3634,7 @@
   {
     "channel": "4K Oceanic Pulse",
     "endMs": 2540100,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Ushuaia & Patagonia, Argentina",
     "videoId": "1ihqYsAtaVk"
@@ -3658,7 +3658,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 18000000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "African Wildlife",
     "videoId": "qjAdS_NDP2U"
@@ -3674,7 +3674,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 4165350,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "Birds in Nature",
     "videoId": "IgsFLW7rgOY"
@@ -3698,15 +3698,15 @@
   {
     "channel": "Dennis Rethers",
     "endMs": 917000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Across Iceland",
     "videoId": "J5SgWeiQiVQ"
   },
   {
     "channel": "Dennis Rethers",
-    "endMs": 195000,
-    "startMs": 15000,
+    "endMs": 190000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "The Dolomites",
     "videoId": "1vavrGS4hdM"
@@ -3714,7 +3714,7 @@
   {
     "channel": "Animals and Pets",
     "endMs": 3636000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Wild Botswana - Lions, Elephants & Cheetahs",
     "videoId": "CsOgkZw7kMw"
@@ -3722,7 +3722,7 @@
   {
     "channel": "Deep Sea Paradise",
     "endMs": 4259000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH",
     "title": "Mexico - Tropical Caribbean Coast",
     "videoId": "pQJ3tT8HXxU"
@@ -3730,7 +3730,7 @@
   {
     "channel": "Deep Sea Paradise",
     "endMs": 4407000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES",
     "title": "Croatia - Dubrovnik, Hvar & Adriatic Coast",
     "videoId": "FkXdTi9IQIA"
@@ -3738,7 +3738,7 @@
   {
     "channel": "Ocean Vibe Deep",
     "endMs": 841949,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Sicily - Coastal Villages & Turquoise Waters",
     "videoId": "qB7tvmoCVJo"
@@ -3770,7 +3770,7 @@
   {
     "channel": "Lumera Deep",
     "endMs": 13150000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Maldives - Turquoise Lagoons & Overwater Villas",
     "videoId": "OXcyBrhlHHE"
@@ -3778,7 +3778,7 @@
   {
     "channel": "Lumera Deep",
     "endMs": 2430000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Barcelona - Sagrada Família & Park Güell",
     "videoId": "NfP5aRpvf3w"
@@ -3810,7 +3810,7 @@
   {
     "channel": "Dream Heaven 8K",
     "endMs": 12648000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH",
     "title": "Thailand - Emerald Shores",
     "videoId": "AM-HBAmN8DM"
@@ -3818,7 +3818,7 @@
   {
     "channel": "Dream Heaven 8K",
     "endMs": 3420500,
-    "startMs": 15000,
+    "startMs": 9000,
     "theme": "SNOW_MOUNTAINS",
     "title": "South Korea in Winter - Snowy Seoul",
     "videoId": "qynVxZ0WEYw"
@@ -3842,7 +3842,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 18000000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Wildlife & Nature",
     "videoId": "fWbBdsBlLYc"
@@ -3858,7 +3858,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 18000000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "African Wildlife - Lions & Elephants",
     "videoId": "9YPvwotouyY"
@@ -3874,7 +3874,7 @@
   {
     "channel": "The True North",
     "endMs": 1391000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Iceland in Winter",
     "videoId": "ju8ML64iPUY"
@@ -3882,7 +3882,7 @@
   {
     "channel": "The True North",
     "endMs": 593000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Arctic Winter - Lofoten & Lapland",
     "videoId": "6TXZDTPmjYo"
@@ -3890,7 +3890,7 @@
   {
     "channel": "Animals and Pets",
     "endMs": 3618000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Hwange, Zimbabwe - Lionesses & Elephants",
     "videoId": "yIdqOVgOtao"
@@ -3898,7 +3898,7 @@
   {
     "channel": "Lumera Deep",
     "endMs": 6454000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Florida - Miami Beach & Florida Keys",
     "videoId": "Y6QJu2eDLFY"
@@ -3914,7 +3914,7 @@
   {
     "channel": "Deep House Color",
     "endMs": 1332900,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "December Winter Landscapes",
     "videoId": "907bWUo2r6k"
@@ -3970,7 +3970,7 @@
   {
     "channel": "Deep House Color",
     "endMs": 1407449,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Napoli - Mount Vesuvius & Turquoise Bay",
     "videoId": "0L4YZnwQ-Kw"
@@ -4034,7 +4034,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 18000000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Wildlife & Nature",
     "videoId": "IUcSQ7Bt4ks"
@@ -4050,7 +4050,7 @@
   {
     "channel": "Animals and Pets",
     "endMs": 3477000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,FOREST,NATURE,ANIMALS",
     "title": "Okavango Delta - Chameleons & Elephants",
     "videoId": "gUaUX1VBDsI"
@@ -4058,7 +4058,7 @@
   {
     "channel": "Animals and Pets",
     "endMs": 3616000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Mana Pools, Zambezi - Elephants",
     "videoId": "ws2yzOKUx-c"
@@ -4066,7 +4066,7 @@
   {
     "channel": "Calm Landscapes Piano 4K",
     "endMs": 6731000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,NATURE,CITIES",
     "title": "Sweden - Lakes & Forests",
     "videoId": "IXogbiqWz_Y"
@@ -4082,7 +4082,7 @@
   {
     "channel": "Deep House Color",
     "endMs": 1294150,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST",
     "title": "November Autumn Landscapes",
     "videoId": "27Nm_NWzKTw"
@@ -4106,7 +4106,7 @@
   {
     "channel": "Deep House Color",
     "endMs": 3104150,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Greek Islands & Aegean Sea",
     "videoId": "csFprVaf7Dk"
@@ -4154,7 +4154,7 @@
   {
     "channel": "4K Serenity Scenes",
     "endMs": 69688150,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Island of Bali",
     "videoId": "mEeI7iT8x8Y"
@@ -4170,7 +4170,7 @@
   {
     "channel": "4K Serenity Scenes",
     "endMs": 43017000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,ANIMALS",
     "title": "Caribbean - Turquoise Waters",
     "videoId": "4lhuDVrchxI"
@@ -4186,7 +4186,7 @@
   {
     "channel": "Deep House Color",
     "endMs": 6491550,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "November Fall Landscapes",
     "videoId": "--eatSQ-120"
@@ -4210,7 +4210,7 @@
   {
     "channel": "lookforplace",
     "endMs": 324000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Munich, Bavaria",
     "videoId": "deR_9ut2vlo"
@@ -4218,7 +4218,7 @@
   {
     "channel": "4K Serenity Scenes",
     "endMs": 43364000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Hawaiian Landscapes",
     "videoId": "JgHRMd-sihk"
@@ -4250,7 +4250,7 @@
   {
     "channel": "lookforplace",
     "endMs": 380000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Venice, Veneto, Italy",
     "videoId": "Lq__n9YJ6Eg"
@@ -4258,7 +4258,7 @@
   {
     "channel": "lookforplace",
     "endMs": 390000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Prague",
     "videoId": "efedGfYvMqQ"
@@ -4266,7 +4266,7 @@
   {
     "channel": "lookforplace",
     "endMs": 313000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Barcelona, Spain",
     "videoId": "QYHX9_8xvSI"
@@ -4274,7 +4274,7 @@
   {
     "channel": "lookforplace",
     "endMs": 298000,
-    "startMs": 15000,
+    "startMs": 7000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Paris - Eiffel Tower & Landmarks",
     "videoId": "G9nBPHdLK0g"
@@ -4282,7 +4282,7 @@
   {
     "channel": "4K Oceanic Pulse",
     "endMs": 2967950,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Amalfi Coast - Italian Riviera",
     "videoId": "euJlOqHn4Hk"
@@ -4322,7 +4322,7 @@
   {
     "channel": "4K Oceanic Pulse",
     "endMs": 3808850,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Greece - Santorini & the Aegean",
     "videoId": "t_iqpwneE3c"
@@ -4346,7 +4346,7 @@
   {
     "channel": "Tripedia Today",
     "endMs": 656550,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "Across Pennsylvania",
     "videoId": "qCWPSBQbD40"
@@ -4362,7 +4362,7 @@
   {
     "channel": "4K Oceanic Pulse",
     "endMs": 11063000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Bora Bora - Turquoise Lagoons",
     "videoId": "j-L6Zd3w4wo"
@@ -4370,7 +4370,7 @@
   {
     "channel": "4K Oceanic Pulse",
     "endMs": 950550,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Amalfi Coast, Italy",
     "videoId": "HkX_kgpKlFE"
@@ -4393,8 +4393,8 @@
   },
   {
     "channel": "Clairmont",
-    "endMs": 195000,
-    "startMs": 15000,
+    "endMs": 189000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Across Guyana",
     "videoId": "psyrKyNTuno"
@@ -4402,7 +4402,7 @@
   {
     "channel": "Clairmont",
     "endMs": 195000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Across Guatemala",
     "videoId": "SfPbWdmvZRU"
@@ -4410,7 +4410,7 @@
   {
     "channel": "Clairmont",
     "endMs": 220000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,CITIES,DRONE",
     "title": "Across Georgia",
     "videoId": "upuPb1g0g20"
@@ -4418,7 +4418,7 @@
   {
     "channel": "Clairmont",
     "endMs": 195000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES,WEATHER,DRONE",
     "title": "Across Finland",
     "videoId": "2FZDQLeH86U"
@@ -4426,7 +4426,7 @@
   {
     "channel": "4K World Serenity",
     "endMs": 8399000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Banff in Winter - Canadian Rockies",
     "videoId": "cnDz7zWbpnk"
@@ -4466,7 +4466,7 @@
   {
     "channel": "Sen",
     "endMs": 905000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "SPACE",
     "title": "Earth from Space - Cities, Storms & Supermoon",
     "videoId": "RPeNrDoQs2o"
@@ -4530,7 +4530,7 @@
   {
     "channel": "PureWild 8K",
     "endMs": 1301650,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Scotland in Winter - Highlands & Castles",
     "videoId": "RTGAvFLa5yw"
@@ -4562,7 +4562,7 @@
   {
     "channel": "Deep House Color",
     "endMs": 11504000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "December Snowy Landscapes",
     "videoId": "FXqGUpwSK2g"
@@ -4570,7 +4570,7 @@
   {
     "channel": "Dream Heaven 8K",
     "endMs": 3362050,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "OCEAN_BEACH",
     "title": "Koh Phangan, Thailand - Beaches & Jungles",
     "videoId": "nCpeB6x8ua0"
@@ -4594,7 +4594,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 18000000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Wildlife & Nature",
     "videoId": "S9ZT-3fjSq8"
@@ -4610,7 +4610,7 @@
   {
     "channel": "10K Steps",
     "endMs": 283000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "New York - 4th of July Fireworks",
     "videoId": "inpY5agGOQQ"
@@ -4618,7 +4618,7 @@
   {
     "channel": "XplorerFilms",
     "endMs": 228000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "Toledo, Spain - Ancient Walls",
     "videoId": "YAq3jOotDtE"
@@ -4626,7 +4626,7 @@
   {
     "channel": "10K Steps",
     "endMs": 1478000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Chicago Skyline at Night",
     "videoId": "bMQI8ZG1ysU"
@@ -4634,7 +4634,7 @@
   {
     "channel": "Alaska Slow TV",
     "endMs": 713000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,FOREST,NATURE,ANIMALS",
     "title": "Alaska - Glaciers, Waterfalls & Wildlife",
     "videoId": "DVS4NKg9jWs"
@@ -4642,7 +4642,7 @@
   {
     "channel": "cosmic horizon tv",
     "endMs": 262000,
-    "startMs": 15000,
+    "startMs": 26000,
     "theme": "SPACE",
     "title": "Earth from Orbit",
     "videoId": "Q6Mqic0nVRM"
@@ -4650,7 +4650,7 @@
   {
     "channel": "Infinite Cosmic Walk",
     "endMs": 1315000,
-    "startMs": 15000,
+    "startMs": 42000,
     "theme": "SPACE",
     "title": "Beyond Earth",
     "videoId": "O__Af2bymjA"
@@ -4658,15 +4658,15 @@
   {
     "channel": "Infinite Cosmic Walk",
     "endMs": 1785000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "OCEAN_BEACH",
     "title": "The Ocean",
     "videoId": "Qtf_P0FgrXY"
   },
   {
     "channel": "Dronosis",
-    "endMs": 205000,
-    "startMs": 15000,
+    "endMs": 192000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,ANIMALS",
     "title": "Iceland - Fire, Ocean & Glacial Ice",
     "videoId": "3OQCp3ukVFs"
@@ -4674,7 +4674,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 1056300,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,CITIES",
     "title": "Norway - Fishing Village & Arctic Fjords",
     "videoId": "oCkJQKr1r_A"
@@ -4714,7 +4714,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 1005750,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Switzerland - Matterhorn & Alpine Villages",
     "videoId": "5gu0iOibFWg"
@@ -4738,7 +4738,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 6518500,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Frozen Waterfalls & Snowy Forests",
     "videoId": "QflFDFZFO8Y"
@@ -4754,7 +4754,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 7888000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,FOREST,NATURE,CITIES",
     "title": "Switzerland in Winter",
     "videoId": "EUZmlPpMHB0"
@@ -4762,7 +4762,7 @@
   {
     "channel": "Relax Vista Nature",
     "endMs": 3757000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "France - Paris & French Alps",
     "videoId": "bVpqzyEVM9E"
@@ -4770,7 +4770,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 1008400,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Germany in Winter",
     "videoId": "1eIXqikkBok"
@@ -4810,7 +4810,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 2362050,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Japan in Winter",
     "videoId": "VHB2EjH1Jcg"
@@ -4826,7 +4826,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 7192000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "Norway - Snowy Fjords & Red Cabins",
     "videoId": "TPs3S7gcloE"
@@ -4834,7 +4834,7 @@
   {
     "channel": "Calm Landscapes Piano 4K",
     "endMs": 2219400,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "Holland, Netherlands",
     "videoId": "f5-tjfJseko"
@@ -4874,7 +4874,7 @@
   {
     "channel": "Calm Landscapes Piano 4K",
     "endMs": 12457000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES",
     "title": "Norway - Fjords, Villages & Waterfalls",
     "videoId": "CNVN_9lbcRI"
@@ -4882,7 +4882,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 3119750,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Banff - Rocky Mountains & Snowy Forests",
     "videoId": "ILJsLDYOMBI"
@@ -4906,7 +4906,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 3140750,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Japan - Snowy Shrines & Winter Forests",
     "videoId": "JLk1MTGbQ58"
@@ -5010,7 +5010,7 @@
   {
     "channel": "Calm Landscapes Piano 4K",
     "endMs": 11926000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Austria - Imperial Heritage & Danube Valleys",
     "videoId": "MD5rFNHL6Rg"
@@ -5018,7 +5018,7 @@
   {
     "channel": "Calm Landscapes Piano 4K",
     "endMs": 5588000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,NATURE",
     "title": "Black Forest, Germany",
     "videoId": "Eo7SPRTb3nE"
@@ -5034,7 +5034,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 10106700,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Lapland - Snowy Forests & Arctic Villages",
     "videoId": "RZItaEGnkWA"
@@ -5050,7 +5050,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 3372550,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Swiss Alpine Villages & Mountain Trains",
     "videoId": "bZC6YtpM9gs"
@@ -5170,7 +5170,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 12533000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "Germany - Snowy Mountains & Historic Villages",
     "videoId": "s_j6OhhjWqM"
@@ -5178,7 +5178,7 @@
   {
     "channel": "Petr Podroužek",
     "endMs": 286000,
-    "startMs": 15000,
+    "startMs": 22000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Brúarfoss Waterfall, Iceland",
     "videoId": "HN0FhxPxH2Y"
@@ -5242,7 +5242,7 @@
   {
     "channel": "Petr Podroužek",
     "endMs": 226000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "NATURE",
     "title": "Hindu Temples of Mauritius",
     "videoId": "7qFXuoiIv9Q"
@@ -5250,7 +5250,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 11963000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "England - Snowy London & Historic Bridges",
     "videoId": "pd-tMtQ3LGE"
@@ -5258,7 +5258,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 3103899,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Jungfrau, Switzerland in Winter",
     "videoId": "IbFyR5V-IZs"
@@ -5346,7 +5346,7 @@
   {
     "channel": "Petr Podroužek",
     "endMs": 198000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Sigöldufoss Waterfall, Iceland",
     "videoId": "C7rnVIwqLSw"
@@ -5378,7 +5378,7 @@
   {
     "channel": "Stefan Forster",
     "endMs": 286000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE",
     "title": "Rivers of Iceland",
     "videoId": "hQ06iqeosr8"
@@ -5386,7 +5386,7 @@
   {
     "channel": "Armadas",
     "endMs": 727050,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "Nature of Japan",
     "videoId": "NlwMbvq-KMY"
@@ -5410,7 +5410,7 @@
   {
     "channel": "Armadas",
     "endMs": 1375000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Tokyo, Japan",
     "videoId": "nq3VGnWzYg8"
@@ -5418,7 +5418,7 @@
   {
     "channel": "XplorerFilms",
     "endMs": 568000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,CITIES,DRONE",
     "title": "Juneau, Alaska",
     "videoId": "lTyaIpy3R14"
@@ -5426,7 +5426,7 @@
   {
     "channel": "4K Relaxation Film",
     "endMs": 1196000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "Switzerland - Snowy Alps & Villages",
     "videoId": "00B2Vp8yX6E"
@@ -5434,7 +5434,7 @@
   {
     "channel": "4K Relaxation Film",
     "endMs": 1234000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "Snowy Alps & Villages",
     "videoId": "oG8a2jshCq8"
@@ -5442,7 +5442,7 @@
   {
     "channel": "Earth Spirit",
     "endMs": 10753000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "The Milky Way",
     "videoId": "qSOtJrSVbe4"
@@ -5450,7 +5450,7 @@
   {
     "channel": "4K Relaxation Film",
     "endMs": 1261000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,CITIES",
     "title": "Norway - Snowy Fjords & Mountain Villages",
     "videoId": "eZonQzSbWos"
@@ -5458,7 +5458,7 @@
   {
     "channel": "4K Relaxation Film",
     "endMs": 1413000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Bavaria - Snowy Villages & Castles",
     "videoId": "jAxVuMPF05c"
@@ -5506,7 +5506,7 @@
   {
     "channel": "4K Relaxation Film",
     "endMs": 1220000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Japan - Snowy Landscapes & Frozen Lakes",
     "videoId": "qgJzMCrGcNo"
@@ -5514,7 +5514,7 @@
   {
     "channel": "Dronemagic USA",
     "endMs": 3585000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "New York City",
     "videoId": "Omq_DjbsyQw"
@@ -5522,7 +5522,7 @@
   {
     "channel": "Dronemagic USA",
     "endMs": 1785000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Manhattan, New York City",
     "videoId": "hpFhsv554I0"
@@ -5530,7 +5530,7 @@
   {
     "channel": "Slow Atlas Films",
     "endMs": 619000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "FOREST,NATURE",
     "title": "Hoh Rainforest, Washington",
     "videoId": "YhEdhk3cRGg"
@@ -5538,7 +5538,7 @@
   {
     "channel": "4K Relaxation Film",
     "endMs": 2139800,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,WEATHER",
     "title": "Appalachian Mountains in Autumn",
     "videoId": "-7r5ZQWX3v4"
@@ -5570,7 +5570,7 @@
   {
     "channel": "Dronemagic USA",
     "endMs": 1605000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Houston, Texas",
     "videoId": "e_hwbWpMXm0"
@@ -5578,7 +5578,7 @@
   {
     "channel": "Dronemagic USA",
     "endMs": 599000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Midtown Manhattan, NYC",
     "videoId": "mjeVmdJTpoA"
@@ -5586,7 +5586,7 @@
   {
     "channel": "Dronemagic USA",
     "endMs": 1185000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "NATURE,DRONE",
     "title": "Alaska Landscapes",
     "videoId": "poDcBKcIjdI"
@@ -5594,7 +5594,7 @@
   {
     "channel": "Dronemagic USA",
     "endMs": 1665000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Jersey City - Day to Night",
     "videoId": "HZ0nDvfujw0"
@@ -5602,15 +5602,15 @@
   {
     "channel": "Dronemagic USA",
     "endMs": 698000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,DRONE",
-    "title": "Charlotte, NC",
+    "title": "Charlotte, Nc",
     "videoId": "Z6xEnoxuB3c"
   },
   {
     "channel": "Dronemagic USA",
     "endMs": 1552000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "CITIES,DRONE",
     "title": "Austin, Texas",
     "videoId": "5S5Su9Ra0Pc"
@@ -5618,7 +5618,7 @@
   {
     "channel": "darylswalker",
     "endMs": 368000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,FOREST,DRONE",
     "title": "The Dolomites in Autumn",
     "videoId": "qDIt3h6CKgo"
@@ -5626,7 +5626,7 @@
   {
     "channel": "Elyvora Films",
     "endMs": 195000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Birmingham, England",
     "videoId": "8uOQjOLtC6g"
@@ -5634,7 +5634,7 @@
   {
     "channel": "Elyvora Films",
     "endMs": 195000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Vilnius, Lithuania",
     "videoId": "xIUm4_jBjow"
@@ -5642,7 +5642,7 @@
   {
     "channel": "Elyvora Films",
     "endMs": 203000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Istanbul, Turkey",
     "videoId": "Bw0n37Iu6ew"
@@ -5650,7 +5650,7 @@
   {
     "channel": "Dronosis",
     "endMs": 199000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE,WEATHER",
     "title": "Tenerife - Mount Teide & Masca Valley",
     "videoId": "8KXJFcfaWuc"
@@ -5658,7 +5658,7 @@
   {
     "channel": "Elyvora Films",
     "endMs": 292000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "CITIES,DRONE",
     "title": "Paris, France",
     "videoId": "XhqeHKxlvKk"
@@ -5666,7 +5666,7 @@
   {
     "channel": "Elyvora Films",
     "endMs": 346000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Jakarta, Indonesia",
     "videoId": "RseCJxrgWH0"
@@ -5674,7 +5674,7 @@
   {
     "channel": "NomadScapes",
     "endMs": 770350,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "WEATHER,DRONE",
     "title": "Landscapes of India",
     "videoId": "psb96KnGnac"
@@ -5722,7 +5722,7 @@
   {
     "channel": "NomadScapes",
     "endMs": 3495050,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Landscapes of Croatia",
     "videoId": "TXtL1nbShJ8"
@@ -5754,7 +5754,7 @@
   {
     "channel": "NomadScapes",
     "endMs": 7092000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Los Angeles Skyline & Coastline",
     "videoId": "uc0PxNFzU5A"
@@ -5762,7 +5762,7 @@
   {
     "channel": "NomadScapes",
     "endMs": 2873600,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Las Vegas Strip & Valley at Night",
     "videoId": "Yk0UPlw98UE"
@@ -5778,7 +5778,7 @@
   {
     "channel": "Scenic Flyover",
     "endMs": 234000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Dubrovnik, Croatia",
     "videoId": "FHcO1c6fnw8"
@@ -5786,7 +5786,7 @@
   {
     "channel": "Newtraveldreams (newtraveldreams)",
     "endMs": 236000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,CITIES,DRONE",
     "title": "London - River Thames & London Bridge",
     "videoId": "_Gr3iFR1B_c"
@@ -5794,7 +5794,7 @@
   {
     "channel": "4K World Serenity",
     "endMs": 5034450,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Winter Holiday Lights & Snowy Streets",
     "videoId": "OKRCXPCtcLc"
@@ -5850,7 +5850,7 @@
   {
     "channel": "Evergreen Meadows 4K",
     "endMs": 2257300,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Jasper - Canadian Rockies & Maligne Lake",
     "videoId": "TGvtCtBLejc"
@@ -5898,7 +5898,7 @@
   {
     "channel": "PureWild 8K",
     "endMs": 1339500,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Banff - Snowy Rockies & Emerald Lakes",
     "videoId": "864kpztZgZk"
@@ -5914,7 +5914,7 @@
   {
     "channel": "Deep House Color",
     "endMs": 3914050,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,CITIES",
     "title": "Italy - Christmas Markets & Glowing Streets",
     "videoId": "b3c778oLKpk"
@@ -5938,7 +5938,7 @@
   {
     "channel": "Calm Landscapes Piano 4K",
     "endMs": 10955900,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "Lugano - Lake Lugano & Old Town",
     "videoId": "ue4hVDQrXeA"
@@ -5978,7 +5978,7 @@
   {
     "channel": "Wildlife Life 4K",
     "endMs": 18000000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "ANIMALS",
     "title": "Wildlife in Nature",
     "videoId": "p_9-wNe8uHQ"
@@ -5994,7 +5994,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 7541000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,CITIES,WEATHER",
     "title": "Lapland - Aurora Borealis & Snowy Village",
     "videoId": "HeLnc8RZEhY"
@@ -6002,7 +6002,7 @@
   {
     "channel": "World Destinations 4k",
     "endMs": 3345950,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Ontario - Snowy Forests & Lakeside Cottages",
     "videoId": "B1VqihEbR08"
@@ -6049,8 +6049,8 @@
   },
   {
     "channel": "Astro-Physics Community",
-    "endMs": 195000,
-    "startMs": 15000,
+    "endMs": 189000,
+    "startMs": 9000,
     "theme": "SPACE",
     "title": "International Space Station (ISS)",
     "videoId": "J5ZGzVg9kvQ"
@@ -6058,7 +6058,7 @@
   {
     "channel": "Greg Florent",
     "endMs": 262000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE",
     "title": "Nature of Thailand",
     "videoId": "km9aa0_jQWA"
@@ -6066,7 +6066,7 @@
   {
     "channel": "Greg Florent",
     "endMs": 277000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,CITIES",
     "title": "Cities of Thailand",
     "videoId": "whY622LElMw"
@@ -6074,7 +6074,7 @@
   {
     "channel": "Greg Florent",
     "endMs": 272000,
-    "startMs": 15000,
+    "startMs": 9000,
     "theme": "NATURE",
     "title": "Guadeloupe - Grande Terre & Marie-Galante",
     "videoId": "ov728zm76f0"
@@ -6082,7 +6082,7 @@
   {
     "channel": "NomadScapes",
     "endMs": 4639200,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE",
     "title": "The Dolomites",
     "videoId": "btzhpjGdmhM"
@@ -6114,7 +6114,7 @@
   {
     "channel": "NomadScapes",
     "endMs": 1040699,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE,DRONE",
     "title": "Cape Town",
     "videoId": "WrJTsAEbsMk"
@@ -6162,7 +6162,7 @@
   {
     "channel": "Arctic Audio",
     "endMs": 3163100,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH",
     "title": "Japan in All Seasons",
     "videoId": "OGxDBsmy6ho"
@@ -6210,7 +6210,7 @@
   {
     "channel": "Arctic Audio",
     "endMs": 16877000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "Milky Way & Starscapes",
     "videoId": "AbtRW1kq8gM"
@@ -6226,7 +6226,7 @@
   {
     "channel": "Greg Florent",
     "endMs": 298000,
-    "startMs": 15000,
+    "startMs": 9000,
     "theme": "NATURE",
     "title": "Dubai & Abu Dhabi",
     "videoId": "jEF_0k2Vul8"
@@ -6234,7 +6234,7 @@
   {
     "channel": "Nasa Archive 4K Cinematic Official",
     "endMs": 585000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "Deep Space - Milky Way",
     "videoId": "wgzlU8kTO5Q"
@@ -6242,7 +6242,7 @@
   {
     "channel": "Arctic Audio",
     "endMs": 15436000,
-    "startMs": 15000,
+    "startMs": 42000,
     "theme": "NATURE",
     "title": "Real Images of Saturn",
     "videoId": "UHvD6HrAP0c"
@@ -6250,7 +6250,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 583000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "SPACE,WEATHER",
     "title": "United States & Northern Lights, ISS",
     "videoId": "QAPKumtS0Us"
@@ -6258,7 +6258,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 461000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "SPACE",
     "title": "Cities at Night from the ISS",
     "videoId": "6KdGe1sHAmI"
@@ -6266,7 +6266,7 @@
   {
     "channel": "Arctic Audio",
     "endMs": 19803000,
-    "startMs": 15000,
+    "startMs": 24000,
     "theme": "SPACE",
     "title": "Real Images of Mars",
     "videoId": "rGvkA2u6NOw"
@@ -6282,7 +6282,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 761000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "SPACE,WEATHER",
     "title": "Portugal - Day, Night & Aurora, ISS",
     "videoId": "kSlc7nv1zGA"
@@ -6290,7 +6290,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 877000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "Northern & Southern Lights, ISS",
     "videoId": "yB-FPpGf3a4"
@@ -6298,7 +6298,7 @@
   {
     "channel": "Dronosis",
     "endMs": 283000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,DRONE",
     "title": "Sundhnúkur Lava Fields near Blue Lagoon, Iceland",
     "videoId": "wxGRLzKSaDA"
@@ -6306,7 +6306,7 @@
   {
     "channel": "Arctic Audio",
     "endMs": 14937000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE",
     "title": "Real Images of Jupiter",
     "videoId": "6gEGNMdEmb4"
@@ -6314,7 +6314,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 673000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "Mexico & Baja California from the ISS",
     "videoId": "rxJwFJ3fZik"
@@ -6322,7 +6322,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 426000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "SPACE",
     "title": "Spain & Iberian Peninsula at Night, ISS",
     "videoId": "wL3RZJfG_4k"
@@ -6330,7 +6330,7 @@
   {
     "channel": "Earth Spirit",
     "endMs": 5468000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "ANIMALS",
     "title": "Tropical Fish Aquarium",
     "videoId": "1Rd-cV1l3p8"
@@ -6346,7 +6346,7 @@
   {
     "channel": "Stefan Forster",
     "endMs": 559000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
     "title": "Azores & Madeira Islands",
     "videoId": "SMDMfSEvzcg"
@@ -6354,7 +6354,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 14405000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "Earth from the ISS",
     "videoId": "Xb1gY-97XuI"
@@ -6370,7 +6370,7 @@
   {
     "channel": "TECNOFABRUM TV",
     "endMs": 10785000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SPACE",
     "title": "Earth from Space - ISS",
     "videoId": "0PwTqXAHhWU"
@@ -6378,7 +6378,7 @@
   {
     "channel": "Earth Spirit",
     "endMs": 4018000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "ANIMALS",
     "title": "Piranha Fish Aquarium",
     "videoId": "vIpajganI4A"
@@ -6386,7 +6386,7 @@
   {
     "channel": "TEXAGONIA",
     "endMs": 423000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Siniya Coast",
     "videoId": "RSKuC1tgqPM"
@@ -6394,7 +6394,7 @@
   {
     "channel": "TEXAGONIA",
     "endMs": 2901000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "CITIES,DRONE",
     "title": "Hong Kong Nightscape",
     "videoId": "CN9isybwVrY"
@@ -6402,7 +6402,7 @@
   {
     "channel": "TEXAGONIA",
     "endMs": 3385000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE",
     "title": "The Exumas, Bahamas",
     "videoId": "4iSGNEiz0eM"
@@ -6410,7 +6410,7 @@
   {
     "channel": "Timelab Pro",
     "endMs": 195000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "Shenzhen Skyscrapers",
     "videoId": "o-eYesXYEag"
@@ -6426,7 +6426,7 @@
   {
     "channel": "Timelab Pro",
     "endMs": 236000,
-    "startMs": 15000,
+    "startMs": 7000,
     "theme": "SNOW_MOUNTAINS,DRONE",
     "title": "Greenland Ice",
     "videoId": "mwG8G4F1wPU"
@@ -6434,7 +6434,7 @@
   {
     "channel": "City Horizons",
     "endMs": 609000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Istanbul - Hagia Sophia, Bosphorus & Mosques",
     "videoId": "JtUiqQ_WarY"
@@ -6442,7 +6442,7 @@
   {
     "channel": "Joe Cheung",
     "endMs": 306000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Tanjong Rhu, Singapore",
     "videoId": "6sNeb-Zph3s"
@@ -6450,7 +6450,7 @@
   {
     "channel": "Fun From Above",
     "endMs": 386000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "St Andrews, Scotland",
     "videoId": "UYHhv22B2B8"
@@ -6458,15 +6458,15 @@
   {
     "channel": "TEXAGONIA",
     "endMs": 793000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Ralun Fjord, Chilean Patagonia",
     "videoId": "a7RW70EX1zE"
   },
   {
     "channel": "Timelab Pro",
-    "endMs": 279000,
-    "startMs": 15000,
+    "endMs": 257000,
+    "startMs": 8000,
     "theme": "NATURE,DRONE",
     "title": "Bali & Java, Indonesia",
     "videoId": "oBFQ0ZuhXrg"
@@ -6474,7 +6474,7 @@
   {
     "channel": "City Horizons",
     "endMs": 605000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Prague - Charles Bridge, Castle & Old Town",
     "videoId": "HHjkr3zvhLI"
@@ -6482,7 +6482,7 @@
   {
     "channel": "Fun From Above",
     "endMs": 639000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Tbilisi, Georgia",
     "videoId": "2c94icHubPY"
@@ -6490,7 +6490,7 @@
   {
     "channel": "City Horizons",
     "endMs": 599000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Singapore - Marina Bay, Gardens & Skyline",
     "videoId": "5ys08P5mrSM"
@@ -6498,7 +6498,7 @@
   {
     "channel": "Fun From Above",
     "endMs": 323000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Ambuluwawa Tower, Sri Lanka",
     "videoId": "ga7wcPIR5e8"
@@ -6506,7 +6506,7 @@
   {
     "channel": "Ace Travel",
     "endMs": 204000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Astana, Kazakhstan",
     "videoId": "3rvTFMLWrAk"
@@ -6514,7 +6514,7 @@
   {
     "channel": "Ace Travel",
     "endMs": 356000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Bogota, Colombia",
     "videoId": "nDsoClXNddE"
@@ -6522,15 +6522,15 @@
   {
     "channel": "Ace Travel",
     "endMs": 295000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
-    "title": "Philadelphia, PA, USA",
+    "title": "Philadelphia, Pa, USA",
     "videoId": "vsYwUqtcP6E"
   },
   {
     "channel": "Gizmo Drones",
     "endMs": 250000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,CITIES",
     "title": "Melbourne City Skyline - Winter",
     "videoId": "xChWsa-yt04"
@@ -6538,15 +6538,15 @@
   {
     "channel": "Ace Travel",
     "endMs": 381000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Quito, Ecuador",
     "videoId": "kSKo-Ge_EvE"
   },
   {
     "channel": "Gizmo Drones",
-    "endMs": 195000,
-    "startMs": 15000,
+    "endMs": 185000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "Melbourne City Skyline - Spring",
     "videoId": "pndw9fAovX8"
@@ -6554,15 +6554,15 @@
   {
     "channel": "I belive i can fly",
     "endMs": 312000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Stockholm, Sweden",
     "videoId": "SG75qe3TVTg"
   },
   {
     "channel": "I belive i can fly",
-    "endMs": 195000,
-    "startMs": 15000,
+    "endMs": 185000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Cork, Ireland",
     "videoId": "sX2NmXsaEGw"
@@ -6570,7 +6570,7 @@
   {
     "channel": "Ace Travel",
     "endMs": 404000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Hangzhou, China",
     "videoId": "OdHY06LoShY"
@@ -6578,15 +6578,15 @@
   {
     "channel": "Gizmo Drones",
     "endMs": 231000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,DRONE",
     "title": "Werribee Gorge, Victoria",
     "videoId": "7yv8gEHB1IQ"
   },
   {
     "channel": "I belive i can fly",
-    "endMs": 195000,
-    "startMs": 15000,
+    "endMs": 191000,
+    "startMs": 8000,
     "theme": "NATURE,DRONE",
     "title": "Dublin, Ireland",
     "videoId": "r0hEN4bYQGY"
@@ -6594,7 +6594,7 @@
   {
     "channel": "American Cities | 4K Ultra HD",
     "endMs": 822000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES",
     "title": "Miami, USA",
     "videoId": "9mjQpGm8j38"
@@ -6602,7 +6602,7 @@
   {
     "channel": "American Cities | 4K Ultra HD",
     "endMs": 776000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "CITIES",
     "title": "Chicago, USA",
     "videoId": "KCGDEjcije0"
@@ -6610,7 +6610,7 @@
   {
     "channel": "I belive i can fly",
     "endMs": 308000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Barcelona, Catalonia, Spain",
     "videoId": "0SvNF4bdnkQ"
@@ -6618,15 +6618,15 @@
   {
     "channel": "Drone Travel USA",
     "endMs": 195000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Newport Beach, Orange County, CA",
+    "title": "Newport Beach, Orange County, Ca",
     "videoId": "vXrH61dgkD0"
   },
   {
     "channel": "American Cities | 4K Ultra HD",
     "endMs": 927000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "New York, USA",
     "videoId": "UvgpX_MOVrg"
@@ -6634,7 +6634,7 @@
   {
     "channel": "American Cities | 4K Ultra HD",
     "endMs": 851000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "New York City",
     "videoId": "0vjfjMYc32Y"
@@ -6642,7 +6642,7 @@
   {
     "channel": "Angelos K.",
     "endMs": 669000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "CITIES,DRONE",
     "title": "New York City",
     "videoId": "TyBOqzjrU0Q"
@@ -6650,7 +6650,7 @@
   {
     "channel": "Angelos K.",
     "endMs": 268000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Tokyo, Japan",
     "videoId": "2G-rIyLvFic"
@@ -6658,7 +6658,7 @@
   {
     "channel": "DroneVista",
     "endMs": 918000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "CITIES,DRONE",
     "title": "Tokyo After Dark",
     "videoId": "22h5eQsR3o0"
@@ -6666,7 +6666,7 @@
   {
     "channel": "Drone Travel USA",
     "endMs": 527000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Texas - Austin, San Antonio, Dallas, Houston",
     "videoId": "CBPQtZtwP8g"
@@ -6674,7 +6674,7 @@
   {
     "channel": "American Cities | 4K Ultra HD",
     "endMs": 636000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "Chicago - The Windy City",
     "videoId": "cImqoamGtlY"
@@ -6682,7 +6682,7 @@
   {
     "channel": "Angelos K.",
     "endMs": 270000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,CITIES,DRONE",
     "title": "Barcelona Cityscape",
     "videoId": "vfGMqBhU6t8"
@@ -6690,7 +6690,7 @@
   {
     "channel": "Angelos K.",
     "endMs": 527000,
-    "startMs": 15000,
+    "startMs": 9000,
     "theme": "CITIES,DRONE",
     "title": "Paris Cityscape",
     "videoId": "Jm4s9cFn43o"
@@ -6698,7 +6698,7 @@
   {
     "channel": "Drone Travel USA",
     "endMs": 673000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "CITIES,DRONE",
     "title": "Manhattan & Brooklyn, NYC - Day & Night",
     "videoId": "p7ecFcVXu5w"
@@ -6706,7 +6706,7 @@
   {
     "channel": "American Cities | 4K Ultra HD",
     "endMs": 551000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "CITIES",
     "title": "Manhattan - Sunset to Night",
     "videoId": "DwruRskEotU"
@@ -6714,7 +6714,7 @@
   {
     "channel": "Angelos K.",
     "endMs": 394000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "New York City",
     "videoId": "yDzaQ7Umf1w"
@@ -6730,7 +6730,7 @@
   {
     "channel": "Whats Poppin Drones",
     "endMs": 206000,
-    "startMs": 15000,
+    "startMs": 17000,
     "theme": "CITIES,DRONE",
     "title": "London Tower Bridge Sunset, England",
     "videoId": "mecaC9u0suQ"
@@ -6738,7 +6738,7 @@
   {
     "channel": "Bardhok Ndoji",
     "endMs": 1100000,
-    "startMs": 15000,
+    "startMs": 8000,
     "theme": "FOREST,NATURE,CITIES",
     "title": "Manchester in Autumn - City & Nature",
     "videoId": "eNUSzGaehcI"
@@ -6746,7 +6746,7 @@
   {
     "channel": "Whats Poppin Drones",
     "endMs": 214000,
-    "startMs": 15000,
+    "startMs": 34000,
     "theme": "CITIES,DRONE",
     "title": "Manchester City Skyline, England",
     "videoId": "spaDcK-tNwE"
@@ -6754,7 +6754,7 @@
   {
     "channel": "Bardhok Ndoji",
     "endMs": 590000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES,DRONE",
     "title": "Leeds Skyline",
     "videoId": "RLbrMBnFLEg"
@@ -6762,7 +6762,7 @@
   {
     "channel": "Bardhok Ndoji",
     "endMs": 1370000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "NATURE,DRONE",
     "title": "Manchester Cityscapes",
     "videoId": "mlGr0WgJzDI"
@@ -6770,7 +6770,7 @@
   {
     "channel": "Bardhok Ndoji",
     "endMs": 1076000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "CITIES",
     "title": "Manchester Skyline",
     "videoId": "NZ7s_4s3wRQ"
@@ -6778,7 +6778,7 @@
   {
     "channel": "Mussa",
     "endMs": 472000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,DRONE",
     "title": "Sydney Harbour",
     "videoId": "Vy8eqjl8ukc"
@@ -6786,7 +6786,7 @@
   {
     "channel": "SafarisQuest",
     "endMs": 1455199,
-    "startMs": 15000,
+    "startMs": 63000,
     "theme": "NATURE",
     "title": "Nature & World Wonders",
     "videoId": "00WX6ZnOv2k"
@@ -6802,7 +6802,7 @@
   {
     "channel": "SafarisQuest",
     "endMs": 1055699,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,SNOW_MOUNTAINS",
     "title": "Norway Mountains, Iceland Waterfalls & Coastlines",
     "videoId": "6dMvaS1I8c4"
@@ -6834,7 +6834,7 @@
   {
     "channel": "SafarisQuest",
     "endMs": 1461000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,ANIMALS",
     "title": "Arctic Ice Caves, Peaks & Wildlife",
     "videoId": "ELMPp00JFWI"
@@ -6842,7 +6842,7 @@
   {
     "channel": "SafarisQuest",
     "endMs": 4517000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH",
     "title": "Coastlines - Mediterranean, Indonesia & Pacific",
     "videoId": "PNoULkpPk4g"
@@ -6850,7 +6850,7 @@
   {
     "channel": "4K Natural Wonders",
     "endMs": 23496500,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH",
     "title": "Miami Beaches & Cityscape",
     "videoId": "6moXUSX0Gu0"
@@ -6898,7 +6898,7 @@
   {
     "channel": "Background Boss",
     "endMs": 9838000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "ANIMALS",
     "title": "Close-Up Wild Animals",
     "videoId": "851s468uooI"
@@ -6906,7 +6906,7 @@
   {
     "channel": "4K Natural Wonders",
     "endMs": 86713000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "OCEAN_BEACH,NATURE",
     "title": "Cancun Natural Landscape",
     "videoId": "GKMKbK7Jbk0"
@@ -6914,7 +6914,7 @@
   {
     "channel": "Background Boss",
     "endMs": 6269000,
-    "startMs": 15000,
+    "startMs": 9000,
     "theme": "FOREST,ANIMALS",
     "title": "Autumn Forest & Wildlife",
     "videoId": "dBdH-iuTiMU"
@@ -6930,7 +6930,7 @@
   {
     "channel": "Vibrant Vision of Nature VVN",
     "endMs": 1002000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE",
     "title": "Lizards in Nature",
     "videoId": "QqlSUawxGj4"
@@ -6938,7 +6938,7 @@
   {
     "channel": "Vibrant Vision of Nature VVN",
     "endMs": 627000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE",
     "title": "Snakes in Nature",
     "videoId": "edBm8WJ5Xqk"
@@ -6946,7 +6946,7 @@
   {
     "channel": "Vibrant Vision of Nature VVN",
     "endMs": 690000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE",
     "title": "Geckos in Nature",
     "videoId": "2BfJR0rxVuk"
@@ -6954,7 +6954,7 @@
   {
     "channel": "Vibrant Vision of Nature VVN",
     "endMs": 1376000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "OCEAN_BEACH,NATURE",
     "title": "Coastal Ocean Waves",
     "videoId": "9LIfOL9rhTw"
@@ -6962,7 +6962,7 @@
   {
     "channel": "Vibrant Vision of Nature VVN",
     "endMs": 591000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE,ANIMALS",
     "title": "Wild Birds in Nature",
     "videoId": "dpHgLcV_8s8"
@@ -6970,7 +6970,7 @@
   {
     "channel": "Vibrant Vision of Nature VVN",
     "endMs": 195000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "SNOW_MOUNTAINS,ANIMALS",
     "title": "Polar Bears of the Arctic",
     "videoId": "HWAl88PzWMY"
@@ -6978,7 +6978,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 7101000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "ANIMALS",
     "title": "Penguins in the Wild",
     "videoId": "zw2W_Dyj5UQ"
@@ -6986,7 +6986,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 6978000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,NATURE,ANIMALS",
     "title": "Amazon Rainforest Wildlife",
     "videoId": "UVIkGnimarU"
@@ -6994,7 +6994,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 1077900,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST",
     "title": "Forest Animals - Bunnies & Fawns",
     "videoId": "41CEyUUenoc"
@@ -7010,7 +7010,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 7123000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "ANIMALS",
     "title": "Tiny Animals",
     "videoId": "cZcdeycGfU4"
@@ -7018,7 +7018,7 @@
   {
     "channel": "Majestic 8K Nature",
     "endMs": 7091000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,FOREST,ANIMALS",
     "title": "Wolf Pack in Snowy Mountains",
     "videoId": "bHbzcoBvOw8"
@@ -7026,7 +7026,7 @@
   {
     "channel": "Majestic 8K Nature",
     "endMs": 6921000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "Butterflies & Blooming Flowers",
     "videoId": "LAFiBrQLYhU"
@@ -7034,7 +7034,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 6901000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Japanese Snow Monkeys in Hot Springs",
     "videoId": "3Fy_ZJeQJG0"
@@ -7042,7 +7042,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 5871500,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST",
     "title": "Red Pandas in Bamboo Forest",
     "videoId": "rjaAV4fVceE"
@@ -7058,7 +7058,7 @@
   {
     "channel": "Majestic 8K Nature",
     "endMs": 3196500,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST",
     "title": "Pandas in a Bamboo Forest",
     "videoId": "n5D5fX2u74o"
@@ -7082,7 +7082,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 7030000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Lions & Leopards, African Wildlife",
     "videoId": "XVPILjqI9Qs"
@@ -7090,7 +7090,7 @@
   {
     "channel": "Animal 8K Paradise",
     "endMs": 7073000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST,ANIMALS",
     "title": "Jungle Birds - Macaws & Toucans",
     "videoId": "sGc22jndNT0"
@@ -7098,7 +7098,7 @@
   {
     "channel": "Majestic 8K Nature",
     "endMs": 1047750,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "FOREST",
     "title": "Alpine Mountain Wildlife",
     "videoId": "e6geQDEUZOE"
@@ -7114,7 +7114,7 @@
   {
     "channel": "Majestic 8K Nature",
     "endMs": 7086000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE,ANIMALS",
     "title": "Golden Hour Wildlife",
     "videoId": "mcaRKSqd7Ko"
@@ -7122,7 +7122,7 @@
   {
     "channel": "Tranquil Earth 4K",
     "endMs": 1465350,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,WEATHER",
     "title": "Winter Wildlife & Snowfall",
     "videoId": "FByOQRpd_aA"
@@ -7170,7 +7170,7 @@
   {
     "channel": "Tranquil Earth 4K",
     "endMs": 44053000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Iceland Winter Waterfalls",
     "videoId": "1POQtv8NaHM"
@@ -7178,7 +7178,7 @@
   {
     "channel": "Tranquil Earth 4K",
     "endMs": 12719000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Finland - Winter Reindeer",
     "videoId": "e3YOhluRH8E"
@@ -7186,7 +7186,7 @@
   {
     "channel": "Tranquil Earth 4K",
     "endMs": 1502650,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Colorado - Winter Mountain Railway",
     "videoId": "qNULx89w4To"
@@ -7226,7 +7226,7 @@
   {
     "channel": "Tranquil Earth 4K",
     "endMs": 3509050,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Tromsø, Norway - Winter Husky Trail",
     "videoId": "YBAWVp0H4q8"
@@ -7274,7 +7274,7 @@
   {
     "channel": "Tranquil Earth 4K",
     "endMs": 2128850,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Yosemite Winter - Black Bears",
     "videoId": "aUIAx84bvIc"
@@ -7306,7 +7306,7 @@
   {
     "channel": "Winter Odyssey 4K",
     "endMs": 8134000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Scotland in Winter",
     "videoId": "1dgonpfVTgQ"
@@ -7314,7 +7314,7 @@
   {
     "channel": "White Hawk Media",
     "endMs": 3752000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "Montana Landscapes",
     "videoId": "_eHzSP0bIG8"
@@ -7322,7 +7322,7 @@
   {
     "channel": "White Hawk Media",
     "endMs": 279000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "NATURE",
     "title": "Landscapes of Montana",
     "videoId": "1m1EysgdW80"
@@ -7330,7 +7330,7 @@
   {
     "channel": "NaturaLume 4K",
     "endMs": 7407000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,FOREST,NATURE",
     "title": "France - Snowy Forests & Mountains",
     "videoId": "bQJBDnsi8Os"
@@ -7346,7 +7346,7 @@
   {
     "channel": "NaturaLume 4K",
     "endMs": 11877000,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Silver Frost & Winter Skies",
     "videoId": "Ds0T30yVgew"
@@ -7354,7 +7354,7 @@
   {
     "channel": "NaturaLume 4K",
     "endMs": 3198100,
-    "startMs": 15000,
+    "startMs": 5000,
     "theme": "SNOW_MOUNTAINS",
     "title": "Antarctica - Glaciers & Penguins",
     "videoId": "j04pduNsqNI"
@@ -7370,7 +7370,7 @@
   {
     "channel": "Stefan Zimmermann",
     "endMs": 436000,
-    "startMs": 15000,
+    "startMs": 12000,
     "theme": "SNOW_MOUNTAINS,DRONE",
     "title": "Northern Norway - Senja, Troms & Vesterålen",
     "videoId": "EYJEguFZ0BA"
@@ -7378,7 +7378,7 @@
   {
     "channel": "Stefan Zimmermann",
     "endMs": 346000,
-    "startMs": 15000,
+    "startMs": 6000,
     "theme": "NATURE",
     "title": "Stars & the Universe",
     "videoId": "EB11gV54aNQ"
@@ -7387,7 +7387,7 @@
     "videoId": "OhgCfp-_mcc",
     "title": "New Hampshire Fall Foliage",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 1412000,
     "channel": "As High As Music"
   },
@@ -7395,7 +7395,7 @@
     "videoId": "OPScWaClqe8",
     "title": "Autumn Foliage - North America & Europe",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 3585000,
     "channel": "Relax with TV Backgrounds"
   },
@@ -7411,15 +7411,15 @@
     "videoId": "WRhA--HGtug",
     "title": "La Palma Time Lapse",
     "theme": "SPACE,WEATHER,NATURE,DRONE",
-    "startMs": 15000,
+    "startMs": 7000,
     "endMs": 267000,
     "channel": "lucasfunkt"
   },
   {
     "videoId": "wM6TVHClemc",
-    "title": "Milky Way Over the High Desert",
+    "title": "Milky Way over the High Desert",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 12482000,
     "channel": "DigiScapes"
   },
@@ -7433,9 +7433,9 @@
   },
   {
     "videoId": "l0TGzhoj69E",
-    "title": "Fog Over Austria",
+    "title": "Fog over Austria",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7305000,
     "channel": "THE GREEN FLYER - RELAX AND ENJOY NATURE"
   },
@@ -7443,7 +7443,7 @@
     "videoId": "0F8pTUHXnKQ",
     "title": "Swiss Alps - Lake Geneva to Glaciers",
     "theme": "WEATHER,FOREST,NATURE,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 2424000,
     "channel": "Scenic Escape 4K"
   },
@@ -7451,7 +7451,7 @@
     "videoId": "HCsmt1ktjoU",
     "title": "Oregon - Snowy Forests & Rivers",
     "theme": "FOREST,SNOW_MOUNTAINS,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5733000,
     "channel": "PureWild 8K"
   },
@@ -7467,7 +7467,7 @@
     "videoId": "UGVKvZQxeqM",
     "title": "Yakushima Rainforest - Ancient Cedar Woods",
     "theme": "FOREST,NATURE,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7515000,
     "channel": "Healing Peaceful Piano"
   },
@@ -7475,7 +7475,7 @@
     "videoId": "Xl52xQLuEKk",
     "title": "Kenosha Pass, Colorado - Autumn Forest",
     "theme": "FOREST,NATURE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 2072000,
     "channel": "Aerial Earth 🌎"
   },
@@ -7483,7 +7483,7 @@
     "videoId": "RbFnv0BYipk",
     "title": "Amazon Jungle Wildlife",
     "theme": "FOREST,ANIMALS,NATURE,DRONE",
-    "startMs": 15000,
+    "startMs": 10000,
     "endMs": 4998000,
     "channel": "8K Earth"
   },
@@ -7491,7 +7491,7 @@
     "videoId": "aCsYQ2udo50",
     "title": "Cloudscapes & Mountain Peaks",
     "theme": "WEATHER,NATURE,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 4968000,
     "channel": "Pulse Patterns"
   },
@@ -7499,15 +7499,15 @@
     "videoId": "LPbT3aX-fAs",
     "title": "Lake Vermillion Forest",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 609000,
     "channel": "Omar"
   },
   {
     "videoId": "MELaWXFUgSs",
-    "title": "Earth From the ISS",
+    "title": "Earth from the ISS",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 3009000,
     "channel": "QuantumWorldZone"
   },
@@ -7515,7 +7515,7 @@
     "videoId": "6e8jTTWIQ88",
     "title": "Clouds and Fog",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 277000,
     "channel": "RelaxingVideos4U"
   },
@@ -7523,7 +7523,7 @@
     "videoId": "Ybu02_Vukes",
     "title": "Beneath the Stars",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 9000,
     "endMs": 490000,
     "channel": "Natural World: 4K, 8K, HDR, Films"
   },
@@ -7531,7 +7531,7 @@
     "videoId": "KhJg4cHvrTc",
     "title": "October - Crimson Autumn Forests",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5424000,
     "channel": "4K Relaxation Film"
   },
@@ -7547,7 +7547,7 @@
     "videoId": "StI7TEcMohA",
     "title": "New Hampshire & Vermont Fall Foliage",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5760000,
     "channel": "Scenic 4K"
   },
@@ -7563,7 +7563,7 @@
     "videoId": "NJiWp3N7dBg",
     "title": "Forest Nature",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 739000,
     "channel": "Smart World Hub"
   },
@@ -7571,7 +7571,7 @@
     "videoId": "I463ZQ1H2I4",
     "title": "Pine Lake",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 490000,
     "channel": "Drones and Dreams"
   },
@@ -7579,7 +7579,7 @@
     "videoId": "hqzFBX0nv8Q",
     "title": "Mountains in the Clouds",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 472000,
     "channel": "Smart World Hub"
   },
@@ -7587,7 +7587,7 @@
     "videoId": "IGhkPUyw2YY",
     "title": "Maine - Autumn Sunset Reflection",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 232000,
     "channel": "Spenser Kalnin"
   },
@@ -7595,7 +7595,7 @@
     "videoId": "1rdOVBKEaiU",
     "title": "Loch Eil in the Mist, Scotland",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 391000,
     "channel": "ChrisDube1589"
   },
@@ -7603,7 +7603,7 @@
     "videoId": "KLecVrwzTtU",
     "title": "Olympic National Park - Mossy Woods",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 8264000,
     "channel": "Healing Peaceful Piano"
   },
@@ -7611,7 +7611,7 @@
     "videoId": "A1lIPM-onVw",
     "title": "Clouds at Sunset",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 1363000,
     "channel": "Kerni FPV"
   },
@@ -7619,7 +7619,7 @@
     "videoId": "NU9ffsg-umA",
     "title": "Wolves in the Forest",
     "theme": "FOREST,ANIMALS",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 425000,
     "channel": "Planet Pulse Expeditions"
   },
@@ -7627,7 +7627,7 @@
     "videoId": "fbjMwqJ7B38",
     "title": "November Autumn Forest",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5653000,
     "channel": "PureWild 8K"
   },
@@ -7643,7 +7643,7 @@
     "videoId": "bP7qjGvq8_Q",
     "title": "Black Forest, Germany",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 288000,
     "channel": "Alberts On Adventure"
   },
@@ -7651,7 +7651,7 @@
     "videoId": "Hm7g2kIXgvQ",
     "title": "Severe Storms in Australia",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 282000,
     "channel": "Gerkies Storm Chasing"
   },
@@ -7659,7 +7659,7 @@
     "videoId": "z-1f1O8s_qI",
     "title": "Weather & Lightning Storms",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 7000,
     "endMs": 755000,
     "channel": "4K World Ultra Vision"
   },
@@ -7667,7 +7667,7 @@
     "videoId": "lDNAgMtu7p4",
     "title": "Autumn Forest",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 516000,
     "channel": "Kerni FPV"
   },
@@ -7675,7 +7675,7 @@
     "videoId": "lbMKUqkt41k",
     "title": "Autumn Forest",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7207000,
     "channel": "Luerea"
   },
@@ -7689,9 +7689,9 @@
   },
   {
     "videoId": "jJ75ylN71tw",
-    "title": "Clouds Over Mountains",
+    "title": "Clouds over Mountains",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 442000,
     "channel": "Adrian Dafinoiu"
   },
@@ -7699,7 +7699,7 @@
     "videoId": "gaqhcr-HwKs",
     "title": "Through the Clouds",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 526000,
     "channel": "Kerni FPV"
   },
@@ -7707,7 +7707,7 @@
     "videoId": "Woi6gVbhGZM",
     "title": "Black Forest, Germany - Above the Mist",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 220000,
     "channel": "Alberts On Adventure"
   },
@@ -7715,7 +7715,7 @@
     "videoId": "DXoULP4o8Dk",
     "title": "Amazon Rainforest - Puerto Maldonado, Peru",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 853000,
     "channel": "XplorerFilms"
   },
@@ -7723,7 +7723,7 @@
     "videoId": "GrMsj9ZJwXA",
     "title": "Amazon Rainforest - Foggy Creek",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 545000,
     "channel": "Rhett Butler"
   },
@@ -7731,7 +7731,7 @@
     "videoId": "2nJJKc8fHaE",
     "title": "Tenerife - Sea of Clouds",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 820000,
     "channel": "Tenerife Dreamscapes"
   },
@@ -7739,7 +7739,7 @@
     "videoId": "VOvsq81jYTs",
     "title": "Sky Above the Clouds",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 265000,
     "channel": "André Duarte"
   },
@@ -7747,7 +7747,7 @@
     "videoId": "g9bv5S-_1Gw",
     "title": "Storm Time Lapse",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 7000,
     "endMs": 665000,
     "channel": "Mike Olbinski Photography"
   },
@@ -7755,7 +7755,7 @@
     "videoId": "w8yKBvZmPMo",
     "title": "Texas Supercell Storm",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 12000,
     "endMs": 215000,
     "channel": "Mike Olbinski Photography"
   },
@@ -7779,7 +7779,7 @@
     "videoId": "Hck0wegxtyI",
     "title": "Tenerife - Clouds & Milky Way",
     "theme": "WEATHER,SPACE",
-    "startMs": 15000,
+    "startMs": 8000,
     "endMs": 397000,
     "channel": "Tenerife Dreamscapes"
   },
@@ -7787,7 +7787,7 @@
     "videoId": "7bNIu-2XJKg",
     "title": "Dartmouth Lakes - Autumn Sunrise & Mist",
     "theme": "WEATHER,FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 412000,
     "channel": "Dave Stredulinsky"
   },
@@ -7803,7 +7803,7 @@
     "videoId": "cRZc1UgYemI",
     "title": "Beach & Waves in Fog",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 320000,
     "channel": "Dave Stredulinsky"
   },
@@ -7811,7 +7811,7 @@
     "videoId": "zKIkNXNzJ1g",
     "title": "Winter Peaks Above the Clouds",
     "theme": "WEATHER,SNOW_MOUNTAINS,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 472000,
     "channel": "The Restful Roots"
   },
@@ -7819,7 +7819,7 @@
     "videoId": "fD_V14aYHSs",
     "title": "Norway - Sunrise Above the Clouds",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 270000,
     "channel": "SlowNorwegian"
   },
@@ -7827,7 +7827,7 @@
     "videoId": "RSVrxYhsRYg",
     "title": "Sunbeams Through Mist & Hills",
     "theme": "WEATHER,FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 12000,
     "endMs": 270000,
     "channel": "Lovewood Rangers"
   },
@@ -7843,7 +7843,7 @@
     "videoId": "stJ-vuDan78",
     "title": "Monsoon Storms",
     "theme": "WEATHER",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 325000,
     "channel": "CleverDarkElve"
   },
@@ -7857,9 +7857,9 @@
   },
   {
     "videoId": "cTaNRlOyA6s",
-    "title": "Milky Way Over the Sahara Desert",
+    "title": "Milky Way over the Sahara Desert",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 10784000,
     "channel": "DigiScapes"
   },
@@ -7867,7 +7867,7 @@
     "videoId": "jQWSjB95TX8",
     "title": "Milky Way Across Land & Sea",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 12000,
     "endMs": 284000,
     "channel": "Natural World: 4K, 8K, HDR, Films"
   },
@@ -7875,7 +7875,7 @@
     "videoId": "Cnky-XDINQo",
     "title": "Earth Beneath the Milky Way",
     "theme": "SPACE,SNOW_MOUNTAINS",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 285000,
     "channel": "4K Universe- Barry Chall Films"
   },
@@ -7883,7 +7883,7 @@
     "videoId": "a3crw6FipaM",
     "title": "Sky & Clouds Time Lapse",
     "theme": "WEATHER,NATURE",
-    "startMs": 15000,
+    "startMs": 18000,
     "endMs": 3593000,
     "channel": "Adventure Sports TV"
   },
@@ -7891,7 +7891,7 @@
     "videoId": "aE2lFmRbs4Y",
     "title": "Milky Way & Nature",
     "theme": "SPACE,NATURE",
-    "startMs": 15000,
+    "startMs": 12000,
     "endMs": 225000,
     "channel": "Natural World: 4K, 8K, HDR, Films"
   },
@@ -7899,7 +7899,7 @@
     "videoId": "TxDYv7nvr2g",
     "title": "Sky and Clouds",
     "theme": "WEATHER",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 3780000,
     "channel": "Mother Nature & Relaxation Views"
   },
@@ -7907,7 +7907,7 @@
     "videoId": "Ro2J6kuF57k",
     "title": "Single Orbit of Earth",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 48000,
     "endMs": 4800000,
     "channel": "🇫🇷 The King Of Campers"
   },
@@ -7915,7 +7915,7 @@
     "videoId": "e6CfOETRkJI",
     "title": "Eureka Ridge - Milky Way",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 248000,
     "channel": "DrLapser"
   },
@@ -7923,7 +7923,7 @@
     "videoId": "4sHBUzCCcQ8",
     "title": "Milky Way Night Sky",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5383000,
     "channel": "Ant Games"
   },
@@ -7931,7 +7931,7 @@
     "videoId": "URK-_LpA3yU",
     "title": "Starry Night Sky",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 810000,
     "channel": "The Right Songs"
   },
@@ -7939,7 +7939,7 @@
     "videoId": "PJKG_wXpk4c",
     "title": "Pacific Northwest - Autumn Fog",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 264000,
     "channel": "Illuminationsfromtheattic"
   },
@@ -7947,15 +7947,15 @@
     "videoId": "znm01Gzloas",
     "title": "Chehalis, Washington - Autumn Mist",
     "theme": "WEATHER,FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 338000,
     "channel": "AdventurousPair"
   },
   {
     "videoId": "NPlMIWLoEP4",
-    "title": "Cloud Formations Over Scotland",
+    "title": "Cloud Formations over Scotland",
     "theme": "WEATHER",
-    "startMs": 15000,
+    "startMs": 30000,
     "endMs": 271000,
     "channel": "Scotland by Drone"
   },
@@ -7963,7 +7963,7 @@
     "videoId": "wm8u3olST08",
     "title": "Danube River - Autumn Mist",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 316000,
     "channel": "Flyadeal"
   },
@@ -7971,7 +7971,7 @@
     "videoId": "y1kN_XJVuNg",
     "title": "Above the Clouds",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 976000,
     "channel": "Michael Ritter"
   },
@@ -7979,7 +7979,7 @@
     "videoId": "65dIk13NdfE",
     "title": "Through the Mist",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 319000,
     "channel": "Mike Raanhuis"
   },
@@ -7987,7 +7987,7 @@
     "videoId": "ls5yCLI_lqQ",
     "title": "Devon - Morning Mist",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 197000,
     "channel": "FarmerTorque"
   },
@@ -7995,7 +7995,7 @@
     "videoId": "4frzV_EqByo",
     "title": "Cerna & Cozia Mountains - Sea of Clouds",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 14000,
     "endMs": 336000,
     "channel": "RadrielS"
   },
@@ -8011,7 +8011,7 @@
     "videoId": "yElXI89mdMs",
     "title": "Teide National Park in Autumn",
     "theme": "WEATHER,SPACE,NATURE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 280000,
     "channel": "Tenerife Dreamscapes"
   },
@@ -8019,7 +8019,7 @@
     "videoId": "MGUavHL9v7E",
     "title": "Forest Rivers & Golden Birches",
     "theme": "FOREST,NATURE,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 746000,
     "channel": "The Restful Roots"
   },
@@ -8027,7 +8027,7 @@
     "videoId": "m9NJIs-jK5s",
     "title": "Forest Landscapes",
     "theme": "FOREST,NATURE,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 3926000,
     "channel": "Mother Nature & Relaxation Views"
   },
@@ -8051,7 +8051,7 @@
     "videoId": "BmGAgdVt5qY",
     "title": "Earth from Space",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 14000,
     "endMs": 2985000,
     "channel": "Dexamitazon "
   },
@@ -8091,7 +8091,7 @@
     "videoId": "44eFGKmgS9Q",
     "title": "Elephant Herd Crossing River",
     "theme": "ANIMALS,NATURE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 324000,
     "channel": "4K World Ultra Vision"
   },
@@ -8099,7 +8099,7 @@
     "videoId": "zFV54EFbIfU",
     "title": "Wild Bison on the Plains",
     "theme": "ANIMALS,NATURE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 729000,
     "channel": "4K World Ultra Vision"
   },
@@ -8107,7 +8107,7 @@
     "videoId": "pEFrC9s0d6Y",
     "title": "African Savanna Wildlife",
     "theme": "ANIMALS,NATURE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 1781000,
     "channel": "Wild Calm"
   },
@@ -8115,7 +8115,7 @@
     "videoId": "8p4TdjGXJWg",
     "title": "Arctic Wildlife",
     "theme": "ANIMALS,SNOW_MOUNTAINS",
-    "startMs": 15000,
+    "startMs": 9000,
     "endMs": 958000,
     "channel": "Earth's Majestic Beauty"
   },
@@ -8123,7 +8123,7 @@
     "videoId": "tVGLoIwKMG4",
     "title": "Animals of the Amazon Rainforest",
     "theme": "ANIMALS,FOREST",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 893000,
     "channel": "Earth's Majestic Beauty"
   },
@@ -8131,7 +8131,7 @@
     "videoId": "kF6A2LEy9PM",
     "title": "Young Wildlife",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 9000,
     "endMs": 750000,
     "channel": "Earth's Majestic Beauty"
   },
@@ -8139,7 +8139,7 @@
     "videoId": "kQXu-A1HDIY",
     "title": "Morning Mist in Autumn Hills",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 266000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8147,7 +8147,7 @@
     "videoId": "HuXgDbKCRCU",
     "title": "Lačnov Rocks, Vizovice Highlands",
     "theme": "WEATHER,FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 520000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8171,7 +8171,7 @@
     "videoId": "onw7Hv0uJ3o",
     "title": "Musquodoboit River & Gibraltar Rock",
     "theme": "WEATHER,FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 285000,
     "channel": "Dave Stredulinsky"
   },
@@ -8179,7 +8179,7 @@
     "videoId": "NjS2X6joAJ0",
     "title": "Earth Orbit",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 713000,
     "channel": "I Need More Space"
   },
@@ -8203,7 +8203,7 @@
     "videoId": "oOAMzP7w-kw",
     "title": "Bouzov Castle in Morning Mist",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 380000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8211,7 +8211,7 @@
     "videoId": "GiZ5UycR1dI",
     "title": "Wild Animals & Nature",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 9000,
     "endMs": 800000,
     "channel": "Earth's Majestic Beauty"
   },
@@ -8219,7 +8219,7 @@
     "videoId": "OBAIKf9gE54",
     "title": "Shooting Stars over Mountains",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 1200000,
     "channel": "Aarti's Clicks"
   },
@@ -8227,7 +8227,7 @@
     "videoId": "M6VdOEAFU8g",
     "title": "Amalfi Coast, Italy",
     "theme": "CITIES,OCEAN_BEACH,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7853000,
     "channel": "NomadScapes"
   },
@@ -8283,7 +8283,7 @@
     "videoId": "Yt7xORHLG9k",
     "title": "Autumn Mountains",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 210000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8291,7 +8291,7 @@
     "videoId": "BA4AfjqarKI",
     "title": "Jeseníky Autumn Creek, Czechia",
     "theme": "FOREST",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 1170000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8299,7 +8299,7 @@
     "videoId": "-RkeTdyH7E4",
     "title": "Garboavele Forest in Autumn, Galati",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 249000,
     "channel": "Flyadeal"
   },
@@ -8307,7 +8307,7 @@
     "videoId": "K_qKh8nxb74",
     "title": "Rainy Autumn Hills",
     "theme": "FOREST",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 830000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8315,7 +8315,7 @@
     "videoId": "Wf55IpunsGo",
     "title": "Rainy Autumn Forest",
     "theme": "WEATHER,FOREST",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 830000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8323,7 +8323,7 @@
     "videoId": "bUmSa4Zsl6c",
     "title": "Pulčín Mountains in Autumn",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 6000,
     "endMs": 278000,
     "channel": "CzechNature | Jakub Vrba"
   },
@@ -8331,7 +8331,7 @@
     "videoId": "YUMJgkFRJgg",
     "title": "Mount Rainier, USA",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7759000,
     "channel": "Healing Peaceful Piano"
   },
@@ -8339,7 +8339,7 @@
     "videoId": "PDHhZ2PXWKs",
     "title": "Storm Watching in Ucluelet, Vancouver Island",
     "theme": "WEATHER",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 2605000,
     "channel": "UkeeTube"
   },
@@ -8347,7 +8347,7 @@
     "videoId": "Wm_vW7BspTg",
     "title": "Arizona Desert Fog",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 20000,
     "endMs": 226000,
     "channel": "John Conrad"
   },
@@ -8355,7 +8355,7 @@
     "videoId": "gGnnKRwVjKY",
     "title": "Landscapes in the Clouds",
     "theme": "WEATHER,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 310000,
     "channel": "Cryptamine Music"
   },
@@ -8371,7 +8371,7 @@
     "videoId": "qd7fusm7z-4",
     "title": "Washington Landscapes",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 267000,
     "channel": "Matthew Barroner"
   },
@@ -8379,7 +8379,7 @@
     "videoId": "PBA9A5hlkoE",
     "title": "Autumn in New York City",
     "theme": "CITIES,FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 3029000,
     "channel": "the Dronalist"
   },
@@ -8387,7 +8387,7 @@
     "videoId": "Wd9HUXQScfI",
     "title": "Sintra, Portugal",
     "theme": "CITIES,FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 8000,
     "endMs": 578000,
     "channel": "Horizon Hover"
   },
@@ -8395,7 +8395,7 @@
     "videoId": "B-lo5SSc4_k",
     "title": "Wildlife in Nature",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 748000,
     "channel": "4K World Ultra Vision"
   },
@@ -8403,7 +8403,7 @@
     "videoId": "zC8tqhsmYU8",
     "title": "Wildlife & Nature",
     "theme": "ANIMALS,NATURE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 844000,
     "channel": "4K World Ultra Vision"
   },
@@ -8411,7 +8411,7 @@
     "videoId": "71O5gatlTeI",
     "title": "Animals of Australia",
     "theme": "ANIMALS,NATURE",
-    "startMs": 15000,
+    "startMs": 9000,
     "endMs": 601000,
     "channel": "Earth's Majestic Beauty"
   },
@@ -8419,7 +8419,7 @@
     "videoId": "sqWPUfaC_KM",
     "title": "Wildlife in Yellowstone",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 12000,
     "endMs": 591000,
     "channel": "NatureNexus"
   },
@@ -8427,7 +8427,7 @@
     "videoId": "quAeThZl2sI",
     "title": "Ucluelet Storm, Vancouver Island",
     "theme": "WEATHER",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 638000,
     "channel": "UkeeTube"
   },
@@ -8435,7 +8435,7 @@
     "videoId": "ILx87F7ZPzU",
     "title": "Sunrise, Sunset, Clouds & Storms",
     "theme": "WEATHER",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 359000,
     "channel": "Ozthunder Storm Chasing"
   },
@@ -8443,7 +8443,7 @@
     "videoId": "SdxxKSeECqg",
     "title": "Wildlife of KwaZulu-Natal",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5927000,
     "channel": "Wildlife Life 4K"
   },
@@ -8459,7 +8459,7 @@
     "videoId": "BOf8jGgxUgE",
     "title": "African Wildlife",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5747000,
     "channel": "Wildlife Life 4K"
   },
@@ -8475,7 +8475,7 @@
     "videoId": "A4qW-I094Y8",
     "title": "Kakum National Park Wildlife",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5490000,
     "channel": "Wildlife Life 4K"
   },
@@ -8491,7 +8491,7 @@
     "videoId": "ghNgsIDPkSI",
     "title": "Bwabwata National Park, Namibia",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 5707000,
     "channel": "Wildlife Life 4K"
   },
@@ -8507,7 +8507,7 @@
     "videoId": "9VOoCVNTALw",
     "title": "Wildlife of Africa",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 18000,
     "endMs": 743000,
     "channel": "4K World Ultra Vision"
   },
@@ -8515,7 +8515,7 @@
     "videoId": "x_VFBe-ZqzU",
     "title": "Zambezi National Park & Victoria Falls",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 2202000,
     "channel": "Animals and Pets"
   },
@@ -8523,7 +8523,7 @@
     "videoId": "SLHdeRJ63Fk",
     "title": "Leopards in the Wild",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 1955000,
     "channel": "Animals and Pets"
   },
@@ -8539,7 +8539,7 @@
     "videoId": "SKPFzAqlQR0",
     "title": "Wildlife & Islands of Indonesia",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 9000,
     "endMs": 602000,
     "channel": "Earth's Majestic Beauty"
   },
@@ -8547,7 +8547,7 @@
     "videoId": "-K4w7BvCxCg",
     "title": "Antarctica Winter Wildlife",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 230000,
     "channel": "Cool Wildlife Videos"
   },
@@ -8555,7 +8555,7 @@
     "videoId": "GXy6ZLCtLik",
     "title": "Autumn Forests & Misty Countryside",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 12160000,
     "channel": "Harmony Earth 4K "
   },
@@ -8563,7 +8563,7 @@
     "videoId": "K_ULk-RM3p0",
     "title": "Amazon Forest",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 10796000,
     "channel": "My Soothing Room"
   },
@@ -8571,7 +8571,7 @@
     "videoId": "RNzO353tNlU",
     "title": "Yakushima Cedar Forest, Japan",
     "theme": "FOREST,WEATHER",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 6000000,
     "channel": "Healing Peaceful Piano"
   },
@@ -8595,7 +8595,7 @@
     "videoId": "zphoq7YsyOo",
     "title": "Yoho National Park",
     "theme": "FOREST,DRONE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7374000,
     "channel": "Healing Peaceful Piano"
   },
@@ -8603,7 +8603,7 @@
     "videoId": "v2Zh0oGmmvo",
     "title": "Snow Blizzard",
     "theme": "WEATHER",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7185000,
     "channel": "Relaxing Sounds Of Nature"
   },
@@ -8611,7 +8611,7 @@
     "videoId": "clkjStISccM",
     "title": "Hoh Rainforest",
     "theme": "FOREST",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 3300000,
     "channel": "Healing Peaceful Piano"
   },
@@ -8635,7 +8635,7 @@
     "videoId": "ktpHmhJvoRk",
     "title": "Mabuasehube Wildlife, Botswana",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 3415000,
     "channel": "Animals and Pets"
   },
@@ -8683,7 +8683,7 @@
     "videoId": "v34-z2pAHWQ",
     "title": "Baby Animals",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 11000,
     "endMs": 4500000,
     "channel": "8K Earth"
   },
@@ -8707,7 +8707,7 @@
     "videoId": "HROJaGWtd8M",
     "title": "Octopus in the Wild",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 7911000,
     "channel": "Animals and Pets"
   },
@@ -8715,7 +8715,7 @@
     "videoId": "9u7QTwAGNNk",
     "title": "Seahorses in the Ocean",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 4397000,
     "channel": "Animals and Pets"
   },
@@ -8723,7 +8723,7 @@
     "videoId": "4bWpmpMuiwQ",
     "title": "Red Sea Coral Reefs",
     "theme": "ANIMALS",
-    "startMs": 15000,
+    "startMs": 20000,
     "endMs": 3476000,
     "channel": "Animals and Pets"
   },
@@ -8739,7 +8739,7 @@
     "videoId": "Uwh250WNfVc",
     "title": "Earth from the ISS",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 42000,
     "endMs": 3585000,
     "channel": "Seán Doran"
   },
@@ -8747,7 +8747,7 @@
     "videoId": "sc0_kPYGxoA",
     "title": "Planet Earth from the ISS",
     "theme": "SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 916000,
     "channel": "Seán Doran"
   },
@@ -8755,7 +8755,7 @@
     "videoId": "l5axCUHVajQ",
     "title": "Northern Lights",
     "theme": "WEATHER,SPACE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 2300000,
     "channel": "Nature's Harmony"
   },
@@ -8763,7 +8763,7 @@
     "videoId": "cAfErctuVdY",
     "title": "Semuc Champey Waterfalls & Pools",
     "theme": "FOREST,NATURE",
-    "startMs": 15000,
+    "startMs": 5000,
     "endMs": 8027000,
     "channel": "Healing Peaceful Piano"
   }

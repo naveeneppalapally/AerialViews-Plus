@@ -32,6 +32,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
+from intro_detector import detect_intro_bounds
 try:
     from clip_helper import is_clip_available, score_frames_clip
 except Exception:
@@ -921,6 +922,7 @@ def audit_video(
     check_audio: bool,
     keep_previews: str = "all",
     use_clip: bool = True,
+    detect_intros: bool = True,
 ) -> dict[str, Any]:
     vid = item["videoId"]
     t0 = time.time()
@@ -1077,6 +1079,18 @@ def audit_video(
         audio_info["audio_class"] = "HAS_AUDIO"
 
     status = "PASS_80" if not flags else "FAIL_80"
+    start_ms = int(item.get("startMs") or 15_000)
+    end_ms = int(item.get("endMs") or 0)
+    intro_meta: dict[str, Any] = {}
+    if status == "PASS_80" and detect_intros and start_ms <= 60_000:
+        start_ms, end_ms, intro_meta = detect_intro_bounds(
+            video_id=vid,
+            duration_s=duration_s,
+            chapters=info.get("chapters"),
+            formats=formats,
+            orig_start_ms=0,
+            orig_end_ms=end_ms,
+        )
     header = f"{vid} | {status} | {channel[:22]} | {max_w}x{max_h} | flags={','.join(flags) or 'none'}"
     save_preview = bool(frames_with_ts) and (
         keep_previews == "all" or (keep_previews == "pass" and status == "PASS_80")
@@ -1088,6 +1102,9 @@ def audit_video(
         "videoId": vid,
         "title": title,
         "theme": item.get("theme", ""),
+        "startMs": start_ms,
+        "endMs": end_ms,
+        "intro_detection": intro_meta or None,
         "channel": channel,
         "channel_id": channel_id,
         "duration_s": int(duration_s),
@@ -1243,6 +1260,11 @@ def main() -> int:
         action="store_true",
         help="Disable optional OpenCLIP non-scenic frame filter",
     )
+    parser.add_argument(
+        "--no-intro-detect",
+        action="store_true",
+        help="Skip automatic per-video intro/outro detection on PASS_80 winners",
+    )
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
@@ -1284,6 +1306,7 @@ def main() -> int:
             check_audio=not args.skip_audio,
             keep_previews=args.keep_previews,
             use_clip=not args.no_clip,
+            detect_intros=not args.no_intro_detect,
         )
         existing[vid] = res
         processed_now += 1
