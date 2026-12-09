@@ -2856,30 +2856,6 @@
     "videoId": "II6A61bhYTE"
   },
   {
-    "channel": "4K World Serenity",
-    "endMs": 5142150,
-    "startMs": 15000,
-    "theme": "FOREST",
-    "title": "West Virginia - Seneca Rocks & Fall Foliage",
-    "videoId": "4JzALPGjrkE"
-  },
-  {
-    "channel": "4K World Serenity",
-    "endMs": 39322850,
-    "startMs": 5142150,
-    "theme": "CITIES",
-    "title": "West Virginia - Seneca Rocks & Fall Foliage",
-    "videoId": "4JzALPGjrkE"
-  },
-  {
-    "channel": "4K World Serenity",
-    "endMs": 44450000,
-    "startMs": 39322850,
-    "theme": "NATURE",
-    "title": "West Virginia - Seneca Rocks & Fall Foliage",
-    "videoId": "4JzALPGjrkE"
-  },
-  {
     "channel": "Horizon Hover",
     "endMs": 1158000,
     "startMs": 8000,
@@ -2896,22 +2872,6 @@
     "videoId": "eqKDbtUo1sc"
   },
   {
-    "channel": "Veluna Deep",
-    "endMs": 11700000,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH,DRONE",
-    "title": "Koh Samui, Thailand",
-    "videoId": "9hPHiNv3fIQ"
-  },
-  {
-    "channel": "Veluna Deep",
-    "endMs": 12065000,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH",
-    "title": "Phi Phi Islands, Thailand - Turquoise Waters",
-    "videoId": "jZK1Ie3zcaU"
-  },
-  {
     "channel": "Deep Sea Paradise",
     "endMs": 3614000,
     "startMs": 15000,
@@ -2926,46 +2886,6 @@
     "theme": "FOREST,NATURE,DRONE",
     "title": "Autumn in Colorado",
     "videoId": "DkEXAS4YYFs"
-  },
-  {
-    "channel": "Velvet Ocean Sound",
-    "endMs": 2313850,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH,DRONE",
-    "title": "Ibiza - Mediterranean Blue Horizons",
-    "videoId": "AVIuwtIzlSs"
-  },
-  {
-    "channel": "Velvet Ocean Sound",
-    "endMs": 5072450,
-    "startMs": 2313850,
-    "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Ibiza - Mediterranean Blue Horizons",
-    "videoId": "AVIuwtIzlSs"
-  },
-  {
-    "channel": "Velvet Ocean Sound",
-    "endMs": 6911550,
-    "startMs": 5072450,
-    "theme": "OCEAN_BEACH,DRONE",
-    "title": "Ibiza - Mediterranean Blue Horizons",
-    "videoId": "AVIuwtIzlSs"
-  },
-  {
-    "channel": "Velvet Ocean Sound",
-    "endMs": 7831049,
-    "startMs": 6911550,
-    "theme": "OCEAN_BEACH,NATURE,DRONE",
-    "title": "Ibiza - Mediterranean Blue Horizons",
-    "videoId": "AVIuwtIzlSs"
-  },
-  {
-    "channel": "Velvet Ocean Sound",
-    "endMs": 11969000,
-    "startMs": 7831049,
-    "theme": "OCEAN_BEACH,DRONE",
-    "title": "Ibiza - Mediterranean Blue Horizons",
-    "videoId": "AVIuwtIzlSs"
   },
   {
     "channel": "Wildlife Life 4K",
@@ -3342,14 +3262,6 @@
     "theme": "OCEAN_BEACH",
     "title": "Dubai - Burj Khalifa & Palm Jumeirah",
     "videoId": "tJpbFR8MKxM"
-  },
-  {
-    "channel": "Velvet Ocean Sound",
-    "endMs": 12104000,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH",
-    "title": "Mykonos, Greece - Aegean Island",
-    "videoId": "EKrliyKHyUU"
   },
   {
     "channel": "Ocean Vibe Deep",
@@ -4448,22 +4360,6 @@
     "videoId": "cnDz7zWbpnk"
   },
   {
-    "channel": "Green Haven 8K",
-    "endMs": 1443350,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH",
-    "title": "Massachusetts - Boston Harbor & Cape Cod",
-    "videoId": "XsV5HJm3xWQ"
-  },
-  {
-    "channel": "Green Haven 8K",
-    "endMs": 12394000,
-    "startMs": 1443350,
-    "theme": "CITIES",
-    "title": "Massachusetts - Boston Harbor & Cape Cod",
-    "videoId": "XsV5HJm3xWQ"
-  },
-  {
     "channel": "Sen",
     "endMs": 905000,
     "startMs": 12000,
@@ -4960,54 +4856,6 @@
     "videoId": "JLk1MTGbQ58"
   },
   {
-    "channel": "Serenescape 4K",
-    "endMs": 1401000,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Banff - Canadian Rockies & Frozen Lakes",
-    "videoId": "bQlg3RuN3EU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 2325000,
-    "startMs": 1401000,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Banff - Canadian Rockies & Frozen Lakes",
-    "videoId": "bQlg3RuN3EU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 3249000,
-    "startMs": 2325000,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Banff - Canadian Rockies & Frozen Lakes",
-    "videoId": "bQlg3RuN3EU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 6021000,
-    "startMs": 3249000,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Banff - Canadian Rockies & Frozen Lakes",
-    "videoId": "bQlg3RuN3EU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 10641000,
-    "startMs": 6021000,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Banff - Canadian Rockies & Frozen Lakes",
-    "videoId": "bQlg3RuN3EU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 12027000,
-    "startMs": 10641000,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Banff - Canadian Rockies & Frozen Lakes",
-    "videoId": "bQlg3RuN3EU"
-  },
-  {
     "channel": "Calm Landscapes Piano 4K",
     "endMs": 11926000,
     "startMs": 5000,
@@ -5080,94 +4928,6 @@
     "videoId": "bZC6YtpM9gs"
   },
   {
-    "channel": "Serenescape 4K",
-    "endMs": 1339949,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Mount Rainier & Olympic National Park",
-    "videoId": "h5nEDfPDXsk"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 2223250,
-    "startMs": 1339949,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Mount Rainier & Olympic National Park",
-    "videoId": "h5nEDfPDXsk"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 3106550,
-    "startMs": 2223250,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Mount Rainier & Olympic National Park",
-    "videoId": "h5nEDfPDXsk"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 7523150,
-    "startMs": 3106550,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Mount Rainier & Olympic National Park",
-    "videoId": "h5nEDfPDXsk"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 11498000,
-    "startMs": 7523150,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Mount Rainier & Olympic National Park",
-    "videoId": "h5nEDfPDXsk"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 1409300,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Montana - Rocky Mountains & Snowy Forests",
-    "videoId": "s0U5YA0x72g"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 4197950,
-    "startMs": 1409300,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Montana - Rocky Mountains & Snowy Forests",
-    "videoId": "s0U5YA0x72g"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 5127450,
-    "startMs": 4197950,
-    "theme": "SNOW_MOUNTAINS,FOREST",
-    "title": "Montana - Rocky Mountains & Snowy Forests",
-    "videoId": "s0U5YA0x72g"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 6986550,
-    "startMs": 5127450,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Montana - Rocky Mountains & Snowy Forests",
-    "videoId": "s0U5YA0x72g"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 7916049,
-    "startMs": 6986550,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Montana - Rocky Mountains & Snowy Forests",
-    "videoId": "s0U5YA0x72g"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 12099000,
-    "startMs": 7916049,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Montana - Rocky Mountains & Snowy Forests",
-    "videoId": "s0U5YA0x72g"
-  },
-  {
     "channel": "World Destinations 4k",
     "endMs": 12533000,
     "startMs": 5000,
@@ -5182,62 +4942,6 @@
     "theme": "SNOW_MOUNTAINS,NATURE",
     "title": "Brúarfoss Waterfall, Iceland",
     "videoId": "HN0FhxPxH2Y"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 10726800,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Oregon - Crater Lake & Mount Hood",
-    "videoId": "8SNrRIvxaYE"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 12124000,
-    "startMs": 10726800,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Oregon - Crater Lake & Mount Hood",
-    "videoId": "8SNrRIvxaYE"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 3311200,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Norway - Snowy Fjords & Frozen Lakes",
-    "videoId": "h4BP-rd2tzU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 4252950,
-    "startMs": 3311200,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Norway - Snowy Fjords & Frozen Lakes",
-    "videoId": "h4BP-rd2tzU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 5194700,
-    "startMs": 4252950,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Norway - Snowy Fjords & Frozen Lakes",
-    "videoId": "h4BP-rd2tzU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 10845350,
-    "startMs": 5194700,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Norway - Snowy Fjords & Frozen Lakes",
-    "videoId": "h4BP-rd2tzU"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 12258000,
-    "startMs": 10845350,
-    "theme": "SNOW_MOUNTAINS,CITIES",
-    "title": "Norway - Snowy Fjords & Frozen Lakes",
-    "videoId": "h4BP-rd2tzU"
   },
   {
     "channel": "Petr Podroužek",
@@ -5288,92 +4992,12 @@
     "videoId": "IbFyR5V-IZs"
   },
   {
-    "channel": "Serenescape 4K",
-    "endMs": 1401000,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH,NATURE",
-    "title": "New Zealand - Milford Sound & Mount Cook",
-    "videoId": "V5r_s59WD0Y"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 3249000,
-    "startMs": 1401000,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "New Zealand - Milford Sound & Mount Cook",
-    "videoId": "V5r_s59WD0Y"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 12027000,
-    "startMs": 3249000,
-    "theme": "OCEAN_BEACH,NATURE",
-    "title": "New Zealand - Milford Sound & Mount Cook",
-    "videoId": "V5r_s59WD0Y"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 2333850,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE",
-    "title": "Iceland - Glacier Lagoons & Black Sand Beaches",
-    "videoId": "Xjkwwm148sg"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 4188950,
-    "startMs": 2333850,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Iceland - Glacier Lagoons & Black Sand Beaches",
-    "videoId": "Xjkwwm148sg"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 5116450,
-    "startMs": 4188950,
-    "theme": "OCEAN_BEACH,SNOW_MOUNTAINS",
-    "title": "Iceland - Glacier Lagoons & Black Sand Beaches",
-    "videoId": "Xjkwwm148sg"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 12073000,
-    "startMs": 5116450,
-    "theme": "OCEAN_BEACH,SNOW_MOUNTAINS,NATURE",
-    "title": "Iceland - Glacier Lagoons & Black Sand Beaches",
-    "videoId": "Xjkwwm148sg"
-  },
-  {
     "channel": "Petr Podroužek",
     "endMs": 198000,
     "startMs": 5000,
     "theme": "SNOW_MOUNTAINS,NATURE,DRONE",
     "title": "Sigöldufoss Waterfall, Iceland",
     "videoId": "C7rnVIwqLSw"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 8909950,
-    "startMs": 15000,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Patagonia - Fitz Roy & Wild Guanacos",
-    "videoId": "Z8gihkfGzJI"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 9846250,
-    "startMs": 8909950,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Patagonia - Fitz Roy & Wild Guanacos",
-    "videoId": "Z8gihkfGzJI"
-  },
-  {
-    "channel": "Serenescape 4K",
-    "endMs": 12187000,
-    "startMs": 9846250,
-    "theme": "SNOW_MOUNTAINS,NATURE",
-    "title": "Patagonia - Fitz Roy & Wild Guanacos",
-    "videoId": "Z8gihkfGzJI"
   },
   {
     "channel": "Stefan Forster",
@@ -5808,46 +5432,6 @@
     "videoId": "OKRCXPCtcLc"
   },
   {
-    "channel": "Green Haven 8K",
-    "endMs": 1507650,
-    "startMs": 15000,
-    "theme": "WEATHER",
-    "title": "Portugal - Algarve, Lisbon & Madeira",
-    "videoId": "vYQlLdU5cYQ"
-  },
-  {
-    "channel": "Green Haven 8K",
-    "endMs": 4492850,
-    "startMs": 1507650,
-    "theme": "CITIES",
-    "title": "Portugal - Algarve, Lisbon & Madeira",
-    "videoId": "vYQlLdU5cYQ"
-  },
-  {
-    "channel": "Green Haven 8K",
-    "endMs": 8473150,
-    "startMs": 4492850,
-    "theme": "OCEAN_BEACH",
-    "title": "Portugal - Algarve, Lisbon & Madeira",
-    "videoId": "vYQlLdU5cYQ"
-  },
-  {
-    "channel": "Green Haven 8K",
-    "endMs": 12951000,
-    "startMs": 8473150,
-    "theme": "NATURE",
-    "title": "Portugal - Algarve, Lisbon & Madeira",
-    "videoId": "vYQlLdU5cYQ"
-  },
-  {
-    "channel": "Velvet Ocean Sound",
-    "endMs": 11255000,
-    "startMs": 15000,
-    "theme": "OCEAN_BEACH,NATURE",
-    "title": "Krabi - Emerald Waters & Limestone Cliffs",
-    "videoId": "HZy2U1rDR28"
-  },
-  {
     "channel": "Evergreen Meadows 4K",
     "endMs": 2257300,
     "startMs": 5000,
@@ -5950,30 +5534,6 @@
     "theme": "SNOW_MOUNTAINS",
     "title": "Lugano - Lake Lugano & Old Town",
     "videoId": "ue4hVDQrXeA"
-  },
-  {
-    "channel": "Dream Heaven 8K",
-    "endMs": 1478100,
-    "startMs": 15000,
-    "theme": "FOREST",
-    "title": "Bavaria, Germany in Autumn",
-    "videoId": "Fvsv0IRNNgo"
-  },
-  {
-    "channel": "Dream Heaven 8K",
-    "endMs": 2453500,
-    "startMs": 1478100,
-    "theme": "SNOW_MOUNTAINS",
-    "title": "Bavaria, Germany in Autumn",
-    "videoId": "Fvsv0IRNNgo"
-  },
-  {
-    "channel": "Dream Heaven 8K",
-    "endMs": 12695000,
-    "startMs": 2453500,
-    "theme": "NATURE",
-    "title": "Bavaria, Germany in Autumn",
-    "videoId": "Fvsv0IRNNgo"
   },
   {
     "channel": "Wildlife Life 4K",
