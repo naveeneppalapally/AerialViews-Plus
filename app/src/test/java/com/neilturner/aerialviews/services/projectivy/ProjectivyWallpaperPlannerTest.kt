@@ -328,22 +328,19 @@ internal class ProjectivyWallpaperPlannerTest {
     }
 
     @Test
-    @DisplayName("Should collect only cached/static ready extras up to batch limit without duplicates")
+    @DisplayName("Should stop at uncached YouTube slot so 1:1, 4:1, and 8:1 ratios never pull non-YouTube forward")
     fun testCollectAdditionalReadyBatch() =
         runTest {
             val remaining =
                 listOf(
                     "primary",
                     "yt_cached_1",
-                    "yt_uncached_skip",
+                    "yt_suppressed",
+                    "yt_cached_1",
+                    "yt_uncached_stop",
                     "apple_1",
                     "yt_cached_2",
-                    "yt_cached_1",
                     "apple_2",
-                    "apple_3",
-                    "apple_4",
-                    "apple_5",
-                    "apple_6",
                 )
             val cachedSet = setOf("yt_cached_1", "yt_cached_2")
 
@@ -354,14 +351,66 @@ internal class ProjectivyWallpaperPlannerTest {
                     historyKeySelector = { it },
                     maxExtraCount = 7,
                     maxLookahead = 16,
+                    shouldSkip = { it == "yt_suppressed" },
                 ) { item ->
                     if (item.startsWith("yt_") && item !in cachedSet) null else item
                 }
 
-            assertEquals(
-                listOf("yt_cached_1", "apple_1", "yt_cached_2", "apple_2", "apple_3", "apple_4", "apple_5"),
-                extras,
-            )
-            assertEquals(10, scanned)
+            assertEquals(listOf("yt_cached_1"), extras)
+            // Consumed duplicate "primary", "yt_cached_1", "yt_suppressed", duplicate "yt_cached_1" -> stopped BEFORE "yt_uncached_stop"
+            assertEquals(4, scanned)
+        }
+
+    @Test
+    @DisplayName("Should preserve contiguous mixed order across 1:1, 4:1, and 8:1 when all leading items are ready")
+    fun testCollectAdditionalReadyBatchPreservesAllMixRatiosWhenWarm() =
+        runTest {
+            for (level in listOf(1, 2, 3)) {
+                val mixed =
+                    ProjectivyWallpaperPlanner.mixWithYouTubeWeight(
+                        candidates = (1..10).map { "yt_$it" } + (1..4).map { "apple_$it" },
+                        sourceSelector = { if (it.startsWith("yt_")) "YT" else "APPLE" },
+                        isYouTube = { it.startsWith("yt_") },
+                        isCuratedYouTube = { false },
+                        youtubeWeight = level,
+                        shuffle = false,
+                    )
+                val primary = mixed.first()
+                val expectedPrefix = mixed.drop(1).take(7)
+
+                // Warm cache: preserves exact 1:1, 4:1, and 8:1 sequence.
+                val (warmExtras, warmScanned) =
+                    ProjectivyWallpaperPlanner.collectAdditionalReadyBatch(
+                        remainingCandidates = mixed.drop(1),
+                        primaryKey = primary,
+                        historyKeySelector = { it },
+                        maxExtraCount = 7,
+                    ) { it }
+                assertEquals(expectedPrefix, warmExtras)
+                assertEquals(7, warmScanned)
+
+                // Partially warm (only first 2 YouTube items cached): stops before uncached YT
+                // instead of pulling later apple_* forward across 1:1, 4:1, or 8:1.
+                val cachedSet = setOf("yt_1", "yt_2")
+                val (partialExtras, _) =
+                    ProjectivyWallpaperPlanner.collectAdditionalReadyBatch(
+                        remainingCandidates = mixed.drop(1),
+                        primaryKey = primary,
+                        historyKeySelector = { it },
+                        maxExtraCount = 7,
+                    ) { item ->
+                        if (item.startsWith("yt_") && item !in cachedSet) null else item
+                    }
+                val batchWithPrimary = listOf(primary) + partialExtras
+                val expectedMaxApples =
+                    when (level) {
+                        1 -> 2
+
+                        // 1:1 warm prefix [yt_1, apple_1, yt_2, apple_2] stops at uncached yt_3
+                        else -> 0 // 4:1 & 8:1 stop at uncached yt_3 before apple_1
+                    }
+                val appleCount = batchWithPrimary.count { it.startsWith("apple_") }
+                assertTrue(appleCount <= expectedMaxApples, "level=$level pulled extra apples: $batchWithPrimary")
+            }
         }
 }

@@ -21,8 +21,9 @@ internal object ProjectivyWallpaperPlanner {
     const val DEFAULT_BATCH_LOOKAHEAD = 16
 
     /**
-     * Collects up to [maxExtraCount] already-ready unique candidates without blocking on
-     * uncached extraction, returning the collected items and the number of candidates scanned.
+     * Collects a contiguous prefix of up to [maxExtraCount] already-ready unique candidates without
+     * jumping past unready items (which would distort configured 1:1 / 4:1 / 8:1 source mix ratios),
+     * returning the collected items and the number of leading candidates consumed/skipped.
      */
     suspend fun <T> collectAdditionalReadyBatch(
         remainingCandidates: List<T>,
@@ -30,6 +31,7 @@ internal object ProjectivyWallpaperPlanner {
         historyKeySelector: (T) -> String,
         maxExtraCount: Int = DEFAULT_BATCH_SIZE - 1,
         maxLookahead: Int = DEFAULT_BATCH_LOOKAHEAD,
+        shouldSkip: (T) -> Boolean = { false },
         tryResolveReady: suspend (T) -> T?,
     ): Pair<List<T>, Int> {
         if (maxExtraCount <= 0 || maxLookahead <= 0 || remainingCandidates.isEmpty()) {
@@ -42,12 +44,15 @@ internal object ProjectivyWallpaperPlanner {
         val collected = mutableListOf<T>()
         var scanned = 0
         for (candidate in remainingCandidates.take(maxLookahead)) {
-            scanned += 1
             val key = historyKeySelector(candidate)
-            if (key.isNotBlank() && key in seenKeys) {
+            if ((key.isNotBlank() && key in seenKeys) || shouldSkip(candidate)) {
+                scanned += 1
                 continue
             }
-            val resolved = tryResolveReady(candidate) ?: continue
+            // Stop at the first unready slot so uncached YouTube items keep their turn in
+            // 1:1, 4:1, or 8:1 order instead of pulling later non-YouTube items forward.
+            val resolved = tryResolveReady(candidate) ?: break
+            scanned += 1
             if (key.isNotBlank()) {
                 seenKeys += key
             }

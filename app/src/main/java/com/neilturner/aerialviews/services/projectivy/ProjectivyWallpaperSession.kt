@@ -1130,10 +1130,8 @@ internal class ProjectivyWallpaperSession private constructor(
             primaryKey = mediaHistoryKey(primaryMedia),
             historyKeySelector = ::mediaHistoryKey,
             maxExtraCount = PROJECTIVY_BATCH_MAX_SIZE - 1,
+            shouldSkip = ::isMediaSuppressed,
         ) { media ->
-            if (isMediaSuppressed(media)) {
-                return@collectAdditionalReadyBatch null
-            }
             if (media.source != AerialMediaSource.YOUTUBE || media.type != AerialMediaType.VIDEO) {
                 return@collectAdditionalReadyBatch media
             }
@@ -1365,7 +1363,7 @@ internal class ProjectivyWallpaperSession private constructor(
         private const val PLAYBACK_RECORD_COOLDOWN_MS = 2_000L
         private const val PROJECTIVY_WALLPAPER_LIMIT = 120
         private const val PROJECTIVY_SYNC_RESOLVE_ATTEMPTS = 6
-        private const val PROJECTIVY_BACKGROUND_PREWARM_COUNT = 6
+        private const val PROJECTIVY_BACKGROUND_PREWARM_COUNT = 8
         private const val PROJECTIVY_BATCH_MAX_SIZE = ProjectivyWallpaperPlanner.DEFAULT_BATCH_SIZE
         private const val YOUTUBE_PROJECTIVY_DIRECT_RESOLVE_TIMEOUT_MS = 20_000L
         private const val PROJECTIVY_BOOTSTRAP_PROVIDER_KEY = "youtube_bootstrap"
