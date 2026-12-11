@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -717,7 +718,8 @@ def _run_ocr_overlay_check(frames: list[Image.Image]) -> dict[str, Any]:
                 "-c", "tessedit_create_txt=0", "-c", "tessedit_create_tsv=1",
             ])
             try:
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+                tess_env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+                res = subprocess.run(cmd, capture_output=True, text=True, env=tess_env, timeout=45)
             except subprocess.TimeoutExpired:
                 return {"available": True, "flagged": False, "hits": [], "timeout": True}
 
@@ -915,40 +917,102 @@ def _save_preview(
     canvas.save(out_path, format="JPEG", quality=82)
 
 
-def audit_video(
-    item: dict[str, Any],
-    blocked_channels: set[str],
-    previews_dir: Path,
-    check_audio: bool,
-    keep_previews: str = "all",
-    use_clip: bool = True,
-    detect_intros: bool = True,
-) -> dict[str, Any]:
-    vid = item["videoId"]
-    t0 = time.time()
-    flags: list[str] = []
+_CLIP_LOCK = threading.Lock()
 
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "cachedir": False}
+
+def _ydl_audit_opts() -> dict[str, Any]:
+    opts: dict[str, Any] = {"quiet": True, "no_warnings": True, "skip_download": True, "cachedir": False}
+    node_bin = shutil.which("node")
+    if node_bin:
+        opts["js_runtimes"] = {"node": {"path": node_bin}}
+    return opts
+
+
+def _extract_video_bundle(item: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    vid = item["videoId"]
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with yt_dlp.YoutubeDL(_ydl_audit_opts()) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
     except Exception as exc:
-        return {
+        return None, {
             "videoId": vid,
             "title": item.get("title", ""),
             "theme": item.get("theme", ""),
             "status": "UNAVAILABLE",
             "flags": ["EXTRACT_FAILED"],
             "error": str(exc).splitlines()[0][:180],
-            "elapsed_s": round(time.time() - t0, 1),
+            "elapsed_s": 0.0,
         }
+    watch_meta = _fetch_watch_ai_metadata(vid)
+    return {"info": info, "watch_meta": watch_meta}, {}
+
+
+def _is_night_candidate(item: dict[str, Any], title_low: str) -> bool:
+    subthemes = str(item.get("subthemes", "")).upper()
+    return any(tok in subthemes for tok in ("NIGHT", "AURORA")) or any(
+        k in title_low for k in ("night", "aurora", "northern lights", "milky way", "after dark")
+    )
+
+
+def _is_underwater_candidate(item: dict[str, Any], title_low: str) -> bool:
+    subthemes = str(item.get("subthemes", "")).upper()
+    themes = str(item.get("theme", "")).upper()
+    return "UNDERWATER" in subthemes or (
+        ("OCEAN_BEACH" in themes or "ANIMALS" in themes)
+        and any(k in title_low for k in ("underwater", "coral", "reef", "marine life", "sea life", "kelp"))
+    )
+
+
+def _has_caption_overlay(
+    label: str,
+    caption_scores: dict[str, float],
+    ocr_info: dict[str, Any],
+    is_underwater_item: bool,
+) -> bool:
+    static_pct = caption_scores.get(f"{label}_static_pct", 0.0)
+    if static_pct >= CAPTION_STATIC_EDGE_PCT_THRESHOLD:
+        return True
+    hi_excess = (
+        caption_scores.get(f"{label}_hi_pct", 0.0) >= CAPTION_BAND_HI_PCT_THRESHOLD
+        and caption_scores.get(f"{label}_excess_pct", 0.0) >= CAPTION_BAND_EXCESS_THRESHOLD
+    )
+    if not hi_excess:
+        return False
+    # Stationary outdoor/seabed shots with dense ground texture under smooth sky/water lack
+    # OCR text yet trip bottom-center edge density (`_NUEJZYVJBc`, `6j_V7JPzapc`).
+    if (
+        label == "BC"
+        and static_pct < 0.70
+        and ocr_info.get("available")
+        and not ocr_info.get("timeout")
+        and not ocr_info.get("flagged")
+    ):
+        return False
+    return True
+
+
+def _evaluate_extracted_bundle(
+    item: dict[str, Any],
+    bundle: dict[str, Any],
+    blocked_channels: set[str],
+    previews_dir: Path,
+    check_audio: bool,
+    keep_previews: str = "all",
+    use_clip: bool = True,
+    detect_intros: bool = True,
+    t0: float | None = None,
+) -> dict[str, Any]:
+    vid = item["videoId"]
+    start_clock = time.time() if t0 is None else t0
+    flags: list[str] = []
+    info = bundle["info"]
+    watch_meta = bundle["watch_meta"]
 
     channel = info.get("channel") or ""
     channel_id = info.get("channel_id") or ""
     title = info.get("title") or item.get("title", "")
     duration_s = float(info.get("duration") or 0)
     formats = info.get("formats") or []
-    watch_meta = _fetch_watch_ai_metadata(vid)
 
     v_formats = [f for f in formats if f.get("vcodec") != "none"]
     max_w = max((f.get("width") or 0 for f in v_formats), default=0)
@@ -1009,14 +1073,12 @@ def audit_video(
         bad_corners = [k for k, v in corner_scores.items() if v >= OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD]
         if bad_corners:
             flags.append(f"CORNER_OVERLAY({','.join(bad_corners)})")
+        is_underwater_item = _is_underwater_candidate(item, title_low)
+        is_night_item = _is_night_candidate(item, title_low)
         bad_captions = [
             label
             for label in ("BC", "TC")
-            if caption_scores.get(f"{label}_static_pct", 0.0) >= CAPTION_STATIC_EDGE_PCT_THRESHOLD
-            or (
-                caption_scores.get(f"{label}_hi_pct", 0.0) >= CAPTION_BAND_HI_PCT_THRESHOLD
-                and caption_scores.get(f"{label}_excess_pct", 0.0) >= CAPTION_BAND_EXCESS_THRESHOLD
-            )
+            if _has_caption_overlay(label, caption_scores, ocr_info, is_underwater_item)
         ]
         if bad_captions:
             flags.append(f"CAPTION_OVERLAY({','.join(bad_captions)})")
@@ -1024,11 +1086,17 @@ def audit_video(
             flags.append(f"OCR_CAPTION_OVERLAY({';'.join(ocr_info.get('hits', [])[:2])})")
         item_theme_up = str(item.get("theme", "")).upper()
         is_space_item = "SPACE" in item_theme_up
-        is_sky_theme = is_space_item or ("WEATHER" in item_theme_up)
-        if is_space_item:
+        is_sky_theme = is_space_item or ("WEATHER" in item_theme_up) or is_night_item
+        if is_space_item or is_night_item:
+            dark_mean_cap = 84.0 if is_space_item else 72.0
+            dark_frames_cap = 3 if is_space_item else 2
+            dark_max_cap = 95.0 if is_space_item else 84.0
             if (
-                (quality_metrics.get("mean_dark_pct", 0.0) >= 84.0 and quality_metrics.get("top_quarter_sharpness", 0.0) < 8.0)
-                or quality_metrics.get("dark_frames_75", 0) >= 3
+                (quality_metrics.get("mean_dark_pct", 0.0) >= dark_mean_cap and quality_metrics.get("top_quarter_sharpness", 0.0) < 8.0)
+                or (
+                    quality_metrics.get("dark_frames_75", 0) >= dark_frames_cap
+                    and quality_metrics.get("max_dark_pct", 0.0) >= dark_max_cap
+                )
             ):
                 flags.append(f"TOO_DARK({quality_metrics['mean_dark_pct']:.0f}%,max={quality_metrics.get('max_dark_pct', 0.0):.0f}%)")
         else:
@@ -1039,8 +1107,10 @@ def audit_video(
                 flags.append(f"TOO_DARK({quality_metrics['mean_dark_pct']:.0f}%,max={quality_metrics.get('max_dark_pct', 0.0):.0f}%)")
         if quality_metrics.get("mean_blown_pct", 0.0) >= 38.0 or quality_metrics.get("blown_frames_45", 0) >= 2:
             flags.append(f"BLOWN_OUT({quality_metrics['mean_blown_pct']:.0f}%)")
-        sat_peak_limit = 55.0 if is_space_item else 34.0
-        if quality_metrics.get("mean_oversat_pct", 0.0) >= MAX_OVERSAT_FRAME_PCT or quality_metrics.get("max_oversat_pct", 0.0) >= sat_peak_limit:
+        is_ocean_item = "OCEAN_BEACH" in item_theme_up
+        sat_mean_limit = 32.0 if is_underwater_item else MAX_OVERSAT_FRAME_PCT
+        sat_peak_limit = 62.0 if is_underwater_item else (55.0 if is_space_item else (52.0 if is_ocean_item else 34.0))
+        if quality_metrics.get("mean_oversat_pct", 0.0) >= sat_mean_limit or quality_metrics.get("max_oversat_pct", 0.0) >= sat_peak_limit:
             flags.append(f"OVERSATURATED({quality_metrics['mean_oversat_pct']:.0f}%,max={quality_metrics.get('max_oversat_pct', 0.0):.0f}%)")
         # Clouds, storms, fog, and night skies have naturally smooth gradients even in sharp 4K/8K.
         # Block muddy <1.8 footage on CPU and let Flash visual review verify [1.8..4.5) sky frames.
@@ -1058,7 +1128,8 @@ def audit_video(
         ):
             flags.append(f"FREEZE_OR_STILL({quality_metrics['mean_pair_diff']:.2f})")
         if use_clip and is_clip_available():
-            clip_info = score_frames_clip(raw_imgs)
+            with _CLIP_LOCK:
+                clip_info = score_frames_clip(raw_imgs)
             if clip_info.get("flagged_non_scenic"):
                 flags.append(f"CLIP_NON_SCENIC({clip_info.get('top_junk_category')})")
     else:
@@ -1102,6 +1173,7 @@ def audit_video(
         "videoId": vid,
         "title": title,
         "theme": item.get("theme", ""),
+        **({"subthemes": item["subthemes"]} if item.get("subthemes") else {}),
         "startMs": start_ms,
         "endMs": end_ms,
         "intro_detection": intro_meta or None,
@@ -1125,8 +1197,35 @@ def audit_video(
         "status": status,
         "flags": flags,
         "preview_image": str(previews_dir / f"{vid}.jpg") if save_preview else None,
-        "elapsed_s": round(time.time() - t0, 1),
+        "elapsed_s": round(time.time() - start_clock, 1),
     }
+
+
+def audit_video(
+    item: dict[str, Any],
+    blocked_channels: set[str],
+    previews_dir: Path,
+    check_audio: bool,
+    keep_previews: str = "all",
+    use_clip: bool = True,
+    detect_intros: bool = True,
+) -> dict[str, Any]:
+    t0 = time.time()
+    bundle, err = _extract_video_bundle(item)
+    if bundle is None:
+        err["elapsed_s"] = round(time.time() - t0, 1)
+        return err
+    return _evaluate_extracted_bundle(
+        item,
+        bundle,
+        blocked_channels,
+        previews_dir,
+        check_audio=check_audio,
+        keep_previews=keep_previews,
+        use_clip=use_clip,
+        detect_intros=detect_intros,
+        t0=t0,
+    )
 
 
 def _scan_item_ai(item: dict[str, Any]) -> dict[str, Any]:
@@ -1256,6 +1355,12 @@ def main() -> int:
         help="Concurrent HTTP workers for --ai-scan (default 2)",
     )
     parser.add_argument(
+        "--cpu-workers",
+        type=int,
+        default=1,
+        help="Local CPU/FFmpeg evaluation threads fed by 1 sequential yt-dlp extractor (default 1)",
+    )
+    parser.add_argument(
         "--no-clip",
         action="store_true",
         help="Disable optional OpenCLIP non-scenic frame filter",
@@ -1290,43 +1395,68 @@ def main() -> int:
             existing[row["videoId"]] = row
 
     blocked = load_shared_blocked_channels(args.block_channel)
-    processed_now = 0
+    pending = [(idx, item) for idx, item in enumerate(catalog, 1) if item["videoId"] not in existing]
+    if args.limit:
+        pending = pending[: args.limit]
+
     consec_errors = 0
     aborted_rate_limit = False
-    for idx, item in enumerate(catalog, 1):
-        vid = item["videoId"]
-        if vid in existing:
-            continue
-        if args.limit and processed_now >= args.limit:
-            break
-        res = audit_video(
+    write_lock = threading.Lock()
+    cpu_workers = max(1, int(args.cpu_workers))
+
+    def _record_result(idx: int, vid: str, res: dict[str, Any]) -> None:
+        with write_lock:
+            existing[vid] = res
+            ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
+            results_path.write_text(json.dumps(ordered, indent=2), encoding="utf-8")
+            print(
+                f"[{idx}/{len(catalog)}] {vid} -> {res['status']} "
+                f"({res.get('max_resolution', '?')}, {res.get('channel', '?')}) "
+                f"flags={res['flags']} [{res['elapsed_s']}s]",
+                flush=True,
+            )
+
+    def _run_eval(idx: int, item: dict[str, Any], bundle: dict[str, Any], t0: float) -> None:
+        res = _evaluate_extracted_bundle(
             item,
+            bundle,
             blocked,
             previews_dir,
             check_audio=not args.skip_audio,
             keep_previews=args.keep_previews,
             use_clip=not args.no_clip,
             detect_intros=not args.no_intro_detect,
+            t0=t0,
         )
-        existing[vid] = res
-        processed_now += 1
-        ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
-        results_path.write_text(json.dumps(ordered, indent=2), encoding="utf-8")
-        print(
-            f"[{idx}/{len(catalog)}] {vid} -> {res['status']} "
-            f"({res.get('max_resolution', '?')}, {res.get('channel', '?')}) "
-            f"flags={res['flags']} [{res['elapsed_s']}s]",
-            flush=True,
-        )
-        if res["status"] == "UNAVAILABLE":
-            consec_errors += 1
-            if args.max_consec_errors and consec_errors >= args.max_consec_errors:
-                print(f"Stopping early after {consec_errors} consecutive extraction failures.", flush=True)
-                aborted_rate_limit = True
-                break
-        else:
-            consec_errors = 0
-        time.sleep(max(0.0, args.delay))
+        _record_result(idx, item["videoId"], res)
+
+    futures: list[concurrent.futures.Future[None]] = []
+    # Keep yt-dlp strictly 1 sequential request at a time while overlapping local FFmpeg/OCR/CLIP.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as pool:
+        for idx, item in pending:
+            vid = item["videoId"]
+            t0 = time.time()
+            bundle, err = _extract_video_bundle(item)
+            if bundle is None:
+                err["elapsed_s"] = round(time.time() - t0, 1)
+                _record_result(idx, vid, err)
+                consec_errors += 1
+                if args.max_consec_errors and consec_errors >= args.max_consec_errors:
+                    print(f"Stopping early after {consec_errors} consecutive extraction failures.", flush=True)
+                    aborted_rate_limit = True
+                    break
+            else:
+                consec_errors = 0
+                if cpu_workers <= 1:
+                    _run_eval(idx, item, bundle, t0)
+                else:
+                    # Bound queued extractions so CDN stream URLs stay fresh.
+                    while len([f for f in futures if not f.done()]) >= cpu_workers + 1:
+                        time.sleep(0.25)
+                    futures.append(pool.submit(_run_eval, idx, item, bundle, t0))
+            time.sleep(max(0.0, args.delay))
+        for fut in futures:
+            fut.result()
 
     ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
     passed = sum(1 for r in ordered if r["status"] == "PASS_80")
