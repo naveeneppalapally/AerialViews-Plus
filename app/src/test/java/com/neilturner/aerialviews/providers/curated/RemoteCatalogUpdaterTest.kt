@@ -447,6 +447,50 @@ class RemoteCatalogUpdaterTest {
             }
         }
 
+    @Test
+    fun `interrupted atomic promotion recovers valid backup catalog instead of losing local state`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("catalog-backup-recovery").toFile()
+            try {
+                val baseUrl = "https://example.com/catalog/"
+                val bundle = createBundle("recover1234", "Recovered Norway Aerial")
+                val backupDir = File(filesDir, "youtube_catalog.backup")
+                File(backupDir, "generations/${bundle.generation}").mkdirs()
+                File(backupDir, "evidence").mkdirs()
+                File(backupDir, "current.json").writeBytes(bundle.manifestBytes)
+                File(backupDir, "generations/${bundle.generation}/catalog.json").writeBytes(bundle.catalogBytes)
+                File(backupDir, "generations/${bundle.generation}/catalog.gzip").writeBytes(bundle.gzipBytes)
+                File(backupDir, bundle.evidenceFile).writeBytes(bundle.evidenceBytes)
+
+                val stagedDir = File(filesDir, "youtube_catalog.staged")
+                stagedDir.mkdirs()
+                File(stagedDir, "partial.tmp").writeText("incomplete")
+
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = LocalTestSharedPreferences(),
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ ->
+                            val map = bundle.asUrlMap(baseUrl)
+                            if (url == "${baseUrl}current.json") {
+                                CatalogFetchResponse(304)
+                            } else {
+                                map[url] ?: CatalogFetchResponse(404)
+                            }
+                        },
+                    )
+
+                val result = updater.sync(force = true)
+                assertEquals(CatalogSyncResult.UpToDate, result)
+                assertTrue(File(filesDir, "youtube_catalog/current.json").isFile)
+                assertFalse(backupDir.exists())
+                assertFalse(stagedDir.exists())
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
     private class LocalTestSharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any?>()
 

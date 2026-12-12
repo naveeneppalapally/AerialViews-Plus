@@ -38,13 +38,12 @@ python3 scripts/validate_catalog.py
 Run Python script tests, catalog compatibility checks, and JVM unit tests before pushing.
 
 ## Releases & version monotonicity
-- Distributed GitHub releases use the `github` flavor (`AerialViews-Plus-v<version>.apk`) built by `.github/workflows/build.yml` (`workflow_dispatch`, restricted to `refs/heads/main`).
-- `version.properties` holds the monotonic release floor (`lastPublishedVersionName`, `lastPublishedVersionCode`, `expectedSignerSha256`), and `scripts/verify_apk_upgrade.py` enforces strictly increasing `versionName` and `versionCode` against both `version.properties` and live GitHub releases (never derive `versionCode` from `github.run_number`).
-- Signing and publishing are separated in `.github/workflows/build.yml`:
-  - `build-candidate` (`environment: release-signing`) builds and signs a private **Draft** GitHub Release (`publish_release` defaults to `false`; signed APKs are never uploaded as public workflow artifacts).
-  - `publish-release` (`environment: release-production`) downloads the tested Draft APK, re-verifies its `.sha256` checksum, `apksigner` SHA-256 fingerprint, `applicationId`, and monotonic version without rebuilding, then flips `draft=false`.
-- Upstream `.github/workflows/release.yml` has its automatic `v*` tag trigger disabled so tags never launch conflicting builds.
-- `.github/workflows/apk-downloads.yml` tracks `.apk`-only release downloads on the `stats` branch (`apk-downloads.json`), while `UpdateCheckerHelper` reads GitHub Releases API JSON directly without fetching `update-metadata.json` when unnecessary.
+- Distributed GitHub releases use the `github` flavor (`AerialViews-Plus-v<version>.apk`) built cleanly in two separate `workflow_dispatch` workflows restricted to `refs/heads/main`:
+  - `.github/workflows/build.yml` (`environment: release-signing`) builds and signs a private **Draft** GitHub Release (`draft: true`; signed APKs are never uploaded as public workflow artifacts) and emits the candidate's bound release ID, asset ID, commit SHA, `versionCode`, and SHA-256.
+  - `.github/workflows/promote-release.yml` (`environment: release-production`) validates those bound identifiers, verifies checksum/signer/monotonicity without rebuilding or holding keystore secrets, and promotes the exact Draft release (`draft=false`).
+- `version.properties` holds the monotonic release floor (`lastPublishedVersionName`, `lastPublishedVersionCode`, `expectedSignerSha256`), and `scripts/verify_apk_upgrade.py` enforces strictly increasing `versionName` and `versionCode` across `version.properties` and paginated GitHub releases (never derive `versionCode` from `github.run_number`).
+- Upstream legacy `.github/workflows/release.yml` has been removed so tags never launch conflicting builds.
+- `.github/workflows/apk-downloads.yml` tracks paginated `.apk`-only release downloads on the `stats` branch (`apk-downloads.json`), while `UpdateCheckerHelper` reads GitHub Releases API JSON directly without fetching `update-metadata.json` when unnecessary.
 
 ## Testing
 - JVM unit tests live in `app/src/test`. Framework: JUnit 5 (Jupiter) via `de.mannodermaus.android-junit5`, MockK for mocks, `kotlinx-coroutines-test` for coroutines.

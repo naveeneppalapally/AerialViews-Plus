@@ -1,0 +1,66 @@
+name: Promote Verified Draft Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Strict X.Y.Z release version matching tested Draft (e.g. 1.5.3)'
+        required: true
+      version_code:
+        description: 'Exact tested versionCode integer'
+        required: true
+      expected_apk_sha256:
+        description: 'Exact 64-char SHA-256 of the tested Draft APK'
+        required: true
+      expected_commit_sha:
+        description: 'Exact 40-char commit SHA recorded by build-candidate'
+        required: true
+      expected_release_id:
+        description: 'Exact numeric GitHub Release ID of the Draft release'
+        required: true
+      expected_asset_id:
+        description: 'Exact numeric GitHub Asset ID of the canonical APK'
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: promote-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote-release:
+    name: Verify Bound Draft & Promote Publicly
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release-production
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify exact Draft binding, checksum, signer, and promote without rebuilding
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_EXPECTED_APK_SHA256: ${{ inputs.expected_apk_sha256 }}
+          INPUT_EXPECTED_COMMIT_SHA: ${{ inputs.expected_commit_sha }}
+          INPUT_EXPECTED_RELEASE_ID: ${{ inputs.expected_release_id }}
+          INPUT_EXPECTED_ASSET_ID: ${{ inputs.expected_asset_id }}
+        run: |
+          python3 scripts/verify_apk_upgrade.py \
+            --promote \
+            --target-version "$INPUT_VERSION" \
+            --expected-version-code "$INPUT_VERSION_CODE" \
+            --expected-apk-sha256 "$INPUT_EXPECTED_APK_SHA256" \
+            --expected-commit-sha "$INPUT_EXPECTED_COMMIT_SHA" \
+            --expected-release-id "$INPUT_EXPECTED_RELEASE_ID" \
+            --expected-asset-id "$INPUT_EXPECTED_ASSET_ID"

@@ -1,41 +1,39 @@
-name: Release Candidate & Publish
+name: Build Signed Candidate Draft
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version number strictly newer than latest published (e.g. 1.5.3)'
+        description: 'Strict X.Y.Z release version newer than latest published (e.g. 1.5.3)'
         required: true
       release_notes:
         description: 'What changed in this release'
         required: true
         default: 'Bug fixes and improvements'
       version_code:
-        description: 'Optional versionCode override (leave empty to auto-increment above latest published)'
+        description: 'Optional versionCode override (leave blank to auto-increment above latest published)'
         required: false
         default: ''
-      publish_release:
-        description: 'Publish publicly after approval (keep false to create a private Draft APK first)'
-        required: false
-        type: boolean
-        default: false
-      promote_only:
-        description: 'Skip building and promote the already-tested Draft release for this version'
+      replace_rejected_draft:
+        description: 'Set true only to delete a rejected Draft release for this version and build a clean replacement'
         required: false
         type: boolean
         default: false
 
+permissions: {}
+
+concurrency:
+  group: release-candidate-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   build-candidate:
     name: Build & Verify Signed Draft APK
-    if: github.ref == 'refs/heads/main' && (inputs.promote_only != true && inputs.promote_only != 'true')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
       contents: write
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
-      version_code: ${{ steps.plan.outputs.version_code }}
 
     steps:
       - name: Restrict to trusted main branch
@@ -60,15 +58,19 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Compute monotonic versionCode and verify baseline
+      - name: Plan monotonic release and check concurrency / draft slots
         id: plan
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_REPLACE_REJECTED: ${{ inputs.replace_rejected_draft }}
         run: |
-          PLAN_JSON=$(python3 scripts/verify_apk_upgrade.py \
-            --target-version "${{ inputs.version }}" \
-            --requested-version-code "${{ inputs.version_code }}" \
-            --compute-next-code)
+          FLAGS=(--target-version "$INPUT_VERSION" --requested-version-code "$INPUT_VERSION_CODE" --compute-next-code --prepare-candidate-slot)
+          if [ "$INPUT_REPLACE_REJECTED" = "true" ]; then
+            FLAGS+=(--replace-rejected-draft)
+          fi
+          PLAN_JSON=$(python3 scripts/verify_apk_upgrade.py "${FLAGS[@]}")
           echo "$PLAN_JSON"
           CLEAN_VERSION=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["target_version"])' "$PLAN_JSON")
           NEXT_CODE=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["next_version_code"])' "$PLAN_JSON")
@@ -117,119 +119,130 @@ jobs:
             --apk "$APK_PATH"
 
       - name: Prepare private Draft assets and checksums
-        id: prep
+        env:
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+          REPO: ${{ github.repository }}
         run: |
-          VERSION="${{ steps.plan.outputs.version }}"
-          VERSION_CODE="${{ steps.plan.outputs.version_code }}"
           APK_NAME="AerialViews-Plus-v${VERSION}.apk"
           mkdir -p dist
           cp app/build/outputs/apk/github/release/*.apk "dist/${APK_NAME}"
           (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           APK_SHA256=$(cut -d' ' -f1 "dist/${APK_NAME}.sha256")
-          jq -n \
-            --arg tagName "v${VERSION}" \
-            --arg versionName "${VERSION}" \
-            --argjson versionCode "${VERSION_CODE}" \
-            --arg apkFileName "${APK_NAME}" \
-            --arg apkSha256 "${APK_SHA256}" \
-            --arg downloadUrl "https://github.com/${{ github.repository }}/releases/download/v${VERSION}/${APK_NAME}" \
-            --arg releaseNotes "${{ inputs.release_notes }}" \
-            --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '{
-              tagName: $tagName,
-              versionName: $versionName,
-              versionCode: $versionCode,
-              apkFileName: $apkFileName,
-              apkSha256: $apkSha256,
-              downloadUrl: $downloadUrl,
-              releaseNotes: $releaseNotes,
-              publishedAt: $publishedAt
-            }' > dist/update-metadata.json
+          python3 - <<'PY'
+          import datetime, json, os
+          ver = os.environ["VERSION"]
+          code = int(os.environ["VERSION_CODE"])
+          apk_name = f"AerialViews-Plus-v{ver}.apk"
+          sha256 = open(f"dist/{apk_name}.sha256", encoding="utf-8").read().strip().split()[0]
+          meta = {
+              "tagName": f"v{ver}",
+              "versionName": ver,
+              "versionCode": code,
+              "apkFileName": apk_name,
+              "apkSha256": sha256,
+              "downloadUrl": f"https://github.com/{os.environ['REPO']}/releases/download/v{ver}/{apk_name}",
+              "releaseNotes": os.environ["INPUT_RELEASE_NOTES"],
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("dist/update-metadata.json", "w", encoding="utf-8") as fh:
+              json.dump(meta, fh, indent=2)
+              fh.write("\n")
+          PY
 
       # Signed candidate APKs are stored ONLY as private Draft Release assets (never workflow artifacts).
-      - name: Create or update private Draft GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.plan.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          name: AerialViews+ v${{ steps.plan.outputs.version }}
-          body: |
-            ## What's changed
-            ${{ inputs.release_notes }}
-
-            ## Installation
-            1. Download `AerialViews-Plus-v${{ steps.plan.outputs.version }}.apk` below
-            2. Enable "Install unknown apps" on your Android TV
-            3. Install via file manager or ADB:
-               `adb install -r AerialViews-Plus-v${{ steps.plan.outputs.version }}.apk`
-
-            ## Notes
-            - Sideload only — not for Google Play Store
-            - If YouTube stops working, check NewPipe Extractor releases
-            - Source code: github.com/naveeneppalapally/AerialViews-Plus
-          files: dist/*
-          draft: true
-          prerelease: false
-          generate_release_notes: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  publish-release:
-    name: Verify Checksum & Promote Draft to Public Release
-    needs: [build-candidate]
-    if: |
-      always() &&
-      (needs.build-candidate.result == 'success' || needs.build-candidate.result == 'skipped') &&
-      github.ref == 'refs/heads/main' &&
-      (inputs.publish_release == true || inputs.publish_release == 'true')
-    runs-on: ubuntu-latest
-    environment: release-production
-    permissions:
-      contents: write
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Download tested Draft release assets without rebuilding
+      - name: Create private Draft GitHub Release and emit binding summary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
-          CLEAN_VERSION="${{ inputs.version }}"
-          CLEAN_VERSION="${CLEAN_VERSION#v}"
-          TAG="v${CLEAN_VERSION}"
-          mkdir -p verify-dist
-          gh release download "$TAG" \
-            --repo "${{ github.repository }}" \
-            --pattern "AerialViews-Plus-${TAG}.apk" \
-            --pattern "AerialViews-Plus-${TAG}.apk.sha256" \
-            --pattern "update-metadata.json" \
-            --dir verify-dist
+          python3 - <<'PY'
+          import json, os, urllib.request
 
-      - name: Verify exact Draft APK checksum, signer, and monotonic version before publishing
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          CLEAN_VERSION="${{ inputs.version }}"
-          CLEAN_VERSION="${CLEAN_VERSION#v}"
-          TAG="v${CLEAN_VERSION}"
-          python3 scripts/verify_apk_upgrade.py \
-            --target-version "$CLEAN_VERSION" \
-            --apk "verify-dist/AerialViews-Plus-${TAG}.apk" \
-            --sha256-file "verify-dist/AerialViews-Plus-${TAG}.apk.sha256" \
-            --metadata-json "verify-dist/update-metadata.json"
+          repo = os.environ["REPO"]
+          token = os.environ["GH_TOKEN"]
+          ver = os.environ["VERSION"]
+          code = int(os.environ["VERSION_CODE"])
+          commit_sha = os.environ["COMMIT_SHA"]
+          notes = os.environ["INPUT_RELEASE_NOTES"]
+          tag = f"v{ver}"
+          apk_name = f"AerialViews-Plus-{tag}.apk"
 
-      - name: Publish verified Draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          CLEAN_VERSION="${{ inputs.version }}"
-          CLEAN_VERSION="${CLEAN_VERSION#v}"
-          gh release edit "v${CLEAN_VERSION}" \
-            --repo "${{ github.repository }}" \
-            --draft=false
+          body = (
+              f"## What's changed\n{notes}\n\n"
+              "## Installation\n"
+              f"1. Download `{apk_name}` below\n"
+              '2. Enable "Install unknown apps" on your Android TV\n'
+              "3. Install via file manager or ADB:\n"
+              f"   `adb install -r {apk_name}`\n\n"
+              "## Notes\n"
+              "- Sideload only — not for Google Play Store\n"
+              "- If YouTube stops working, check NewPipe Extractor releases\n"
+              "- Source code: github.com/naveeneppalapally/AerialViews-Plus\n\n"
+              f"**Full source:** https://github.com/{repo}\n"
+          )
+
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases",
+              data=json.dumps({
+                  "tag_name": tag,
+                  "target_commitish": commit_sha,
+                  "name": f"AerialViews+ {tag}",
+                  "body": body,
+                  "draft": True,
+                  "prerelease": False,
+              }).encode("utf-8"),
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {token}",
+                  "Content-Type": "application/json",
+                  "User-Agent": "AerialViewsPlus-DraftRelease",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              rel = json.load(resp)
+
+          release_id = rel["id"]
+          upload_base = rel["upload_url"].split("{", 1)[0]
+
+          asset_ids = {}
+          for filename in (apk_name, f"{apk_name}.sha256", "update-metadata.json"):
+              ctype = "application/vnd.android.package-archive" if filename.endswith(".apk") else "application/json" if filename.endswith(".json") else "text/plain"
+              raw = open(f"dist/{filename}", "rb").read()
+              up_req = urllib.request.Request(
+                  f"{upload_base}?name={filename}",
+                  data=raw,
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": ctype,
+                      "User-Agent": "AerialViewsPlus-DraftRelease",
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(up_req, timeout=120) as up_resp:
+                  asset_obj = json.load(up_resp)
+              asset_ids[filename] = asset_obj["id"]
+
+          apk_sha256 = open(f"dist/{apk_name}.sha256", encoding="utf-8").read().strip().split()[0]
+          summary = (
+              f"### Draft Candidate Ready for TV Testing ({tag})\n\n"
+              "Download the Draft APK from **GitHub Releases -> Drafts** and test in-place upgrade over v1.5.2.\n"
+              "When ready to publish via **Promote Verified Draft Release**, pass these exact bound inputs:\n\n"
+              f"- `version`: `{ver}`\n"
+              f"- `version_code`: `{code}`\n"
+              f"- `expected_apk_sha256`: `{apk_sha256}`\n"
+              f"- `expected_commit_sha`: `{commit_sha}`\n"
+              f"- `expected_release_id`: `{release_id}`\n"
+              f"- `expected_asset_id`: `{asset_ids[apk_name]}`\n"
+          )
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(summary)
+          PY

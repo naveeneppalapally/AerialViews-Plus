@@ -124,6 +124,7 @@ class RemoteCatalogUpdater internal constructor(
         val targetDir = File(filesDir, CATALOG_DIR_NAME)
         val stagedDir = File(filesDir, STAGING_DIR_NAME)
         val backupDir = File(filesDir, BACKUP_DIR_NAME)
+        recoverInterruptedBackup(filesDir)
 
         val localValidManifest = readValidLocalManifest(targetDir)
         val bundledValidManifest =
@@ -544,6 +545,41 @@ class RemoteCatalogUpdater internal constructor(
                 .readTimeout(30, TimeUnit.SECONDS)
                 .callTimeout(45, TimeUnit.SECONDS)
                 .build()
+        }
+
+        /**
+         * Recovers if the process crashed between moving `youtube_catalog` to `youtube_catalog.backup`
+         * and moving `youtube_catalog.staged` into `youtube_catalog`.
+         */
+        internal fun recoverInterruptedBackup(filesDir: File) {
+            synchronized(CATALOG_FILE_LOCK) {
+                val targetDir = File(filesDir, CATALOG_DIR_NAME)
+                val stagedDir = File(filesDir, STAGING_DIR_NAME)
+                val backupDir = File(filesDir, BACKUP_DIR_NAME)
+
+                if (stagedDir.exists()) {
+                    stagedDir.deleteRecursively()
+                }
+                if (!backupDir.exists()) {
+                    return
+                }
+                if (targetDir.exists()) {
+                    backupDir.deleteRecursively()
+                    return
+                }
+                val backupValid =
+                    runCatching {
+                        val manifestBytes = File(backupDir, "current.json").readBytes()
+                        YouTubeCatalog.readGeneration(manifestBytes) { path -> File(backupDir, path).readBytes() }
+                    }.isSuccess
+                if (backupValid) {
+                    if (!backupDir.renameTo(targetDir)) {
+                        Timber.tag(TAG).w("Failed to restore interrupted catalog backup")
+                    }
+                } else {
+                    backupDir.deleteRecursively()
+                }
+            }
         }
 
         fun get(context: Context): RemoteCatalogUpdater {

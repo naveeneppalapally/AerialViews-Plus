@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
 @DisplayName("Update Checker Helper Tests")
 internal class UpdateCheckerHelperTest {
@@ -38,8 +39,8 @@ internal class UpdateCheckerHelperTest {
     }
 
     @Test
-    @DisplayName("API check uses GitHub release JSON directly without fetching update-metadata.json")
-    fun testApiCheckSkipsMetadataDownload() =
+    @DisplayName("API check picks exact canonical APK without fetching update-metadata.json")
+    fun testApiCheckSkipsMetadataDownloadAndSelectsCanonicalApk() =
         runTest {
             val requestedUrls = mutableListOf<String>()
             val apiJson =
@@ -48,6 +49,10 @@ internal class UpdateCheckerHelperTest {
                   "tag_name": "v1.5.3",
                   "body": "## What's changed\nFixed YouTube playback",
                   "assets": [
+                    {
+                      "name": "other-debug.apk",
+                      "browser_download_url": "https://github.com/naveeneppalapally/AerialViews-Plus/releases/download/v1.5.3/other-debug.apk"
+                    },
                     {
                       "name": "update-metadata.json",
                       "browser_download_url": "https://example.invalid/update-metadata.json"
@@ -80,6 +85,56 @@ internal class UpdateCheckerHelperTest {
         }
 
     @Test
+    @DisplayName("Network exception and malformed JSON on API fall back cleanly to redirect path")
+    fun testApiExceptionAndMalformedJsonFallBackToRedirect() =
+        runTest {
+            val exceptionResult =
+                UpdateCheckerHelper.checkForUpdateInternal(
+                    currentVersion = "1.5.2",
+                    httpGet = { url, _, followRedirects ->
+                        when {
+                            url.contains("/releases/latest") && !followRedirects -> {
+                                UpdateCheckerHelper.HttpFetchResult(
+                                    code = 302,
+                                    location = "https://github.com/naveeneppalapally/AerialViews-Plus/releases/tag/v1.5.3",
+                                )
+                            }
+
+                            url.endsWith("update-metadata.json") -> {
+                                UpdateCheckerHelper.HttpFetchResult(code = 404)
+                            }
+
+                            else -> {
+                                throw IOException("Transient network timeout")
+                            }
+                        }
+                    },
+                )
+            assertTrue(exceptionResult is UpdateCheckResult.Available)
+            assertEquals("v1.5.3", (exceptionResult as UpdateCheckResult.Available).updateInfo.tagName)
+
+            val malformedResult =
+                UpdateCheckerHelper.checkForUpdateInternal(
+                    currentVersion = "1.5.2",
+                    httpGet = { url, _, followRedirects ->
+                        when {
+                            url.contains("/releases/latest") && !followRedirects -> {
+                                UpdateCheckerHelper.HttpFetchResult(
+                                    code = 302,
+                                    location = "https://github.com/naveeneppalapally/AerialViews-Plus/releases/tag/v1.5.2",
+                                )
+                            }
+
+                            else -> {
+                                UpdateCheckerHelper.HttpFetchResult(code = 200, body = "{not valid json")
+                            }
+                        }
+                    },
+                )
+            assertEquals(UpdateCheckResult.UpToDate, malformedResult)
+        }
+
+    @Test
     @DisplayName("Redirect fallback skips update-metadata.json when already up to date")
     fun testRedirectFallbackSkipsMetadataWhenUpToDate() =
         runTest {
@@ -109,15 +164,21 @@ internal class UpdateCheckerHelperTest {
         }
 
     @Test
-    @DisplayName("Redirect fallback still uses update-metadata.json or APK naming fallback when newer release exists")
-    fun testRedirectFallbackPreservesUpgradeBehavior() =
+    @DisplayName("Tampered or malformed update-metadata.json is rejected and falls back to canonical APK URL")
+    fun testRedirectFallbackRejectsMismatchedMetadata() =
         runTest {
-            val requestedUrls = mutableListOf<String>()
+            val tamperedMetadata =
+                """
+                {
+                  "tagName": "v1.5.3",
+                  "downloadUrl": "https://evil.example.com/fake.apk",
+                  "releaseNotes": "Spoofed"
+                }
+                """.trimIndent()
             val result =
                 UpdateCheckerHelper.checkForUpdateInternal(
                     currentVersion = "1.5.2",
                     httpGet = { url, _, followRedirects ->
-                        requestedUrls.add(url)
                         when {
                             url.contains("/releases/latest") && !followRedirects -> {
                                 UpdateCheckerHelper.HttpFetchResult(
@@ -127,7 +188,7 @@ internal class UpdateCheckerHelperTest {
                             }
 
                             url.endsWith("update-metadata.json") -> {
-                                UpdateCheckerHelper.HttpFetchResult(code = 404)
+                                UpdateCheckerHelper.HttpFetchResult(code = 200, body = tamperedMetadata)
                             }
 
                             else -> {
@@ -143,7 +204,6 @@ internal class UpdateCheckerHelperTest {
                 "https://github.com/naveeneppalapally/AerialViews-Plus/releases/download/v1.5.3/AerialViews-Plus-v1.5.3.apk",
                 info.downloadUrl,
             )
-            assertEquals(3, requestedUrls.size)
-            assertTrue(requestedUrls.last().endsWith("/v1.5.3/update-metadata.json"))
+            assertEquals("", info.releaseNotes)
         }
 }

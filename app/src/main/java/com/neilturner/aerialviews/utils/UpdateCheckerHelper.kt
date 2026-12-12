@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Environment
 import com.neilturner.aerialviews.BuildConfig
 import com.neilturner.aerialviews.models.prefs.UpdatePrefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -85,20 +86,28 @@ object UpdateCheckerHelper {
                 } else {
                     UpdateCheckResult.UpToDate
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "UpdateChecker: check failed")
                 UpdateCheckResult.Failed
             }
         }
 
-    internal fun parseLatestApiResponse(body: String): UpdateInfo? {
+    internal fun parseLatestApiResponse(
+        body: String,
+        apkUrlBuilder: (String) -> String = ::buildApkDownloadUrl,
+    ): UpdateInfo? {
         val json = Json.parseToJsonElement(body).jsonObject
         val tag =
             json["tag_name"]
                 ?.takeUnless { it is JsonNull }
                 ?.jsonPrimitive
+                ?.takeIf { it.isString }
                 ?.content
                 ?.takeIf { it.isNotBlank() } ?: return null
+        val expectedAssetName = canonicalApkFileName(tag)
+        val expectedUrl = apkUrlBuilder(tag)
         val apkUrl =
             json["assets"]
                 ?.takeUnless { it is JsonNull }
@@ -108,17 +117,19 @@ object UpdateCheckerHelper {
                     asset["name"]
                         ?.takeUnless { it is JsonNull }
                         ?.jsonPrimitive
-                        ?.content
-                        ?.endsWith(".apk") == true
+                        ?.takeIf { it.isString }
+                        ?.content == expectedAssetName
                 }?.get("browser_download_url")
                 ?.takeUnless { it is JsonNull }
                 ?.jsonPrimitive
+                ?.takeIf { it.isString }
                 ?.content
-                ?.takeIf { it.isNotBlank() } ?: return null
+                ?.takeIf { it == expectedUrl } ?: return null
         val releaseBody =
             json["body"]
                 ?.takeUnless { it is JsonNull }
                 ?.jsonPrimitive
+                ?.takeIf { it.isString }
                 ?.content
                 .orEmpty()
         return UpdateInfo(
@@ -132,30 +143,41 @@ object UpdateCheckerHelper {
         body: String,
         fallbackTag: String,
         apkUrlBuilder: (String) -> String = ::buildApkDownloadUrl,
-    ): UpdateInfo {
+    ): UpdateInfo? {
         val json = Json.parseToJsonElement(body).jsonObject
-        val metadataTag =
+        val rawTag =
             json["tagName"]
                 ?.takeUnless { it is JsonNull }
                 ?.jsonPrimitive
+                ?.takeIf { it.isString }
                 ?.content
-                ?.takeIf { it.isNotBlank() } ?: fallbackTag
-        val downloadUrl =
+                ?.takeIf { it.isNotBlank() }
+        if (rawTag != null && rawTag != fallbackTag) {
+            Timber.w("UpdateChecker: metadata tag mismatch $rawTag != $fallbackTag")
+            return null
+        }
+        val expectedUrl = apkUrlBuilder(fallbackTag)
+        val rawUrl =
             json["downloadUrl"]
                 ?.takeUnless { it is JsonNull }
                 ?.jsonPrimitive
+                ?.takeIf { it.isString }
                 ?.content
                 ?.takeIf { it.isNotBlank() }
-                ?: apkUrlBuilder(metadataTag)
+        if (rawUrl != null && rawUrl != expectedUrl) {
+            Timber.w("UpdateChecker: metadata downloadUrl mismatch $rawUrl != $expectedUrl")
+            return null
+        }
         val notes =
             json["releaseNotes"]
                 ?.takeUnless { it is JsonNull }
                 ?.jsonPrimitive
+                ?.takeIf { it.isString }
                 ?.content
                 .orEmpty()
         return UpdateInfo(
-            tagName = metadataTag,
-            downloadUrl = downloadUrl,
+            tagName = fallbackTag,
+            downloadUrl = expectedUrl,
             releaseNotes = normaliseReleaseNotes(notes),
         )
     }
@@ -194,7 +216,7 @@ object UpdateCheckerHelper {
         apkUrlBuilder: (String) -> String,
         httpGet: (url: String, headers: Map<String, String>, followRedirects: Boolean) -> HttpFetchResult,
     ): UpdateInfo? =
-        fetchLatestReleaseInfoFromApi(currentVersion, apiUrl, httpGet)
+        fetchLatestReleaseInfoFromApi(currentVersion, apiUrl, apkUrlBuilder, httpGet)
             ?: fetchLatestReleaseInfoFromRedirect(
                 currentVersion = currentVersion,
                 latestRedirectUrl = latestRedirectUrl,
@@ -206,24 +228,32 @@ object UpdateCheckerHelper {
     private fun fetchLatestReleaseInfoFromApi(
         currentVersion: String,
         apiUrl: String,
+        apkUrlBuilder: (String) -> String,
         httpGet: (url: String, headers: Map<String, String>, followRedirects: Boolean) -> HttpFetchResult,
-    ): UpdateInfo? {
-        val response =
-            httpGet(
-                apiUrl,
-                mapOf(
-                    "Accept" to "application/vnd.github+json",
-                    "X-GitHub-Api-Version" to "2022-11-28",
-                    "User-Agent" to "AerialViewsPlus/$currentVersion",
-                ),
-                true,
-            )
-        if (response.code != 200) {
-            Timber.w("UpdateChecker: API HTTP ${response.code}")
-            return null
+    ): UpdateInfo? =
+        try {
+            val response =
+                httpGet(
+                    apiUrl,
+                    mapOf(
+                        "Accept" to "application/vnd.github+json",
+                        "X-GitHub-Api-Version" to "2022-11-28",
+                        "User-Agent" to "AerialViewsPlus/$currentVersion",
+                    ),
+                    true,
+                )
+            if (response.code != 200) {
+                Timber.w("UpdateChecker: API HTTP ${response.code}")
+                null
+            } else {
+                parseLatestApiResponse(response.body, apkUrlBuilder)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "UpdateChecker: API check failed; falling back to redirect")
+            null
         }
-        return parseLatestApiResponse(response.body)
-    }
 
     private fun fetchLatestReleaseInfoFromRedirect(
         currentVersion: String,
@@ -231,31 +261,41 @@ object UpdateCheckerHelper {
         metadataUrlBuilder: (String) -> String,
         apkUrlBuilder: (String) -> String,
         httpGet: (url: String, headers: Map<String, String>, followRedirects: Boolean) -> HttpFetchResult,
-    ): UpdateInfo? {
-        val response =
-            httpGet(
-                latestRedirectUrl,
-                mapOf("User-Agent" to "AerialViewsPlus/$currentVersion"),
-                false,
-            )
-        val location = response.location
-        if (location.isNullOrBlank()) {
-            Timber.w("UpdateChecker: latest redirect missing Location header (HTTP ${response.code})")
-            return null
+    ): UpdateInfo? =
+        try {
+            val response =
+                httpGet(
+                    latestRedirectUrl,
+                    mapOf("User-Agent" to "AerialViewsPlus/$currentVersion"),
+                    false,
+                )
+            val location = response.location
+            if (location.isNullOrBlank()) {
+                Timber.w("UpdateChecker: latest redirect missing Location header (HTTP ${response.code})")
+                null
+            } else {
+                val tag = location.substringAfterLast('/').takeIf { it.startsWith("v") }
+                when {
+                    tag == null -> {
+                        null
+                    }
+
+                    !isNewerVersion(tag, currentVersion) -> {
+                        UpdateInfo(tagName = tag, downloadUrl = apkUrlBuilder(tag))
+                    }
+
+                    else -> {
+                        fetchReleaseMetadata(tag, currentVersion, metadataUrlBuilder, apkUrlBuilder, httpGet)
+                            ?: UpdateInfo(tagName = tag, downloadUrl = apkUrlBuilder(tag))
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "UpdateChecker: redirect fallback failed")
+            null
         }
-        val tag = location.substringAfterLast('/').takeIf { it.startsWith("v") } ?: return null
-        if (!isNewerVersion(tag, currentVersion)) {
-            return UpdateInfo(
-                tagName = tag,
-                downloadUrl = apkUrlBuilder(tag),
-            )
-        }
-        return fetchReleaseMetadata(tag, currentVersion, metadataUrlBuilder, apkUrlBuilder, httpGet)
-            ?: UpdateInfo(
-                tagName = tag,
-                downloadUrl = apkUrlBuilder(tag),
-            )
-    }
 
     private fun fetchReleaseMetadata(
         tag: String,
@@ -263,26 +303,35 @@ object UpdateCheckerHelper {
         metadataUrlBuilder: (String) -> String,
         apkUrlBuilder: (String) -> String,
         httpGet: (url: String, headers: Map<String, String>, followRedirects: Boolean) -> HttpFetchResult,
-    ): UpdateInfo? {
-        val response =
-            httpGet(
-                metadataUrlBuilder(tag),
-                mapOf(
-                    "Accept" to "application/json",
-                    "User-Agent" to "AerialViewsPlus/$currentVersion",
-                ),
-                true,
-            )
-        if (response.code != 200) {
-            Timber.w("UpdateChecker: metadata HTTP ${response.code} for $tag")
-            return null
+    ): UpdateInfo? =
+        try {
+            val response =
+                httpGet(
+                    metadataUrlBuilder(tag),
+                    mapOf(
+                        "Accept" to "application/json",
+                        "User-Agent" to "AerialViewsPlus/$currentVersion",
+                    ),
+                    true,
+                )
+            if (response.code != 200) {
+                Timber.w("UpdateChecker: metadata HTTP ${response.code} for $tag")
+                null
+            } else {
+                parseReleaseMetadataJson(response.body, tag, apkUrlBuilder)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "UpdateChecker: metadata parse/fetch failed for $tag; using canonical fallback")
+            null
         }
-        return parseReleaseMetadataJson(response.body, tag, apkUrlBuilder)
-    }
+
+    private fun canonicalApkFileName(tag: String): String = "AerialViews-Plus-$tag.apk"
 
     private fun buildMetadataUrl(tag: String): String = "$GITHUB_DOWNLOAD_URL/$tag/$UPDATE_METADATA_FILE"
 
-    private fun buildApkDownloadUrl(tag: String): String = "$GITHUB_DOWNLOAD_URL/$tag/AerialViews-Plus-$tag.apk"
+    private fun buildApkDownloadUrl(tag: String): String = "$GITHUB_DOWNLOAD_URL/$tag/${canonicalApkFileName(tag)}"
 
     private fun normaliseReleaseNotes(releaseNotes: String): String =
         releaseNotes
