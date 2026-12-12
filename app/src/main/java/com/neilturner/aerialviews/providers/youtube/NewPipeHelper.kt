@@ -12,16 +12,13 @@ import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import com.neilturner.aerialviews.youtube.core.YouTubeOkHttpDownloader
+import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
+import com.neilturner.aerialviews.youtube.core.YouTubeStreamSelectionCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request.Builder
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
-import org.schabi.newpipe.extractor.downloader.Downloader
-import org.schabi.newpipe.extractor.downloader.Request
-import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
@@ -34,16 +31,9 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 import timber.log.Timber
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 object NewPipeHelper {
     private const val TAG = "NewPipeHelper"
-
-    // Matches NewPipeExtractor v0.27.x Firefox ESR default client header.
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
-    private const val REFERER = "https://www.youtube.com/"
-    private const val ORIGIN = "https://www.youtube.com"
 
     data class PlaybackStreams(
         val videoUrl: String,
@@ -54,16 +44,7 @@ object NewPipeHelper {
     @Volatile
     private var initialized = false
 
-    private val httpClient by lazy {
-        OkHttpClient
-            .Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .build()
-    }
+    private val httpClient: OkHttpClient by lazy { YouTubeOkHttpDownloader.defaultHttpClient() }
 
     fun init() {
         if (initialized) {
@@ -75,7 +56,7 @@ object NewPipeHelper {
                 return
             }
 
-            NewPipe.init(OkHttpDownloader(httpClient))
+            NewPipe.init(YouTubeOkHttpDownloader(httpClient))
             initialized = true
         }
     }
@@ -761,29 +742,13 @@ object NewPipeHelper {
             },
         )
 
-    internal fun selectBestAudioStreamForTest(audioStreams: List<AudioStream>): AudioStream? = selectBestAudioStream(audioStreams)
+    internal fun selectBestAudioStreamForTest(audioStreams: List<AudioStream>): AudioStream? =
+        YouTubeStreamSelectionCore.selectBestAudioStream(audioStreams)
 
     private fun selectBestAudioStream(audioStreams: List<AudioStream>): AudioStream? =
-        audioStreams
-            .filter { stream -> stream.isUrl() && stream.getContent().isNotBlank() }
-            .sortedWith(audioStreamComparator())
-            .firstOrNull()
+        YouTubeStreamSelectionCore.selectBestAudioStream(audioStreams)
 
-    private fun audioStreamComparator(): Comparator<AudioStream> =
-        compareBy<AudioStream> { audioCodecPriorityIndex(it) }
-            .thenByDescending(::audioBitrate)
-
-    private fun audioCodecPriorityIndex(stream: AudioStream): Int {
-        val codec = stream.getCodec().orEmpty().lowercase(Locale.US)
-        return when {
-            codec.contains("mp4a") || codec.contains("aac") -> 0
-            codec.contains("opus") -> 1
-            codec.contains("vorbis") -> 2
-            else -> 3
-        }
-    }
-
-    private fun audioBitrate(stream: AudioStream): Int = maxOf(stream.getBitrate(), stream.getAverageBitrate())
+    private fun audioBitrate(stream: AudioStream): Int = YouTubeStreamSelectionCore.audioBitrate(stream)
 
     private fun pickBestFromSupportTiers(
         candidates: List<VideoStream>,
@@ -1165,18 +1130,10 @@ object NewPipeHelper {
     }
 
     internal fun hasPreferredAspectRatioForTest(resolution: String): Boolean =
-        streamSizeFromResolution(resolution)?.let { (width, height) ->
-            hasPreferredAspectRatio(width, height)
-        } ?: true
+        YouTubeStreamSelectionCore.hasPreferredAspectRatio(resolution)
 
-    private fun hasPreferredAspectRatioCandidate(streams: List<VideoStream>): Boolean {
-        val knownSizes = streams.mapNotNull(::actualStreamSize)
-        if (knownSizes.isEmpty()) {
-            return true
-        }
-
-        return knownSizes.any { (width, height) -> hasPreferredAspectRatio(width, height) }
-    }
+    private fun hasPreferredAspectRatioCandidate(streams: List<VideoStream>): Boolean =
+        YouTubeStreamSelectionCore.hasPreferredAspectRatioCandidate(streams)
 
     private fun hasPreferredAspectRatio(stream: VideoStream): Boolean =
         actualStreamSize(stream)?.let { (width, height) ->
@@ -1317,20 +1274,7 @@ object NewPipeHelper {
         }
     }
 
-    private val AV1_HDR_BIT_DEPTH_REGEX = Regex("^av01\\.\\d+\\.\\d+[mh]\\.1[02](?:\\.|$)")
-
-    internal fun isHdrCodec(codec: String?): Boolean {
-        val normalized = codec.orEmpty().trim().lowercase(Locale.US)
-        if (normalized.isBlank()) return false
-        return normalized.contains("vp09.02") ||
-            normalized.contains("vp09.03") ||
-            normalized.contains("vp9.2") ||
-            normalized.contains("hev1.2.") ||
-            normalized.contains("hvc1.2.") ||
-            normalized.contains("dvhe") ||
-            normalized.contains("dvh1") ||
-            AV1_HDR_BIT_DEPTH_REGEX.containsMatchIn(normalized)
-    }
+    internal fun isHdrCodec(codec: String?): Boolean = YouTubeStreamSelectionCore.isHdrCodec(codec)
 
     private fun isHdrStream(stream: VideoStream): Boolean = stream.getItag() in HDR_ITAGS || isHdrCodec(stream.getCodec())
 
@@ -1433,84 +1377,6 @@ object NewPipeHelper {
             else -> minimumAllowedHeight(targetHeight)
         }
 
-    private class OkHttpDownloader(
-        private val client: OkHttpClient,
-    ) : Downloader() {
-        override fun execute(request: Request): Response {
-            val okHttpRequest = buildOkHttpRequest(request)
-
-            client.newCall(okHttpRequest).execute().use { response ->
-                if (response.code == 429) {
-                    throw ReCaptchaException("YouTube rate-limited request (HTTP 429)", request.url())
-                }
-                return Response(
-                    response.code,
-                    response.message,
-                    response.headers.toMultimap(),
-                    if (request.httpMethod() == "HEAD") "" else readCappedBody(response),
-                    response.request.url.toString(),
-                )
-            }
-        }
-
-        private fun readCappedBody(response: okhttp3.Response): String {
-            val body = response.body
-            val declaredLength = body.contentLength()
-            if (declaredLength > MAX_DOWNLOAD_BYTES) {
-                throw IOException("NewPipe response too large ($declaredLength bytes): ${response.request.url}")
-            }
-            body.source().use { source ->
-                source.request(MAX_DOWNLOAD_BYTES + 1)
-                val buffered = source.buffer
-                if (buffered.size > MAX_DOWNLOAD_BYTES) {
-                    throw IOException("NewPipe response exceeded ${MAX_DOWNLOAD_BYTES} bytes: ${response.request.url}")
-                }
-                return buffered.readUtf8()
-            }
-        }
-
-        private fun buildOkHttpRequest(request: Request) =
-            requestBuilder(request).let { requestBuilder ->
-                when (request.httpMethod()) {
-                    "POST" -> {
-                        val mediaType = request.getHeader("Content-Type")?.toMediaTypeOrNull()
-                        val body = (request.dataToSend() ?: ByteArray(0)).toRequestBody(mediaType)
-                        requestBuilder.post(body).build()
-                    }
-
-                    "HEAD" -> {
-                        requestBuilder.head().build()
-                    }
-
-                    else -> {
-                        requestBuilder.get().build()
-                    }
-                }
-            }
-
-        private fun requestBuilder(request: Request): Builder =
-            Builder()
-                .url(request.url())
-                .header("User-Agent", USER_AGENT)
-                .header("Referer", REFERER)
-                .header("Origin", ORIGIN)
-                .also { requestBuilder ->
-                    request.headers().forEach { (name, values) ->
-                        if (name.isBlank()) {
-                            return@forEach
-                        }
-
-                        requestBuilder.removeHeader(name)
-                        values.forEach { value ->
-                            requestBuilder.addHeader(name, value)
-                        }
-                    }
-                }
-
-        private fun Request.getHeader(name: String): String? = headers()[name]?.firstOrNull()
-    }
-
-    private const val MAX_DOWNLOAD_BYTES = 8L * 1024L * 1024L // YouTube pages/manifests are KBs; refuse absurd bodies before OOM
     private val DEVICE_FINGERPRINT =
         listOf(
             Build.HARDWARE,
@@ -1564,33 +1430,9 @@ object NewPipeHelper {
     private val decoderSupportCache = mutableMapOf<DecoderSupportKey, DecoderSupport>()
     private val decoderAvailabilityCache = mutableMapOf<String, DecoderSupport>()
 
-    private fun extractVideoId(videoPageUrl: String): String? {
-        QUERY_VIDEO_ID_REGEX
-            .find(videoPageUrl)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
+    private fun extractVideoId(videoPageUrl: String): String? = YouTubeRequestConfig.extractVideoId(videoPageUrl)
 
-        val trimmedPath =
-            videoPageUrl
-                .substringAfter("://", videoPageUrl)
-                .substringAfter('/', "")
-                .substringBefore('?')
-                .substringBefore('#')
-                .substringAfterLast('/')
-
-        // A bare endpoint path (".../watch" with no ?v=) is not a video ID;
-        // without this guard every malformed URL collapsed to cache key "watch".
-        return trimmedPath.takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in NON_VIDEO_ID_PATH_SEGMENTS }
-    }
-
-    fun playbackRequestHeaders(): Map<String, String> =
-        mapOf(
-            "User-Agent" to USER_AGENT,
-            "Referer" to REFERER,
-            "Origin" to ORIGIN,
-        )
+    fun playbackRequestHeaders(): Map<String, String> = YouTubeRequestConfig.playbackRequestHeaders()
 
     private data class DecoderSupportKey(
         val mimeType: String,
@@ -1612,17 +1454,4 @@ object NewPipeHelper {
         UNSUPPORTED,
         UNKNOWN,
     }
-
-    private val QUERY_VIDEO_ID_REGEX = Regex("[?&]v=([^&#]+)")
-    private val NON_VIDEO_ID_PATH_SEGMENTS =
-        setOf(
-            "watch",
-            "results",
-            "playlist",
-            "channel",
-            "feed",
-            "hashtag",
-            "shorts",
-            "live",
-        )
 }
