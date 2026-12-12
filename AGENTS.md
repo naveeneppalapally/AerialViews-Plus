@@ -1,11 +1,12 @@
-# Aerial Views — AGENTS.md
+# AerialViews+ — AGENTS.md
 
-Instructions for AI coding agents working on the Aerial Views project.
+Instructions for AI coding agents working on the **AerialViews-Plus** fork (`naveeneppalapally/AerialViews-Plus`, forked from `theothernt/AerialViews`).
 
 ## Project at a glance
-- Android screensaver app for TV / Google TV / phones (Nvidia Shield, Fire TV, Google TV Streamer) primarily, but also Android phones.
-- Stack: Kotlin 2.4+, Android Gradle Plugin 9+, JDK 21+, Kotlin Coroutines + Flow, kotlinx.serialization, Room 3 (KSP), Coil 3, ExoPlayer/Media3, Ktor server (bundled message API, default port 8081, user-configurable), Kotpref, Firebase (Crashlytics/Perf/Analytics).
-- Root package: `com.neilturner.aerialviews`. Always build with the Gradle wrapper `./gradlew`.
+- Android screensaver and Projectivy Launcher wallpaper app for TV / Google TV / phones (Nvidia Shield, Fire TV, Google TV Streamer, Android TVs/phones).
+- Adds a curated YouTube source powered by on-device `NewPipeExtractor` resolution (`libs.versions.toml`), trimmed/audited segment bounds (`app/src/main/assets/youtube_catalog/`), OTA catalog syncing (`RemoteCatalogUpdater`), in-app GitHub release checks (`UpdateCheckerHelper`), and Projectivy mixed-ratio playlist pacing.
+- Stack: Kotlin 2.4+, Android Gradle Plugin 9+, JDK 21+, Kotlin Coroutines + Flow, kotlinx.serialization, Room 3 (KSP), Coil 3, ExoPlayer/Media3, NewPipeExtractor, Ktor server (bundled message API, default port 8081), Kotpref, Firebase (Crashlytics/Perf/Analytics).
+- Application ID: `com.naveen.aerialviewsplus` (code package namespace remains `com.neilturner.aerialviews`). Always build with the Gradle wrapper `./gradlew`.
 
 ## Modules
 - `:app` — main application.
@@ -30,15 +31,27 @@ Instructions for AI coding agents working on the Aerial Views project.
 
 ## Verify a code change
 ```sh
-./gradlew :app:testBetaDebugUnitTest :app:spotlessCheck :app:assembleBetaDebug
+python3 -m unittest discover -s scripts/tests -v
+python3 scripts/validate_catalog.py
+./gradlew :app:spotlessApply :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:spotlessCheck :app:assembleBetaDebug
 ```
-Run unit tests first — they fail fast on compile errors. Release builds are signed from `signing/release.properties` and `signing/legacy.properties` (plus `signing/signing.keystore`), resolved from the repo root and gitignored; if those files are absent the APK/AAB is unsigned, so rely on CI for signed release packaging.
+Run Python script tests, catalog compatibility checks, and JVM unit tests before pushing.
+
+## Releases & version monotonicity
+- Distributed GitHub releases use the `github` flavor (`AerialViews-Plus-v<version>.apk`) built by `.github/workflows/build.yml` (`workflow_dispatch`, restricted to `refs/heads/main`).
+- `version.properties` holds the monotonic release floor (`lastPublishedVersionName`, `lastPublishedVersionCode`, `expectedSignerSha256`), and `scripts/verify_apk_upgrade.py` enforces strictly increasing `versionName` and `versionCode` against both `version.properties` and live GitHub releases (never derive `versionCode` from `github.run_number`).
+- Signing and publishing are separated in `.github/workflows/build.yml`:
+  - `build-candidate` (`environment: release-signing`) builds and signs a private **Draft** GitHub Release (`publish_release` defaults to `false`; signed APKs are never uploaded as public workflow artifacts).
+  - `publish-release` (`environment: release-production`) downloads the tested Draft APK, re-verifies its `.sha256` checksum, `apksigner` SHA-256 fingerprint, `applicationId`, and monotonic version without rebuilding, then flips `draft=false`.
+- Upstream `.github/workflows/release.yml` has its automatic `v*` tag trigger disabled so tags never launch conflicting builds.
+- `.github/workflows/apk-downloads.yml` tracks `.apk`-only release downloads on the `stats` branch (`apk-downloads.json`), while `UpdateCheckerHelper` reads GitHub Releases API JSON directly without fetching `update-metadata.json` when unnecessary.
 
 ## Testing
 - JVM unit tests live in `app/src/test`. Framework: JUnit 5 (Jupiter) via `de.mannodermaus.android-junit5`, MockK for mocks, `kotlinx-coroutines-test` for coroutines.
-- Task naming follows `<Flavor><BuildType>` (same pattern as CI's `testGithubReleaseUnitTest`): `testBetaDebugUnitTest`, `testBetaReleaseUnitTest`.
-- CI (`.github/workflows/ci.yml`) only runs on `workflow_dispatch`, so tests do **not** run automatically on PRs — run them locally before pushing.
-- No instrumentation tests currently (`app/src/androidTest` is empty).
+- Task naming follows `<Flavor><BuildType>` (`testBetaDebugUnitTest`, `testGithubReleaseUnitTest`).
+- CI (`.github/workflows/ci.yml`) runs automatically on `push` to `main`, `pull_request` to `main`, and `workflow_dispatch`: Python tests (`scripts/tests`), catalog compatibility validation (`scripts/validate_catalog.py`), `:app:spotlessCheck`, `:app:testBetaDebugUnitTest`, `:app:testGithubReleaseUnitTest`, and unsigned/debug `:app:assembleBetaDebug`.
+- Instrumentation tests live in `app/src/androidTest` (18 Kotlin test files covering screensaver playback, YouTube segment bounds, Projectivy `WallpaperProviderService`, reboot persistence, migration guards, quality, and catalog fixtures). `.github/workflows/tv-smoke.yml` runs `ScreensaverYouTubeBehaviorTest` on a KVM-accelerated API 34 Android TV emulator on PRs and `workflow_dispatch`.
+- Python curation, catalog publishing, and release verification tests live in `scripts/tests` (`unittest`).
 - Test logging is verbose (full stack traces, started/skipped/passed/failed, stdout shown) — keep it.
 
 ## Code style

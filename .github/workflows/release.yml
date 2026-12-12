@@ -1,9 +1,9 @@
-name: Release
+# Upstream legacy multi-flavor release workflow (Play Store / Amazon / external keystore repo).
+# Automatic tag trigger disabled so pushing v* release tags does not conflict with build.yml.
+name: Legacy Upstream Release (Disabled Tag Trigger)
 
 on:
-  push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
 
 permissions:
   contents: write

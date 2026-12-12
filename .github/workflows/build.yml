@@ -1,34 +1,57 @@
-name: Build APK
+name: Release Candidate & Publish
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version number (e.g. 1.5.0)'
+        description: 'Release version number strictly newer than latest published (e.g. 1.5.3)'
         required: true
-        default: '1.5.0'
       release_notes:
         description: 'What changed in this release'
         required: true
         default: 'Bug fixes and improvements'
+      version_code:
+        description: 'Optional versionCode override (leave empty to auto-increment above latest published)'
+        required: false
+        default: ''
       publish_release:
-        description: 'Publish as a public GitHub Release (turn off to build artifact APK only)'
+        description: 'Publish publicly after approval (keep false to create a private Draft APK first)'
         required: false
         type: boolean
-        default: true
-
-permissions:
-  contents: write
+        default: false
+      promote_only:
+        description: 'Skip building and promote the already-tested Draft release for this version'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
-  build-release-apk:
+  build-candidate:
+    name: Build & Verify Signed Draft APK
+    if: github.ref == 'refs/heads/main' && (inputs.promote_only != true && inputs.promote_only != 'true')
     runs-on: ubuntu-latest
-    env:
-      EXPECTED_SIGNER_SHA256: ""
+    environment: release-signing
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      version_code: ${{ steps.plan.outputs.version_code }}
 
     steps:
+      - name: Restrict to trusted main branch
+        run: |
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Signed release builds are allowed only from refs/heads/main" >&2
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -37,16 +60,37 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Decode keystore
+      - name: Compute monotonic versionCode and verify baseline
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode \
-            > app/aerialviews-plus-release.jks
+          PLAN_JSON=$(python3 scripts/verify_apk_upgrade.py \
+            --target-version "${{ inputs.version }}" \
+            --requested-version-code "${{ inputs.version_code }}" \
+            --compute-next-code)
+          echo "$PLAN_JSON"
+          CLEAN_VERSION=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["target_version"])' "$PLAN_JSON")
+          NEXT_CODE=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["next_version_code"])' "$PLAN_JSON")
+          echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Validate signing secrets and decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "Missing required release signing secret: $var" >&2
+              exit 1
+            fi
+          done
+          echo "$KEYSTORE_BASE64" | base64 --decode > app/aerialviews-plus-release.jks
 
       - name: Build signed release APK
-        run: |
-          ./gradlew --no-daemon :app:assembleGithubRelease \
-            -PversionName="${{ github.event.inputs.version }}" \
-            -PversionCode="$((106 + ${{ github.run_number }}))"
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/app/aerialviews-plus-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -54,151 +98,138 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           OPEN_WEATHER: ${{ secrets.OPEN_WEATHER }}
           OPEN_WEATHER_DEBUG: ${{ secrets.OPEN_WEATHER_DEBUG }}
+        run: |
+          ./gradlew --no-daemon :app:assembleGithubRelease \
+            -PversionName="${{ steps.plan.outputs.version }}" \
+            -PversionCode="${{ steps.plan.outputs.version_code }}"
 
-      - name: Verify APK signer fingerprint
+      - name: Verify signer fingerprint, applicationId, and upgrade compatibility
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK_PATH=$(find app/build/outputs/apk/github/release -name '*.apk' | head -n 1)
-          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "Failed to locate apksigner in Android build-tools" >&2
+          if [ -z "$APK_PATH" ]; then
+            echo "No release APK found" >&2
             exit 1
           fi
+          python3 scripts/verify_apk_upgrade.py \
+            --target-version "${{ steps.plan.outputs.version }}" \
+            --apk "$APK_PATH"
 
-          echo "APK path: $APK_PATH"
-          echo "Using apksigner: $APKSIGNER"
-          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>&1)
-          SIGNER_OWNER=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/.*certificate DN:[[:space:]]*//p' | head -n 1 | tr -d '\r')
-          ACTUAL_SIGNER_SHA256=$(printf '%s\n' "$CERT_OUTPUT" | sed -n 's/.*certificate SHA-256 digest:[[:space:]]*//p' | head -n 1 | tr -d '\r')
-
-          if [ -z "$SIGNER_OWNER" ] || [ -z "$ACTUAL_SIGNER_SHA256" ]; then
-            echo "apksigner raw output:"
-            printf '%s\n' "$CERT_OUTPUT"
-            # Fallback: extract X.509 cert directly from APK Signing Block (v2/v3)
-            PARSED=$(python3 - "$APK_PATH" <<'PY'
-          import hashlib, struct, subprocess, sys
-          data = open(sys.argv[1], "rb").read()
-          eocd = data.rfind(b"PK\x05\x06")
-          if eocd == -1:
-              sys.exit(0)
-          cd_offset = struct.unpack_from("<I", data, eocd + 16)[0]
-          if cd_offset < 24 or data[cd_offset - 16:cd_offset] != b"APK Sig Block 42":
-              sys.exit(0)
-          block_size = struct.unpack_from("<Q", data, cd_offset - 24)[0]
-          pos = cd_offset - block_size - 8 + 8
-          limit = cd_offset - 24
-          while pos < limit:
-              pair_len = struct.unpack_from("<Q", data, pos)[0]
-              pair_id = struct.unpack_from("<I", data, pos + 8)[0]
-              val = data[pos + 12 : pos + 8 + pair_len]
-              pos += 8 + pair_len
-              if pair_id in (0x7109871a, 0xf05368c0, 0x1b93ad61):
-                  signer_len = struct.unpack_from("<I", val, 4)[0]
-                  signer = val[8 : 8 + signer_len]
-                  sd_len = struct.unpack_from("<I", signer, 0)[0]
-                  sd = signer[4 : 4 + sd_len]
-                  dig_len = struct.unpack_from("<I", sd, 0)[0]
-                  c_pos = 4 + dig_len + 4
-                  cert_len = struct.unpack_from("<I", sd, c_pos)[0]
-                  der = sd[c_pos + 4 : c_pos + 4 + cert_len]
-                  sha = hashlib.sha256(der).hexdigest()
-                  p = subprocess.run(["keytool", "-printcert"], input=der, capture_output=True)
-                  dn = next((l.split("Owner:", 1)[1].strip() for l in p.stdout.decode(errors="replace").splitlines() if l.strip().startswith("Owner:")), "")
-                  print(f"OWNER={dn}")
-                  print(f"SHA256={sha}")
-                  break
-          PY
-            )
-            SIGNER_OWNER=$(printf '%s\n' "$PARSED" | sed -n 's/^OWNER=//p' | head -n 1)
-            ACTUAL_SIGNER_SHA256=$(printf '%s\n' "$PARSED" | sed -n 's/^SHA256=//p' | head -n 1)
-          fi
-
-          echo "Signer owner:          $SIGNER_OWNER"
-          echo "Actual signer SHA256:   $ACTUAL_SIGNER_SHA256"
-
-          if echo "$SIGNER_OWNER" | grep -q 'CN=Android Debug'; then
-            echo "Refusing to publish a debug-signed release APK" >&2
-            exit 1
-          fi
-
-          if [ -z "$ACTUAL_SIGNER_SHA256" ]; then
-            echo "Failed to read signer fingerprint from built APK" >&2
-            exit 1
-          fi
-
-          if [ -z "$EXPECTED_SIGNER_SHA256" ]; then
-            echo "No pinned signer fingerprint configured yet; skipping verification for this release"
-            exit 0
-          fi
-
-          NORMALIZED_ACTUAL=$(printf '%s' "$ACTUAL_SIGNER_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
-          NORMALIZED_EXPECTED=$(printf '%s' "$EXPECTED_SIGNER_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')
-          echo "Expected signer SHA256: $NORMALIZED_EXPECTED"
-
-          if [ "$NORMALIZED_ACTUAL" != "$NORMALIZED_EXPECTED" ]; then
-            echo "APK signer fingerprint does not match the pinned release signer" >&2
-            exit 1
-          fi
-
-      - name: Rename APK
+      - name: Prepare private Draft assets and checksums
+        id: prep
         run: |
+          VERSION="${{ steps.plan.outputs.version }}"
+          VERSION_CODE="${{ steps.plan.outputs.version_code }}"
+          APK_NAME="AerialViews-Plus-v${VERSION}.apk"
           mkdir -p dist
-          cp app/build/outputs/apk/github/release/*.apk \
-             dist/AerialViews-Plus-v${{ github.event.inputs.version }}.apk
-
-      - name: Create update metadata
-        run: |
+          cp app/build/outputs/apk/github/release/*.apk "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          APK_SHA256=$(cut -d' ' -f1 "dist/${APK_NAME}.sha256")
           jq -n \
-            --arg tagName "v${{ github.event.inputs.version }}" \
-            --arg versionName "${{ github.event.inputs.version }}" \
-            --arg apkFileName "AerialViews-Plus-v${{ github.event.inputs.version }}.apk" \
-            --arg downloadUrl "https://github.com/${{ github.repository }}/releases/download/v${{ github.event.inputs.version }}/AerialViews-Plus-v${{ github.event.inputs.version }}.apk" \
-            --arg releaseNotes "${{ github.event.inputs.release_notes }}" \
+            --arg tagName "v${VERSION}" \
+            --arg versionName "${VERSION}" \
+            --argjson versionCode "${VERSION_CODE}" \
+            --arg apkFileName "${APK_NAME}" \
+            --arg apkSha256 "${APK_SHA256}" \
+            --arg downloadUrl "https://github.com/${{ github.repository }}/releases/download/v${VERSION}/${APK_NAME}" \
+            --arg releaseNotes "${{ inputs.release_notes }}" \
             --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             '{
               tagName: $tagName,
               versionName: $versionName,
+              versionCode: $versionCode,
               apkFileName: $apkFileName,
+              apkSha256: $apkSha256,
               downloadUrl: $downloadUrl,
               releaseNotes: $releaseNotes,
               publishedAt: $publishedAt
             }' > dist/update-metadata.json
 
-      - name: Upload signed APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AerialViews-Plus-v${{ github.event.inputs.version }}-apk
-          path: dist/*
-          retention-days: 14
-
-      - name: Create GitHub Release
-        if: ${{ inputs.publish_release == true || inputs.publish_release == 'true' }}
+      # Signed candidate APKs are stored ONLY as private Draft Release assets (never workflow artifacts).
+      - name: Create or update private Draft GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.event.inputs.version }}
-          name: AerialViews+ v${{ github.event.inputs.version }}
+          tag_name: v${{ steps.plan.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: AerialViews+ v${{ steps.plan.outputs.version }}
           body: |
             ## What's changed
-            ${{ github.event.inputs.release_notes }}
+            ${{ inputs.release_notes }}
 
             ## Installation
-            1. Download the APK below
+            1. Download `AerialViews-Plus-v${{ steps.plan.outputs.version }}.apk` below
             2. Enable "Install unknown apps" on your Android TV
             3. Install via file manager or ADB:
-               `adb install -r AerialViews-Plus-v${{ github.event.inputs.version }}.apk`
+               `adb install -r AerialViews-Plus-v${{ steps.plan.outputs.version }}.apk`
 
             ## Notes
             - Sideload only — not for Google Play Store
             - If YouTube stops working, check NewPipe Extractor releases
             - Source code: github.com/naveeneppalapally/AerialViews-Plus
-
-            **Full source:** https://github.com/naveeneppalapally/AerialViews-Plus
           files: dist/*
-          draft: false
+          draft: true
           prerelease: false
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Clean up keystore
-        run: rm -f app/aerialviews-plus-release.jks
-        if: always()
+  publish-release:
+    name: Verify Checksum & Promote Draft to Public Release
+    needs: [build-candidate]
+    if: |
+      always() &&
+      (needs.build-candidate.result == 'success' || needs.build-candidate.result == 'skipped') &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.publish_release == true || inputs.publish_release == 'true')
+    runs-on: ubuntu-latest
+    environment: release-production
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download tested Draft release assets without rebuilding
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CLEAN_VERSION="${{ inputs.version }}"
+          CLEAN_VERSION="${CLEAN_VERSION#v}"
+          TAG="v${CLEAN_VERSION}"
+          mkdir -p verify-dist
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern "AerialViews-Plus-${TAG}.apk" \
+            --pattern "AerialViews-Plus-${TAG}.apk.sha256" \
+            --pattern "update-metadata.json" \
+            --dir verify-dist
+
+      - name: Verify exact Draft APK checksum, signer, and monotonic version before publishing
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CLEAN_VERSION="${{ inputs.version }}"
+          CLEAN_VERSION="${CLEAN_VERSION#v}"
+          TAG="v${CLEAN_VERSION}"
+          python3 scripts/verify_apk_upgrade.py \
+            --target-version "$CLEAN_VERSION" \
+            --apk "verify-dist/AerialViews-Plus-${TAG}.apk" \
+            --sha256-file "verify-dist/AerialViews-Plus-${TAG}.apk.sha256" \
+            --metadata-json "verify-dist/update-metadata.json"
+
+      - name: Publish verified Draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CLEAN_VERSION="${{ inputs.version }}"
+          CLEAN_VERSION="${CLEAN_VERSION#v}"
+          gh release edit "v${CLEAN_VERSION}" \
+            --repo "${{ github.repository }}" \
+            --draft=false

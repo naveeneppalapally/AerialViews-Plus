@@ -35,14 +35,21 @@ android {
             keyProps.getProperty("openWeatherDebug"),
             System.getenv("OPEN_WEATHER_DEBUG"),
         ).firstOrNull { !it.isNullOrBlank() } ?: ""
+    val versionProps = loadProperties("version.properties")
+    val minVersionCode = (versionProps.getProperty("lastPublishedVersionCode")?.toIntOrNull() ?: 141) + 1
+    val defaultVersionName =
+        versionProps.getProperty("lastPublishedVersionName")?.trim()?.takeIf { it.isNotBlank() } ?: "1.5.2"
     val cliVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull()
+    if (cliVersionCode != null && cliVersionCode < minVersionCode) {
+        throw GradleException("versionCode ($cliVersionCode) must be >= $minVersionCode (above lastPublishedVersionCode)")
+    }
     val cliVersionName = (project.findProperty("versionName") as String?)?.trim()?.removePrefix("v")?.takeIf { it.isNotBlank() }
     defaultConfig {
         applicationId = "com.naveen.aerialviewsplus"
         minSdk = 24 // Android v7
         targetSdk = 35
-        versionCode = cliVersionCode ?: 107
-        versionName = cliVersionName ?: "1.5.0"
+        versionCode = cliVersionCode ?: minVersionCode
+        versionName = cliVersionName ?: defaultVersionName
         betaVersion = "-beta1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

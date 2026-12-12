@@ -1,0 +1,97 @@
+name: Update APK Download Stats
+
+on:
+  release:
+    types: [published, released, edited, deleted]
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/apk-downloads.yml'
+      - 'README.md'
+  schedule:
+    - cron: '15 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-apk-stats:
+    name: Count APK Release Downloads
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Compute APK-only download totals and publish to stats branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import urllib.request
+
+          repo = os.environ["REPO"]
+          token = os.environ["GH_TOKEN"]
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases?per_page=100",
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {token}",
+                  "User-Agent": "AerialViewsPlus-Stats",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              releases = json.load(resp)
+
+          apk_downloads = 0
+          by_release = {}
+          for rel in releases:
+              if rel.get("draft"):
+                  continue
+              tag = rel.get("tag_name") or "unknown"
+              count = sum(
+                  int(a.get("download_count", 0))
+                  for a in (rel.get("assets") or [])
+                  if (a.get("name") or "").endswith(".apk")
+              )
+              apk_downloads += count
+              by_release[tag] = count
+
+          payload = {
+              "schemaVersion": 1,
+              "label": "APK Downloads",
+              "message": str(apk_downloads),
+              "color": "blue",
+              "apkDownloads": apk_downloads,
+              "byRelease": by_release,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("/tmp/apk-downloads.json", "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(payload, indent=2))
+          PY
+
+          mkdir -p /tmp/stats-repo
+          cd /tmp/stats-repo
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads origin stats >/dev/null 2>&1; then
+            git fetch origin stats --depth=1
+            git checkout -B stats FETCH_HEAD
+          else
+            git checkout --orphan stats
+          fi
+          cp /tmp/apk-downloads.json apk-downloads.json
+          git add apk-downloads.json
+          if git diff --cached --quiet; then
+            echo "APK download count unchanged; skipping commit"
+          else
+            git commit -m "chore(stats): update APK download counts"
+            git push origin HEAD:refs/heads/stats
+          fi
