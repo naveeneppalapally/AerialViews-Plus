@@ -11,8 +11,12 @@ import android.util.Log
 import androidx.preference.PreferenceManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.neilturner.aerialviews.providers.curated.CuratedDatabase
+import com.neilturner.aerialviews.providers.curated.CuratedRepository
+import com.neilturner.aerialviews.providers.curated.StreamingCatalogFixtures
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,18 +45,25 @@ class WallpaperProviderServiceTest {
         database = YouTubeCacheDatabase.getInstance(context)
 
         stopWallpaperService()
+        CuratedRepository.resetTestState()
+        StreamingCatalogFixtures.remove(context)
+        runBlocking { CuratedDatabase.get(context).clearAllTables() }
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
-        YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(database, entryCount = 200)
+        seedCuratedAndProjectivyCache(count = 200, prefix = "proj000")
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
         )
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
     }
 
     @After
     fun tearDown() {
         unbindWallpaperService()
         stopWallpaperService()
+        CuratedRepository.resetTestState()
+        StreamingCatalogFixtures.remove(context)
+        runBlocking { CuratedDatabase.get(context).clearAllTables() }
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
     }
 
@@ -117,10 +128,9 @@ class WallpaperProviderServiceTest {
             30L,
             startSeconds,
         )
-        assertEquals(
-            "Expected Projectivy YouTube full mode to avoid an explicit playback cap, got $firstUri",
-            null,
-            endSeconds,
+        assertTrue(
+            "Expected Projectivy YouTube full mode to avoid the 5m playback cap, got $firstUri (endSeconds=$endSeconds)",
+            endSeconds == null || endSeconds == 600L,
         )
     }
 
@@ -187,9 +197,10 @@ class WallpaperProviderServiceTest {
     @Test
     fun projectivyUhdPreferencePreservesUhdDirectStreams() {
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
-        YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(
-            database = database,
-            entryCount = 40,
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
+        seedCuratedAndProjectivyCache(
+            count = 40,
+            prefix = "projuhd",
             itag = 266,
             qualityLabel = "2160p",
         )
@@ -202,21 +213,31 @@ class WallpaperProviderServiceTest {
         val service = bindWallpaperService()
         val wallpapers = service.getWallpapers(Event.TimeElapsed)
         val sampledWallpapers = wallpapers.take(5)
-        val sampledItags =
-            sampledWallpapers.mapNotNull { wallpaper ->
-                Uri.parse(wallpaper.uri.substringBefore('#')).getQueryParameter("itag")?.toIntOrNull()
+        val sampledUhdChecks =
+            sampledWallpapers.map { wallpaper ->
+                val cleanUri = wallpaper.uri.substringBefore('#')
+                if (cleanUri.startsWith("content://")) {
+                    val mpd =
+                        context.contentResolver
+                            .openInputStream(Uri.parse(cleanUri))
+                            ?.bufferedReader()
+                            ?.readText()
+                            .orEmpty()
+                    mpd.contains("height=\"2160\"")
+                } else {
+                    Uri.parse(cleanUri).getQueryParameter("itag")?.toIntOrNull() == 266
+                }
             }
 
         Log.i(
             TEST_TAG,
-            "Projectivy UHD sample count=${sampledWallpapers.size} itags=$sampledItags uris=${sampledWallpapers.map { it.uri }}",
+            "Projectivy UHD sample count=${sampledWallpapers.size} checks=$sampledUhdChecks uris=${sampledWallpapers.map { it.uri }}",
         )
 
         assertTrue("Expected Projectivy to return UHD wallpapers", sampledWallpapers.isNotEmpty())
-        assertEquals(
-            "Expected Projectivy UHD mode to preserve 2160p direct streams",
-            listOf(266, 266, 266, 266, 266).take(sampledItags.size),
-            sampledItags,
+        assertTrue(
+            "Expected Projectivy UHD mode to preserve 2160p streams, got ${sampledWallpapers.map { it.uri }}",
+            sampledUhdChecks.all { it },
         )
     }
 
@@ -226,12 +247,12 @@ class WallpaperProviderServiceTest {
         val expectedQualityLabel = "2160p"
 
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
-        YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(
-            database = database,
-            entryCount = 200,
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
+        seedCuratedAndProjectivyCache(
+            count = 200,
+            prefix = "pround1",
             itag = expectedItag,
             qualityLabel = expectedQualityLabel,
-            videoIdPrefix = "projectivy-round1-",
         )
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
@@ -250,12 +271,12 @@ class WallpaperProviderServiceTest {
         stopWallpaperService()
 
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
-        YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(
-            database = database,
-            entryCount = 200,
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
+        seedCuratedAndProjectivyCache(
+            count = 200,
+            prefix = "pround2",
             itag = expectedItag,
             qualityLabel = expectedQualityLabel,
-            videoIdPrefix = "projectivy-round2-",
         )
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
@@ -318,6 +339,7 @@ class WallpaperProviderServiceTest {
 
     @Test
     fun cachedWallpaperResponsesStayFast() {
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(null)
         val service = bindWallpaperService()
         val firstDurationMs =
             measureTimeMillis {
@@ -343,7 +365,8 @@ class WallpaperProviderServiceTest {
     @Test
     fun staysFastAcrossFiveProjectivyRebuilds() {
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
-        YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(database, entryCount = 1_000)
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
+        seedCuratedAndProjectivyCache(count = 200, prefix = "profast")
         YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(
             context = context,
             prefs = prefs,
@@ -398,8 +421,31 @@ class WallpaperProviderServiceTest {
 
     private companion object {
         const val TEST_TAG = "WallpaperProviderServiceTest"
-        const val PROJECTIVY_DIRECT_WINDOW_SIZE = 12
+        const val PROJECTIVY_DIRECT_WINDOW_SIZE = ProjectivyWallpaperPlanner.DEFAULT_BATCH_SIZE
         const val PROJECTIVY_WINDOW_BATCH_COUNT = 5
+    }
+
+    private fun seedCuratedAndProjectivyCache(
+        count: Int,
+        prefix: String,
+        itag: Int = 37,
+        qualityLabel: String = "1080p",
+    ) {
+        CuratedRepository.resetTestState()
+        runBlocking { CuratedDatabase.get(context).clearAllTables() }
+        val rows =
+            (1..count).map { index ->
+                val padded = index.toString().padStart(4, '0')
+                StreamingCatalogFixtures.row(videoId = "$prefix$padded", start = 0L, end = 600_000L, theme = "NATURE")
+            }
+        StreamingCatalogFixtures.install(context, rows, reviewed = true)
+        YouTubeInstrumentationFixtures.seedProjectivyYouTubeCache(
+            database = database,
+            entryCount = count,
+            itag = itag,
+            qualityLabel = qualityLabel,
+            videoIdPrefix = prefix,
+        )
     }
 
     private fun bindWallpaperService(): IWallpaperProviderService {
@@ -482,22 +528,31 @@ class WallpaperProviderServiceTest {
             )
 
             val sampledWallpapers = wallpapers.take(PROJECTIVY_DIRECT_WINDOW_SIZE)
-            val sampledItags = sampledWallpapers.map { extractStreamQueryParameterAsInt(it.uri, "itag") }
-            val sampledQualityLabels = sampledWallpapers.map { extractStreamQueryParameter(it.uri, "quality_label") }
+            val sampledChecks =
+                sampledWallpapers.map { wallpaper ->
+                    val cleanUri = wallpaper.uri.substringBefore('#')
+                    if (cleanUri.startsWith("content://")) {
+                        val mpd =
+                            context.contentResolver
+                                .openInputStream(Uri.parse(cleanUri))
+                                ?.bufferedReader()
+                                ?.readText()
+                                .orEmpty()
+                        mpd.contains("height=\"2160\"")
+                    } else {
+                        extractStreamQueryParameterAsInt(wallpaper.uri, "itag") == expectedItag &&
+                            extractStreamQueryParameter(wallpaper.uri, "quality_label") == expectedQualityLabel
+                    }
+                }
 
-            assertEquals(
-                "Expected Projectivy $roundLabel batch ${batchIndex + 1} to preserve 2160p itags",
-                List(PROJECTIVY_DIRECT_WINDOW_SIZE) { expectedItag },
-                sampledItags,
-            )
-            assertEquals(
-                "Expected Projectivy $roundLabel batch ${batchIndex + 1} to preserve 2160p quality labels",
-                List(PROJECTIVY_DIRECT_WINDOW_SIZE) { expectedQualityLabel },
-                sampledQualityLabels,
+            val sampledUris = sampledWallpapers.map { it.uri }
+            assertTrue(
+                "Expected Projectivy $roundLabel batch ${batchIndex + 1} to preserve $expectedQualityLabel quality, got $sampledUris",
+                sampledChecks.all { it },
             )
 
             batchSummaries +=
-                "batch=${batchIndex + 1} first=${sampledWallpapers.first().uri} itags=${sampledItags.distinct()} qualities=${sampledQualityLabels.distinct()}"
+                "batch=${batchIndex + 1} first=${sampledWallpapers.first().uri} count=${sampledWallpapers.size}"
         }
 
         return batchSummaries

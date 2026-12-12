@@ -95,6 +95,12 @@ class CatalogCategorySettingsTest {
 
     @Test fun settingsShowsMultiSelectThemesAndUpdatesOnChangeManifestPromotionAndRecreation() {
         reset()
+        val bundledCatalog =
+            YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
+                context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
+            }
+        val expectedBundledHours = bundledCatalog.segments.sumOf { it.endMs - it.startMs } / 3_600_000.0
+        val expectedBundledCount = bundledCatalog.segments.size
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
@@ -103,7 +109,7 @@ class CatalogCategorySettingsTest {
                         .replace(R.id.container, YouTubeSettingsFragment(), "catalog-settings")
                         .commitNow()
                 }
-                awaitSummary(scenario, 2_882_778_000 / 3_600_000.0, 813, 2_882_778_000 / 3_600_000.0)
+                awaitSummary(scenario, expectedBundledHours, expectedBundledCount, expectedBundledHours)
                 val expectedValues =
                     listOf(
                         "NATURE",
@@ -155,11 +161,12 @@ class CatalogCategorySettingsTest {
                 fragment(scenario) { settings ->
                     val pref = requireNotNull(settings.findPreference<MultiSelectListPreference>("approved_themes"))
                     assertFalse("CITIES" in pref.values)
-                    if (pref.callChangeListener(emptySet<String>())) pref.values = emptySet()
-                    assertEquals(context.getString(R.string.none_selected), pref.summary.toString())
+                    val previousValues = pref.values.toSet()
+                    assertFalse(pref.callChangeListener(emptySet<String>()))
+                    assertEquals(previousValues, pref.values)
                 }
-                awaitSummary(scenario, 3.5, 3, 0.0)
-                assertTrue(runBlocking { CuratedRepository.get(context).playlist() }.isEmpty())
+                awaitSummary(scenario, 3.5, 3, 2.5)
+                assertTrue(runBlocking { CuratedRepository.get(context).playlist() }.isNotEmpty())
             }
         } finally {
             reset()

@@ -13,6 +13,7 @@ import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.models.videos.AerialMediaMetadata
 import com.neilturner.aerialviews.providers.curated.YouTubeCatalog
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -24,11 +25,14 @@ class VideoPlayerHelperTest {
     @Test fun allBundledReviewedWindowsCanBePrepared() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val manifestBytes = context.assets.open("youtube_catalog/current.json").use { it.readBytes() }
+        val manifestEntries = JSONObject(manifestBytes.toString(Charsets.UTF_8)).getInt("entries")
         val catalog =
-            YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
-                context.assets.open("youtube_catalog/$it").use { it.readBytes() }
+            YouTubeCatalog.readGeneration(manifestBytes) {
+                context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
             }
-        assertEquals(813, catalog.segments.size)
+        assertTrue(catalog.segments.isNotEmpty())
+        assertEquals(manifestEntries, catalog.segments.size)
         instrumentation.runOnMainSync {
             val player = ExoPlayer.Builder(context).build()
             try {

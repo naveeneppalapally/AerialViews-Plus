@@ -7,6 +7,8 @@ import androidx.core.content.edit
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+import com.neilturner.aerialviews.services.projectivy.ProjectivyWallpaperSession
 import kotlinx.coroutines.runBlocking
 
 object YouTubeInstrumentationFixtures {
@@ -40,11 +42,13 @@ object YouTubeInstrumentationFixtures {
         database: YouTubeCacheDatabase,
         prefs: SharedPreferences,
     ) {
+        ProjectivyWallpaperSession.resetForTest(context)
+        YouTubeThrottling.clearForTest()
         runBlocking { database.clearAllTables() }
-        prefs.edit {
+        prefs.edit(commit = true) {
             clear()
         }
-        appPrefs(context).edit {
+        appPrefs(context).edit(commit = true) {
             clear()
         }
     }
@@ -163,12 +167,21 @@ object YouTubeInstrumentationFixtures {
     fun seedProjectivyYouTubeCache(
         database: YouTubeCacheDatabase,
         entryCount: Int,
-        itag: Int = 137,
+        itag: Int = 37,
         qualityLabel: String = "1080p",
-        videoIdPrefix: String = "projectivy",
+        videoIdPrefix: String = "project",
+        dashMetadataJson: String = "",
     ) {
         val now = System.currentTimeMillis()
-        val sanitizedPrefix = videoIdPrefix.trim().ifBlank { "projectivy" }
+        val sanitizedPrefix = videoIdPrefix.trim().ifBlank { "project" }
+        val resolvedDashJson =
+            dashMetadataJson.ifBlank {
+                if (qualityLabel == "2160p" || itag == 266) {
+                    defaultDashSpecJson(width = 3840, height = 2160, itag = itag)
+                } else {
+                    ""
+                }
+            }
         runBlocking {
             database.youtubeCacheDao().insertAll(
                 (1..entryCount).map { index ->
@@ -187,10 +200,38 @@ object YouTubeInstrumentationFixtures {
                         searchQuery = "4K ambient nature $sanitizedPrefix",
                         isBad = false,
                         lastPlayedAt = 0L,
+                        dashMetadataJson = resolvedDashJson,
                     )
                 },
             )
         }
+    }
+
+    private fun defaultDashSpecJson(
+        width: Int,
+        height: Int,
+        itag: Int,
+    ): String {
+        val spec =
+            com.neilturner.aerialviews.providers.youtube.YouTubeDashMediaSpec(
+                video =
+                    com.neilturner.aerialviews.providers.youtube.YouTubeDashTrackSpec(
+                        url = "https://$PROJECTIVY_STREAM_HOST/videoplayback?itag=$itag&mime=video%2Fwebm",
+                        mimeType = "video/webm",
+                        codecs = "vp9",
+                        bandwidth = 12_000_000,
+                        width = width,
+                        height = height,
+                        frameRate = 30,
+                        initStart = 0,
+                        initEnd = 200,
+                        indexStart = 201,
+                        indexEnd = 1200,
+                    ),
+                durationMs = 600_000L,
+            )
+        return com.neilturner.aerialviews.providers.youtube.YouTubeDashSpecCodec
+            .encode(spec)
     }
 
     private fun currentStreamQualitySignature(quality: String): String =

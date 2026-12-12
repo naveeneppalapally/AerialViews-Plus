@@ -164,7 +164,8 @@ internal class ProjectivyWallpaperSession private constructor(
                 synchronized(wallpaperCacheLock) {
                     invalidateWallpaperCacheIfConfigChangedLocked()
                     val recentWallpapers = lastServedWallpapers
-                    if (recentWallpapers.isNotEmpty() && now - lastServedAtMs in 0 until DUPLICATE_EVENT_COALESCE_MS) {
+                    val coalesceWindowMs = duplicateCoalesceMsOverrideForTest ?: DUPLICATE_EVENT_COALESCE_MS
+                    if (recentWallpapers.isNotEmpty() && coalesceWindowMs > 0L && now - lastServedAtMs in 0 until coalesceWindowMs) {
                         Timber.i("Coalescing duplicate Projectivy request for %s", eventLabel)
                         return@runBlocking recentWallpapers
                     }
@@ -1337,6 +1338,41 @@ internal class ProjectivyWallpaperSession private constructor(
             return instance ?: synchronized(this) {
                 instance ?: ProjectivyWallpaperSession(appContext).also { instance = it }
             }
+        }
+
+        @Volatile
+        private var duplicateCoalesceMsOverrideForTest: Long? = null
+
+        internal fun setDuplicateCoalesceWindowForTest(ms: Long?) {
+            duplicateCoalesceMsOverrideForTest = ms
+        }
+
+        internal fun resetForTest(context: Context? = null) {
+            duplicateCoalesceMsOverrideForTest = null
+            val existing =
+                synchronized(this) {
+                    val current = instance
+                    instance = null
+                    current
+                }
+            existing?.let { session ->
+                synchronized(session.wallpaperCacheLock) {
+                    session.resetWallpaperCacheLocked("")
+                }
+                synchronized(session.serveHistoryLock) {
+                    session.servedWallpaperKeys.clear()
+                    session.servedVideoIds.clear()
+                    session.servedCreators.clear()
+                    session.servedPrimaryThemes.clear()
+                    session.serveRotationCursor = 0
+                    session.lastRecordedYouTubeKey = ""
+                    session.lastRecordedYouTubePlaybackAtMs = 0L
+                }
+                session.prewarmJob?.cancel()
+                session.prewarmJob = null
+                session.historyInitialized = false
+            }
+            context?.let { ProjectivyYouTubeRotationWorker.cancel(it) }
         }
 
         private const val LOG_TAG = "WallpaperProviderService"

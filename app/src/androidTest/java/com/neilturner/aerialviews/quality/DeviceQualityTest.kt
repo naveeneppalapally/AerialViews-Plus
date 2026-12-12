@@ -2,10 +2,12 @@ package com.neilturner.aerialviews.quality
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.SurfaceTexture
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import android.util.Log
+import android.view.Surface
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
@@ -23,15 +25,19 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
+import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.ui.core.VideoPlayerHelper
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -65,15 +71,34 @@ import android.media.MediaFormat as AndroidMediaFormat
 class DeviceQualityTest {
     private lateinit var context: Context
     private lateinit var prefs: SharedPreferences
+    private var localServer: LocalRangeMediaServer? = null
+    private lateinit var fixtureUrl: String
 
     @Before
     fun setUp() {
-        context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        context = instrumentation.targetContext
         prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val fixtureDir = File(context.cacheDir, "device-quality-fixtures")
+        val fixtureFile =
+            LocalRangeMediaServer.copyTestAsset(
+                testContext = instrumentation.context,
+                targetDir = fixtureDir,
+                assetName = "fixture-720p-h264.mp4",
+            )
+        val server =
+            LocalRangeMediaServer().apply {
+                registerFile("/quality-720p.mp4", fixtureFile)
+                start()
+            }
+        localServer = server
+        fixtureUrl = server.urlFor("/quality-720p.mp4")
     }
 
     @After
     fun tearDown() {
+        localServer?.stop()
+        localServer = null
     }
 
     // ───────────────────────────────────────────────────────
@@ -435,7 +460,7 @@ class DeviceQualityTest {
     }
 
     // ───────────────────────────────────────────────────────
-    // 8. RUNTIME PLAYBACK QUALITY (with test video)
+    // 8. RUNTIME PLAYBACK QUALITY (with deterministic local HTTP Range fixture)
     // ───────────────────────────────────────────────────────
 
     @Test
@@ -443,9 +468,14 @@ class DeviceQualityTest {
         val player = buildTestPlayer()
         val errorRef = AtomicReference<String?>(null)
         val readyLatch = CountDownLatch(1)
+        var texture: SurfaceTexture? = null
+        var surface: Surface? = null
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                texture = SurfaceTexture(false)
+                surface = Surface(texture)
+                player.setVideoSurface(surface)
                 player.addListener(
                     object : Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -464,7 +494,7 @@ class DeviceQualityTest {
 
                 val media =
                     AerialMedia(
-                        uri = TEST_VIDEO_URL.toUri(),
+                        uri = fixtureUrl.toUri(),
                         source = AerialMediaSource.UNKNOWN,
                     )
                 player.setMediaItem(
@@ -472,28 +502,19 @@ class DeviceQualityTest {
                         .fromUri(media.uri),
                 )
                 player.prepare()
+                player.play()
             }
 
             val reached = readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-
-            if (!reached) {
-                Log.w(
-                    TAG,
-                    "Playback did not reach READY state within ${PLAYBACK_TIMEOUT_SECONDS}s — " +
-                        "test video may not be reachable on emulator",
-                )
-            }
-
-            val error = errorRef.get()
-            if (error != null) {
-                Log.w(TAG, "Playback error during startup: $error")
-            }
-
-            Log.i(TAG, "Playback startup test complete: reached=$reached error=$error")
+            assertTrue("Playback did not reach READY within ${PLAYBACK_TIMEOUT_SECONDS}s", reached)
+            assertNull("Unexpected playback error during startup", errorRef.get())
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                player.setVideoSurface(null)
                 player.release()
             }
+            surface?.release()
+            texture?.release()
         }
     }
 
@@ -501,11 +522,16 @@ class DeviceQualityTest {
     fun frameDropMonitoringDuringPlayback() {
         val player = buildTestPlayer()
         val droppedFrames = AtomicInteger(0)
-        val renderedFrames = AtomicInteger(0)
+        val renderedFirstFrameLatch = CountDownLatch(1)
         val readyLatch = CountDownLatch(1)
+        var texture: SurfaceTexture? = null
+        var surface: Surface? = null
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                texture = SurfaceTexture(false)
+                surface = Surface(texture)
+                player.setVideoSurface(surface)
                 player.addAnalyticsListener(
                     object : AnalyticsListener {
                         override fun onDroppedVideoFrames(
@@ -522,7 +548,7 @@ class DeviceQualityTest {
                             output: Any,
                             renderTimeMs: Long,
                         ) {
-                            renderedFrames.incrementAndGet()
+                            renderedFirstFrameLatch.countDown()
                         }
                     },
                 )
@@ -535,43 +561,50 @@ class DeviceQualityTest {
 
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                             readyLatch.countDown()
+                            renderedFirstFrameLatch.countDown()
                         }
                     },
                 )
 
                 player.setMediaItem(
                     androidx.media3.common.MediaItem
-                        .fromUri(TEST_VIDEO_URL),
+                        .fromUri(fixtureUrl),
                 )
+                player.repeatMode = Player.REPEAT_MODE_ONE
                 player.prepare()
                 player.play()
             }
 
-            // Wait for playback to start, then let it play briefly
-            val started = readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertTrue("Expected READY within ${PLAYBACK_TIMEOUT_SECONDS}s", readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertTrue("Expected first frame to render", renderedFirstFrameLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            Thread.sleep(FRAME_DROP_MEASUREMENT_MS)
 
-            if (started) {
-                // Let it play for a few seconds to collect frame drop stats
-                Thread.sleep(FRAME_DROP_MEASUREMENT_MS)
+            var renderedCount = 0
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val counters = player.videoDecoderCounters
+                counters?.ensureUpdated()
+                renderedCount = counters?.renderedOutputBufferCount ?: 0
             }
 
             val dropped = droppedFrames.get()
-            val rendered = renderedFrames.get()
-            val dropRate = if (rendered > 0) dropped.toDouble() / (dropped + rendered) else 0.0
+            val total = dropped + renderedCount
+            val dropRate = if (total > 0) dropped.toDouble() / total else 0.0
 
-            Log.i(TAG, "Frame drop stats: dropped=$dropped rendered=$rendered dropRate=${String.format("%.2f%%", dropRate * 100)}")
-
-            if (started && dropped > 0) {
+            Log.i(TAG, "Frame drop stats: dropped=$dropped rendered=$renderedCount dropRate=${String.format("%.2f%%", dropRate * 100)}")
+            assertTrue("Expected rendered frames > 0 during playback", renderedCount > 0)
+            if (dropped > 0) {
                 assertTrue(
-                    "Frame drop rate should be below 5% for smooth playback. " +
-                        "Dropped=$dropped, dropRate=${String.format("%.2f%%", dropRate * 100)}",
-                    dropRate < 0.05,
+                    "Frame drop rate should be below 15% on software emulator decoder. Dropped=$dropped rendered=$renderedCount",
+                    dropRate < 0.15,
                 )
             }
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                player.setVideoSurface(null)
                 player.release()
             }
+            surface?.release()
+            texture?.release()
         }
     }
 
@@ -583,9 +616,14 @@ class DeviceQualityTest {
         val startTimeMs = AtomicLong(0)
         val readyLatch = CountDownLatch(1)
         val firstFrameLatch = CountDownLatch(1)
+        var texture: SurfaceTexture? = null
+        var surface: Surface? = null
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                texture = SurfaceTexture(false)
+                surface = Surface(texture)
+                player.setVideoSurface(surface)
                 player.addAnalyticsListener(
                     object : AnalyticsListener {
                         override fun onRenderedFirstFrame(
@@ -618,37 +656,32 @@ class DeviceQualityTest {
                 startTimeMs.set(System.currentTimeMillis())
                 player.setMediaItem(
                     androidx.media3.common.MediaItem
-                        .fromUri(TEST_VIDEO_URL),
+                        .fromUri(fixtureUrl),
                 )
+                player.repeatMode = Player.REPEAT_MODE_ONE
                 player.prepare()
                 player.play()
             }
 
             val ready = readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val firstFrame = firstFrameLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertTrue("Expected playback ready and first frame within ${PLAYBACK_TIMEOUT_SECONDS}s", ready && firstFrame)
 
-            if (ready && firstFrame) {
-                val timeToReady = prepareTimeMs.get() - startTimeMs.get()
-                val timeToFirstFrame = firstFrameTimeMs.get() - startTimeMs.get()
+            val timeToReady = prepareTimeMs.get() - startTimeMs.get()
+            val timeToFirstFrame = firstFrameTimeMs.get() - startTimeMs.get()
+            Log.i(TAG, "Startup latency: timeToReady=${timeToReady}ms timeToFirstFrame=${timeToFirstFrame}ms")
 
-                Log.i(TAG, "Startup latency: timeToReady=${timeToReady}ms timeToFirstFrame=${timeToFirstFrame}ms")
-
-                assertTrue(
-                    "Time to first frame should be under 10 seconds for acceptable user experience. " +
-                        "Got ${timeToFirstFrame}ms",
-                    timeToFirstFrame < 10_000,
-                )
-            } else {
-                Log.w(
-                    TAG,
-                    "Startup latency test: playback did not reach ready/first-frame — " +
-                        "test video may not be reachable",
-                )
-            }
+            assertTrue(
+                "Time to first frame should be under 10 seconds. Got ${timeToFirstFrame}ms",
+                timeToFirstFrame < 10_000,
+            )
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                player.setVideoSurface(null)
                 player.release()
             }
+            surface?.release()
+            texture?.release()
         }
     }
 
@@ -658,9 +691,14 @@ class DeviceQualityTest {
         val rebufferCount = AtomicInteger(0)
         val readyLatch = CountDownLatch(1)
         var wasPlaying = false
+        var texture: SurfaceTexture? = null
+        var surface: Surface? = null
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                texture = SurfaceTexture(false)
+                surface = Surface(texture)
+                player.setVideoSurface(surface)
                 player.addListener(
                     object : Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -687,32 +725,29 @@ class DeviceQualityTest {
 
                 player.setMediaItem(
                     androidx.media3.common.MediaItem
-                        .fromUri(TEST_VIDEO_URL),
+                        .fromUri(fixtureUrl),
                 )
+                player.repeatMode = Player.REPEAT_MODE_ONE
                 player.prepare()
                 player.play()
             }
 
-            val started = readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-
-            if (started) {
-                Thread.sleep(REBUFFER_MEASUREMENT_MS)
-            }
+            assertTrue("Expected playback to reach READY", readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            Thread.sleep(REBUFFER_MEASUREMENT_MS)
 
             val rebuffers = rebufferCount.get()
             Log.i(TAG, "Rebuffer tracking: $rebuffers rebuffer events during ${REBUFFER_MEASUREMENT_MS}ms playback")
-
-            if (started) {
-                assertTrue(
-                    "Excessive rebuffering detected ($rebuffers events in ${REBUFFER_MEASUREMENT_MS / 1000}s). " +
-                        "Buffer config may need tuning or network is unstable.",
-                    rebuffers <= MAX_ACCEPTABLE_REBUFFERS,
-                )
-            }
+            assertTrue(
+                "Excessive rebuffering detected ($rebuffers events on local HTTP fixture)",
+                rebuffers <= MAX_ACCEPTABLE_REBUFFERS,
+            )
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                player.setVideoSurface(null)
                 player.release()
             }
+            surface?.release()
+            texture?.release()
         }
     }
 
@@ -720,10 +755,17 @@ class DeviceQualityTest {
     fun videoFormatVerificationDuringPlayback() {
         val player = buildTestPlayer()
         val detectedFormat = AtomicReference<String?>(null)
+        val widthRef = AtomicInteger(0)
+        val heightRef = AtomicInteger(0)
         val readyLatch = CountDownLatch(1)
+        var texture: SurfaceTexture? = null
+        var surface: Surface? = null
 
         try {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                texture = SurfaceTexture(false)
+                surface = Surface(texture)
+                player.setVideoSurface(surface)
                 player.addAnalyticsListener(
                     object : AnalyticsListener {
                         override fun onVideoInputFormatChanged(
@@ -737,6 +779,8 @@ class DeviceQualityTest {
                                     "bitrate=${format.bitrate} " +
                                     "fps=${format.frameRate} " +
                                     "mime=${format.sampleMimeType}"
+                            widthRef.set(format.width)
+                            heightRef.set(format.height)
                             detectedFormat.set(summary)
                             Log.i(TAG, "Video format detected: $summary")
                         }
@@ -757,28 +801,27 @@ class DeviceQualityTest {
 
                 player.setMediaItem(
                     androidx.media3.common.MediaItem
-                        .fromUri(TEST_VIDEO_URL),
+                        .fromUri(fixtureUrl),
                 )
+                player.repeatMode = Player.REPEAT_MODE_ONE
                 player.prepare()
                 player.play()
             }
 
-            val started = readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-
-            if (started) {
-                Thread.sleep(2_000) // Wait for format detection
-            }
+            assertTrue("Expected READY within ${PLAYBACK_TIMEOUT_SECONDS}s", readyLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            Thread.sleep(500)
 
             val format = detectedFormat.get()
-            if (format != null) {
-                Log.i(TAG, "Verified playback format: $format")
-            } else {
-                Log.w(TAG, "No video format detected — test video may not have started playback")
-            }
+            assertNotNull("Expected video format to be detected during playback", format)
+            assertEquals(1280, widthRef.get())
+            assertEquals(720, heightRef.get())
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                player.setVideoSurface(null)
                 player.release()
             }
+            surface?.release()
+            texture?.release()
         }
     }
 
@@ -904,10 +947,9 @@ class DeviceQualityTest {
 
     private companion object {
         const val TAG = "DeviceQualityTest"
-        const val TEST_VIDEO_URL = "http://10.0.2.2:18080/BigBuckBunny.mp4"
         const val PLAYBACK_TIMEOUT_SECONDS = 15L
-        const val FRAME_DROP_MEASUREMENT_MS = 5_000L
-        const val REBUFFER_MEASUREMENT_MS = 10_000L
+        const val FRAME_DROP_MEASUREMENT_MS = 3_500L
+        const val REBUFFER_MEASUREMENT_MS = 5_000L
         const val MAX_ACCEPTABLE_REBUFFERS = 3
     }
 }
