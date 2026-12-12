@@ -90,7 +90,9 @@ def load_catalog_videos(catalog_dir: Path) -> tuple[str, dict[str, CatalogVideoR
         generation = str(manifest.get("generation") or generation)
         expected_gzip_sha = str(manifest.get("gzip_sha256") or "")
         expected_catalog_sha = str(manifest.get("catalog_sha256") or "")
-        gzip_path = catalog_dir / "generations" / f"{generation}.catalog.gzip"
+        gzip_path = catalog_dir / "generations" / generation / "catalog.gzip"
+        if not gzip_path.exists():
+            gzip_path = catalog_dir / "generations" / f"{generation}.catalog.gzip"
         json_path = catalog_dir / "catalog.json"
 
         if gzip_path.exists():
