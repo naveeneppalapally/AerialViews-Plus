@@ -1339,6 +1339,33 @@ internal class ProjectivyWallpaperSession private constructor(
             }
         }
 
+        internal fun resetForTest(context: Context? = null) {
+            val existing =
+                synchronized(this) {
+                    val current = instance
+                    instance = null
+                    current
+                }
+            existing?.let { session ->
+                synchronized(session.wallpaperCacheLock) {
+                    session.resetWallpaperCacheLocked("")
+                }
+                synchronized(session.serveHistoryLock) {
+                    session.servedWallpaperKeys.clear()
+                    session.servedVideoIds.clear()
+                    session.servedCreators.clear()
+                    session.servedPrimaryThemes.clear()
+                    session.serveRotationCursor = 0
+                    session.lastRecordedYouTubeKey = ""
+                    session.lastRecordedYouTubePlaybackAtMs = 0L
+                }
+                session.prewarmJob?.cancel()
+                session.prewarmJob = null
+                session.historyInitialized = false
+            }
+            context?.let { ProjectivyYouTubeRotationWorker.cancel(it) }
+        }
+
         private const val LOG_TAG = "WallpaperProviderService"
         private const val PROJECTIVY_PROVIDER_APPLE = "apple"
         private const val PROJECTIVY_PROVIDER_AMAZON = "amazon"

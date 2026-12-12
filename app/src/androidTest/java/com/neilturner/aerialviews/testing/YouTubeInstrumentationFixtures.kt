@@ -7,6 +7,8 @@ import androidx.core.content.edit
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+import com.neilturner.aerialviews.services.projectivy.ProjectivyWallpaperSession
 import kotlinx.coroutines.runBlocking
 
 object YouTubeInstrumentationFixtures {
@@ -40,11 +42,13 @@ object YouTubeInstrumentationFixtures {
         database: YouTubeCacheDatabase,
         prefs: SharedPreferences,
     ) {
+        ProjectivyWallpaperSession.resetForTest(context)
+        YouTubeThrottling.clearForTest()
         runBlocking { database.clearAllTables() }
-        prefs.edit {
+        prefs.edit(commit = true) {
             clear()
         }
-        appPrefs(context).edit {
+        appPrefs(context).edit(commit = true) {
             clear()
         }
     }

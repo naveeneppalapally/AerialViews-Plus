@@ -1,0 +1,81 @@
+name: TV Playback Soak
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 0'
+
+permissions: {}
+
+concurrency:
+  group: tv-soak-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tv-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Enable KVM for emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Run Android TV playback soak test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
+          disable-animations: true
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
+          script: |
+            rm -f /tmp/soak-failed /tmp/tv-soak-diagnostics.txt
+            adb wait-for-device
+            adb shell settings put global window_animation_scale 0 || true
+            adb shell settings put global transition_animation_scale 0 || true
+            adb shell settings put global animator_duration_scale 0 || true
+            ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest \
+              -Pandroid.testInstrumentationRunnerArguments.class=com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest \
+              -Pandroid.testInstrumentationRunnerArguments.soakTest=true \
+              || touch /tmp/soak-failed
+            adb exec-out screencap -p > /tmp/tv-soak-frame.png || true
+            adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/soak-logcat.txt || true
+            {
+              echo "=== SOAK EMULATOR DIAGNOSTICS ==="
+              adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true
+              adb shell dumpsys media.codec || true
+            } > /tmp/tv-soak-diagnostics.txt 2>&1 || true
+            test ! -f /tmp/soak-failed
+
+      - name: Upload soak test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-soak
+          path: |
+            /tmp/tv-soak-frame.png
+            /tmp/soak-logcat.txt
+            /tmp/tv-soak-diagnostics.txt
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/

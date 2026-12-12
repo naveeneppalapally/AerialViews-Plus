@@ -38,7 +38,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: Run TV emulator smoke test
+      - name: Run deterministic Android TV test suite
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -53,17 +53,26 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
           script: |
-            rm -f /tmp/test-failed
+            rm -f /tmp/test-failed /tmp/tv-diagnostics.txt
             adb wait-for-device
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
-            ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.neilturner.aerialviews.ui.screensaver.ScreensaverYouTubeBehaviorTest || touch /tmp/test-failed
+            EXCLUDED_TESTS="com.neilturner.aerialviews.ui.core.YouTubeStreamingSmokeTest,com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest,com.neilturner.aerialviews.services.projectivy.WallpaperProviderServiceRebootPersistenceTest"
+            ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest \
+              "-Pandroid.testInstrumentationRunnerArguments.notClass=$EXCLUDED_TESTS" \
+              || touch /tmp/test-failed
             adb exec-out screencap -p > /tmp/tv-frame.png || true
-            adb logcat -d > /tmp/logcat.txt || true
+            adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/logcat.txt || true
+            {
+              echo "=== EMULATOR DIAGNOSTICS ==="
+              adb shell getprop ro.build.fingerprint || true
+              adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true
+              adb shell dumpsys media.codec || true
+            } > /tmp/tv-diagnostics.txt 2>&1 || true
             test ! -f /tmp/test-failed
 
-      - name: Upload smoke artifacts
+      - name: Upload TV test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -71,5 +80,6 @@ jobs:
           path: |
             /tmp/tv-frame.png
             /tmp/logcat.txt
+            /tmp/tv-diagnostics.txt
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/

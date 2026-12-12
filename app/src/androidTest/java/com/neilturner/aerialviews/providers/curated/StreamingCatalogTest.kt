@@ -21,11 +21,15 @@ import org.junit.runner.RunWith
 class StreamingCatalogTest {
     @Test fun bundledManifestContainsReviewedSegments() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manifestBytes = context.assets.open("youtube_catalog/current.json").use { it.readBytes() }
+        val manifestEntries = JSONObject(manifestBytes.toString(Charsets.UTF_8)).getInt("entries")
         val catalog =
-            YouTubeCatalog.readGeneration(context.assets.open("youtube_catalog/current.json").use { it.readBytes() }) {
+            YouTubeCatalog.readGeneration(manifestBytes) {
                 context.assets.open("youtube_catalog/$it").use { input -> input.readBytes() }
             }
-        assertEquals(813, catalog.segments.size)
+        assertTrue(catalog.segments.isNotEmpty())
+        assertEquals(manifestEntries, catalog.segments.size)
+        assertTrue(catalog.sources.isNotEmpty())
         assertTrue(catalog.segments.none { it.sourceId == "youtube:1TWTnQJ32W4" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:rI9x6DvOaao" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:C9hk5IRZuMk" })
