@@ -34,6 +34,22 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+val generateHarnessMeta by tasks.registering {
+    val outputDir = layout.buildDirectory.dir("generated/resources/meta")
+    val newpipeVersion = libs.versions.newpipe
+    inputs.property("newpipeVersion", newpipeVersion)
+    outputs.dir(outputDir)
+    doLast {
+        val dir = outputDir.get().asFile
+        dir.mkdirs()
+        File(dir, "yt-health-harness-meta.properties").writeText("newpipe.version=${newpipeVersion.get()}\n")
+    }
+}
+
+sourceSets.main {
+    resources.srcDir(generateHarnessMeta)
+}
+
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     testLogging {

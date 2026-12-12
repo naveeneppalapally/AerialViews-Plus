@@ -18,7 +18,57 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class HealthHarnessRunnerTest {
     @Test
-    fun `retries transient extraction failure within cap and never retries bot gate`() {
+    fun `validates real 11-char bare IDs dash underscore URLs and detects invalid input before extraction`() {
+        val seenIds = mutableListOf<String>()
+        val runner =
+            HealthHarnessRunner(
+                streamFetcher = { cleanId ->
+                    seenIds += cleanId
+                    sampleStreams("https://example.invalid/$cleanId.mp4")
+                },
+                rangeProber = { _, maxBytes ->
+                    YouTubeStreamSelectionCore.MediaRangeProbeResult(
+                        httpStatus = 206,
+                        bytesSampled = minOf(maxBytes, 16_384),
+                        plausibleMedia = true,
+                        latencyMs = 12L,
+                        contentType = "video/mp4",
+                    )
+                },
+                sleeper = {},
+                nowIso = { "2026-12-12T00:00:00Z" },
+            )
+
+        val output =
+            runner.runBatch(
+                HarnessBatchInput(
+                    requests =
+                        listOf(
+                            HarnessVideoRequest(videoId = "-_JVIb8Hrbc"),
+                            HarnessVideoRequest(videoId = "https://www.youtube.com/watch?v=_5RY-70P0mM"),
+                            HarnessVideoRequest(videoId = "https://youtu.be/dQw4w9WgXcQ?t=10"),
+                            HarnessVideoRequest(videoId = "https://www.youtube.com/shorts/LXb3EKWsInQ"),
+                            HarnessVideoRequest(videoId = "not-valid"),
+                            HarnessVideoRequest(videoId = "https://www.youtube.com/watch"),
+                        ),
+                    retryAttempts = 2,
+                    delayBetweenRequestsMs = 0L,
+                ),
+            )
+
+        assertEquals(listOf("-_JVIb8Hrbc", "_5RY-70P0mM", "dQw4w9WgXcQ", "LXb3EKWsInQ"), seenIds)
+        assertEquals(6, output.results.size)
+        assertTrue(output.results.take(4).all { it.status == "OK" })
+        assertEquals("FAILED", output.results[4].status)
+        assertEquals(YouTubeFailureCategory.INVALID_VIDEO_INPUT.name, output.results[4].failureCategory)
+        assertEquals("FAILED", output.results[5].status)
+        assertEquals(YouTubeFailureCategory.INVALID_VIDEO_INPUT.name, output.results[5].failureCategory)
+        assertFalse(output.extractorVersion.isBlank())
+        assertFalse(output.extractorVersion == "unknown")
+    }
+
+    @Test
+    fun `retries transient extraction failure with valid 11-char IDs and respects retries cap`() {
         val calls = mutableMapOf<String, AtomicInteger>()
         val sleeps = mutableListOf<Long>()
         val runner =
@@ -26,7 +76,7 @@ class HealthHarnessRunnerTest {
                 streamFetcher = { videoId ->
                     val count = calls.getOrPut(videoId) { AtomicInteger(0) }.incrementAndGet()
                     when (videoId) {
-                        "transientOk1" -> {
+                        "transient11" -> {
                             if (count == 1) {
                                 throw SocketTimeoutException("Simulated transient timeout")
                             }
@@ -60,7 +110,7 @@ class HealthHarnessRunnerTest {
                 HarnessBatchInput(
                     requests =
                         listOf(
-                            HarnessVideoRequest(videoId = "transientOk1", quality = "1080p", probeBytes = 16_384),
+                            HarnessVideoRequest(videoId = "transient11", quality = "1080p", probeBytes = 16_384),
                             HarnessVideoRequest(videoId = "botGateFail", quality = "2160p", probeBytes = 16_384),
                         ),
                     retryAttempts = 2,
@@ -68,7 +118,7 @@ class HealthHarnessRunnerTest {
                 ),
             )
 
-        assertEquals(2, calls["transientOk1"]?.get())
+        assertEquals(2, calls["transient11"]?.get())
         assertEquals(1, calls["botGateFail"]?.get())
         assertEquals("OK", output.results[0].status)
         assertEquals(1, output.results[0].retryCount)

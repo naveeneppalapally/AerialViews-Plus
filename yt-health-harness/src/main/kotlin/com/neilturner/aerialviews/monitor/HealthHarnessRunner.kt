@@ -6,10 +6,12 @@ import com.neilturner.aerialviews.youtube.core.YouTubeOkHttpDownloader
 import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
 import com.neilturner.aerialviews.youtube.core.YouTubeStreamSelectionCore
 import okhttp3.OkHttpClient
+import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
-import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.linkhandler.LinkHandler
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.time.Instant
 import java.util.Properties
@@ -58,7 +60,20 @@ class HealthHarnessRunner(
         maxAttempts: Int = 2,
     ): HarnessVideoResult {
         ensureNewPipeInitialized()
-        val videoId = request.videoId.trim()
+        val rawInput = request.videoId.trim()
+        val videoId =
+            YouTubeRequestConfig.extractVideoId(rawInput)
+                ?: return HarnessVideoResult(
+                    timestampUtc = nowIso(),
+                    extractorVersion = extractorVersion,
+                    videoId = rawInput,
+                    status = "FAILED",
+                    selectedQuality = request.quality,
+                    extractionDurationMs = 0L,
+                    failureCategory = YouTubeFailureCategory.INVALID_VIDEO_INPUT.name,
+                    retryCount = 0,
+                    diagnosticNote = "Invalid monitor input: expected 11-char YouTube ID or supported URL",
+                )
         val extractionStartNs = System.nanoTime()
         var retryCount = 0
         var lastError: Throwable? = null
@@ -126,11 +141,19 @@ class HealthHarnessRunner(
             )
         }
 
+        val profile =
+            YouTubeStreamSelectionCore.DevicePlaybackProfile(
+                screenHeight = request.screenHeight,
+                supportsUhdDecoding = request.supportsUhdDecoding,
+                hdrSupported = request.hdrSupported,
+                excludeAv1 = request.excludeAv1,
+            )
         val targetHeight =
             YouTubeStreamSelectionCore.resolveTargetHeight(
-                screenHeight = request.screenHeight,
+                screenHeight = profile.screenHeight,
                 preferredQuality = request.quality,
-                supportsUhdDecoding = true,
+                supportsUhdDecoding = profile.supportsUhdDecoding,
+                isAmlogicDevice = profile.isAmlogicDevice,
             )
         val decision =
             YouTubeStreamSelectionCore.selectBestStream(
@@ -139,12 +162,12 @@ class HealthHarnessRunner(
                 audioStreams = extracted.audioStreams,
                 dashUrl = extracted.dashMpdUrl,
                 hlsUrl = extracted.hlsUrl,
-                targetHeight = targetHeight,
+                preferredQuality = request.quality,
                 preferVideoOnly = request.preferVideoOnly,
                 allowAdaptiveManifests = request.allowAdaptiveManifests,
-                preferAdaptiveManifests = false,
-                preferManifests = false,
-                hdrSupported = request.hdrSupported,
+                preferAdaptiveManifests = request.preferAdaptiveManifests,
+                preferManifests = request.preferManifests,
+                profile = profile,
             ) ?: return HarnessVideoResult(
                 timestampUtc = nowIso(),
                 extractorVersion = extractorVersion,
@@ -202,7 +225,8 @@ class HealthHarnessRunner(
         private fun fetchWithNewPipe(videoId: String): ExtractedStreamsSnapshot {
             val cleanId =
                 YouTubeRequestConfig.extractVideoId(videoId)
-                    ?: throw ExtractionException("Invalid video ID: $videoId")
+                    ?: throw com.neilturner.aerialviews.youtube.core
+                        .InvalidMonitorInputException("Invalid video ID: $videoId")
             val pageUrl = "https://www.youtube.com/watch?v=$cleanId"
             val service = NewPipe.getService("YouTube")
             val extractor = service.getStreamExtractor(LinkHandler(pageUrl, pageUrl, cleanId))
@@ -217,22 +241,99 @@ class HealthHarnessRunner(
             )
         }
 
+        fun offlineSimulatedRunner(): HealthHarnessRunner =
+            HealthHarnessRunner(
+                streamFetcher = { cleanId -> simulatedStreamsSnapshot(cleanId) },
+                rangeProber = { _, maxBytes ->
+                    YouTubeStreamSelectionCore.MediaRangeProbeResult(
+                        httpStatus = 206,
+                        bytesSampled = minOf(maxBytes, 65_536),
+                        plausibleMedia = true,
+                        latencyMs = 5L,
+                        contentType = "video/mp4",
+                    )
+                },
+                sleeper = {},
+            )
+
+        private fun simulatedStreamsSnapshot(cleanId: String): ExtractedStreamsSnapshot {
+            val itag1080 =
+                ItagItem(137, ItagItem.ItagType.VIDEO_ONLY, MediaFormat.MPEG_4, "1080p", 5_500_000).apply {
+                    width = 1920
+                    height = 1080
+                    fps = 30
+                }
+            val itag2160 =
+                ItagItem(313, ItagItem.ItagType.VIDEO_ONLY, MediaFormat.WEBM, "2160p", 16_000_000).apply {
+                    width = 3840
+                    height = 2160
+                    fps = 30
+                }
+            val stream1080 =
+                VideoStream
+                    .Builder()
+                    .setId("sim137_$cleanId")
+                    .setContent("https://offline-sim.invalid/$cleanId/1080p.mp4", true)
+                    .setMediaFormat(MediaFormat.MPEG_4)
+                    .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+                    .setIsVideoOnly(true)
+                    .setResolution("1920x1080")
+                    .setItagItem(itag1080)
+                    .build()
+            val stream2160 =
+                VideoStream
+                    .Builder()
+                    .setId("sim313_$cleanId")
+                    .setContent("https://offline-sim.invalid/$cleanId/2160p.webm", true)
+                    .setMediaFormat(MediaFormat.WEBM)
+                    .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+                    .setIsVideoOnly(true)
+                    .setResolution("3840x2160")
+                    .setItagItem(itag2160)
+                    .build()
+            val itagAudio = ItagItem(140, ItagItem.ItagType.AUDIO, MediaFormat.M4A, "128kbps", 128_000)
+            val audio =
+                AudioStream
+                    .Builder()
+                    .setId("sim140_$cleanId")
+                    .setContent("https://offline-sim.invalid/$cleanId/audio.m4a", true)
+                    .setMediaFormat(MediaFormat.M4A)
+                    .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+                    .setAverageBitrate(128_000)
+                    .setItagItem(itagAudio)
+                    .build()
+            return ExtractedStreamsSnapshot(
+                title = "Simulated Stream $cleanId",
+                progressiveStreams = emptyList(),
+                videoOnlyStreams = listOf(stream1080, stream2160),
+                audioStreams = listOf(audio),
+                dashMpdUrl = null,
+                hlsUrl = null,
+            )
+        }
+
         internal fun detectExtractorVersion(): String {
             NewPipe::class.java.`package`
                 ?.implementationVersion
                 ?.takeIf { it.isNotBlank() }
                 ?.let { return it }
-            val pomStream =
-                NewPipe::class.java.getResourceAsStream(
-                    "/META-INF/maven/com.github.TeamNewPipe/NewPipeExtractor/pom.properties",
-                )
-            if (pomStream != null) {
-                pomStream.use { stream ->
-                    val props = Properties().apply { load(stream) }
-                    props.getProperty("version")?.takeIf { it.isNotBlank() }?.let { return it }
+            for (resourcePath in listOf(
+                "/META-INF/maven/com.github.TeamNewPipe/NewPipeExtractor/pom.properties",
+                "/META-INF/maven/com.github.teamnewpipe/NewPipeExtractor/pom.properties",
+            )) {
+                val pomStream = NewPipe::class.java.getResourceAsStream(resourcePath)
+                if (pomStream != null) {
+                    pomStream.use { stream ->
+                        val props = Properties().apply { load(stream) }
+                        props.getProperty("version")?.takeIf { it.isNotBlank() }?.let { return it }
+                    }
                 }
             }
-            return "v0.27.1"
+            HealthHarnessRunner::class.java.getResourceAsStream("/yt-health-harness-meta.properties")?.use { stream ->
+                val props = Properties().apply { load(stream) }
+                props.getProperty("newpipe.version")?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+            return "unknown"
         }
     }
 }

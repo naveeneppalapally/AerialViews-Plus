@@ -251,3 +251,178 @@ class YouTubeHealthMonitorTests(unittest.TestCase):
                 append_bounded_history(hist, {"seq": i}, max_entries=5)
             lines = [json.loads(line) for line in hist.read_text(encoding="utf-8").splitlines()]
             self.assertEqual([10, 11, 12, 13, 14], [row["seq"] for row in lines])
+
+    def test_widespread_outage_counts_failed_accurately_and_blocks_partial_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cat_dir = root / "catalog"
+            state_dir = root / "monitor-state"
+            _write_disposable_catalog(cat_dir, _sample_rows(4))
+            t0 = datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc)
+
+            def all_failed(batch: dict) -> dict:
+                return {
+                    "extractorVersion": "0.27.1",
+                    "results": [
+                        {
+                            "timestampUtc": "2026-12-10T06:00:00Z",
+                            "extractorVersion": "0.27.1",
+                            "videoId": req["videoId"],
+                            "status": "FAILED",
+                            "failureCategory": "HTTP_403",
+                        }
+                        for req in batch["requests"]
+                    ],
+                }
+
+            report1 = run_monitoring_cycle(
+                repo_root=root,
+                state_dir=state_dir,
+                mode="daily",
+                catalog_dir=cat_dir,
+                daily_sample_size=4,
+                harness_runner=all_failed,
+                connectivity_checker=lambda: {"healthy": True, "probes": []},
+                now=t0,
+            )
+            stats1 = report1["coverage_stats"]
+            self.assertEqual(4, report1["summary"]["total_checked"])
+            self.assertEqual(0, report1["summary"]["ok_count"])
+            self.assertEqual(4, report1["summary"]["failed_count"])
+            # Critical bug fix: paused failures MUST be counted as failing/incident-affected, NOT healthy!
+            self.assertEqual(0, stats1["healthy_videos"])
+            self.assertEqual(4, stats1["failing_videos"])
+            self.assertEqual(4, stats1["incident_affected_videos"])
+            self.assertEqual(0, stats1["removal_eligible_videos"])
+            incident_id = report1["active_incident"]["incident_id"]
+
+            # 1 OK + 3 FAILED must NOT recover or alter incident identity.
+            def partial_ok(batch: dict) -> dict:
+                results = []
+                for idx, req in enumerate(batch["requests"]):
+                    results.append(
+                        {
+                            "timestampUtc": "2026-12-10T09:00:00Z",
+                            "extractorVersion": "0.27.1",
+                            "videoId": req["videoId"],
+                            "status": "OK" if idx == 0 else "FAILED",
+                            "failureCategory": None if idx == 0 else "TIMEOUT",
+                        }
+                    )
+                return {"extractorVersion": "0.27.1", "results": results}
+
+            report2 = run_monitoring_cycle(
+                repo_root=root,
+                state_dir=state_dir,
+                mode="daily",
+                catalog_dir=cat_dir,
+                daily_sample_size=4,
+                harness_runner=partial_ok,
+                connectivity_checker=lambda: {"healthy": True, "probes": []},
+                now=t0 + timedelta(hours=3),
+            )
+            self.assertIsNotNone(report2["active_incident"])
+            self.assertEqual(incident_id, report2["active_incident"]["incident_id"])
+            self.assertIsNone(report2["recovery_event"])
+
+    def test_harness_incomplete_and_corrupt_state_classified_without_marking_healthy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cat_dir = root / "catalog"
+            state_dir = root / "monitor-state"
+            _write_disposable_catalog(cat_dir, _sample_rows(4))
+            state_dir.mkdir(parents=True, exist_ok=True)
+            (state_dir / "rolling_queue_state.json").write_text("{corrupt json", encoding="utf-8")
+            (state_dir / "active_incident.json").write_text("not json", encoding="utf-8")
+            t0 = datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc)
+
+            # Harness omits one ID, duplicates another, and includes an unexpected ID.
+            def broken_harness(batch: dict) -> dict:
+                v0 = batch["requests"][0]["videoId"]
+                return {
+                    "extractorVersion": "0.27.1",
+                    "results": [
+                        {"videoId": v0, "status": "OK"},
+                        {"videoId": v0, "status": "OK"},
+                        {"videoId": "UNEXPECTED1", "status": "OK"},
+                    ],
+                }
+
+            report = run_monitoring_cycle(
+                repo_root=root,
+                state_dir=state_dir,
+                mode="daily",
+                catalog_dir=cat_dir,
+                daily_sample_size=4,
+                harness_runner=broken_harness,
+                now=t0,
+            )
+            self.assertTrue(report["state_recovered_from_corruption"])
+            self.assertFalse(report["harness_integrity_ok"])
+            self.assertEqual(1, report["summary"]["ok_count"])
+            self.assertEqual(3, report["summary"]["unknown_count"])
+            self.assertEqual("MONITOR_INFRASTRUCTURE_FAILURE", report["active_incident"]["classification"])
+            self.assertEqual(1, report["coverage_stats"]["healthy_videos"])
+            self.assertEqual(3, report["coverage_stats"]["unknown_videos"])
+            self.assertEqual(0, report["coverage_stats"]["failing_videos"])
+
+    def test_due_failing_videos_not_starved_during_large_catalog_onboarding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cat_dir = Path(tmp) / "catalog"
+            state_path = Path(tmp) / "queue.json"
+            t0 = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+            gen = _write_disposable_catalog(cat_dir, _sample_rows(20))
+            _, vids = load_catalog_videos(cat_dir)
+
+            q = RollingCatalogQueue(state_path)
+            q.reconcile(gen, vids, now=t0)
+            first_two = q.select_next_batch(batch_size=2, now=t0)
+            q.record_check_outcomes(
+                [{"videoId": vid, "status": "FAILED", "failureCategory": "VIDEO_DELETED"} for vid in first_two],
+                now=t0,
+            )
+
+            # 2 days later, 18 videos are still never_checked, and 2 are due_failing.
+            # Reserve slots must include the due_failing confirmations alongside new onboarding!
+            next_batch = q.select_next_batch(batch_size=4, now=t0 + timedelta(days=2))
+            self.assertEqual(4, len(next_batch))
+            self.assertTrue(any(vid in next_batch for vid in first_two))
+
+    def test_python_to_compiled_kotlin_cli_offline_simulation_handoff(self) -> None:
+        from scripts.monitor.youtube_health_monitor import default_harness_runner
+
+        repo_root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            report = run_monitoring_cycle(
+                repo_root=repo_root,
+                state_dir=state_dir,
+                mode="all",
+                daily_sample_size=4,
+                rolling_batch_size=12,
+                offline_simulate=True,
+            )
+            self.assertTrue(report["offline_simulated"])
+            self.assertTrue(report["harness_integrity_ok"])
+            self.assertEqual(0, report["summary"]["failed_count"])
+            self.assertGreaterEqual(report["summary"]["ok_count"], 12)
+            self.assertNotEqual("unknown", report["extractor_version"])
+            self.assertIsNone(report["active_incident"])
+
+            # Dynamically validate EVERY video ID in the approved catalog through the real compiled CLI.
+            _, catalog_videos = load_catalog_videos(repo_root / "app" / "src" / "main" / "assets" / "youtube_catalog")
+            all_ids = sorted(catalog_videos.keys())
+            self.assertGreater(len(all_ids), 0)
+            batch_out = default_harness_runner(
+                repo_root=repo_root,
+                batch_input={
+                    "requests": [{"videoId": vid, "probeBytes": 4096} for vid in all_ids],
+                    "retryAttempts": 1,
+                    "delayBetweenRequestsMs": 0,
+                },
+                offline_simulate=True,
+            )
+            results_by_id = {row["videoId"]: row for row in batch_out["results"]}
+            self.assertEqual(set(all_ids), set(results_by_id.keys()))
+            failed = [vid for vid, row in results_by_id.items() if row["status"] != "OK"]
+            self.assertEqual([], failed)
