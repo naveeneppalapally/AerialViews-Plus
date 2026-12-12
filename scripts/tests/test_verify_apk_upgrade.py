@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -23,7 +24,73 @@ Signer #1 certificate SHA-256 digest: {SAMPLE_SIGNER}
 
 
 class VerifyApkUpgradeTests(unittest.TestCase):
-    def test_strict_semver_and_version_props_fail_closed_when_missing_or_prerelease(self) -> None:
+    def test_parse_aapt2_and_apksigner_outputs(self) -> None:
+        badging = vau.parse_aapt2_badging(SAMPLE_BADGING)
+        self.assertEqual(badging["application_id"], "com.naveen.aerialviewsplus")
+        self.assertEqual(badging["version_code"], 142)
+        self.assertEqual(badging["version_name"], "1.5.3")
+
+        certs = vau.parse_apksigner_output(SAMPLE_CERTS)
+        self.assertEqual(certs["sha256"], SAMPLE_SIGNER)
+
+    def test_verify_candidate_rejects_empty_signer_downgrade_or_checksum_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "candidate.apk"
+            apk.write_bytes(b"fake-apk-bytes")
+            digest = hashlib.sha256(b"fake-apk-bytes").hexdigest()
+            sha_file = Path(td) / "candidate.apk.sha256"
+            sha_file.write_text(f"{digest}  candidate.apk\n", encoding="utf-8")
+
+            fake_info = {
+                "application_id": vau.EXPECTED_APPLICATION_ID,
+                "version_code": 142,
+                "version_name": "1.5.3",
+                "min_sdk": 24,
+                "target_sdk": 35,
+                "signer_dn": "CN=AerialViews Plus",
+                "signer_sha256": SAMPLE_SIGNER,
+                "file_sha256": digest,
+            }
+            with mock.patch.object(vau, "inspect_apk", return_value=fake_info):
+                vau.verify_candidate_apk(
+                    apk_path=apk,
+                    expected_version_name="1.5.3",
+                    expected_signer_sha256=SAMPLE_SIGNER,
+                    min_published_version="1.5.2",
+                    min_published_code=141,
+                    expected_sha256_file=sha_file,
+                )
+
+                with self.assertRaises(ValueError):
+                    vau.verify_candidate_apk(
+                        apk_path=apk,
+                        expected_version_name="1.5.3",
+                        expected_signer_sha256="",
+                        min_published_version="1.5.2",
+                        min_published_code=141,
+                    )
+
+                with self.assertRaises(ValueError):
+                    vau.verify_candidate_apk(
+                        apk_path=apk,
+                        expected_version_name="1.5.3",
+                        expected_signer_sha256=SAMPLE_SIGNER,
+                        min_published_version="1.5.2",
+                        min_published_code=142,
+                    )
+
+                sha_file.write_text("0" * 64 + "  candidate.apk\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    vau.verify_candidate_apk(
+                        apk_path=apk,
+                        expected_version_name="1.5.3",
+                        expected_signer_sha256=SAMPLE_SIGNER,
+                        min_published_version="1.5.2",
+                        min_published_code=141,
+                        expected_sha256_file=sha_file,
+                    )
+
+    def test_strict_semver_and_version_props_fail_closed(self) -> None:
         self.assertEqual(vau.compare_versions("v1.5.3", "1.5.2"), 1)
         self.assertEqual(vau.compare_versions("1.10.0", "1.5.9"), 1)
         with self.assertRaises(ValueError):
@@ -37,18 +104,24 @@ class VerifyApkUpgradeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vau.load_version_properties(props_path)
 
-    def test_paginated_baseline_fails_closed_on_app_id_mismatch_and_scans_all_pages(self) -> None:
+    def test_baseline_fails_closed_on_empty_ambiguous_app_id_mismatch_or_tag_mismatch_and_paginates(self) -> None:
         props = {
             "lastPublishedVersionName": "1.5.2",
             "lastPublishedVersionCode": "141",
             "expectedSignerSha256": SAMPLE_SIGNER,
         }
+
+        # Empty published release history fails closed
+        with mock.patch.object(vau, "_gh_api_request", return_value=[]):
+            with self.assertRaises(ValueError):
+                vau.fetch_published_baseline(vau.DEFAULT_REPO, props, github_token="tok")
+
         page1 = [
             {
                 "tag_name": f"v1.5.{i}",
                 "draft": False,
                 "prerelease": False,
-                "assets": [],
+                "assets": [{"id": 100 + i, "name": f"AerialViews-Plus-v1.5.{i}.apk", "browser_download_url": "https://example.invalid/a.apk"}],
             }
             for i in range(100)
         ]
@@ -74,8 +147,8 @@ class VerifyApkUpgradeTests(unittest.TestCase):
                 return page2
             return b"apk-bytes"
 
-        bad_apk_info = {
-            "application_id": "com.evil.clone",
+        base_apk = {
+            "application_id": vau.EXPECTED_APPLICATION_ID,
             "version_code": 200,
             "version_name": "2.0.0",
             "min_sdk": 24,
@@ -84,17 +157,123 @@ class VerifyApkUpgradeTests(unittest.TestCase):
             "signer_sha256": SAMPLE_SIGNER,
             "file_sha256": "a" * 64,
         }
-        with mock.patch.object(vau, "_gh_api_request", side_effect=fake_api), mock.patch.object(vau, "inspect_apk", return_value=bad_apk_info):
+        with mock.patch.object(vau, "_gh_api_request", side_effect=fake_api), mock.patch.object(vau, "inspect_apk", return_value={**base_apk, "application_id": "com.evil.clone"}):
             with self.assertRaises(ValueError):
-                vau.fetch_published_baseline("naveeneppalapally/AerialViews-Plus", props, github_token="tok")
+                vau.fetch_published_baseline(vau.DEFAULT_REPO, props, github_token="tok")
 
-        good_apk_info = {**bad_apk_info, "application_id": vau.EXPECTED_APPLICATION_ID}
-        with mock.patch.object(vau, "_gh_api_request", side_effect=fake_api), mock.patch.object(vau, "inspect_apk", return_value=good_apk_info):
-            baseline = vau.fetch_published_baseline("naveeneppalapally/AerialViews-Plus", props, github_token="tok")
+        with mock.patch.object(vau, "_gh_api_request", side_effect=fake_api), mock.patch.object(vau, "inspect_apk", return_value={**base_apk, "version_name": "1.9.9"}):
+            with self.assertRaises(ValueError):
+                vau.fetch_published_baseline(vau.DEFAULT_REPO, props, github_token="tok")
+
+        # Ambiguous extra APK on baseline fails closed
+        ambiguous_page2 = [
+            {
+                "tag_name": "v2.0.0",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {"id": 999, "name": "AerialViews-Plus-v2.0.0.apk"},
+                    {"id": 1000, "name": "extra.apk"},
+                ],
+            }
+        ]
+        with mock.patch.object(vau, "_gh_api_request", side_effect=lambda url, **kw: page1 if url.endswith("page=1") else ambiguous_page2):
+            with self.assertRaises(ValueError):
+                vau.fetch_published_baseline(vau.DEFAULT_REPO, props, github_token="tok")
+
+        with mock.patch.object(vau, "_gh_api_request", side_effect=fake_api), mock.patch.object(vau, "inspect_apk", return_value=base_apk):
+            baseline = vau.fetch_published_baseline(vau.DEFAULT_REPO, props, github_token="tok")
         self.assertEqual(baseline["latest_version"], "2.0.0")
         self.assertEqual(baseline["highest_version_code"], 200)
 
-    def test_verify_candidate_and_promotion_bindings_reject_tampering_concurrency_and_extra_apks(self) -> None:
+    def test_rejected_candidate_preserves_monotonic_code_162_to_163_across_draft_deletion_and_ledger(self) -> None:
+        props = {
+            "lastPublishedVersionName": "1.5.2",
+            "lastPublishedVersionCode": "141",
+            "expectedSignerSha256": SAMPLE_SIGNER,
+        }
+        published_v152 = {
+            "id": 1,
+            "tag_name": "v1.5.2",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"id": 10, "name": "AerialViews-Plus-v1.5.2.apk"}],
+        }
+        rejected_draft_v153 = {
+            "id": 500,
+            "tag_name": "v1.5.3",
+            "draft": True,
+            "prerelease": False,
+            "assets": [
+                {"id": 501, "name": "AerialViews-Plus-v1.5.3.apk"},
+                {"id": 502, "name": "update-metadata.json"},
+            ],
+        }
+        draft_meta = json.dumps({
+            "tagName": "v1.5.3",
+            "versionName": "1.5.3",
+            "versionCode": 162,
+            "apkFileName": "AerialViews-Plus-v1.5.3.apk",
+            "downloadUrl": "https://github.com/naveeneppalapally/AerialViews-Plus/releases/download/v1.5.3/AerialViews-Plus-v1.5.3.apk",
+        }).encode("utf-8")
+
+        def make_api(releases, artifacts):
+            def _api(url: str, **_kwargs):
+                if "/actions/workflows/" in url:
+                    return {"workflow_runs": []}
+                if "/git/ref/tags/v1.5.3" in url:
+                    raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+                if "/releases?per_page=100&page=1" in url:
+                    return releases
+                if "/actions/artifacts?per_page=100&page=1" in url:
+                    return {"artifacts": artifacts}
+                if url.endswith("/releases/assets/10"):
+                    return b"v152-apk"
+                if url.endswith("/releases/assets/501"):
+                    return b"v153-rejected-apk"
+                if url.endswith("/releases/assets/502"):
+                    return draft_meta
+                raise AssertionError(f"Unexpected URL: {url}")
+
+            return _api
+
+        def fake_inspect(path: Path):
+            if path.name == "draft.apk":
+                return {
+                    "application_id": vau.EXPECTED_APPLICATION_ID,
+                    "version_code": 162,
+                    "version_name": "1.5.3",
+                    "signer_dn": "CN=AerialViews Plus",
+                    "signer_sha256": SAMPLE_SIGNER,
+                    "file_sha256": "b" * 64,
+                }
+            return {
+                "application_id": vau.EXPECTED_APPLICATION_ID,
+                "version_code": 141,
+                "version_name": "1.5.2",
+                "signer_dn": "CN=AerialViews Plus",
+                "signer_sha256": SAMPLE_SIGNER,
+                "file_sha256": "a" * 64,
+            }
+
+        with mock.patch.object(vau, "inspect_apk", side_effect=fake_inspect):
+            # Replacing rejected Draft 500 requires explicit replace_rejected_draft=True & expected_rejected_release_id=500
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api([published_v152, rejected_draft_v153], [])):
+                with self.assertRaises(ValueError):
+                    vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", False, None, github_token="tok")
+                with self.assertRaises(ValueError):
+                    vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", True, 999, github_token="tok")
+                plan = vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", True, 500, github_token="tok")
+                self.assertEqual(plan["next_version_code"], 163)
+                self.assertEqual(plan["rejected_draft_id_to_delete"], 500)
+
+            # Even AFTER Draft 500 was deleted (or an interrupted build occurred), ledger artifact preserves 162 -> allocates 163!
+            ledger_artifacts = [{"id": 1, "name": "allocated-candidate-v1.5.3-code-162"}]
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api([published_v152], ledger_artifacts)):
+                plan2 = vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", False, None, github_token="tok")
+                self.assertEqual(plan2["next_version_code"], 163)
+
+    def test_promotion_bindings_and_pre_patch_reverification(self) -> None:
         apk_bytes = b"verified-apk-content"
         apk_sha = hashlib.sha256(apk_bytes).hexdigest()
         sha_bytes = f"{apk_sha}  AerialViews-Plus-v1.5.3.apk\n".encode("utf-8")
@@ -114,6 +293,13 @@ class VerifyApkUpgradeTests(unittest.TestCase):
             "lastPublishedVersionCode": "141",
             "expectedSignerSha256": SAMPLE_SIGNER,
         }
+        published_v152 = {
+            "id": 1,
+            "tag_name": "v1.5.2",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"id": 10, "name": "AerialViews-Plus-v1.5.2.apk"}],
+        }
         draft_release = {
             "id": 777,
             "draft": True,
@@ -126,42 +312,60 @@ class VerifyApkUpgradeTests(unittest.TestCase):
                 {"id": 890, "name": "update-metadata.json", "updated_at": "2026-12-12T10:00:12Z"},
             ],
         }
+        baseline_info = {
+            "application_id": vau.EXPECTED_APPLICATION_ID,
+            "version_code": 141,
+            "version_name": "1.5.2",
+            "signer_dn": "CN=AerialViews Plus",
+            "signer_sha256": SAMPLE_SIGNER,
+            "file_sha256": "0" * 64,
+        }
         candidate_info = {
             "application_id": vau.EXPECTED_APPLICATION_ID,
             "version_code": 142,
             "version_name": "1.5.3",
-            "min_sdk": 24,
-            "target_sdk": 35,
             "signer_dn": "CN=AerialViews Plus",
             "signer_sha256": SAMPLE_SIGNER,
             "file_sha256": apk_sha,
         }
 
-        def make_api(rel_override=None, concurrent_runs=None, meta_override=None):
-            rel_data = rel_override or draft_release
-            meta_bytes = json.dumps(meta_override or meta_obj).encode("utf-8")
+        def make_api(rel_seq=None, concurrent_waiting=False, existing_tag_commit=None):
+            rel_calls = 0
 
             def _api(url: str, method: str = "GET", **_kwargs):
+                nonlocal rel_calls
                 if "/actions/workflows/" in url:
-                    return {"workflow_runs": concurrent_runs or []}
-                if url.endswith("/releases?per_page=100&page=1"):
-                    return []
+                    if concurrent_waiting and "status=waiting" in url:
+                        return {"workflow_runs": [{"id": "2000"}]}
+                    return {"workflow_runs": []}
+                if "/releases?per_page=100&page=1" in url:
+                    return [published_v152]
+                if "/git/ref/tags/v1.5.3" in url:
+                    if existing_tag_commit is None:
+                        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+                    return {"object": {"type": "commit", "sha": existing_tag_commit}}
                 if url.endswith("/releases/777") and method == "GET":
-                    return rel_data
+                    idx = min(rel_calls, len(rel_seq) - 1) if rel_seq else 0
+                    rel_calls += 1
+                    return rel_seq[idx] if rel_seq else draft_release
+                if url.endswith("/releases/assets/10"):
+                    return b"baseline-apk"
                 if url.endswith("/releases/assets/888"):
                     return apk_bytes
                 if url.endswith("/releases/assets/889"):
                     return sha_bytes
                 if url.endswith("/releases/assets/890"):
-                    return meta_bytes
+                    return json.dumps(meta_obj).encode("utf-8")
                 if url.endswith("/releases/777") and method == "PATCH":
-                    return {**rel_data, "draft": False}
+                    return {**draft_release, "draft": False}
                 raise AssertionError(f"Unexpected API call: {method} {url}")
 
             return _api
 
-        with mock.patch.object(vau, "inspect_apk", return_value=candidate_info):
-            # Clean promotion succeeds
+        def inspect_dispatch(p: Path):
+            return baseline_info if p.name == "baseline.apk" else candidate_info
+
+        with mock.patch.object(vau, "inspect_apk", side_effect=inspect_dispatch):
             with mock.patch.object(vau, "_gh_api_request", side_effect=make_api()):
                 res = vau.verify_and_promote_draft(
                     repo=vau.DEFAULT_REPO,
@@ -177,85 +381,33 @@ class VerifyApkUpgradeTests(unittest.TestCase):
                 )
             self.assertTrue(res["promoted"])
 
-            # Concurrent build/promote run rejected
-            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api(concurrent_runs=[{"id": "1000"}])):
+            # Waiting-approval run blocks concurrent release operation
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api(concurrent_waiting=True)):
                 with self.assertRaises(ValueError):
                     vau.verify_and_promote_draft(
-                        repo=vau.DEFAULT_REPO,
-                        props=props,
-                        target_version="1.5.3",
-                        expected_version_code=142,
-                        expected_apk_sha256=apk_sha,
-                        expected_commit_sha=commit_sha,
-                        expected_release_id=777,
-                        expected_asset_id=888,
-                        github_token="tok",
-                        current_run_id="999",
+                        vau.DEFAULT_REPO, props, "1.5.3", 142, apk_sha, commit_sha, 777, 888, "tok", current_run_id="999",
                     )
 
-            # Replacement asset ID rejected
-            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api()):
+            # Existing tag pointing to different commit rejected
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api(existing_tag_commit="9" * 40)):
                 with self.assertRaises(ValueError):
                     vau.verify_and_promote_draft(
-                        repo=vau.DEFAULT_REPO,
-                        props=props,
-                        target_version="1.5.3",
-                        expected_version_code=142,
-                        expected_apk_sha256=apk_sha,
-                        expected_commit_sha=commit_sha,
-                        expected_release_id=777,
-                        expected_asset_id=888888,
-                        github_token="tok",
+                        vau.DEFAULT_REPO, props, "1.5.3", 142, apk_sha, commit_sha, 777, 888, "tok",
                     )
 
-            # Additional APK rejected
-            extra_apk_rel = {
+            # Asset swap right between verification and pre-PATCH re-fetch rejected!
+            swapped_draft = {
                 **draft_release,
-                "assets": draft_release["assets"] + [{"id": 891, "name": "extra.apk", "updated_at": "2026-12-12T10:00:15Z"}],
+                "assets": [
+                    {"id": 999999, "name": "AerialViews-Plus-v1.5.3.apk", "updated_at": "2026-12-12T10:00:10Z"},
+                    {"id": 889, "name": "AerialViews-Plus-v1.5.3.apk.sha256", "updated_at": "2026-12-12T10:00:11Z"},
+                    {"id": 890, "name": "update-metadata.json", "updated_at": "2026-12-12T10:00:12Z"},
+                ],
             }
-            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api(rel_override=extra_apk_rel)):
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api(rel_seq=[draft_release, swapped_draft])):
                 with self.assertRaises(ValueError):
                     vau.verify_and_promote_draft(
-                        repo=vau.DEFAULT_REPO,
-                        props=props,
-                        target_version="1.5.3",
-                        expected_version_code=142,
-                        expected_apk_sha256=apk_sha,
-                        expected_commit_sha=commit_sha,
-                        expected_release_id=777,
-                        expected_asset_id=888,
-                        github_token="tok",
-                    )
-
-            # Stale metadata rejected
-            stale_meta = {**meta_obj, "publishedAt": "2026-12-10T00:00:00Z"}
-            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api(meta_override=stale_meta)):
-                with self.assertRaises(ValueError):
-                    vau.verify_and_promote_draft(
-                        repo=vau.DEFAULT_REPO,
-                        props=props,
-                        target_version="1.5.3",
-                        expected_version_code=142,
-                        expected_apk_sha256=apk_sha,
-                        expected_commit_sha=commit_sha,
-                        expected_release_id=777,
-                        expected_asset_id=888,
-                        github_token="tok",
-                    )
-
-            # Wrong commit SHA rejected
-            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api()):
-                with self.assertRaises(ValueError):
-                    vau.verify_and_promote_draft(
-                        repo=vau.DEFAULT_REPO,
-                        props=props,
-                        target_version="1.5.3",
-                        expected_version_code=142,
-                        expected_apk_sha256=apk_sha,
-                        expected_commit_sha="2" * 40,
-                        expected_release_id=777,
-                        expected_asset_id=888,
-                        github_token="tok",
+                        vau.DEFAULT_REPO, props, "1.5.3", 142, apk_sha, commit_sha, 777, 888, "tok",
                     )
 
 

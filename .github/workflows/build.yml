@@ -4,26 +4,30 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Strict X.Y.Z release version newer than latest published (e.g. 1.5.3)'
+        description: 'Strict X.Y.Z release version newer than latest published (no default; e.g. 1.5.3)'
         required: true
       release_notes:
         description: 'What changed in this release'
         required: true
         default: 'Bug fixes and improvements'
       version_code:
-        description: 'Optional versionCode override (leave blank to auto-increment above latest published)'
+        description: 'Optional versionCode override (leave blank to auto-increment above highest allocated)'
         required: false
         default: ''
       replace_rejected_draft:
-        description: 'Set true only to delete a rejected Draft release for this version and build a clean replacement'
+        description: 'Set true ONLY with rejected_draft_release_id to delete an unpromoted rejected Draft'
         required: false
         type: boolean
         default: false
+      rejected_draft_release_id:
+        description: 'Exact numeric Release ID of the rejected Draft being replaced (required if replace_rejected_draft=true)'
+        required: false
+        default: ''
 
 permissions: {}
 
 concurrency:
-  group: release-candidate-${{ github.repository }}
+  group: release-ops-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -34,6 +38,7 @@ jobs:
     environment: release-signing
     permissions:
       contents: write
+      actions: read
 
     steps:
       - name: Restrict to trusted main branch
@@ -58,26 +63,7 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Plan monotonic release and check concurrency / draft slots
-        id: plan
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_VERSION: ${{ inputs.version }}
-          INPUT_VERSION_CODE: ${{ inputs.version_code }}
-          INPUT_REPLACE_REJECTED: ${{ inputs.replace_rejected_draft }}
-        run: |
-          FLAGS=(--target-version "$INPUT_VERSION" --requested-version-code "$INPUT_VERSION_CODE" --compute-next-code --prepare-candidate-slot)
-          if [ "$INPUT_REPLACE_REJECTED" = "true" ]; then
-            FLAGS+=(--replace-rejected-draft)
-          fi
-          PLAN_JSON=$(python3 scripts/verify_apk_upgrade.py "${FLAGS[@]}")
-          echo "$PLAN_JSON"
-          CLEAN_VERSION=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["target_version"])' "$PLAN_JSON")
-          NEXT_CODE=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["next_version_code"])' "$PLAN_JSON")
-          echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
-          echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
-
-      - name: Validate signing secrets and decode keystore
+      - name: Validate signing secrets before planning or mutating Drafts
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -90,7 +76,74 @@ jobs:
               exit 1
             fi
           done
-          echo "$KEYSTORE_BASE64" | base64 --decode > app/aerialviews-plus-release.jks
+
+      - name: Validate release inputs, concurrency, baseline, and compute monotonic versionCode
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_REPLACE_REJECTED: ${{ inputs.replace_rejected_draft }}
+          INPUT_REJECTED_ID: ${{ inputs.rejected_draft_release_id }}
+        run: |
+          FLAGS=(--target-version "$INPUT_VERSION" --requested-version-code "$INPUT_VERSION_CODE" --compute-next-code --check-candidate-slot)
+          if [ "$INPUT_REPLACE_REJECTED" = "true" ]; then
+            FLAGS+=(--replace-rejected-draft --expected-rejected-release-id "$INPUT_REJECTED_ID")
+          fi
+          PLAN_JSON=$(python3 scripts/verify_apk_upgrade.py "${FLAGS[@]}")
+          echo "$PLAN_JSON"
+          python3 - "$PLAN_JSON" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          p = json.loads(sys.argv[1])
+          print(f"version={p['target_version']}")
+          print(f"version_code={p['next_version_code']}")
+          print(f"latest_version={p['latest_version']}")
+          print(f"highest_version_code={p['highest_version_code']}")
+          print(f"rejected_draft_id={p['rejected_draft_id_to_delete'] or ''}")
+          PY
+
+      - name: Persist monotonic candidate allocation ledger before any deletion or build
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p dist-ledger
+          python3 - <<'PY'
+          import json, os
+          payload = {
+              "version": os.environ["VERSION"],
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "commitSha": os.environ["COMMIT_SHA"],
+          }
+          with open("dist-ledger/candidate-allocation.json", "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+              fh.write("\n")
+          PY
+
+      # Uploads ONLY the tiny 100-byte JSON version-allocation ledger (zero APK bytes).
+      - name: Record allocation ledger artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: allocated-candidate-v${{ steps.plan.outputs.version }}-code-${{ steps.plan.outputs.version_code }}
+          path: dist-ledger/candidate-allocation.json
+          retention-days: 90
+
+      - name: Delete explicitly replaced rejected Draft after ledger & prerequisites succeed
+        if: steps.plan.outputs.rejected_draft_id != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          REJECTED_DRAFT_ID: ${{ steps.plan.outputs.rejected_draft_id }}
+        run: |
+          python3 scripts/verify_apk_upgrade.py \
+            --target-version "$VERSION" \
+            --delete-rejected-draft-id "$REJECTED_DRAFT_ID"
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 --decode > app/aerialviews-plus-release.jks
 
       - name: Build signed release APK
         env:
@@ -100,14 +153,17 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           OPEN_WEATHER: ${{ secrets.OPEN_WEATHER }}
           OPEN_WEATHER_DEBUG: ${{ secrets.OPEN_WEATHER_DEBUG }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
         run: |
           ./gradlew --no-daemon :app:assembleGithubRelease \
-            -PversionName="${{ steps.plan.outputs.version }}" \
-            -PversionCode="${{ steps.plan.outputs.version_code }}"
+            -PversionName="$VERSION" \
+            -PversionCode="$VERSION_CODE"
 
       - name: Verify signer fingerprint, applicationId, and upgrade compatibility
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
         run: |
           APK_PATH=$(find app/build/outputs/apk/github/release -name '*.apk' | head -n 1)
           if [ -z "$APK_PATH" ]; then
@@ -115,7 +171,7 @@ jobs:
             exit 1
           fi
           python3 scripts/verify_apk_upgrade.py \
-            --target-version "${{ steps.plan.outputs.version }}" \
+            --target-version "$VERSION" \
             --apk "$APK_PATH"
 
       - name: Prepare private Draft assets and checksums
@@ -129,7 +185,6 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/github/release/*.apk "dist/${APK_NAME}"
           (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
-          APK_SHA256=$(cut -d' ' -f1 "dist/${APK_NAME}.sha256")
           python3 - <<'PY'
           import datetime, json, os
           ver = os.environ["VERSION"]
@@ -159,6 +214,8 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           VERSION: ${{ steps.plan.outputs.version }}
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+          LATEST_VERSION: ${{ steps.plan.outputs.latest_version }}
+          HIGHEST_CODE: ${{ steps.plan.outputs.highest_version_code }}
           INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           python3 - <<'PY'
@@ -168,6 +225,8 @@ jobs:
           token = os.environ["GH_TOKEN"]
           ver = os.environ["VERSION"]
           code = int(os.environ["VERSION_CODE"])
+          latest_ver = os.environ["LATEST_VERSION"]
+          highest_code = os.environ["HIGHEST_CODE"]
           commit_sha = os.environ["COMMIT_SHA"]
           notes = os.environ["INPUT_RELEASE_NOTES"]
           tag = f"v{ver}"
@@ -233,7 +292,7 @@ jobs:
           apk_sha256 = open(f"dist/{apk_name}.sha256", encoding="utf-8").read().strip().split()[0]
           summary = (
               f"### Draft Candidate Ready for TV Testing ({tag})\n\n"
-              "Download the Draft APK from **GitHub Releases -> Drafts** and test in-place upgrade over v1.5.2.\n"
+              f"Download the Draft APK from **GitHub Releases -> Drafts** and test an in-place upgrade over previous release `v{latest_ver}` (code `{highest_code}`).\n"
               "When ready to publish via **Promote Verified Draft Release**, pass these exact bound inputs:\n\n"
               f"- `version`: `{ver}`\n"
               f"- `version_code`: `{code}`\n"

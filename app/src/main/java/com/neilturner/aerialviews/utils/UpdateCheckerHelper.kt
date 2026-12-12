@@ -156,6 +156,30 @@ object UpdateCheckerHelper {
             Timber.w("UpdateChecker: metadata tag mismatch $rawTag != $fallbackTag")
             return null
         }
+        val expectedVersionName = fallbackTag.removePrefix("v").removePrefix("V")
+        val rawVersionName =
+            json["versionName"]
+                ?.takeUnless { it is JsonNull }
+                ?.jsonPrimitive
+                ?.takeIf { it.isString }
+                ?.content
+                ?.takeIf { it.isNotBlank() }
+        if (rawVersionName != null && rawVersionName != expectedVersionName) {
+            Timber.w("UpdateChecker: metadata versionName mismatch $rawVersionName != $expectedVersionName")
+            return null
+        }
+        val expectedApkName = canonicalApkFileName(fallbackTag)
+        val rawApkName =
+            json["apkFileName"]
+                ?.takeUnless { it is JsonNull }
+                ?.jsonPrimitive
+                ?.takeIf { it.isString }
+                ?.content
+                ?.takeIf { it.isNotBlank() }
+        if (rawApkName != null && rawApkName != expectedApkName) {
+            Timber.w("UpdateChecker: metadata apkFileName mismatch $rawApkName != $expectedApkName")
+            return null
+        }
         val expectedUrl = apkUrlBuilder(fallbackTag)
         val rawUrl =
             json["downloadUrl"]

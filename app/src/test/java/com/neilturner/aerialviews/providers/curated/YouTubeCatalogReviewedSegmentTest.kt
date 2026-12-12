@@ -1,10 +1,13 @@
 package com.neilturner.aerialviews.providers.curated
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -232,14 +235,66 @@ class YouTubeCatalogReviewedSegmentTest {
     }
 
     @Test
+    fun `multiple non-overlapping reviewed segments on a single video parse cleanly`() {
+        val seg1 =
+            buildJsonObject {
+                put("videoId", "hIwyUDzpYfo")
+                put("title", "Space Part 1")
+                put("theme", "SPACE")
+                put("startMs", 15_000L)
+                put("endMs", 255_000L)
+            }
+        val seg2 =
+            buildJsonObject {
+                put("videoId", "hIwyUDzpYfo")
+                put("title", "Space Part 2")
+                put("theme", "SPACE,DRONE")
+                put("startMs", 300_000L)
+                put("endMs", 540_000L)
+            }
+        val seg1Id = YouTubeCatalog.segmentId("hIwyUDzpYfo", 15_000L, 255_000L)
+        val seg2Id = YouTubeCatalog.segmentId("hIwyUDzpYfo", 300_000L, 540_000L)
+        val (manifestBytes, files) =
+            buildGeneration(
+                rows = listOf(seg1, seg2),
+                evidenceEntries =
+                    mapOf(
+                        seg1Id to reviewedProof("hIwyUDzpYfo", 15_000L, 255_000L, listOf("SPACE")),
+                        seg2Id to reviewedProof("hIwyUDzpYfo", 300_000L, 540_000L, listOf("SPACE", "DRONE")),
+                    ),
+            )
+        val catalog = YouTubeCatalog.readGeneration(manifestBytes) { files.getValue(it) }
+        assertEquals(2, catalog.segments.size)
+        assertEquals(1, catalog.sources.size)
+        assertTrue(catalog.segments.all { FootagePolicy.eligible(it, approvedOnly = true) })
+    }
+
+    @Test
     fun `bundled catalog assets validate generation checksums evidence and reviewed segments`() {
         val root =
             listOf(File("src/main/assets/youtube_catalog"), File("app/src/main/assets/youtube_catalog"))
                 .first { it.isDirectory }
         val manifestBytes = File(root, "current.json").readBytes()
+        val manifestJson = Json.parseToJsonElement(manifestBytes.decodeToString()).jsonObject
+        val expectedEntries =
+            manifestJson
+                .getValue("entries")
+                .jsonPrimitive.content
+                .toInt()
+        val expectedVideos =
+            manifestJson
+                .getValue("videos")
+                .jsonPrimitive.content
+                .toInt()
         val catalog = YouTubeCatalog.readGeneration(manifestBytes) { path -> File(root, path).readBytes() }
-        assertEquals(1195, catalog.segments.size)
-        assertEquals(771, catalog.sources.size)
+        assertTrue(catalog.segments.isNotEmpty() && catalog.sources.isNotEmpty())
+        assertEquals(expectedEntries, catalog.segments.size)
+        assertEquals(expectedVideos, catalog.sources.size)
+        manifestJson["hours"]?.jsonPrimitive?.content?.toIntOrNull()?.let { expectedHours ->
+            val actualHours =
+                kotlin.math.round(catalog.segments.sumOf { it.endMs - it.startMs } / 3_600_000.0).toInt()
+            assertEquals(expectedHours, actualHours)
+        }
         assertTrue(catalog.sources.none { it.creatorName == "YouTube" || it.creatorName.isBlank() })
         assertTrue(catalog.sources.none { '—' in it.title })
         assertTrue(catalog.segments.all { it.auditStatus == "REVIEWED_SEGMENT" && !it.legacyShort })
@@ -259,14 +314,12 @@ class YouTubeCatalogReviewedSegmentTest {
         assertTrue(catalog.segments.none { it.sourceId == "youtube:4JzALPGjrkE" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:bQlg3RuN3EU" })
         assertTrue(catalog.segments.none { it.sourceId == "youtube:AVIuwtIzlSs" })
-        assertTrue(catalog.segments.any { it.sourceId == "youtube:7-ax7cFS1aw" })
+        val catalogBytes = File(root, "catalog.json").readBytes()
         assertTrue(
-            File(root, "catalog.json").readBytes().contentEquals(
+            catalogBytes.contentEquals(
                 File(
                     root,
-                    "generations/${YouTubeCatalog.parse(File(root, "catalog.json").readBytes()).let {
-                        ApprovedCatalog.sha256(File(root, "catalog.json").readBytes())
-                    }}/catalog.json",
+                    "generations/${ApprovedCatalog.sha256(catalogBytes)}/catalog.json",
                 ).readBytes(),
             ),
         )

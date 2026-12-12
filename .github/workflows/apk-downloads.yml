@@ -15,6 +15,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: stats-writer-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   update-apk-stats:
     name: Count APK Release Downloads
@@ -23,7 +27,7 @@ jobs:
       contents: write
 
     steps:
-      - name: Fetch existing stats branch
+      - name: Fetch existing stats branch or verify missing branch safely
         run: |
           mkdir -p /tmp/stats-repo
           cd /tmp/stats-repo
@@ -31,11 +35,20 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          if git ls-remote --exit-code --heads origin stats >/dev/null 2>&1; then
+          set +e
+          git ls-remote --exit-code --heads origin stats >/tmp/ls-remote.out 2>/tmp/ls-remote.err
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
             git fetch origin stats --depth=1
             git checkout -B stats FETCH_HEAD
-          else
+          elif [ "$RC" -eq 2 ]; then
+            echo "stats branch does not exist yet; creating orphan stats branch"
             git checkout --orphan stats
+          else
+            cat /tmp/ls-remote.err >&2
+            echo "Refusing to overwrite stats branch after git ls-remote error (exit $RC)" >&2
+            exit "$RC"
           fi
 
       - name: Compute paginated APK-only download totals and skip unchanged counts
@@ -65,6 +78,8 @@ jobs:
               )
               with urllib.request.urlopen(req, timeout=20) as resp:
                   batch = json.load(resp)
+              if not isinstance(batch, list):
+                  raise SystemExit("Unexpected releases API payload; preserving existing stats")
               if not batch:
                   break
               releases.extend(batch)
@@ -75,7 +90,8 @@ jobs:
           apk_downloads = 0
           by_release = {}
           for rel in releases:
-              if rel.get("draft"):
+              # Exclude both drafts and prereleases so test candidates never skew totals.
+              if rel.get("draft") or rel.get("prerelease"):
                   continue
               tag = rel.get("tag_name") or "unknown"
               count = sum(
@@ -88,15 +104,15 @@ jobs:
 
           stats_file = "/tmp/stats-repo/apk-downloads.json"
           if os.path.isfile(stats_file):
-              try:
-                  prev = json.load(open(stats_file, encoding="utf-8"))
-                  if prev.get("apkDownloads") == apk_downloads and prev.get("byRelease") == by_release:
-                      print(f"APK downloads unchanged ({apk_downloads}); skipping write/commit")
-                      raise SystemExit(0)
-              except SystemExit:
-                  raise
-              except Exception:
-                  pass
+              prev = json.load(open(stats_file, encoding="utf-8"))
+              if (
+                  prev.get("apkDownloads") == apk_downloads
+                  and prev.get("byRelease") == by_release
+                  and prev.get("excludesDrafts") is True
+                  and prev.get("excludesPrereleases") is True
+              ):
+                  print(f"APK downloads unchanged ({apk_downloads}); skipping write/commit")
+                  raise SystemExit(0)
 
           payload = {
               "schemaVersion": 1,
@@ -105,6 +121,9 @@ jobs:
               "color": "blue",
               "apkDownloads": apk_downloads,
               "byRelease": by_release,
+              "excludesDrafts": True,
+              "excludesPrereleases": True,
+              "note": "Downloads reflect asset fetches across non-draft, non-prerelease GitHub Releases, not verified installs.",
               "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
           }
           with open(stats_file, "w", encoding="utf-8") as fh:

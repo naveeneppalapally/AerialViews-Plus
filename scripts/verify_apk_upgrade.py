@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify release APK signing pins, paginated version monotonicity, candidate creation, and bound Draft promotion."""
+"""Verify release APK signing pins, paginated monotonicity, candidate allocation, and bound Draft promotion."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ STRICT_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 HEX64_RE = re.compile(r"^[a-f0-9]{64}$")
 HEX40_RE = re.compile(r"^[a-f0-9]{40}$")
 CANONICAL_ASSET_PREFIX = "AerialViews-Plus-"
+LEDGER_ARTIFACT_RE = re.compile(r"^allocated-candidate-v\d+\.\d+\.\d+-code-(\d+)$")
 
 
 def load_version_properties(path: Path = Path("version.properties")) -> dict[str, str]:
@@ -175,20 +176,50 @@ def list_all_releases(repo: str, github_token: str | None = None) -> list[dict[s
     return releases
 
 
+def highest_ledger_candidate_code(repo: str, github_token: str | None = None) -> int:
+    """Scan paginated Actions candidate-allocation ledger artifacts so deleted drafts never reuse versionCodes."""
+    if not github_token:
+        return 0
+    max_code = 0
+    page = 1
+    while True:
+        data = _gh_api_request(
+            f"https://api.github.com/repos/{repo}/actions/artifacts?per_page=100&page={page}",
+            github_token=github_token,
+        )
+        artifacts = (data or {}).get("artifacts")
+        if not isinstance(artifacts, list):
+            raise ValueError(f"Unexpected Actions artifacts response on page {page}")
+        if not artifacts:
+            break
+        for artifact in artifacts:
+            name = str(artifact.get("name") or "")
+            match = LEDGER_ARTIFACT_RE.match(name)
+            if match:
+                max_code = max(max_code, int(match.group(1)))
+        if len(artifacts) < 100:
+            break
+        page += 1
+    return max_code
+
+
 def assert_no_concurrent_release_runs(
     repo: str,
     github_token: str,
     current_run_id: str | None = None,
     workflows: tuple[str, ...] = ("build.yml", "promote-release.yml"),
 ) -> None:
-    """Fail closed if any other release build or promotion run is queued or in_progress."""
+    """Fail closed if any other release build or promotion run is queued, waiting for approval, or in_progress."""
     for wf in workflows:
-        for status in ("in_progress", "queued"):
+        for status in ("in_progress", "queued", "waiting"):
             data = _gh_api_request(
-                f"https://api.github.com/repos/{repo}/actions/workflows/{wf}/runs?status={status}&per_page=20",
+                f"https://api.github.com/repos/{repo}/actions/workflows/{wf}/runs?status={status}&per_page=50",
                 github_token=github_token,
             )
-            for run in (data or {}).get("workflow_runs") or []:
+            runs = (data or {}).get("workflow_runs")
+            if not isinstance(runs, list):
+                raise ValueError(f"Unable to verify concurrency for workflow {wf} status={status}")
+            for run in runs:
                 run_id = str(run.get("id", ""))
                 if current_run_id and run_id == str(current_run_id):
                     continue
@@ -197,80 +228,175 @@ def assert_no_concurrent_release_runs(
                 )
 
 
+def verify_tag_state(
+    repo: str,
+    tag_name: str,
+    expected_commit_sha: str | None,
+    require_absent: bool,
+    github_token: str | None = None,
+) -> None:
+    """Verify Git tag either does not exist yet or points to expected_commit_sha."""
+    url = f"https://api.github.com/repos/{repo}/git/ref/tags/{tag_name}"
+    try:
+        ref = _gh_api_request(url, github_token=github_token)
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            if not require_absent and expected_commit_sha:
+                # Draft releases do not yet create git refs before draft=false promotion.
+                return
+            return
+        raise
+    if require_absent:
+        obj = (ref or {}).get("object") or {}
+        raise ValueError(
+            f"Git tag {tag_name} already exists pointing to {obj.get('sha')!r}; refuse overwriting existing release tag",
+        )
+    obj = (ref or {}).get("object") or {}
+    obj_sha = str(obj.get("sha") or "").lower()
+    if obj.get("type") == "tag" and obj_sha:
+        tag_obj = _gh_api_request(
+            f"https://api.github.com/repos/{repo}/git/tags/{obj_sha}",
+            github_token=github_token,
+        )
+        obj_sha = str(((tag_obj or {}).get("object") or {}).get("sha") or "").lower()
+    if expected_commit_sha and obj_sha != expected_commit_sha.strip().lower():
+        raise ValueError(f"Existing Git tag {tag_name} points to {obj_sha!r}, not tested commit {expected_commit_sha!r}")
+
+
 def _download_asset_bytes(repo: str, asset: dict[str, Any], github_token: str | None = None) -> bytes:
     asset_id = asset.get("id")
-    if asset_id:
+    if asset_id and github_token:
         url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
         return _gh_api_request(url, github_token=github_token, accept="application/octet-stream")
     dl = asset.get("browser_download_url")
     if not dl:
+        if asset_id:
+            url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
+            return _gh_api_request(url, github_token=github_token, accept="application/octet-stream")
         raise ValueError(f"Release asset missing id and browser_download_url: {asset!r}")
     return _gh_api_request(dl, github_token=github_token, accept="application/octet-stream")
 
 
-def fetch_published_baseline(repo: str, props: dict[str, str], github_token: str | None = None) -> dict[str, Any]:
+def _validate_historical_release_metadata(meta: dict[str, Any], tag_str: str, repo: str) -> None:
+    expected_tag = f"v{tag_str}"
+    expected_apk = f"{CANONICAL_ASSET_PREFIX}{expected_tag}.apk"
+    expected_url = f"https://github.com/{repo}/releases/download/{expected_tag}/{expected_apk}"
+    if meta.get("tagName") != expected_tag:
+        raise ValueError(f"Published metadata tagName {meta.get('tagName')!r} != {expected_tag!r}")
+    if meta.get("versionName") != tag_str:
+        raise ValueError(f"Published metadata versionName {meta.get('versionName')!r} != {tag_str!r}")
+    if meta.get("apkFileName") != expected_apk:
+        raise ValueError(f"Published metadata apkFileName {meta.get('apkFileName')!r} != {expected_apk!r}")
+    if meta.get("downloadUrl") != expected_url:
+        raise ValueError(f"Published metadata downloadUrl {meta.get('downloadUrl')!r} != {expected_url!r}")
+
+
+def fetch_published_baseline(
+    repo: str,
+    props: dict[str, str],
+    github_token: str | None = None,
+    include_drafts_in_code_floor: bool = False,
+) -> dict[str, Any]:
     pinned_signer = props["expectedSignerSha256"].strip().replace(":", "").lower()
+    if not HEX64_RE.match(pinned_signer):
+        raise ValueError("Pinned expectedSignerSha256 must be a valid 64-hex digest")
     max_version = props["lastPublishedVersionName"].strip().lstrip("vV")
     max_code = int(props["lastPublishedVersionCode"].strip())
 
     releases = list_all_releases(repo, github_token=github_token)
     published = [r for r in releases if not r.get("draft") and not r.get("prerelease")]
+    if not published:
+        raise ValueError("Incomplete or empty published release history from GitHub API; failing closed")
 
     published_tags: set[str] = set()
     highest_release_version: str | None = None
     latest_apk_asset: dict[str, Any] | None = None
+    highest_allocated_code = max_code
 
     for rel in published:
         tag = (rel.get("tag_name") or "").strip()
         if not tag:
             raise ValueError("Published release missing tag_name")
-        clean_tag = parse_strict_version(tag)
-        tag_str = f"{clean_tag[0]}.{clean_tag[1]}.{clean_tag[2]}"
+        parsed_tag = parse_strict_version(tag)
+        tag_str = f"{parsed_tag[0]}.{parsed_tag[1]}.{parsed_tag[2]}"
         published_tags.add(f"v{tag_str}")
+
+        assets = rel.get("assets") or []
+        apk_assets = [a for a in assets if (a.get("name") or "").endswith(".apk")]
+        canonical_name = f"{CANONICAL_ASSET_PREFIX}v{tag_str}.apk"
+        if len(apk_assets) != 1 or apk_assets[0].get("name") != canonical_name:
+            raise ValueError(
+                f"Published release {tag} must contain strictly 1 canonical APK ({canonical_name}); got {[a.get('name') for a in apk_assets]}",
+            )
+
         if compare_versions(tag_str, max_version) > 0:
             max_version = tag_str
         if highest_release_version is None or compare_versions(tag_str, highest_release_version) > 0:
             highest_release_version = tag_str
-            assets = rel.get("assets") or []
-            canonical_name = f"{CANONICAL_ASSET_PREFIX}v{tag_str}.apk"
-            latest_apk_asset = next((a for a in assets if a.get("name") == canonical_name), None)
-            if latest_apk_asset is None:
-                latest_apk_asset = next((a for a in assets if (a.get("name") or "").endswith(".apk")), None)
+            latest_apk_asset = apk_assets[0]
 
-        assets = rel.get("assets") or []
         meta_asset = next((a for a in assets if a.get("name") == "update-metadata.json"), None)
         if meta_asset is not None:
             raw_meta = _download_asset_bytes(repo, meta_asset, github_token=github_token)
             meta = json.loads(raw_meta.decode("utf-8"))
+            _validate_historical_release_metadata(meta, tag_str, repo)
             code_val = meta.get("versionCode")
-            if isinstance(code_val, int) and not isinstance(code_val, bool) and code_val > max_code:
-                max_code = code_val
+            if code_val is not None:
+                if type(code_val) is not int or code_val <= 0:
+                    raise ValueError(f"Invalid versionCode in {tag} update-metadata.json: {code_val!r}")
+                max_code = max(max_code, code_val)
+                highest_allocated_code = max(highest_allocated_code, code_val)
 
-    if latest_apk_asset is not None:
-        raw_apk = _download_asset_bytes(repo, latest_apk_asset, github_token=github_token)
-        with tempfile.TemporaryDirectory() as td:
-            baseline_apk = Path(td) / "baseline.apk"
-            baseline_apk.write_bytes(raw_apk)
-            live_info = inspect_apk(baseline_apk)
-        if live_info["application_id"] != EXPECTED_APPLICATION_ID:
-            raise ValueError(
-                f"Baseline published APK applicationId={live_info['application_id']!r} != {EXPECTED_APPLICATION_ID!r}",
-            )
-        if live_info["signer_sha256"] != pinned_signer:
-            raise ValueError(
-                f"Latest published APK signer ({live_info['signer_sha256']}) differs from pinned expectedSignerSha256 ({pinned_signer})",
-            )
-        if live_info["version_code"] > max_code:
-            max_code = live_info["version_code"]
-        if highest_release_version and compare_versions(live_info["version_name"], max_version) > 0:
-            max_version = live_info["version_name"]
+    if latest_apk_asset is None or highest_release_version is None:
+        raise ValueError("Latest published release missing canonical APK asset")
+
+    raw_apk = _download_asset_bytes(repo, latest_apk_asset, github_token=github_token)
+    with tempfile.TemporaryDirectory() as td:
+        baseline_apk = Path(td) / "baseline.apk"
+        baseline_apk.write_bytes(raw_apk)
+        live_info = inspect_apk(baseline_apk)
+    if live_info["application_id"] != EXPECTED_APPLICATION_ID:
+        raise ValueError(
+            f"Baseline published APK applicationId={live_info['application_id']!r} != {EXPECTED_APPLICATION_ID!r}",
+        )
+    if live_info["version_name"] != highest_release_version:
+        raise ValueError(
+            f"Baseline published APK versionName={live_info['version_name']!r} mismatches tag v{highest_release_version}",
+        )
+    if live_info["signer_sha256"] != pinned_signer:
+        raise ValueError(
+            f"Latest published APK signer ({live_info['signer_sha256']}) differs from pinned expectedSignerSha256 ({pinned_signer})",
+        )
+    max_code = max(max_code, live_info["version_code"])
+    highest_allocated_code = max(highest_allocated_code, live_info["version_code"])
+
+    drafts = [r for r in releases if r.get("draft")]
+    if include_drafts_in_code_floor:
+        for d in drafts:
+            d_assets = d.get("assets") or []
+            meta_asset = next((a for a in d_assets if a.get("name") == "update-metadata.json"), None)
+            if meta_asset is not None:
+                raw_meta = _download_asset_bytes(repo, meta_asset, github_token=github_token)
+                meta = json.loads(raw_meta.decode("utf-8"))
+                if type(meta.get("versionCode")) is int:
+                    highest_allocated_code = max(highest_allocated_code, int(meta["versionCode"]))
+            for a in d_assets:
+                if (a.get("name") or "").endswith(".apk"):
+                    raw_draft_apk = _download_asset_bytes(repo, a, github_token=github_token)
+                    with tempfile.TemporaryDirectory() as td:
+                        dp = Path(td) / "draft.apk"
+                        dp.write_bytes(raw_draft_apk)
+                        highest_allocated_code = max(highest_allocated_code, inspect_apk(dp)["version_code"])
+        highest_allocated_code = max(highest_allocated_code, highest_ledger_candidate_code(repo, github_token=github_token))
 
     return {
         "latest_version": max_version,
         "highest_version_code": max_code,
+        "highest_allocated_code": highest_allocated_code,
         "expected_signer_sha256": pinned_signer,
         "expected_application_id": EXPECTED_APPLICATION_ID,
         "published_tags": sorted(published_tags),
+        "drafts": drafts,
     }
 
 
@@ -322,7 +448,7 @@ def verify_candidate_apk(
         )
     if info["version_code"] <= min_published_code:
         raise ValueError(
-            f"Candidate versionCode {info['version_code']} must exceed highest published {min_published_code}",
+            f"Candidate versionCode {info['version_code']} must exceed highest allocated/published {min_published_code}",
         )
     if expected_version_code is not None and info["version_code"] != expected_version_code:
         raise ValueError(
@@ -360,7 +486,7 @@ def verify_candidate_apk(
         if meta.get("downloadUrl") != expected_dl:
             raise ValueError(f"Metadata downloadUrl mismatch: {meta.get('downloadUrl')!r} != {expected_dl!r}")
         meta_code = meta.get("versionCode")
-        if not isinstance(meta_code, int) or isinstance(meta_code, bool) or meta_code != info["version_code"]:
+        if type(meta_code) is not int or meta_code != info["version_code"]:
             raise ValueError(f"Metadata versionCode {meta_code!r} != APK versionCode {info['version_code']}")
         meta_sha = (meta.get("apkSha256") or "").strip().lower()
         if not HEX64_RE.match(meta_sha) or meta_sha != info["file_sha256"]:
@@ -369,28 +495,145 @@ def verify_candidate_apk(
     return info
 
 
-def handle_candidate_draft_conflict(
+def validate_candidate_plan(
     repo: str,
-    tag_name: str,
+    props: dict[str, str],
+    target_version: str,
+    requested_version_code: str,
     replace_rejected_draft: bool,
-    github_token: str,
-) -> None:
-    """Reject published or unexpected draft releases before building a candidate."""
-    releases = list_all_releases(repo, github_token=github_token)
-    for rel in releases:
-        if rel.get("tag_name") == tag_name:
-            if not rel.get("draft"):
-                raise ValueError(f"Published release already exists for {tag_name}; refuse to rebuild or overwrite")
-            if not replace_rejected_draft:
-                raise ValueError(
-                    f"Draft release already exists for {tag_name} (id={rel.get('id')}). "
-                    "Pass replace_rejected_draft=true only to discard a rejected candidate and build a clean new Draft.",
-                )
-            _gh_api_request(
-                f"https://api.github.com/repos/{repo}/releases/{rel['id']}",
-                github_token=github_token,
-                method="DELETE",
+    expected_rejected_release_id: int | None,
+    github_token: str | None = None,
+    current_run_id: str | None = None,
+    offline: bool = False,
+) -> dict[str, Any]:
+    """Validate prerequisites and compute monotonic candidate versionCode BEFORE deleting any rejected Draft."""
+    parsed = parse_strict_version(target_version)
+    clean_version = f"{parsed[0]}.{parsed[1]}.{parsed[2]}"
+    tag_name = f"v{clean_version}"
+
+    if offline:
+        base_code = int(props["lastPublishedVersionCode"].strip())
+        baseline = {
+            "latest_version": props["lastPublishedVersionName"].strip().lstrip("vV"),
+            "highest_version_code": base_code,
+            "highest_allocated_code": base_code,
+            "expected_signer_sha256": props["expectedSignerSha256"].strip().replace(":", "").lower(),
+            "expected_application_id": EXPECTED_APPLICATION_ID,
+            "published_tags": [],
+            "drafts": [],
+        }
+    else:
+        if not github_token:
+            raise ValueError("GITHUB_TOKEN is required for online release candidate planning")
+        assert_no_concurrent_release_runs(repo, github_token=github_token, current_run_id=current_run_id)
+        verify_tag_state(repo, tag_name, expected_commit_sha=None, require_absent=True, github_token=github_token)
+        baseline = fetch_published_baseline(repo, props, github_token=github_token, include_drafts_in_code_floor=True)
+
+    if compare_versions(clean_version, baseline["latest_version"]) <= 0:
+        raise ValueError(
+            f"Target version {clean_version!r} must strictly exceed published {baseline['latest_version']!r}",
+        )
+    if tag_name in baseline["published_tags"]:
+        raise ValueError(f"Published release already exists for {tag_name}")
+
+    matching_draft = next((d for d in baseline["drafts"] if d.get("tag_name") == tag_name), None)
+    rejected_draft_id: int | None = None
+    if matching_draft is not None:
+        if not replace_rejected_draft:
+            raise ValueError(
+                f"Draft release already exists for {tag_name} (id={matching_draft.get('id')}). "
+                "Set replace_rejected_draft=true AND expected_rejected_release_id to replace a rejected candidate.",
             )
+        if expected_rejected_release_id != matching_draft.get("id"):
+            raise ValueError(
+                f"expected_rejected_release_id ({expected_rejected_release_id}) does not match existing Draft release id ({matching_draft.get('id')})",
+            )
+        rejected_draft_id = int(matching_draft["id"])
+
+    floor_code = int(baseline["highest_allocated_code"])
+    req_code = requested_version_code.strip()
+    if req_code:
+        if not req_code.isdigit():
+            raise ValueError(f"Requested versionCode must be numeric, got {req_code!r}")
+        next_code = int(req_code)
+        if next_code <= floor_code:
+            raise ValueError(
+                f"Requested versionCode {next_code} must strictly exceed highest allocated/published {floor_code}",
+            )
+    else:
+        next_code = floor_code + 1
+
+    return {
+        "latest_version": baseline["latest_version"],
+        "highest_version_code": baseline["highest_version_code"],
+        "highest_allocated_code": floor_code,
+        "expected_signer_sha256": baseline["expected_signer_sha256"],
+        "expected_application_id": baseline["expected_application_id"],
+        "published_tags": baseline["published_tags"],
+        "target_version": clean_version,
+        "next_version_code": next_code,
+        "rejected_draft_id_to_delete": rejected_draft_id,
+    }
+
+
+def delete_rejected_draft(repo: str, release_id: int, tag_name: str, github_token: str) -> None:
+    rel = _gh_api_request(
+        f"https://api.github.com/repos/{repo}/releases/{release_id}",
+        github_token=github_token,
+    )
+    if rel.get("id") != release_id or not rel.get("draft") or rel.get("tag_name") != tag_name:
+        raise ValueError(f"Refusing to delete release {release_id}: not an active Draft for {tag_name}")
+    _gh_api_request(
+        f"https://api.github.com/repos/{repo}/releases/{release_id}",
+        github_token=github_token,
+        method="DELETE",
+    )
+
+
+def _assert_draft_matches_binding(
+    rel: dict[str, Any],
+    expected_release_id: int,
+    expected_tag: str,
+    expected_commit_sha: str,
+    expected_asset_id: int,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    if rel.get("id") != expected_release_id:
+        raise ValueError(f"Release id mismatch: {rel.get('id')} != {expected_release_id}")
+    if not rel.get("draft"):
+        raise ValueError(f"Release {expected_release_id} is not a Draft (draft={rel.get('draft')!r})")
+    if rel.get("prerelease"):
+        raise ValueError(f"Release {expected_release_id} cannot be prerelease")
+    if rel.get("tag_name") != expected_tag:
+        raise ValueError(f"Draft tag_name {rel.get('tag_name')!r} != {expected_tag!r}")
+    if (rel.get("target_commitish") or "").strip().lower() != expected_commit_sha:
+        raise ValueError(
+            f"Draft target_commitish {rel.get('target_commitish')!r} != expected_commit_sha {expected_commit_sha!r}",
+        )
+
+    assets = rel.get("assets") or []
+    canonical_apk_name = f"{CANONICAL_ASSET_PREFIX}{expected_tag}.apk"
+    canonical_sha_name = f"{canonical_apk_name}.sha256"
+    expected_asset_names = {canonical_apk_name, canonical_sha_name, "update-metadata.json"}
+
+    apk_assets = [a for a in assets if (a.get("name") or "").endswith(".apk")]
+    if len(apk_assets) != 1 or apk_assets[0].get("name") != canonical_apk_name:
+        raise ValueError(
+            f"Draft must contain exactly 1 canonical APK ({canonical_apk_name}); got {[a.get('name') for a in apk_assets]}",
+        )
+    actual_names = {a.get("name") for a in assets}
+    if actual_names != expected_asset_names:
+        raise ValueError(
+            f"Unexpected or missing Draft release assets: actual={sorted(actual_names)} expected={sorted(expected_asset_names)}",
+        )
+
+    apk_asset = apk_assets[0]
+    if apk_asset.get("id") != expected_asset_id:
+        raise ValueError(
+            f"APK asset ID mismatch (replacement rejected): actual={apk_asset.get('id')} expected={expected_asset_id}",
+        )
+    sha_asset = next(a for a in assets if a.get("name") == canonical_sha_name)
+    meta_asset = next(a for a in assets if a.get("name") == "update-metadata.json")
+    return apk_asset, sha_asset, meta_asset
 
 
 def verify_and_promote_draft(
@@ -406,7 +649,7 @@ def verify_and_promote_draft(
     current_run_id: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Bind promotion to explicit release ID, asset ID, commit SHA, SHA-256, version, and code."""
+    """Bind promotion to exact tested release ID, asset ID, commit SHA, SHA-256, version, and code."""
     parsed = parse_strict_version(target_version)
     clean_version = f"{parsed[0]}.{parsed[1]}.{parsed[2]}"
     expected_tag = f"v{clean_version}"
@@ -417,49 +660,29 @@ def verify_and_promote_draft(
     norm_sha256 = expected_apk_sha256.strip().lower()
     if not HEX64_RE.match(norm_sha256):
         raise ValueError(f"expected_apk_sha256 must be 64 hex chars, got {expected_apk_sha256!r}")
+    if expected_version_code <= 0 or expected_release_id <= 0 or expected_asset_id <= 0:
+        raise ValueError("expected_version_code, expected_release_id, and expected_asset_id must be positive integers")
 
     assert_no_concurrent_release_runs(repo, github_token=github_token, current_run_id=current_run_id)
     baseline = fetch_published_baseline(repo, props, github_token=github_token)
     if expected_tag in baseline["published_tags"]:
         raise ValueError(f"Tag {expected_tag} is already published")
+    verify_tag_state(repo, expected_tag, expected_commit_sha=norm_commit, require_absent=False, github_token=github_token)
 
     rel = _gh_api_request(
         f"https://api.github.com/repos/{repo}/releases/{expected_release_id}",
         github_token=github_token,
     )
-    if rel.get("id") != expected_release_id:
-        raise ValueError(f"Release id mismatch: {rel.get('id')} != {expected_release_id}")
-    if not rel.get("draft"):
-        raise ValueError(f"Release {expected_release_id} is not a Draft (draft={rel.get('draft')!r})")
-    if rel.get("prerelease"):
-        raise ValueError(f"Release {expected_release_id} cannot be prerelease")
-    if rel.get("tag_name") != expected_tag:
-        raise ValueError(f"Draft tag_name {rel.get('tag_name')!r} != {expected_tag!r}")
-    if (rel.get("target_commitish") or "").strip().lower() != norm_commit:
-        raise ValueError(
-            f"Draft target_commitish {rel.get('target_commitish')!r} != expected_commit_sha {norm_commit!r}",
-        )
-
-    assets = rel.get("assets") or []
-    canonical_apk_name = f"{CANONICAL_ASSET_PREFIX}{expected_tag}.apk"
-    canonical_sha_name = f"{canonical_apk_name}.sha256"
-    expected_asset_names = {canonical_apk_name, canonical_sha_name, "update-metadata.json"}
-
-    apk_assets = [a for a in assets if (a.get("name") or "").endswith(".apk")]
-    if len(apk_assets) != 1 or apk_assets[0].get("name") != canonical_apk_name:
-        raise ValueError(f"Draft must contain exactly 1 canonical APK ({canonical_apk_name}); got {[a.get('name') for a in apk_assets]}")
-    actual_names = {a.get("name") for a in assets}
-    if actual_names != expected_asset_names:
-        raise ValueError(f"Unexpected or missing Draft release assets: actual={sorted(actual_names)} expected={sorted(expected_asset_names)}")
-
-    apk_asset = apk_assets[0]
-    if apk_asset.get("id") != expected_asset_id:
-        raise ValueError(
-            f"APK asset ID mismatch (replacement rejected): actual={apk_asset.get('id')} expected={expected_asset_id}",
-        )
-
-    sha_asset = next(a for a in assets if a.get("name") == canonical_sha_name)
-    meta_asset = next(a for a in assets if a.get("name") == "update-metadata.json")
+    apk_asset, sha_asset, meta_asset = _assert_draft_matches_binding(
+        rel,
+        expected_release_id=expected_release_id,
+        expected_tag=expected_tag,
+        expected_commit_sha=norm_commit,
+        expected_asset_id=expected_asset_id,
+    )
+    first_apk_updated = apk_asset.get("updated_at")
+    first_sha_id = sha_asset.get("id")
+    first_meta_id = meta_asset.get("id")
 
     apk_bytes = _download_asset_bytes(repo, apk_asset, github_token=github_token)
     sha_bytes = _download_asset_bytes(repo, sha_asset, github_token=github_token)
@@ -473,6 +696,8 @@ def verify_and_promote_draft(
             f"Stale metadata timestamp ({meta_obj['publishedAt']}) vs APK asset updated_at ({apk_asset['updated_at']})",
         )
 
+    canonical_apk_name = f"{CANONICAL_ASSET_PREFIX}{expected_tag}.apk"
+    canonical_sha_name = f"{canonical_apk_name}.sha256"
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
         apk_file = td_path / canonical_apk_name
@@ -495,6 +720,26 @@ def verify_and_promote_draft(
             expected_repo=repo,
         )
 
+    # Re-fetch Draft & tag immediately before PATCH so no asset or tag mutation during verification escapes detection.
+    verify_tag_state(repo, expected_tag, expected_commit_sha=norm_commit, require_absent=False, github_token=github_token)
+    fresh_rel = _gh_api_request(
+        f"https://api.github.com/repos/{repo}/releases/{expected_release_id}",
+        github_token=github_token,
+    )
+    fresh_apk, fresh_sha, fresh_meta = _assert_draft_matches_binding(
+        fresh_rel,
+        expected_release_id=expected_release_id,
+        expected_tag=expected_tag,
+        expected_commit_sha=norm_commit,
+        expected_asset_id=expected_asset_id,
+    )
+    if (
+        fresh_apk.get("updated_at") != first_apk_updated
+        or fresh_sha.get("id") != first_sha_id
+        or fresh_meta.get("id") != first_meta_id
+    ):
+        raise ValueError("Draft assets changed during pre-publish verification window; aborting promotion")
+
     if not dry_run:
         _gh_api_request(
             f"https://api.github.com/repos/{repo}/releases/{expected_release_id}",
@@ -514,14 +759,16 @@ def verify_and_promote_draft(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify APK signing, version monotonicity, and bound release promotion.")
+    parser = argparse.ArgumentParser(description="Verify APK signing pins, candidate allocation, and bound release promotion.")
     parser.add_argument("--repo", default=DEFAULT_REPO)
     parser.add_argument("--version-props", type=Path, default=Path("version.properties"))
     parser.add_argument("--target-version", required=True, help="Strict release X.Y.Z versionName")
     parser.add_argument("--requested-version-code", default="", help="Optional explicit versionCode")
-    parser.add_argument("--compute-next-code", action="store_true", help="Compute next monotonic versionCode")
-    parser.add_argument("--prepare-candidate-slot", action="store_true", help="Check concurrency and handle any existing Draft conflict")
-    parser.add_argument("--replace-rejected-draft", action="store_true", help="Allow deleting an existing rejected Draft release")
+    parser.add_argument("--compute-next-code", action="store_true", help="Validate plan and compute monotonic next versionCode")
+    parser.add_argument("--check-candidate-slot", action="store_true", help="Require online GitHub concurrency, tag, and draft checks")
+    parser.add_argument("--replace-rejected-draft", action="store_true")
+    parser.add_argument("--expected-rejected-release-id", default="")
+    parser.add_argument("--delete-rejected-draft-id", default="", help="Delete explicitly verified rejected Draft ID before building")
     parser.add_argument("--apk", type=Path, help="Built candidate APK to verify")
     parser.add_argument("--sha256-file", type=Path)
     parser.add_argument("--metadata-json", type=Path)
@@ -558,64 +805,62 @@ def main() -> int:
         print(f"Promoted release: {json.dumps(result)}")
         return 0
 
-    if args.prepare_candidate_slot:
+    if args.delete_rejected_draft_id.strip():
         if not token:
-            print("ERROR: GITHUB_TOKEN is required for --prepare-candidate-slot", file=sys.stderr)
+            print("ERROR: GITHUB_TOKEN is required for --delete-rejected-draft-id", file=sys.stderr)
             return 1
-        assert_no_concurrent_release_runs(args.repo, github_token=token, current_run_id=os.environ.get("GITHUB_RUN_ID"))
-        handle_candidate_draft_conflict(
-            repo=args.repo,
-            tag_name=f"v{clean_version}",
-            replace_rejected_draft=args.replace_rejected_draft,
-            github_token=token,
-        )
+        if not args.delete_rejected_draft_id.strip().isdigit():
+            print("ERROR: --delete-rejected-draft-id must be numeric", file=sys.stderr)
+            return 1
+        delete_rejected_draft(args.repo, int(args.delete_rejected_draft_id.strip()), f"v{clean_version}", token)
+        print(f"Deleted rejected Draft release {args.delete_rejected_draft_id.strip()} for v{clean_version}")
+        return 0
 
-    if args.offline:
-        baseline = {
+    if args.compute_next_code:
+        rejected_id: int | None = None
+        if args.expected_rejected_release_id.strip():
+            if not args.expected_rejected_release_id.strip().isdigit():
+                print("ERROR: --expected-rejected-release-id must be numeric", file=sys.stderr)
+                return 1
+            rejected_id = int(args.expected_rejected_release_id.strip())
+        plan = validate_candidate_plan(
+            repo=args.repo,
+            props=props,
+            target_version=clean_version,
+            requested_version_code=args.requested_version_code,
+            replace_rejected_draft=args.replace_rejected_draft,
+            expected_rejected_release_id=rejected_id,
+            github_token=token,
+            current_run_id=os.environ.get("GITHUB_RUN_ID"),
+            offline=args.offline or not args.check_candidate_slot and token is None,
+        )
+        print(json.dumps(plan))
+        return 0
+
+    if not args.apk:
+        print("ERROR: --apk is required unless --compute-next-code or --promote is set", file=sys.stderr)
+        return 1
+
+    baseline = (
+        {
             "latest_version": props["lastPublishedVersionName"].strip().lstrip("vV"),
             "highest_version_code": int(props["lastPublishedVersionCode"].strip()),
             "expected_signer_sha256": props["expectedSignerSha256"].strip().replace(":", "").lower(),
             "expected_application_id": EXPECTED_APPLICATION_ID,
-            "published_tags": [],
         }
-    else:
-        baseline = fetch_published_baseline(args.repo, props, github_token=token)
-
-    if compare_versions(clean_version, baseline["latest_version"]) <= 0:
-        print(
-            f"ERROR: Target version {clean_version!r} must strictly exceed published {baseline['latest_version']!r}",
-            file=sys.stderr,
-        )
-        return 1
-
-    if args.compute_next_code:
-        req_code = args.requested_version_code.strip()
-        if req_code:
-            if not req_code.isdigit():
-                print(f"ERROR: requested versionCode must be numeric, got {req_code!r}", file=sys.stderr)
-                return 1
-            next_code = int(req_code)
-            if next_code <= baseline["highest_version_code"]:
-                print(
-                    f"ERROR: Requested versionCode {next_code} must exceed highest published {baseline['highest_version_code']}",
-                    file=sys.stderr,
-                )
-                return 1
-        else:
-            next_code = baseline["highest_version_code"] + 1
-        print(json.dumps({**baseline, "next_version_code": next_code, "target_version": clean_version}))
-        return 0
-
-    if not args.apk:
-        print("ERROR: --apk is required unless --compute-next-code is set", file=sys.stderr)
-        return 1
-
+        if args.offline
+        else fetch_published_baseline(args.repo, props, github_token=token, include_drafts_in_code_floor=False)
+    )
+    floor_code = max(
+        int(baseline["highest_version_code"]),
+        highest_ledger_candidate_code(args.repo, github_token=token) - 1 if (not args.offline and token) else 0,
+    )
     info = verify_candidate_apk(
         apk_path=args.apk,
         expected_version_name=clean_version,
         expected_signer_sha256=baseline["expected_signer_sha256"],
         min_published_version=baseline["latest_version"],
-        min_published_code=baseline["highest_version_code"],
+        min_published_code=floor_code,
         expected_app_id=baseline["expected_application_id"],
         expected_sha256_file=args.sha256_file,
         expected_metadata_json=args.metadata_json,

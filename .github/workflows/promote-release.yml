@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Strict X.Y.Z release version matching tested Draft (e.g. 1.5.3)'
+        description: 'Strict X.Y.Z release version matching tested Draft (no default; e.g. 1.5.3)'
         required: true
       version_code:
         description: 'Exact tested versionCode integer'
@@ -25,7 +25,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: promote-release-${{ github.repository }}
+  group: release-ops-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -36,6 +36,7 @@ jobs:
     environment: release-production
     permissions:
       contents: write
+      actions: read
 
     steps:
       - name: Check out repository

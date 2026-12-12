@@ -32,23 +32,24 @@ Instructions for AI coding agents working on the **AerialViews-Plus** fork (`nav
 ## Verify a code change
 ```sh
 python3 -m unittest discover -s scripts/tests -v
-python3 scripts/validate_catalog.py
+python3 scripts/validate_catalog.py --check-git-progression
 ./gradlew :app:spotlessApply :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:spotlessCheck :app:assembleBetaDebug
 ```
-Run Python script tests, catalog compatibility checks, and JVM unit tests before pushing.
+Run Python script tests, dynamic catalog compatibility checks, and JVM unit tests before pushing.
 
 ## Releases & version monotonicity
-- Distributed GitHub releases use the `github` flavor (`AerialViews-Plus-v<version>.apk`) built cleanly in two separate `workflow_dispatch` workflows restricted to `refs/heads/main`:
-  - `.github/workflows/build.yml` (`environment: release-signing`) builds and signs a private **Draft** GitHub Release (`draft: true`; signed APKs are never uploaded as public workflow artifacts) and emits the candidate's bound release ID, asset ID, commit SHA, `versionCode`, and SHA-256.
-  - `.github/workflows/promote-release.yml` (`environment: release-production`) validates those bound identifiers, verifies checksum/signer/monotonicity without rebuilding or holding keystore secrets, and promotes the exact Draft release (`draft=false`).
-- `version.properties` holds the monotonic release floor (`lastPublishedVersionName`, `lastPublishedVersionCode`, `expectedSignerSha256`), and `scripts/verify_apk_upgrade.py` enforces strictly increasing `versionName` and `versionCode` across `version.properties` and paginated GitHub releases (never derive `versionCode` from `github.run_number`).
-- Upstream legacy `.github/workflows/release.yml` has been removed so tags never launch conflicting builds.
-- `.github/workflows/apk-downloads.yml` tracks paginated `.apk`-only release downloads on the `stats` branch (`apk-downloads.json`), while `UpdateCheckerHelper` reads GitHub Releases API JSON directly without fetching `update-metadata.json` when unnecessary.
+- Distributed GitHub releases use the `github` flavor (`AerialViews-Plus-v<version>.apk`) built cleanly in two separate `workflow_dispatch` workflows sharing a single `release-ops` concurrency group and restricted to `refs/heads/main`:
+  - `.github/workflows/build.yml` (`environment: release-signing`, `permissions: contents: write, actions: read`) builds and signs a private **Draft** GitHub Release (`draft: true`; signed APKs are never uploaded as public workflow artifacts), records the candidate versionCode allocation ledger, and emits the candidate's bound release ID, asset ID, commit SHA, `versionCode`, and SHA-256.
+  - `.github/workflows/promote-release.yml` (`environment: release-production`, `permissions: contents: write, actions: read`) validates those bound identifiers, re-verifies assets and tag refs immediately before promotion without rebuilding or holding keystore secrets, and promotes the exact Draft release (`draft=false`).
+- Keep repository default Actions workflow permissions set to **Read repository contents and packages permissions** (least privilege — individual jobs declare `permissions:` explicitly). Notice that under GitHub's permission model, `contents: write` on `build-candidate` technically permits Release API access, so keystore secrets live only on `release-signing` while human approval gates `release-production`.
+- `version.properties` holds the monotonic release floor (`lastPublishedVersionName`, `lastPublishedVersionCode`, `expectedSignerSha256`), and `scripts/verify_apk_upgrade.py` enforces strictly increasing `versionName` and `versionCode` across `version.properties`, paginated GitHub releases, existing drafts, and candidate allocation ledgers (never derive `versionCode` from `github.run_number`).
+- Upstream `.github/workflows/release.yml` has been removed so tags never launch conflicting builds.
+- `.github/workflows/apk-downloads.yml` tracks paginated `.apk`-only non-draft/non-prerelease downloads on the `stats` branch (`apk-downloads.json`), while `UpdateCheckerHelper` reads GitHub Releases API JSON directly without fetching `update-metadata.json` when unnecessary.
 
 ## Testing
 - JVM unit tests live in `app/src/test`. Framework: JUnit 5 (Jupiter) via `de.mannodermaus.android-junit5`, MockK for mocks, `kotlinx-coroutines-test` for coroutines.
 - Task naming follows `<Flavor><BuildType>` (`testBetaDebugUnitTest`, `testGithubReleaseUnitTest`).
-- CI (`.github/workflows/ci.yml`) runs automatically on `push` to `main`, `pull_request` to `main`, and `workflow_dispatch`: Python tests (`scripts/tests`), catalog compatibility validation (`scripts/validate_catalog.py`), `:app:spotlessCheck`, `:app:testBetaDebugUnitTest`, `:app:testGithubReleaseUnitTest`, and unsigned/debug `:app:assembleBetaDebug`.
+- CI (`.github/workflows/ci.yml`) runs automatically on `push` to `main`, `pull_request` to `main`, and `workflow_dispatch`: Python tests (`scripts/tests`), dynamic catalog validation (`scripts/validate_catalog.py --check-git-progression`), `:app:spotlessCheck`, `:app:testBetaDebugUnitTest`, `:app:testGithubReleaseUnitTest`, and unsigned/debug `:app:assembleBetaDebug`.
 - Instrumentation tests live in `app/src/androidTest` (18 Kotlin test files covering screensaver playback, YouTube segment bounds, Projectivy `WallpaperProviderService`, reboot persistence, migration guards, quality, and catalog fixtures). `.github/workflows/tv-smoke.yml` runs `ScreensaverYouTubeBehaviorTest` on a KVM-accelerated API 34 Android TV emulator on PRs and `workflow_dispatch`.
 - Python curation, catalog publishing, and release verification tests live in `scripts/tests` (`unittest`).
 - Test logging is verbose (full stack traces, started/skipped/passed/failed, stdout shown) — keep it.

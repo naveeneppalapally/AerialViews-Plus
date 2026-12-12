@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ def _write_valid_catalog(
     published_at_ms: int = 1_700_000_000_000,
     freeze_clean: object = True,
     revocations: object = None,
+    proof_start_override: object = None,
 ) -> None:
     catalog_bytes = (json.dumps(rows, indent=2) + "\n").encode("utf-8")
     cat_sha = hashlib.sha256(catalog_bytes).hexdigest()
@@ -29,7 +31,7 @@ def _write_valid_catalog(
         sid = vc.segment_id(row["videoId"], row["startMs"], row["endMs"])
         segments[sid] = {
             "videoId": row["videoId"],
-            "startMs": row["startMs"],
+            "startMs": row["startMs"] if proof_start_override is None else proof_start_override,
             "endMs": row["endMs"],
             "themes": row["theme"].split(","),
             "review_method": "unit_test",
@@ -62,7 +64,7 @@ def _write_valid_catalog(
 
 
 class ValidateCatalogTests(unittest.TestCase):
-    def test_valid_catalog_passes_with_future_optional_fields(self) -> None:
+    def test_valid_small_catalog_passes_with_legacy_informational_warning(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _write_valid_catalog(
@@ -81,8 +83,26 @@ class ValidateCatalogTests(unittest.TestCase):
             summary = vc.validate_catalog_dir(root)
             self.assertEqual(summary["entries"], 1)
             self.assertEqual(summary["videos"], 1)
+            self.assertTrue(any("1068" in w for w in summary["warnings"]))
 
-    def test_rejects_whitespace_theme_strict_bool_mismatch_and_revoked_empty_eligibility(self) -> None:
+    def test_rejects_bad_theme_sha_mismatch_empty_or_non_strict_proof_types(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_valid_catalog(
+                root,
+                [
+                    {
+                        "videoId": "EColTNIbOko",
+                        "title": "Unsupported Theme",
+                        "theme": "WONDERS_LANDMARKS",
+                        "startMs": 10_000,
+                        "endMs": 220_000,
+                    }
+                ],
+            )
+            with self.assertRaises(ValueError):
+                vc.validate_catalog_dir(root)
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _write_valid_catalog(
@@ -118,6 +138,43 @@ class ValidateCatalogTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vc.validate_catalog_dir(root)
 
+        # Reject float proof startMs (10000.0 == 10000) and bool proof startMs (False == 0)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_valid_catalog(
+                root,
+                [
+                    {
+                        "videoId": "EColTNIbOko",
+                        "title": "Float Proof",
+                        "theme": "FOREST",
+                        "startMs": 10_000,
+                        "endMs": 220_000,
+                    }
+                ],
+                proof_start_override=10_000.0,
+            )
+            with self.assertRaises(ValueError):
+                vc.validate_catalog_dir(root)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_valid_catalog(
+                root,
+                [
+                    {
+                        "videoId": "EColTNIbOko",
+                        "title": "Bool Proof",
+                        "theme": "FOREST",
+                        "startMs": 0,
+                        "endMs": 220_000,
+                    }
+                ],
+                proof_start_override=False,
+            )
+            with self.assertRaises(ValueError):
+                vc.validate_catalog_dir(root)
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _write_valid_catalog(
@@ -136,7 +193,11 @@ class ValidateCatalogTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vc.validate_catalog_dir(root)
 
-    def test_enforces_entry_ceiling_timestamp_progression_and_bounded_decompression(self) -> None:
+            (root / "catalog.json").write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                vc.validate_catalog_dir(root)
+
+    def test_enforces_entry_ceiling_timestamp_progression_large_drop_warning_and_bounded_gzip(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _write_valid_catalog(
@@ -161,9 +222,9 @@ class ValidateCatalogTests(unittest.TestCase):
                 vc._bounded_gzip_decompress(huge_gz, max_bytes=100)
 
         self.assertEqual(vc.MAX_CATALOG_ENTRIES, 10_000)
-        self.assertEqual(vc.MIN_LEGACY_COMPATIBLE_ENTRIES, 1015)
+        self.assertEqual(vc.LEGACY_BUNDLED_ENTRIES_THRESHOLD, 1068)
 
-    def test_non_destructive_rollback_leaves_live_intact_on_error_and_advances_generation(self) -> None:
+    def test_git_progression_allows_daily_pruning_warns_on_large_drop_and_supports_reduction_and_expansion_rollback(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo_dir = Path(td)
             subprocess.check_call(["git", "init", "-q"], cwd=repo_dir)
@@ -187,7 +248,14 @@ class ValidateCatalogTests(unittest.TestCase):
                     "theme": "NATURE",
                     "startMs": 0,
                     "endMs": 210_000,
-                }
+                },
+                {
+                    "videoId": "hIwyUDzpYfo",
+                    "title": "Earth Orbit",
+                    "theme": "SPACE",
+                    "startMs": 0,
+                    "endMs": 220_000,
+                },
             ]
             _write_valid_catalog(cat_root, v1_rows, published_at_ms=1_700_000_000_000)
             subprocess.check_call(["git", "add", "."], cwd=repo_dir)
@@ -195,31 +263,52 @@ class ValidateCatalogTests(unittest.TestCase):
             v1_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True).strip()
             v1_manifest = json.loads((cat_root / "current.json").read_text(encoding="utf-8"))
 
+            # Expansion commit v2
             _write_valid_catalog(cat_root, v2_rows, published_at_ms=1_700_000_100_000)
             subprocess.check_call(["git", "add", "."], cwd=repo_dir)
             subprocess.check_call(["git", "commit", "-q", "-m", "v2"], cwd=repo_dir)
+            v2_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True).strip()
 
-            # Failing rollback preserves live v2 catalog intact.
-            with mock.patch("subprocess.check_output", side_effect=RuntimeError("git error")):
-                with self.assertRaises(RuntimeError):
-                    vc.prepare_rollback(v1_sha, root=cat_root, min_entries=1)
-            self.assertEqual(json.loads((cat_root / "current.json").read_text(encoding="utf-8"))["entries"], 2)
+            # Legitimate smaller curated catalog v3 (3 -> 1) passes with drop warning!
+            _write_valid_catalog(cat_root, v1_rows, published_at_ms=1_700_000_200_000)
+            subprocess.check_call(["git", "add", "."], cwd=repo_dir)
+            subprocess.check_call(["git", "commit", "-q", "-m", "v3"], cwd=repo_dir)
 
-            # Successful rollback from real git repo in cwd restores v1 with fresh generation & newer timestamp, without staging git index.
             old_cwd = Path.cwd()
             try:
-                import os
-
                 os.chdir(repo_dir)
-                summary = vc.prepare_rollback(v1_sha, root=Path("catalog"), min_entries=1)
+                prog_warnings = vc.check_git_progression(Path("catalog"), git_ref=v2_sha, warn_drop_pct=15.0)
+                self.assertTrue(any("Large catalog reduction" in w for w in prog_warnings))
+
+                # Uncommitted changes under catalog block rollback unless --force
+                (cat_root / "uncommitted.txt").write_text("wip", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    vc.prepare_rollback(v1_sha, root=Path("catalog"))
+                (cat_root / "uncommitted.txt").unlink()
+
+                # Rollback to v2 (expansion: 1 -> 3)
+                exp_summary = vc.prepare_rollback(v2_sha, root=Path("catalog"))
+                self.assertEqual(exp_summary["entries"], 3)
+                self.assertGreater(exp_summary["published_at_ms"], 1_700_000_200_000)
+                subprocess.check_call(["git", "add", "."], cwd=repo_dir)
+                subprocess.check_call(["git", "commit", "-q", "-m", "rollback-to-v2"], cwd=repo_dir)
+
+                # Failing rollback preserves live catalog intact
+                with mock.patch("validate_catalog._git_show_bytes", side_effect=RuntimeError("git error")):
+                    with self.assertRaises(RuntimeError):
+                        vc.prepare_rollback(v1_sha, root=Path("catalog"))
+                self.assertEqual(json.loads((cat_root / "current.json").read_text(encoding="utf-8"))["entries"], 3)
+
+                # Rollback to v1 (reduction: 3 -> 1) emits legacy warning, advances timestamp & generation, leaves index clean
+                red_summary = vc.prepare_rollback(v1_sha, root=Path("catalog"))
+                self.assertEqual(red_summary["entries"], 1)
+                self.assertNotEqual(red_summary["generation"], v1_manifest["generation"])
+                self.assertGreater(red_summary["published_at_ms"], exp_summary["published_at_ms"])
+                self.assertTrue(any("1068" in w for w in red_summary["warnings"]))
+                staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=repo_dir, text=True).strip()
+                self.assertEqual(staged, "")
             finally:
                 os.chdir(old_cwd)
-
-            self.assertEqual(summary["entries"], 1)
-            self.assertNotEqual(summary["generation"], v1_manifest["generation"])
-            self.assertGreater(summary["published_at_ms"], 1_700_000_100_000)
-            staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=repo_dir, text=True).strip()
-            self.assertEqual(staged, "")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -20,8 +21,9 @@ DEFAULT_ROOT = Path("app/src/main/assets/youtube_catalog")
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 MAX_CATALOG_ENTRIES = 10_000
-# v1.5.0 bundled 813 entries, v1.5.1 bundled 1015 entries (and rejected remote < bundled as superseded).
-MIN_LEGACY_COMPATIBLE_ENTRIES = 1015
+# Publicly distributed v1.5.0 and v1.5.1 APKs both bundled 1,068 entries and treated remote
+# catalogs with fewer entries than their bundled catalog as superseded (informational threshold only).
+LEGACY_BUNDLED_ENTRIES_THRESHOLD = 1068
 MIN_SEGMENT_MS = 180_000
 INT32_MIN = -(2**31)
 INT32_MAX = 2**31 - 1
@@ -156,7 +158,9 @@ def _validate_catalog_rows(
                 raise ValueError(f"Segment {sid} ({vid}) unexpectedly flagged legacy_short_window=true")
         if proof.get("status") != "REVIEWED_SEGMENT":
             raise ValueError(f"Segment {sid} ({vid}) status must be REVIEWED_SEGMENT, got {proof.get('status')!r}")
-        if proof.get("videoId") != vid or proof.get("startMs") != start_ms or proof.get("endMs") != end_ms:
+        proof_start = _require_int(proof, "startMs", min_val=0, max_val=INT64_MAX)
+        proof_end = _require_int(proof, "endMs", min_val=1, max_val=INT64_MAX)
+        if proof.get("videoId") != vid or proof_start != start_ms or proof_end != end_ms:
             raise ValueError(f"Evidence proof bounds mismatch for {sid} ({vid})")
         if not isinstance(proof.get("review_method"), str) or not proof["review_method"].strip():
             raise ValueError(f"Evidence proof missing review_method for {sid}")
@@ -188,7 +192,7 @@ def validate_catalog_dir(
     min_entries: int = 1,
     min_published_at_ms: int | None = None,
 ) -> dict[str, Any]:
-    """Validate catalog assets against historical v1.5.0-v1.5.2 Android clients."""
+    """Validate catalog assets dynamically without forcing static historical minimum counts."""
     if not root.is_dir():
         raise ValueError(f"Catalog directory does not exist: {root}")
 
@@ -269,12 +273,20 @@ def validate_catalog_dir(
     if entries < min_entries:
         raise ValueError(f"Catalog entries ({entries}) dropped below --min-entries ({min_entries})")
 
+    warnings: list[str] = []
+    if entries < LEGACY_BUNDLED_ENTRIES_THRESHOLD:
+        warnings.append(
+            f"Catalog entries ({entries}) is below {LEGACY_BUNDLED_ENTRIES_THRESHOLD} (bundled in v1.5.0/v1.5.1 APKs); "
+            "those older clients may keep their bundled catalog unless superseded by a newer APK.",
+        )
+
     return {
         "generation": generation,
         "entries": entries,
         "videos": videos,
         "hours": manifest.get("hours"),
         "published_at_ms": published_at_ms,
+        "warnings": warnings,
     }
 
 
@@ -282,17 +294,35 @@ def _git_show_bytes(git_ref: str, repo_rel_path: str) -> bytes:
     return subprocess.check_output(["git", "show", f"{git_ref}:{repo_rel_path}"])
 
 
-def check_git_timestamp_progression(root: Path, git_ref: str = "HEAD^") -> None:
-    """When catalog generation changes relative to git_ref, verify published_at_ms advances strictly."""
+def _resolve_compare_ref(explicit_ref: str | None) -> str | None:
+    if explicit_ref:
+        return explicit_ref
+    for candidate in ("origin/main", "HEAD^"):
+        res = subprocess.run(["git", "rev-parse", "--verify", "--quiet", candidate], capture_output=True)
+        if res.returncode == 0:
+            return candidate
+    return None
+
+
+def check_git_progression(
+    root: Path,
+    git_ref: str | None = None,
+    warn_drop_pct: float = 15.0,
+    max_drop_pct: float | None = None,
+) -> list[str]:
+    """Compare catalog generation, timestamp progression, and size delta against prior base commit."""
+    resolved_ref = _resolve_compare_ref(git_ref)
+    if not resolved_ref:
+        return []
     rel_manifest = (root / "current.json").as_posix()
     try:
-        prev_bytes = _git_show_bytes(git_ref, rel_manifest)
+        prev_bytes = _git_show_bytes(resolved_ref, rel_manifest)
     except subprocess.CalledProcessError:
-        return
+        return []
     prev_manifest = json.loads(prev_bytes.decode("utf-8"))
     cur_manifest = json.loads((root / "current.json").read_text(encoding="utf-8"))
-    prev_gen = prev_manifest.get("generation")
-    cur_gen = cur_manifest.get("generation")
+    prev_gen = str(prev_manifest.get("generation", ""))
+    cur_gen = str(cur_manifest.get("generation", ""))
     prev_ts = prev_manifest.get("published_at_ms")
     cur_ts = cur_manifest.get("published_at_ms")
     if isinstance(prev_ts, int) and isinstance(cur_ts, int):
@@ -303,17 +333,48 @@ def check_git_timestamp_progression(root: Path, git_ref: str = "HEAD^") -> None:
         if cur_ts < prev_ts:
             raise ValueError(f"published_at_ms regressed ({cur_ts} < {prev_ts})")
 
+    warnings: list[str] = []
+    prev_entries = prev_manifest.get("entries")
+    cur_entries = cur_manifest.get("entries")
+    if (
+        isinstance(prev_entries, int)
+        and isinstance(cur_entries, int)
+        and prev_entries > 0
+        and cur_entries < prev_entries
+    ):
+        drop_pct = ((prev_entries - cur_entries) / prev_entries) * 100.0
+        if max_drop_pct is not None and drop_pct > max_drop_pct:
+            raise ValueError(
+                f"Catalog reduction {drop_pct:.1f}% ({prev_entries} -> {cur_entries}) exceeds --max-drop-pct {max_drop_pct:.1f}%",
+            )
+        if drop_pct >= warn_drop_pct:
+            warnings.append(
+                f"Large catalog reduction vs {resolved_ref}: {prev_entries} -> {cur_entries} (-{drop_pct:.1f}% >= {warn_drop_pct:.1f}% review threshold).",
+            )
+    return warnings
+
 
 def prepare_rollback(
     git_ref: str,
     root: Path = DEFAULT_ROOT,
-    min_entries: int = MIN_LEGACY_COMPATIBLE_ENTRIES,
+    min_entries: int = 1,
     fresh_generation: bool = True,
+    force: bool = False,
 ) -> dict[str, Any]:
     """
     Non-destructively stage, validate, re-timestamp, and swap a prior catalog snapshot
-    without touching the git index and with automatic backup recovery on error.
+    without altering the git index, while guarding uncommitted curation changes.
     """
+    if not force:
+        dirty = subprocess.check_output(
+            ["git", "status", "--porcelain", "--", root.as_posix()],
+            text=True,
+        ).strip()
+        if dirty:
+            raise ValueError(
+                f"Refusing rollback while uncommitted changes exist under {root}; commit/stash or pass --force",
+            )
+
     root_posix = root.as_posix().rstrip("/")
     prior_manifest_raw = _git_show_bytes(git_ref, f"{root_posix}/current.json")
     prior_manifest = json.loads(prior_manifest_raw.decode("utf-8"))
@@ -333,7 +394,11 @@ def prepare_rollback(
         current_gen = str(cur_obj.get("generation", ""))
 
     # Fresh generation hash prevents superseded_generations lockouts on v1.5.0-v1.5.2 clients.
-    new_published_ms = max(int(time.time() * 1000), current_published_ms + 1, int(prior_manifest.get("published_at_ms", 0) or 0) + 1)
+    new_published_ms = max(
+        int(time.time() * 1000),
+        current_published_ms + 1,
+        int(prior_manifest.get("published_at_ms", 0) or 0) + 1,
+    )
     if fresh_generation:
         rows = json.loads(prior_catalog_bytes.decode("utf-8"))
         if rows and isinstance(rows[0], dict):
@@ -403,22 +468,28 @@ def prepare_rollback(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate or prepare non-destructive rollback of YouTube catalog assets.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument("--min-entries", type=int, default=MIN_LEGACY_COMPATIBLE_ENTRIES)
+    parser.add_argument("--min-entries", type=int, default=1)
     parser.add_argument("--min-published-at-ms", type=int, default=None)
     parser.add_argument(
         "--check-git-progression",
         action="store_true",
-        help="Verify published_at_ms strictly progresses if generation changed vs HEAD^",
+        help="Verify published_at_ms strictly progresses if generation changed vs base commit",
     )
+    parser.add_argument("--base-ref", default=None, help="Git ref to compare catalog progression against")
+    parser.add_argument("--warn-drop-pct", type=float, default=15.0)
+    parser.add_argument("--max-drop-pct", type=float, default=None)
     parser.add_argument(
         "--prepare-rollback",
         metavar="GIT_REF",
         help="Stage, validate, and restore catalog snapshot from GIT_REF safely without altering git index",
     )
+    parser.add_argument("--force", action="store_true", help="Proceed with rollback even if catalog path has local modifications")
     args = parser.parse_args()
 
     if args.prepare_rollback:
-        summary = prepare_rollback(args.prepare_rollback, root=args.root, min_entries=args.min_entries)
+        summary = prepare_rollback(args.prepare_rollback, root=args.root, min_entries=args.min_entries, force=args.force)
+        for warning in summary.get("warnings", []):
+            print(f"WARNING: {warning}", file=sys.stderr)
         print(f"Rollback prepared safely from {args.prepare_rollback}: {summary}")
         return 0
 
@@ -427,8 +498,18 @@ def main() -> int:
         min_entries=args.min_entries,
         min_published_at_ms=args.min_published_at_ms,
     )
+    warnings = list(summary.get("warnings", []))
     if args.check_git_progression:
-        check_git_timestamp_progression(args.root)
+        warnings.extend(
+            check_git_progression(
+                args.root,
+                git_ref=args.base_ref,
+                warn_drop_pct=args.warn_drop_pct,
+                max_drop_pct=args.max_drop_pct,
+            ),
+        )
+    for warning in warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
     print(f"Catalog valid: generation={summary['generation'][:12]} entries={summary['entries']} videos={summary['videos']}")
     return 0
 

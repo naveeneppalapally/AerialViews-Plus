@@ -205,5 +205,30 @@ internal class UpdateCheckerHelperTest {
                 info.downloadUrl,
             )
             assertEquals("", info.releaseNotes)
+
+            // Reject mismatched versionName or apkFileName even when tagName & downloadUrl look valid
+            val badVersionMeta =
+                """
+                {
+                  "tagName": "v1.5.3",
+                  "versionName": "1.5.2",
+                  "apkFileName": "AerialViews-Plus-v1.5.3.apk",
+                  "downloadUrl": "https://github.com/naveeneppalapally/AerialViews-Plus/releases/download/v1.5.3/AerialViews-Plus-v1.5.3.apk",
+                  "releaseNotes": "Wrong version"
+                }
+                """.trimIndent()
+            assertEquals(null, UpdateCheckerHelper.parseReleaseMetadataJson(badVersionMeta, "v1.5.3"))
+
+            val badFilenameMeta =
+                """
+                {
+                  "tagName": "v1.5.3",
+                  "versionName": "1.5.3",
+                  "apkFileName": "other.apk",
+                  "downloadUrl": "https://github.com/naveeneppalapally/AerialViews-Plus/releases/download/v1.5.3/AerialViews-Plus-v1.5.3.apk",
+                  "releaseNotes": "Wrong filename"
+                }
+                """.trimIndent()
+            assertEquals(null, UpdateCheckerHelper.parseReleaseMetadataJson(badFilenameMeta, "v1.5.3"))
         }
 }

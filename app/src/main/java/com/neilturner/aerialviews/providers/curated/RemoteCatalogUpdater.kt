@@ -79,6 +79,7 @@ class RemoteCatalogUpdater internal constructor(
     private val minSyncIntervalMs: Long = DEFAULT_MIN_SYNC_INTERVAL_MS,
     private val bundledManifestProvider: () -> ByteArray? = { null },
     private val bundledCatalogProvider: () -> ApprovedCatalog? = { null },
+    private val beforeStagedValidateForTest: ((File) -> Unit)? = null,
 ) {
     private val syncMutex = Mutex()
     private val pendingNoticeLock = Any()
@@ -124,9 +125,12 @@ class RemoteCatalogUpdater internal constructor(
         val targetDir = File(filesDir, CATALOG_DIR_NAME)
         val stagedDir = File(filesDir, STAGING_DIR_NAME)
         val backupDir = File(filesDir, BACKUP_DIR_NAME)
-        recoverInterruptedBackup(filesDir)
 
-        val localValidManifest = readValidLocalManifest(targetDir)
+        val localValidManifest =
+            synchronized(CATALOG_FILE_LOCK) {
+                recoverInterruptedBackupLocked(filesDir)
+                readValidLocalManifest(targetDir)
+            }
         val bundledValidManifest =
             if (localValidManifest == null) {
                 bundledManifestProvider()?.let { bytes ->
@@ -259,16 +263,28 @@ class RemoteCatalogUpdater internal constructor(
                 "Entry count mismatch"
             }
 
-            val previousVideoIds = loadPreviousVideoIds(targetDir)
-            writeStagingDirectory(
-                stagedDir = stagedDir,
-                manifest = parsedManifest,
-                manifestBytes = manifestBytes,
-                catalogBytes = catalogBytes,
-                gzipBytes = gzipBytes,
-                evidenceBytes = evidenceBytes,
-            )
-            promoteAtomically(stagedDir, targetDir, backupDir)
+            // Perform all local filesystem staging, on-disk verification, and atomic directory swap
+            // strictly inside CATALOG_FILE_LOCK (with zero network I/O held inside the lock) so
+            // concurrent catalog readers/recovery never delete an active staging directory.
+            val previousVideoIds =
+                synchronized(CATALOG_FILE_LOCK) {
+                    recoverInterruptedBackupLocked(filesDir)
+                    val prevIds = loadPreviousVideoIds(targetDir)
+                    writeStagingDirectory(
+                        stagedDir = stagedDir,
+                        manifest = parsedManifest,
+                        manifestBytes = manifestBytes,
+                        catalogBytes = catalogBytes,
+                        gzipBytes = gzipBytes,
+                        evidenceBytes = evidenceBytes,
+                    )
+                    beforeStagedValidateForTest?.invoke(stagedDir)
+                    checkNotNull(readValidLocalManifest(stagedDir)) {
+                        "Staged catalog failed on-disk verification before promotion"
+                    }
+                    promoteAtomicallyLocked(stagedDir, targetDir, backupDir)
+                    prevIds
+                }
 
             val newVideoIds = approvedCatalog.sources.mapTo(HashSet()) { it.sourceId }
             val addedVideos = newVideoIds.count { it !in previousVideoIds }
@@ -313,8 +329,10 @@ class RemoteCatalogUpdater internal constructor(
             Timber.tag(TAG).w(error, "Remote catalog update rejected; keeping existing snapshot")
             CatalogSyncResult.Failed(error.message ?: error.javaClass.simpleName, error)
         } finally {
-            if (stagedDir.exists()) {
-                stagedDir.deleteRecursively()
+            synchronized(CATALOG_FILE_LOCK) {
+                if (stagedDir.exists()) {
+                    stagedDir.deleteRecursively()
+                }
             }
         }
     }
@@ -455,24 +473,30 @@ class RemoteCatalogUpdater internal constructor(
         check(tempManifest.renameTo(stagedManifest)) { "Could not finalize staged current.json" }
     }
 
-    private fun promoteAtomically(
+    private fun promoteAtomicallyLocked(
         stagedDir: File,
         targetDir: File,
         backupDir: File,
     ) {
-        synchronized(CATALOG_FILE_LOCK) {
-            if (backupDir.exists()) {
-                check(backupDir.deleteRecursively()) { "Could not clear stale catalog backup" }
-            }
-            if (targetDir.exists()) {
-                check(targetDir.renameTo(backupDir)) { "Could not move previous catalog to backup" }
-                if (!stagedDir.renameTo(targetDir)) {
-                    backupDir.renameTo(targetDir)
-                    throw IllegalStateException("Could not promote staged catalog into place")
+        if (backupDir.exists()) {
+            check(backupDir.deleteRecursively()) { "Could not clear stale catalog backup" }
+        }
+        if (targetDir.exists()) {
+            check(targetDir.renameTo(backupDir)) { "Could not move previous catalog to backup" }
+            if (!stagedDir.renameTo(targetDir) || readValidLocalManifest(targetDir) == null) {
+                if (targetDir.exists()) {
+                    targetDir.deleteRecursively()
                 }
-                backupDir.deleteRecursively()
-            } else {
-                check(stagedDir.renameTo(targetDir)) { "Could not promote staged catalog into place" }
+                backupDir.renameTo(targetDir)
+                throw IllegalStateException("Could not promote verified staged catalog into place")
+            }
+            backupDir.deleteRecursively()
+        } else {
+            check(stagedDir.renameTo(targetDir) && readValidLocalManifest(targetDir) != null) {
+                if (targetDir.exists()) {
+                    targetDir.deleteRecursively()
+                }
+                "Could not promote verified staged catalog into place"
             }
         }
     }
@@ -547,40 +571,52 @@ class RemoteCatalogUpdater internal constructor(
                 .build()
         }
 
-        /**
-         * Recovers if the process crashed between moving `youtube_catalog` to `youtube_catalog.backup`
-         * and moving `youtube_catalog.staged` into `youtube_catalog`.
-         */
         internal fun recoverInterruptedBackup(filesDir: File) {
             synchronized(CATALOG_FILE_LOCK) {
-                val targetDir = File(filesDir, CATALOG_DIR_NAME)
-                val stagedDir = File(filesDir, STAGING_DIR_NAME)
-                val backupDir = File(filesDir, BACKUP_DIR_NAME)
-
-                if (stagedDir.exists()) {
-                    stagedDir.deleteRecursively()
-                }
-                if (!backupDir.exists()) {
-                    return
-                }
-                if (targetDir.exists()) {
-                    backupDir.deleteRecursively()
-                    return
-                }
-                val backupValid =
-                    runCatching {
-                        val manifestBytes = File(backupDir, "current.json").readBytes()
-                        YouTubeCatalog.readGeneration(manifestBytes) { path -> File(backupDir, path).readBytes() }
-                    }.isSuccess
-                if (backupValid) {
-                    if (!backupDir.renameTo(targetDir)) {
-                        Timber.tag(TAG).w("Failed to restore interrupted catalog backup")
-                    }
-                } else {
-                    backupDir.deleteRecursively()
-                }
+                recoverInterruptedBackupLocked(filesDir)
             }
         }
+
+        internal fun recoverInterruptedBackupLocked(filesDir: File) {
+            val targetDir = File(filesDir, CATALOG_DIR_NAME)
+            val stagedDir = File(filesDir, STAGING_DIR_NAME)
+            val backupDir = File(filesDir, BACKUP_DIR_NAME)
+
+            if (!targetDir.exists()) {
+                if (stagedDir.exists() && isValidSnapshotDir(stagedDir)) {
+                    if (stagedDir.renameTo(targetDir) && isValidSnapshotDir(targetDir)) {
+                        if (backupDir.exists()) {
+                            backupDir.deleteRecursively()
+                        }
+                        return
+                    }
+                    if (targetDir.exists()) {
+                        targetDir.deleteRecursively()
+                    }
+                }
+                if (backupDir.exists()) {
+                    if (isValidSnapshotDir(backupDir)) {
+                        if (!backupDir.renameTo(targetDir)) {
+                            Timber.tag(TAG).w("Failed to restore interrupted catalog backup")
+                        }
+                    } else {
+                        backupDir.deleteRecursively()
+                    }
+                }
+            } else if (backupDir.exists()) {
+                backupDir.deleteRecursively()
+            }
+
+            if (stagedDir.exists()) {
+                stagedDir.deleteRecursively()
+            }
+        }
+
+        private fun isValidSnapshotDir(dir: File): Boolean =
+            runCatching {
+                val manifestBytes = File(dir, "current.json").readBytes()
+                YouTubeCatalog.readGeneration(manifestBytes) { path -> File(dir, path).readBytes() }
+            }.isSuccess
 
         fun get(context: Context): RemoteCatalogUpdater {
             val appContext = context.applicationContext
