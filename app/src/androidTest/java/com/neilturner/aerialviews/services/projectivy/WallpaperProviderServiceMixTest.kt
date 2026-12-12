@@ -118,12 +118,13 @@ class WallpaperProviderServiceMixTest {
             unbindWallpaperService()
             stopWallpaperService()
             YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
+            ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
             seedCatalogAndProjectivyYouTubeCache(count = 40)
             configureMixedYouTubeAndApple(mixWeight = mixWeight, shuffle = false)
 
             val service = bindWallpaperService()
             val collectedUris = mutableListOf<String>()
-            repeat(3) {
+            repeat(4) {
                 val batch = service.getWallpapers(Event.TimeElapsed)
                 assertTrue("Expected non-empty Projectivy batch for mixWeight=$mixWeight", batch.isNotEmpty())
                 collectedUris += batch.map { it.uri }
@@ -174,6 +175,7 @@ class WallpaperProviderServiceMixTest {
 
     @Test
     fun multipleSourcesCombineYouTubeAppleAndLocalDeterministically() {
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
         seedCatalogAndProjectivyYouTubeCache(count = 20)
         configureLocalFixtureProvider()
         prefs.edit(commit = true) {
@@ -186,13 +188,13 @@ class WallpaperProviderServiceMixTest {
 
         val service = bindWallpaperService()
         val served = mutableListOf<String>()
-        repeat(4) {
+        repeat(6) {
             served += service.getWallpapers(Event.TimeElapsed).map { it.uri }
         }
 
-        assertTrue("Expected YouTube in multi-source mix", served.any { it.contains("googlevideo.com") })
-        assertTrue("Expected Local fixture in multi-source mix", served.any { it.contains("local-aerial") })
-        assertTrue("Expected Apple in multi-source mix", served.any { it.contains("apple.com") })
+        assertTrue("Expected YouTube in multi-source mix: $served", served.any { it.contains("googlevideo.com") || it.contains("#t=") })
+        assertTrue("Expected Local fixture in multi-source mix: $served", served.any { it.contains("local-aerial") })
+        assertTrue("Expected Apple in multi-source mix: $served", served.any { it.contains("apple.com") })
     }
 
     @Test

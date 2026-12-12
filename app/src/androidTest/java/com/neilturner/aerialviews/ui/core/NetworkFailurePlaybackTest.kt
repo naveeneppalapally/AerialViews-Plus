@@ -201,29 +201,37 @@ class NetworkFailurePlaybackTest {
                 texture = SurfaceTexture(false)
                 surface = Surface(texture)
                 player =
-                    ExoPlayer.Builder(context).build().apply {
-                        setVideoSurface(surface)
-                        addListener(
-                            object : Player.Listener {
-                                override fun onPlaybackStateChanged(playbackState: Int) {
-                                    if (playbackState == Player.STATE_READY) readyLatch.countDown()
-                                }
+                    ExoPlayer
+                        .Builder(context)
+                        .setLoadControl(
+                            androidx.media3.exoplayer.DefaultLoadControl
+                                .Builder()
+                                .setBufferDurationsMs(500, 1_500, 250, 250)
+                                .build(),
+                        ).build()
+                        .apply {
+                            setVideoSurface(surface)
+                            addListener(
+                                object : Player.Listener {
+                                    override fun onPlaybackStateChanged(playbackState: Int) {
+                                        if (playbackState == Player.STATE_READY) readyLatch.countDown()
+                                    }
 
-                                override fun onPlayerError(error: PlaybackException) {
-                                    errorRef.set(error)
-                                    errorLatch.countDown()
-                                }
-                            },
-                        )
-                        val media =
-                            AerialMedia(
-                                uri = android.net.Uri.parse(srv.urlFor("/broken-seek.mp4")),
-                                source = AerialMediaSource.YOUTUBE,
+                                    override fun onPlayerError(error: PlaybackException) {
+                                        errorRef.set(error)
+                                        errorLatch.countDown()
+                                    }
+                                },
                             )
-                        VideoPlayerHelper.setupMediaSource(context, this, media)
-                        prepare()
-                        play()
-                    }
+                            val media =
+                                AerialMedia(
+                                    uri = android.net.Uri.parse(srv.urlFor("/broken-seek.mp4")),
+                                    source = AerialMediaSource.YOUTUBE,
+                                )
+                            VideoPlayerHelper.setupMediaSource(context, this, media)
+                            prepare()
+                            play()
+                        }
             }
 
             assertTrue("Initial playback before seek did not reach READY", readyLatch.await(15, TimeUnit.SECONDS))

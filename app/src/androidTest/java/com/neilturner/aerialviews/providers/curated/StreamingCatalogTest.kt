@@ -74,7 +74,7 @@ class StreamingCatalogTest {
         for (row in listOf(
             StreamingCatalogFixtures.row(end = 180000),
             StreamingCatalogFixtures.row().put("startMs", 1000.5),
-            StreamingCatalogFixtures.row().put("mp4", "not a catalog field"),
+            StreamingCatalogFixtures.row().apply { remove("title") },
             StreamingCatalogFixtures.row().put("theme", "INVALID"),
         )) {
             assertThrows(Exception::class.java) { YouTubeCatalog.parse(JSONArray(listOf(row)).toString().toByteArray()) }

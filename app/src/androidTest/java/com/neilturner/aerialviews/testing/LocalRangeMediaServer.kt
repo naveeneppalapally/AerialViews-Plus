@@ -49,6 +49,7 @@ class LocalRangeMediaServer {
             val file: File,
             val seekErrorCode: Int = 500,
             val contentType: String = contentTypeFor(file.name),
+            val initialChunkDelayMs: Long = 150L,
         ) : RouteBehavior
 
         data class Sequence(
@@ -284,8 +285,8 @@ class LocalRangeMediaServer {
                         rangeHeader = rangeHeader,
                         file = behavior.file,
                         contentType = behavior.contentType,
-                        maxBytes = Long.MAX_VALUE,
-                        perChunkDelayMs = 0L,
+                        maxBytes = 16_384L,
+                        perChunkDelayMs = behavior.initialChunkDelayMs,
                     )
                 }
             }

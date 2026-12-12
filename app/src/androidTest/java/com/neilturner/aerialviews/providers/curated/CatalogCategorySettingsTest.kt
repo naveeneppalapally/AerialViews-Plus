@@ -161,11 +161,12 @@ class CatalogCategorySettingsTest {
                 fragment(scenario) { settings ->
                     val pref = requireNotNull(settings.findPreference<MultiSelectListPreference>("approved_themes"))
                     assertFalse("CITIES" in pref.values)
-                    if (pref.callChangeListener(emptySet<String>())) pref.values = emptySet()
-                    assertEquals(context.getString(R.string.none_selected), pref.summary.toString())
+                    val previousValues = pref.values.toSet()
+                    assertFalse(pref.callChangeListener(emptySet<String>()))
+                    assertEquals(previousValues, pref.values)
                 }
-                awaitSummary(scenario, 3.5, 3, 0.0)
-                assertTrue(runBlocking { CuratedRepository.get(context).playlist() }.isEmpty())
+                awaitSummary(scenario, 3.5, 3, 2.5)
+                assertTrue(runBlocking { CuratedRepository.get(context).playlist() }.isNotEmpty())
             }
         } finally {
             reset()

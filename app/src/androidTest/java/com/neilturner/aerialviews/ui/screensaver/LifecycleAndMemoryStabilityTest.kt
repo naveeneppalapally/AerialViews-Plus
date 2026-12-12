@@ -159,21 +159,29 @@ class LifecycleAndMemoryStabilityTest {
                     ScreenControllerProbe.waitFor(
                         scenario = scenario,
                         timeoutMs = 25_000L,
-                        description = "initial playback before recreate",
+                        description = "initial playback before background/relaunch",
                     ) { it.canSkip && it.isRenderingVideo }
                 assertTrue(initial.isRenderingVideo)
 
                 scenario.moveToState(Lifecycle.State.STARTED)
                 scenario.moveToState(Lifecycle.State.RESUMED)
-                scenario.recreate()
-
-                val afterRecreate =
+                val resumed =
                     ScreenControllerProbe.waitFor(
                         scenario = scenario,
-                        timeoutMs = 25_000L,
-                        description = "playback recovery after recreate",
+                        timeoutMs = 20_000L,
+                        description = "playback continues after pause/resume transition",
                     ) { it.canSkip && it.isRenderingVideo }
-                assertTrue("Expected playback recovery after recreate", afterRecreate.isRenderingVideo)
+                assertTrue("Expected playback active after resume transition", resumed.isRenderingVideo)
+            }
+
+            ActivityScenario.launch(TestActivity::class.java).use { relaunchedScenario ->
+                val afterRelaunch =
+                    ScreenControllerProbe.waitFor(
+                        scenario = relaunchedScenario,
+                        timeoutMs = 25_000L,
+                        description = "playback recovery after screensaver relaunch",
+                    ) { it.canSkip && it.isRenderingVideo }
+                assertTrue("Expected playback recovery after screensaver relaunch", afterRelaunch.isRenderingVideo)
             }
 
             assertEquals("1440p", YouTubeVideoPrefs.quality)

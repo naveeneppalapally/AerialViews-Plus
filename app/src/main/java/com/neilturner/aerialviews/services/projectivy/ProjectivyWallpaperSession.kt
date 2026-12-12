@@ -164,7 +164,8 @@ internal class ProjectivyWallpaperSession private constructor(
                 synchronized(wallpaperCacheLock) {
                     invalidateWallpaperCacheIfConfigChangedLocked()
                     val recentWallpapers = lastServedWallpapers
-                    if (recentWallpapers.isNotEmpty() && now - lastServedAtMs in 0 until DUPLICATE_EVENT_COALESCE_MS) {
+                    val coalesceWindowMs = duplicateCoalesceMsOverrideForTest ?: DUPLICATE_EVENT_COALESCE_MS
+                    if (recentWallpapers.isNotEmpty() && coalesceWindowMs > 0L && now - lastServedAtMs in 0 until coalesceWindowMs) {
                         Timber.i("Coalescing duplicate Projectivy request for %s", eventLabel)
                         return@runBlocking recentWallpapers
                     }
@@ -1339,7 +1340,15 @@ internal class ProjectivyWallpaperSession private constructor(
             }
         }
 
+        @Volatile
+        private var duplicateCoalesceMsOverrideForTest: Long? = null
+
+        internal fun setDuplicateCoalesceWindowForTest(ms: Long?) {
+            duplicateCoalesceMsOverrideForTest = ms
+        }
+
         internal fun resetForTest(context: Context? = null) {
+            duplicateCoalesceMsOverrideForTest = null
             val existing =
                 synchronized(this) {
                     val current = instance

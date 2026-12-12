@@ -19,10 +19,13 @@ class PlaybackExecutionTest {
             val db = CuratedDatabase.get(context)
             val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
             val saved = prefs.all.toMap()
+            CuratedRepository.resetTestState()
             db.clearAllTables()
             prefs.edit().clear().commit()
             YouTubeVideoPrefs.enabled = true
             YouTubeVideoPrefs.approvedOnly = false
+            YouTubeVideoPrefs.shuffle = false
+            com.neilturner.aerialviews.models.prefs.GeneralPrefs.shuffleVideos = false
             YouTubeVideoPrefs.setApprovedThemes(FootagePolicy.themes)
             YouTubeVideoPrefs.playbackLengthMode = "segment"
             YouTubeVideoPrefs.playbackMaxMinutes = 8
@@ -30,6 +33,7 @@ class PlaybackExecutionTest {
             try {
                 test(CuratedRepository.get(context), db.dao())
             } finally {
+                CuratedRepository.resetTestState()
                 StreamingCatalogFixtures.remove(context)
                 db.clearAllTables()
                 val edit = prefs.edit().clear()
