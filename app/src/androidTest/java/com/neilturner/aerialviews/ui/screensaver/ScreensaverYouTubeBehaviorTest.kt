@@ -8,14 +8,29 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
+import com.neilturner.aerialviews.providers.curated.CuratedDatabase
+import com.neilturner.aerialviews.providers.curated.CuratedRepository
+import com.neilturner.aerialviews.providers.curated.StreamingCatalogFixtures
+import com.neilturner.aerialviews.providers.youtube.StreamExtractor
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
+import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import timber.log.Timber
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
 @RunWith(AndroidJUnit4::class)
@@ -23,25 +38,73 @@ class ScreensaverYouTubeBehaviorTest {
     private lateinit var context: Context
     private lateinit var prefs: SharedPreferences
     private lateinit var database: YouTubeCacheDatabase
+    private var localServer: LocalRangeMediaServer? = null
 
     @Before
     fun setUp() {
-        context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        context = instrumentation.targetContext
         prefs = PreferenceManager.getDefaultSharedPreferences(context)
         database = YouTubeCacheDatabase.getInstance(context)
 
+        CuratedRepository.resetTestState()
+        StreamingCatalogFixtures.remove(context)
+        runBlocking { CuratedDatabase.get(context).clearAllTables() }
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
+
+        val fixtureFile = File(context.cacheDir, "screensaver-smoke-fixture.mp4")
+        instrumentation.context.assets.open("curation-boundary-fixture.mp4").use { input ->
+            fixtureFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        val server = LocalRangeMediaServer(fixtureFile).also { it.start() }
+        localServer = server
+
         YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(
             context = context,
             prefs = prefs,
             quality = "1080p",
         )
-        YouTubeInstrumentationFixtures.seedPlayableYouTubeCache(database, entryCount = 24)
+        YouTubeVideoPrefs.approvedOnly = true
+        YouTubeVideoPrefs.playbackLengthMode = "segment"
+        YouTubeVideoPrefs.playbackMaxMinutes = 8
+
+        val rows =
+            (1..24).map { index ->
+                val padded = index.toString().padStart(4, '0')
+                StreamingCatalogFixtures.row(
+                    videoId = "smoketv$padded",
+                    start = 0L,
+                    end = 180_000L,
+                    theme = "NATURE",
+                )
+            }
+        StreamingCatalogFixtures.install(context, rows, reviewed = true)
+        CuratedRepository.testStreamExtractorOverride =
+            object : StreamExtractor {
+                override suspend fun extractPlaybackStreams(
+                    videoPageUrl: String,
+                    preferredQuality: String,
+                    preferVideoOnly: Boolean,
+                    allowAdaptiveManifests: Boolean,
+                    preferAdaptiveManifests: Boolean,
+                    preferManifests: Boolean,
+                ): YouTubePlaybackUrls {
+                    val videoId = videoPageUrl.substringAfter("v=").ifBlank { "smoketv0001" }
+                    return YouTubePlaybackUrls(
+                        videoUrl = "http://127.0.0.1:${server.port}/fixture.mp4?vid=$videoId",
+                    )
+                }
+            }
     }
 
     @After
     fun tearDown() {
+        CuratedRepository.resetTestState()
+        StreamingCatalogFixtures.remove(context)
+        runBlocking { CuratedDatabase.get(context).clearAllTables() }
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
+        localServer?.stop()
+        localServer = null
     }
 
     @Test
@@ -189,4 +252,110 @@ class ScreensaverYouTubeBehaviorTest {
         val videoId: String = "",
         val uri: String = "",
     )
+
+    private class LocalRangeMediaServer(
+        private val file: File,
+    ) {
+        private val running = AtomicBoolean(false)
+        private val executor = Executors.newCachedThreadPool()
+        private var serverSocket: ServerSocket? = null
+        var port: Int = 0
+            private set
+
+        fun start() {
+            val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+            serverSocket = socket
+            port = socket.localPort
+            running.set(true)
+            executor.execute {
+                while (running.get()) {
+                    val client = runCatching { socket.accept() }.getOrNull() ?: break
+                    executor.execute { handleClient(client) }
+                }
+            }
+        }
+
+        fun stop() {
+            running.set(false)
+            runCatching { serverSocket?.close() }
+            executor.shutdownNow()
+        }
+
+        private fun handleClient(client: Socket) {
+            client.use { socket ->
+                val input = BufferedInputStream(socket.getInputStream())
+                val requestLine = readLine(input) ?: return
+                val parts = requestLine.split(' ')
+                if (parts.size < 2) return
+                val method = parts[0].uppercase()
+                var rangeHeader: String? = null
+                while (true) {
+                    val line = readLine(input) ?: break
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Range:", ignoreCase = true)) {
+                        rangeHeader = line.substringAfter(':').trim()
+                    }
+                }
+                val fileLength = file.length()
+                var start = 0L
+                var end = fileLength - 1
+                var partial = false
+                if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                    val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
+                    val startStr = spec.substringBefore('-', "")
+                    val endStr = spec.substringAfter('-', "")
+                    if (startStr.isNotEmpty()) {
+                        start = startStr.toLongOrNull()?.coerceIn(0L, fileLength - 1) ?: 0L
+                        end = endStr.toLongOrNull()?.coerceIn(start, fileLength - 1) ?: (fileLength - 1)
+                        partial = true
+                    }
+                }
+                val contentLength = (end - start + 1).coerceAtLeast(0L)
+                val status = if (partial) "206 Partial Content" else "200 OK"
+                val headers =
+                    buildString {
+                        append("HTTP/1.1 $status\r\n")
+                        append("Content-Type: video/mp4\r\n")
+                        append("Accept-Ranges: bytes\r\n")
+                        append("Content-Length: $contentLength\r\n")
+                        if (partial) {
+                            append("Content-Range: bytes $start-$end/$fileLength\r\n")
+                        }
+                        append("Connection: close\r\n\r\n")
+                    }
+                val out = socket.getOutputStream()
+                out.write(headers.toByteArray(Charsets.US_ASCII))
+                if (method != "HEAD" && contentLength > 0L) {
+                    RandomAccessFile(file, "r").use { raf ->
+                        raf.seek(start)
+                        val buf = ByteArray(16 * 1024)
+                        var remaining = contentLength
+                        while (remaining > 0L) {
+                            val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                            val n = raf.read(buf, 0, toRead)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            remaining -= n
+                        }
+                    }
+                }
+                out.flush()
+            }
+        }
+
+        private fun readLine(input: BufferedInputStream): String? {
+            val bytes = ArrayList<Byte>(64)
+            while (true) {
+                val b = input.read()
+                if (b == -1) {
+                    return if (bytes.isEmpty()) null else bytes.toByteArray().toString(Charsets.UTF_8)
+                }
+                if (b == '\n'.code) {
+                    val len = if (bytes.isNotEmpty() && bytes.last() == '\r'.code.toByte()) bytes.size - 1 else bytes.size
+                    return bytes.take(len).toByteArray().toString(Charsets.UTF_8)
+                }
+                bytes.add(b.toByte())
+            }
+        }
+    }
 }

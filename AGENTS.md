@@ -1,11 +1,12 @@
-# Aerial Views — AGENTS.md
+# AerialViews+ — AGENTS.md
 
-Instructions for AI coding agents working on the Aerial Views project.
+Instructions for AI coding agents working on the **AerialViews-Plus** fork (`naveeneppalapally/AerialViews-Plus`, forked from `theothernt/AerialViews`).
 
 ## Project at a glance
-- Android screensaver app for TV / Google TV / phones (Nvidia Shield, Fire TV, Google TV Streamer) primarily, but also Android phones.
-- Stack: Kotlin 2.4+, Android Gradle Plugin 9+, JDK 21+, Kotlin Coroutines + Flow, kotlinx.serialization, Room 3 (KSP), Coil 3, ExoPlayer/Media3, Ktor server (bundled message API, default port 8081, user-configurable), Kotpref, Firebase (Crashlytics/Perf/Analytics).
-- Root package: `com.neilturner.aerialviews`. Always build with the Gradle wrapper `./gradlew`.
+- Android screensaver and Projectivy Launcher wallpaper app for TV / Google TV / phones (Nvidia Shield, Fire TV, Google TV Streamer, Android TVs/phones).
+- Adds a curated YouTube source powered by on-device `NewPipeExtractor` resolution (`libs.versions.toml`), trimmed/audited segment bounds (`app/src/main/assets/youtube_catalog/`), OTA catalog syncing (`RemoteCatalogUpdater`), in-app GitHub release checks (`UpdateCheckerHelper`), and Projectivy mixed-ratio playlist pacing.
+- Stack: Kotlin 2.4+, Android Gradle Plugin 9+, JDK 21+, Kotlin Coroutines + Flow, kotlinx.serialization, Room 3 (KSP), Coil 3, ExoPlayer/Media3, NewPipeExtractor, Ktor server (bundled message API, default port 8081), Kotpref, Firebase (Crashlytics/Perf/Analytics).
+- Application ID: `com.naveen.aerialviewsplus` (code package namespace remains `com.neilturner.aerialviews`). Always build with the Gradle wrapper `./gradlew`.
 
 ## Modules
 - `:app` — main application.
@@ -30,15 +31,29 @@ Instructions for AI coding agents working on the Aerial Views project.
 
 ## Verify a code change
 ```sh
-./gradlew :app:testBetaDebugUnitTest :app:spotlessCheck :app:assembleBetaDebug
+python3 -m unittest discover -s scripts/tests -v
+python3 scripts/validate_catalog.py --check-git-progression
+./gradlew :app:spotlessApply :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:spotlessCheck :app:assembleBetaDebug
 ```
-Run unit tests first — they fail fast on compile errors. Release builds are signed from `signing/release.properties` and `signing/legacy.properties` (plus `signing/signing.keystore`), resolved from the repo root and gitignored; if those files are absent the APK/AAB is unsigned, so rely on CI for signed release packaging.
+Run Python script tests, dynamic catalog compatibility checks, and JVM unit tests before pushing.
+
+## Releases & version monotonicity
+- **Owner instruction:** Treat every existing signing secret, keystore and backup as potentially the only surviving copy. Never delete, move, replace, rotate, overwrite or expose any of them. Do not assume a local backup exists. Only the owner initiates release sessions. Tests and merges never authorize signing or publication.
+- Distributed GitHub releases use the `github` flavor (`AerialViews-Plus-v<version>.apk`) built cleanly in two separate `workflow_dispatch` workflows sharing a single `release-ops` concurrency group and restricted to `refs/heads/main`:
+  - `.github/workflows/build.yml` (`environment: release-signing`) records a versionCode reservation before replacing a rejected draft or signing a private **Draft** GitHub Release. Signed APKs must never be uploaded as public workflow artifacts. The workflow reports the release ID, asset ID, commit SHA, `versionCode`, and SHA-256.
+  - `.github/workflows/promote-release.yml` (`environment: release-production`, `permissions: contents: write, actions: read`) validates those bound identifiers, re-verifies assets and tag refs immediately before promotion without rebuilding or holding keystore secrets, and promotes the exact Draft release (`draft=false`).
+- Prefer read-only repository defaults. The candidate job uses `contents: write` (which permits Release API writes), `actions: read`, and GitHub's `id-token: write` and `attestations: write` for allocation proofs. Protect `main`, restrict both environments to it and require owner approval for production. Never change existing signing secrets as part of configuring these protections.
+- The dedicated `release-allocations` branch holds only public allocation metadata and a GitHub attestation. Protect it against deletion and force pushes while allowing fast-forward reservations. Only the owner should select `initialize_ledger` on the first ever candidate using this workflow, after checking prior allocations. Never reinitialize lost history. Restore the original branch instead. An interrupted run consumes its reservation. Offline plans are estimates from `version.properties` alone.
+- `version.properties` holds the monotonic release floor (`lastPublishedVersionName`, `lastPublishedVersionCode`, `expectedSignerSha256`), and `scripts/verify_apk_upgrade.py` enforces strictly increasing `versionName` and `versionCode` across `version.properties`, paginated GitHub releases, existing drafts, and candidate allocation ledgers (never derive `versionCode` from `github.run_number`).
+- Upstream `.github/workflows/release.yml` has been removed so tags never launch conflicting builds.
+- `.github/workflows/apk-downloads.yml` tracks paginated `.apk`-only non-draft/non-prerelease downloads on the `stats` branch (`apk-downloads.json`), while `UpdateCheckerHelper` reads GitHub Releases API JSON directly without fetching `update-metadata.json` when unnecessary.
 
 ## Testing
 - JVM unit tests live in `app/src/test`. Framework: JUnit 5 (Jupiter) via `de.mannodermaus.android-junit5`, MockK for mocks, `kotlinx-coroutines-test` for coroutines.
-- Task naming follows `<Flavor><BuildType>` (same pattern as CI's `testGithubReleaseUnitTest`): `testBetaDebugUnitTest`, `testBetaReleaseUnitTest`.
-- CI (`.github/workflows/ci.yml`) only runs on `workflow_dispatch`, so tests do **not** run automatically on PRs — run them locally before pushing.
-- No instrumentation tests currently (`app/src/androidTest` is empty).
+- Task naming follows `<Flavor><BuildType>` (`testBetaDebugUnitTest`, `testGithubReleaseUnitTest`).
+- CI (`.github/workflows/ci.yml`) runs automatically on `push` to `main`, `pull_request` to `main`, and `workflow_dispatch`: Python tests (`scripts/tests`), dynamic catalog validation (`scripts/validate_catalog.py --check-git-progression`), `:app:spotlessCheck`, `:app:testBetaDebugUnitTest`, `:app:testGithubReleaseUnitTest`, and unsigned/debug `:app:assembleBetaDebug`.
+- Instrumentation tests live in `app/src/androidTest` (18 Kotlin test files covering screensaver playback, YouTube segment bounds, Projectivy `WallpaperProviderService`, reboot persistence, migration guards, quality, and catalog fixtures). `.github/workflows/tv-smoke.yml` runs `ScreensaverYouTubeBehaviorTest` on a KVM-accelerated API 34 Android TV emulator on PRs and `workflow_dispatch`.
+- Python curation, catalog publishing, and release verification tests live in `scripts/tests` (`unittest`).
 - Test logging is verbose (full stack traces, started/skipped/passed/failed, stdout shown) — keep it.
 
 ## Code style

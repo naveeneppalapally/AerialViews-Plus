@@ -26,6 +26,16 @@ class RemoteCatalogUpdaterTest {
         val evidenceBytes: ByteArray,
         val evidenceFile: String,
     ) {
+        fun writeTo(dir: File) {
+            val generationDir = File(dir, "generations/$generation")
+            generationDir.mkdirs()
+            File(dir, "evidence").mkdirs()
+            File(dir, "current.json").writeBytes(manifestBytes)
+            File(generationDir, "catalog.json").writeBytes(catalogBytes)
+            File(generationDir, "catalog.gzip").writeBytes(gzipBytes)
+            File(dir, evidenceFile).writeBytes(evidenceBytes)
+        }
+
         fun asUrlMap(baseUrl: String): MutableMap<String, CatalogFetchResponse> =
             mutableMapOf(
                 "${baseUrl}current.json" to
@@ -442,6 +452,233 @@ class RemoteCatalogUpdaterTest {
                 assertEquals(0, third.addedVideos)
                 assertEquals(3, third.totalVideos)
                 assertEquals(null, updater.consumePendingUpdateNotice())
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `interrupted atomic promotion recovers valid backup catalog instead of losing local state`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("catalog-backup-recovery").toFile()
+            try {
+                val baseUrl = "https://example.com/catalog/"
+                val bundle = createBundle("recover1234", "Recovered Norway Aerial")
+                val backupDir = File(filesDir, "youtube_catalog.backup")
+                bundle.writeTo(backupDir)
+
+                val stagedDir = File(filesDir, "youtube_catalog.staged")
+                stagedDir.mkdirs()
+                File(stagedDir, "partial.tmp").writeText("incomplete")
+
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = LocalTestSharedPreferences(),
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ ->
+                            val map = bundle.asUrlMap(baseUrl)
+                            if (url == "${baseUrl}current.json") {
+                                CatalogFetchResponse(304)
+                            } else {
+                                map[url] ?: CatalogFetchResponse(404)
+                            }
+                        },
+                    )
+
+                val result = updater.sync(force = true)
+                assertEquals(CatalogSyncResult.UpToDate, result)
+                assertTrue(File(filesDir, "youtube_catalog/current.json").isFile)
+                assertFalse(backupDir.exists())
+                assertFalse(stagedDir.exists())
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `concurrent reader recovery cannot delete active staging directory and sees valid catalog`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("catalog-concurrent-stage").toFile()
+            try {
+                val baseUrl = "https://example.com/catalog/"
+                val v1 = createBundle("EColTNIbOko", "Initial Working Catalog")
+                val v2 = createBundle("5MtaQzFseho", "Updated Staged Catalog")
+                var activeMap = v1.asUrlMap(baseUrl)
+
+                val initialUpdater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = LocalTestSharedPreferences(),
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
+                    )
+                assertTrue(initialUpdater.sync(force = true) is CatalogSyncResult.Updated)
+
+                val stagingEntered = java.util.concurrent.CountDownLatch(1)
+                val readerStarted = java.util.concurrent.CountDownLatch(1)
+                var readerSawValidManifest = false
+                var readerException: Throwable? = null
+                val readerThread =
+                    Thread {
+                        stagingEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                        readerStarted.countDown()
+                        runCatching {
+                            RemoteCatalogUpdater.recoverInterruptedBackup(filesDir)
+                            val manifest = File(filesDir, "youtube_catalog/current.json").readBytes()
+                            val parsed =
+                                YouTubeCatalog.readGeneration(manifest) { path ->
+                                    File(filesDir, "youtube_catalog/$path").readBytes()
+                                }
+                            readerSawValidManifest = parsed.segments.isNotEmpty()
+                        }.onFailure { readerException = it }
+                    }
+                readerThread.start()
+
+                activeMap = v2.asUrlMap(baseUrl)
+                val concurrentUpdater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = LocalTestSharedPreferences(),
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
+                        beforeStagedValidateForTest = { stagedDir ->
+                            stagingEntered.countDown()
+                            readerStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                            Thread.sleep(50L)
+                            assertTrue(File(stagedDir, "current.json").isFile)
+                        },
+                    )
+                val syncResult = concurrentUpdater.sync(force = true)
+                readerThread.join(5_000L)
+
+                assertEquals(null, readerException)
+                assertTrue(readerSawValidManifest)
+                assertTrue(syncResult is CatalogSyncResult.Updated)
+                val finalBytes = File(filesDir, "youtube_catalog/current.json").readBytes()
+                assertTrue(finalBytes.contentEquals(v2.manifestBytes))
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `corrupt staged replacement fails validation and preserves previous working catalog`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("catalog-corrupt-stage").toFile()
+            try {
+                val baseUrl = "https://example.com/catalog/"
+                val v1 = createBundle("EColTNIbOko", "Initial Valid Catalog")
+                val v2 = createBundle("5MtaQzFseho", "Corrupt On Disk Target")
+                var activeMap = v1.asUrlMap(baseUrl)
+                val prefs = LocalTestSharedPreferences()
+
+                val updater =
+                    RemoteCatalogUpdater(
+                        filesDir = filesDir,
+                        prefs = prefs,
+                        baseUrlProvider = { baseUrl },
+                        fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
+                        beforeStagedValidateForTest = { stagedDir ->
+                            if (activeMap.values.any { it.bytes.contentEquals(v2.manifestBytes) }) {
+                                File(stagedDir, "generations/${v2.generation}/catalog.json").writeText("{corrupted")
+                            }
+                        },
+                    )
+                assertTrue(updater.sync(force = true) is CatalogSyncResult.Updated)
+                activeMap = v2.asUrlMap(baseUrl)
+                val failed = updater.sync(force = true)
+                assertTrue(failed is CatalogSyncResult.Failed)
+                assertTrue(File(filesDir, "youtube_catalog/current.json").readBytes().contentEquals(v1.manifestBytes))
+                assertFalse(File(filesDir, "youtube_catalog.staged").exists())
+            } finally {
+                filesDir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `corrupt target with intact manifest recovers valid backup`() {
+        val dir = Files.createTempDirectory("catalog-corrupt-target").toFile()
+        try {
+            val target = File(dir, "youtube_catalog")
+            val backup = File(dir, "youtube_catalog.backup")
+            val old = createBundle("recover1234", "Backup")
+            val current = createBundle("staged12345", "Replacement")
+            old.writeTo(backup)
+            current.writeTo(target)
+            File(target, current.evidenceFile).writeText("corrupt")
+
+            RemoteCatalogUpdater.recoverInterruptedBackup(dir)
+
+            assertTrue(File(target, "current.json").readBytes().contentEquals(old.manifestBytes))
+            assertTrue(File(target, old.evidenceFile).readBytes().contentEquals(old.evidenceBytes))
+            assertFalse(backup.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `valid target wins over stale backup`() {
+        val dir = Files.createTempDirectory("catalog-valid-target").toFile()
+        try {
+            val target = File(dir, "youtube_catalog")
+            val backup = File(dir, "youtube_catalog.backup")
+            val current = createBundle("staged12345", "Replacement")
+            createBundle("recover1234", "Backup").writeTo(backup)
+            current.writeTo(target)
+
+            RemoteCatalogUpdater.recoverInterruptedBackup(dir)
+
+            assertTrue(File(target, "current.json").readBytes().contentEquals(current.manifestBytes))
+            assertFalse(backup.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `failed restore leaves backup for next recovery attempt`() {
+        val dir = Files.createTempDirectory("catalog-retry-restore").toFile()
+        try {
+            val target = File(dir, "youtube_catalog")
+            val backup = File(dir, "youtube_catalog.backup")
+            val old = createBundle("recover1234", "Backup")
+            old.writeTo(backup)
+            target.mkdirs()
+            File(target, "current.json").writeText("bad")
+
+            synchronized(RemoteCatalogUpdater.CATALOG_FILE_LOCK) {
+                RemoteCatalogUpdater.recoverInterruptedBackupLocked(dir) { _, _ -> false }
+            }
+            assertFalse(target.exists())
+            assertTrue(File(backup, "current.json").readBytes().contentEquals(old.manifestBytes))
+
+            RemoteCatalogUpdater.recoverInterruptedBackup(dir)
+            assertTrue(File(target, "current.json").readBytes().contentEquals(old.manifestBytes))
+            assertFalse(backup.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `interrupted promotion promotes valid complete stage before removing backup`() =
+        runTest {
+            val filesDir = Files.createTempDirectory("catalog-complete-stage-recovery").toFile()
+            try {
+                val backupBundle = createBundle("recover1234", "Backup V1")
+                val stagedBundle = createBundle("staged12345", "Complete Staged V2")
+                val backupDir = File(filesDir, "youtube_catalog.backup")
+                backupBundle.writeTo(backupDir)
+
+                val stagedDir = File(filesDir, "youtube_catalog.staged")
+                stagedBundle.writeTo(stagedDir)
+
+                RemoteCatalogUpdater.recoverInterruptedBackup(filesDir)
+                assertTrue(File(filesDir, "youtube_catalog/current.json").readBytes().contentEquals(stagedBundle.manifestBytes))
+                assertFalse(backupDir.exists())
+                assertFalse(stagedDir.exists())
             } finally {
                 filesDir.deleteRecursively()
             }

@@ -679,8 +679,9 @@ class CuratedRepository internal constructor(
     suspend fun resolvePlayback(
         media: AerialMedia,
         extractor: com.neilturner.aerialviews.providers.youtube.StreamExtractor =
-            com.neilturner.aerialviews.providers.youtube
-                .NewPipeStreamExtractor(requireNotNull(context)),
+            testStreamExtractorOverride
+                ?: com.neilturner.aerialviews.providers.youtube
+                    .NewPipeStreamExtractor(requireNotNull(context)),
     ): AerialMedia =
         withContext(Dispatchers.IO) {
             if (media.source != AerialMediaSource.YOUTUBE || !isYouTube(media.uri.toString())) return@withContext media
@@ -706,8 +707,9 @@ class CuratedRepository internal constructor(
     suspend fun preloadPlayback(
         media: AerialMedia,
         extractor: com.neilturner.aerialviews.providers.youtube.StreamExtractor =
-            com.neilturner.aerialviews.providers.youtube
-                .NewPipeStreamExtractor(requireNotNull(context)),
+            testStreamExtractorOverride
+                ?: com.neilturner.aerialviews.providers.youtube
+                    .NewPipeStreamExtractor(requireNotNull(context)),
     ) {
         if (media.source != AerialMediaSource.YOUTUBE || !isYouTube(media.uri.toString())) return
         val page = media.uri.toString()
@@ -788,6 +790,17 @@ class CuratedRepository internal constructor(
         @Volatile
         private var instance: CuratedRepository? = null
 
+        @Volatile
+        internal var testStreamExtractorOverride: com.neilturner.aerialviews.providers.youtube.StreamExtractor? = null
+
+        internal fun resetTestState() {
+            cachedProductionCatalog = null
+            testStreamExtractorOverride = null
+            instance?.preloadedStream = null
+            instance?.inFlightPreload = null
+            instance = null
+        }
+
         fun get(context: Context): CuratedRepository =
             instance ?: synchronized(this) {
                 instance ?: createProduction(context.applicationContext).also { instance = it }
@@ -819,6 +832,7 @@ class CuratedRepository internal constructor(
         private fun loadCatalogFromContext(context: Context): ApprovedCatalog =
             synchronized(RemoteCatalogUpdater.CATALOG_FILE_LOCK) {
                 val local = File(context.filesDir, "youtube_catalog")
+                RemoteCatalogUpdater.recoverInterruptedBackup(context.filesDir)
                 val installedManifest = File(local, "current.json")
                 if (installedManifest.exists()) {
                     RemoteCatalogUpdater.reconcileBundledCatalogUpgrade(context)

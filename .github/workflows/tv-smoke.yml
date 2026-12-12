@@ -8,6 +8,8 @@ on:
       - 'gradle/libs.versions.toml'
       - '.github/workflows/tv-smoke.yml'
 
+permissions: {}
+
 concurrency:
   group: tv-smoke-${{ github.ref }}
   cancel-in-progress: true
@@ -36,21 +38,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: Start fake video server for playback test
-        run: |
-          mkdir -p /tmp/www
-          rm -f /tmp/test-failed
-          curl -sL --max-time 120 -o /tmp/www/BigBuckBunny.mp4 https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/720/Big_Buck_Bunny_720_10s_1MB.mp4 || true
-          if ! file /tmp/www/BigBuckBunny.mp4 | grep -q "ISO Media"; then
-            echo "Primary sample invalid, trying fallback"
-            curl -sL --max-time 120 -o /tmp/www/BigBuckBunny.mp4 https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4 || true
-          fi
-          file /tmp/www/BigBuckBunny.mp4
-          ls -l /tmp/www/
-          nohup python3 -m http.server 18080 --directory /tmp/www >/tmp/http-server.log 2>&1 &
-          sleep 2
-          curl -sI http://127.0.0.1:18080/BigBuckBunny.mp4 | head -n 5
-
       - name: Run TV emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -66,6 +53,7 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
           script: |
+            rm -f /tmp/test-failed
             adb wait-for-device
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true

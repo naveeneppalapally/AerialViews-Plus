@@ -1,7 +1,7 @@
 # AerialViews+
 
 [![Latest GitHub release](https://img.shields.io/github/v/release/naveeneppalapally/AerialViews-Plus.svg?logo=github&label=GitHub&cacheSeconds=3600)](https://github.com/naveeneppalapally/AerialViews-Plus/releases/latest)
-[![GitHub Downloads](https://img.shields.io/github/downloads/naveeneppalapally/AerialViews-Plus/total?color=blue&label=Downloads&logo=github)](https://github.com/naveeneppalapally/AerialViews-Plus/releases/latest)
+[![GitHub Downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fstats%2Fapk-downloads.json&query=%24.apkDownloads&label=Downloads&color=blue&logo=github)](https://github.com/naveeneppalapally/AerialViews-Plus/releases/latest)
 [![License](https://img.shields.io/:license-gpl%20v3-lightgrey.svg?style=flat)](https://raw.githubusercontent.com/naveeneppalapally/AerialViews-Plus/main/LICENSE)
 [![API](https://img.shields.io/badge/API-24%2B-lightgrey.svg?style=flat)](https://android-arsenal.com/api?level=24)
 [![Catalog Videos](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnaveeneppalapally%2FAerialViews-Plus%2Fmain%2Fapp%2Fsrc%2Fmain%2Fassets%2Fyoutube_catalog%2Fcurrent.json&query=%24.videos&label=Videos&color=blue)](app/src/main/assets/youtube_catalog/catalog.json)
