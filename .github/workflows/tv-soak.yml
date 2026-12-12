@@ -55,17 +55,10 @@ jobs:
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
-            ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest \
-              -Pandroid.testInstrumentationRunnerArguments.class=com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest \
-              -Pandroid.testInstrumentationRunnerArguments.soakTest=true \
-              || touch /tmp/soak-failed
+            ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest -Pandroid.testInstrumentationRunnerArguments.soakTest=true || touch /tmp/soak-failed
             adb exec-out screencap -p > /tmp/tv-soak-frame.png || true
             adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/soak-logcat.txt || true
-            {
-              echo "=== SOAK EMULATOR DIAGNOSTICS ==="
-              adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true
-              adb shell dumpsys media.codec || true
-            } > /tmp/tv-soak-diagnostics.txt 2>&1 || true
+            (echo "=== SOAK EMULATOR DIAGNOSTICS ==="; adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true; adb shell dumpsys media.codec || true) > /tmp/tv-soak-diagnostics.txt 2>&1 || true
             test ! -f /tmp/soak-failed
 
       - name: Upload soak test artifacts
