@@ -125,4 +125,36 @@ internal class YouTubeThrottlingTest {
             ),
         )
     }
+
+    @Test
+    @DisplayName("Repeated playback failures on same video do not trip global outage until 5 distinct videos fail")
+    fun testPlaybackFailureThresholdAndRecovery() {
+        var now = 5_000_000L
+        YouTubeThrottling.setClockForTest { now }
+        YouTubeThrottling.init(InMemorySharedPreferences(mutableMapOf()))
+
+        // Repeated retries on the same broken video stay isolated to that video.
+        YouTubeThrottling.noteVideoPlaybackFailure("playfail001", permanent = false)
+        YouTubeThrottling.noteVideoPlaybackFailure("playfail001", permanent = false)
+        assertTrue(YouTubeThrottling.isVideoSuppressed("playfail001"))
+        assertFalse(YouTubeThrottling.isIncidentCooldownActive())
+
+        // Three more distinct failures (total 4 distinct) stay below playback threshold 5.
+        YouTubeThrottling.noteVideoPlaybackFailure("playfail002", permanent = false)
+        YouTubeThrottling.noteVideoPlaybackFailure("playfail003", permanent = false)
+        YouTubeThrottling.noteVideoPlaybackFailure("playfail004", permanent = false)
+        assertFalse(YouTubeThrottling.isIncidentCooldownActive())
+
+        // 5th distinct video trips widespread incident cooldown.
+        YouTubeThrottling.noteVideoPlaybackFailure("playfail005", permanent = false)
+        assertTrue(YouTubeThrottling.isIncidentCooldownActive())
+        assertTrue(YouTubeThrottling.activeCooldownRemainingMs() >= 14L * 60_000L)
+
+        // Advance past cooldown and verify playback success clears outage counters.
+        now += 20L * 60_000L
+        assertFalse(YouTubeThrottling.isIncidentCooldownActive())
+        YouTubeThrottling.noteVideoPlaybackSuccess("playhealthy1")
+        assertEquals(0L, YouTubeThrottling.activeCooldownRemainingMs())
+        assertEquals(0, YouTubeThrottling.consecutiveGlobalFailuresForTest())
+    }
 }

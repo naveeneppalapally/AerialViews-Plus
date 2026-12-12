@@ -27,6 +27,7 @@ object YouTubeThrottling {
     private const val MAX_CONSECUTIVE = 6 // 45m * 2^5 = 24h cap
 
     private const val CONSECUTIVE_INCIDENT_THRESHOLD = 3
+    private const val CONSECUTIVE_PLAYBACK_INCIDENT_THRESHOLD = 5
     private const val INCIDENT_BASE_COOLDOWN_MS = 15L * 60L * 1000L
     private const val MAX_INCIDENT_COOLDOWN_MS = 2L * 60L * 60L * 1000L
     private const val MAX_INCIDENT_EPISODES = 4 // 15m -> 30m -> 60m -> 120m
@@ -64,6 +65,15 @@ object YouTubeThrottling {
 
     @Volatile
     private var consecutiveGlobalFailures: Int = 0
+
+    @Volatile
+    private var consecutivePlaybackFailures: Int = 0
+
+    @Volatile
+    private var lastIncidentFailureVideoKey: String? = null
+
+    @Volatile
+    private var lastPlaybackFailureVideoKey: String? = null
 
     private val suppressedVideos = LinkedHashMap<String, VideoSuppressionState>()
 
@@ -106,7 +116,7 @@ object YouTubeThrottling {
      * Records an extraction failure for a specific YouTube video after any
      * bounded retries are exhausted (or immediately for permanent errors).
      * Suppresses that video temporarily and trips the incident cooldown after
-     * [CONSECUTIVE_INCIDENT_THRESHOLD] consecutive failures.
+     * [CONSECUTIVE_INCIDENT_THRESHOLD] consecutive failures across distinct videos.
      */
     @Synchronized
     fun noteVideoExtractionFailure(
@@ -114,6 +124,68 @@ object YouTubeThrottling {
         permanent: Boolean = false,
     ) {
         val now = clock()
+        val videoKey = suppressVideoLocked(videoPageUrlOrId, permanent, "extraction", now)
+
+        if (now < incidentBlockedUntilMs) {
+            return
+        }
+
+        val isRepeatedSameVideo = videoKey != null && videoKey == lastIncidentFailureVideoKey
+        if (!isRepeatedSameVideo) {
+            consecutiveGlobalFailures += 1
+            lastIncidentFailureVideoKey = videoKey
+        }
+        if (consecutiveGlobalFailures >= CONSECUTIVE_INCIDENT_THRESHOLD) {
+            tripIncidentCooldownLocked("extraction", consecutiveGlobalFailures, now)
+        }
+        persist()
+    }
+
+    /**
+     * Records a stream playback failure (e.g. HTTP 403/404/timeout on resolved media)
+     * so repeated playback failures cool down that video and trip the incident breaker
+     * after [CONSECUTIVE_PLAYBACK_INCIDENT_THRESHOLD] consecutive failures across distinct videos.
+     */
+    @Synchronized
+    fun noteVideoPlaybackFailure(
+        videoPageUrlOrId: String,
+        permanent: Boolean = false,
+    ) {
+        val now = clock()
+        val videoKey = suppressVideoLocked(videoPageUrlOrId, permanent, "playback", now)
+
+        if (now < incidentBlockedUntilMs) {
+            return
+        }
+
+        val isRepeatedSameVideo = videoKey != null && videoKey == lastPlaybackFailureVideoKey
+        if (!isRepeatedSameVideo) {
+            consecutivePlaybackFailures += 1
+            lastPlaybackFailureVideoKey = videoKey
+        }
+        if (consecutivePlaybackFailures >= CONSECUTIVE_PLAYBACK_INCIDENT_THRESHOLD) {
+            tripIncidentCooldownLocked("playback", consecutivePlaybackFailures, now)
+        }
+        persist()
+    }
+
+    /** A real playback rendered frames: reset consecutive playback failure streak. */
+    @Synchronized
+    fun noteVideoPlaybackSuccess(videoPageUrlOrId: String? = null) {
+        val videoKey = videoPageUrlOrId?.let(::normalizeVideoKey)
+        if (videoKey != null) {
+            suppressedVideos.remove(videoKey)
+        }
+        consecutivePlaybackFailures = 0
+        lastPlaybackFailureVideoKey = null
+    }
+
+    private fun suppressVideoLocked(
+        videoPageUrlOrId: String,
+        permanent: Boolean,
+        stage: String,
+        now: Long,
+    ): String? {
         val videoKey = normalizeVideoKey(videoPageUrlOrId)
         if (videoKey != null) {
             val previous = suppressedVideos[videoKey]
@@ -122,30 +194,31 @@ object YouTubeThrottling {
             suppressedVideos[videoKey] = VideoSuppressionState(failureCount, now + cooldownMs)
             pruneSuppressedVideosLocked(now)
             Timber.tag(TAG).w(
-                "Suppressing YouTube video %s for %d min (failures=%d, permanent=%s)",
+                "Suppressing YouTube video %s for %d min after %s failure (failures=%d, permanent=%s)",
                 videoKey,
                 (cooldownMs + 59_999L) / 60_000L,
+                stage,
                 failureCount,
                 permanent,
             )
         }
+        return videoKey
+    }
 
-        if (now < incidentBlockedUntilMs) {
-            return
-        }
-
-        consecutiveGlobalFailures += 1
-        if (consecutiveGlobalFailures >= CONSECUTIVE_INCIDENT_THRESHOLD) {
-            incidentEpisodes = (incidentEpisodes + 1).coerceAtMost(MAX_INCIDENT_EPISODES)
-            incidentBlockedUntilMs = now + incidentCooldownFor(incidentEpisodes)
-            Timber.tag(TAG).w(
-                "YouTube extraction failed %d consecutive times (episode %d); pausing YouTube for %d min",
-                consecutiveGlobalFailures,
-                incidentEpisodes,
-                remainingIncidentCooldownMinutes(),
-            )
-        }
-        persist()
+    private fun tripIncidentCooldownLocked(
+        stage: String,
+        failureCount: Int,
+        now: Long,
+    ) {
+        incidentEpisodes = (incidentEpisodes + 1).coerceAtMost(MAX_INCIDENT_EPISODES)
+        incidentBlockedUntilMs = now + incidentCooldownFor(incidentEpisodes)
+        Timber.tag(TAG).w(
+            "YouTube %s failed %d consecutive times (episode %d); pausing YouTube for %d min",
+            stage,
+            failureCount,
+            incidentEpisodes,
+            remainingIncidentCooldownMinutes(),
+        )
     }
 
     /** A real extraction succeeded: clear bot gate, incident state, and per-video suppression. */
@@ -176,6 +249,9 @@ object YouTubeThrottling {
         incidentBlockedUntilMs = 0L
         incidentEpisodes = 0
         consecutiveGlobalFailures = 0
+        consecutivePlaybackFailures = 0
+        lastIncidentFailureVideoKey = null
+        lastPlaybackFailureVideoKey = null
         persist()
     }
 
@@ -190,6 +266,8 @@ object YouTubeThrottling {
     fun remainingIncidentCooldownMs(): Long = (incidentBlockedUntilMs - clock()).coerceAtLeast(0L)
 
     fun remainingIncidentCooldownMinutes(): Long = (remainingIncidentCooldownMs() + 59_999L) / 60_000L
+
+    fun activeCooldownRemainingMs(): Long = maxOf(remainingCooldownMs(), remainingIncidentCooldownMs())
 
     fun isYouTubeUnavailable(): Boolean = isBlocked() || isIncidentCooldownActive()
 
@@ -267,6 +345,9 @@ object YouTubeThrottling {
         incidentBlockedUntilMs = 0L
         incidentEpisodes = 0
         consecutiveGlobalFailures = 0
+        consecutivePlaybackFailures = 0
+        lastIncidentFailureVideoKey = null
+        lastPlaybackFailureVideoKey = null
         suppressedVideos.clear()
         prefs?.edit {
             remove(KEY_BLOCKED_UNTIL)

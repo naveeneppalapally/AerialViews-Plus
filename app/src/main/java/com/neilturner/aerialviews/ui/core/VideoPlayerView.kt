@@ -25,6 +25,7 @@ import com.neilturner.aerialviews.providers.curated.CuratedRepository
 import com.neilturner.aerialviews.providers.curated.FootageUnavailable
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.services.philips.PhilipsMediaCodecAdapterFactory
 import com.neilturner.aerialviews.ui.controls.ProgressBarEvent
 import com.neilturner.aerialviews.ui.controls.ProgressState
@@ -654,14 +655,14 @@ class VideoPlayerView
 
             FirebaseHelper.crashlyticsException(error.cause)
             val captured = state
+            if (!decoderFailure) {
+                captured.currentMedia?.let { CuratedRepository.get(context).invalidatePlayback(it) }
+            }
             if (captured.reservationId.isNotBlank() && !captured.historyClosed) {
                 // An error may reset the playback clock before stop captures it. Do not release an
                 // allegedly unused tail from incomplete observations; quarantine only this portion.
                 captured.historyClosed = true
                 finalHistoryCommit = historyWriter.record(captured.reservationId, 0, uncertain = true)
-                if (!decoderFailure) {
-                    captured.currentMedia?.let { CuratedRepository.get(context).invalidatePlayback(it) }
-                }
             }
 
             if (GeneralPrefs.showMediaErrorToasts) {
@@ -673,6 +674,12 @@ class VideoPlayerView
 
             if (!decoderFailure && tryStaleYouTubeUrlRetry()) {
                 return
+            }
+            if (!decoderFailure && captured.currentMedia?.source == AerialMediaSource.YOUTUBE) {
+                val videoKey = youtubeVideoKey(captured.currentMedia)
+                if (videoKey.isNotBlank()) {
+                    YouTubeThrottling.noteVideoPlaybackFailure(videoKey)
+                }
             }
             pendingErrorIsDecoderFailure = decoderFailure
             post(onErrorRunnable)
@@ -848,6 +855,12 @@ class VideoPlayerView
                 format?.colorInfo,
             )
             val id = state.reservationId
+            if (media.source == AerialMediaSource.YOUTUBE) {
+                val videoKey = youtubeVideoKey(media)
+                if (videoKey.isNotBlank()) {
+                    YouTubeThrottling.noteVideoPlaybackSuccess(videoKey)
+                }
+            }
             if (!state.rendered && id.isBlank() && media.source != AerialMediaSource.YOUTUBE) {
                 com.neilturner.aerialviews.data.NonYouTubePlayHistory
                     .recordPlayed(context, media)
@@ -932,6 +945,14 @@ class VideoPlayerView
                     audioStreamUrl = resolvedPlayback.audioUrl,
                 )
             }
+
+        private fun youtubeVideoKey(media: AerialMedia?): String {
+            if (media == null) return ""
+            return media.metadata.exif.description
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: media.uri.toString()
+        }
 
         private fun isYouTubePageUrl(url: String): Boolean {
             val normalizedUrl = url.lowercase()

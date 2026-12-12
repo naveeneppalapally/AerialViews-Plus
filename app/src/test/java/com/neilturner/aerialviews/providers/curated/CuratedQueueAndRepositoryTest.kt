@@ -508,6 +508,56 @@ class CuratedQueueAndRepositoryTest {
         }
     }
 
+    @Test
+    fun `invalidatePlayback evicts preloaded stream by CDN uri and forceFresh bypasses cache`() =
+        runTest {
+            val dao = FakeCuratedDao()
+            val repo = createRepo(dao, clock = { 100_000L })
+            var calls = 0
+            val originalOverride = CuratedRepository.testStreamExtractorOverride
+            CuratedRepository.testStreamExtractorOverride =
+                object : com.neilturner.aerialviews.providers.youtube.StreamExtractor {
+                    override suspend fun extractPlaybackStreams(
+                        videoPageUrl: String,
+                        preferredQuality: String,
+                        preferVideoOnly: Boolean,
+                        allowAdaptiveManifests: Boolean,
+                        preferAdaptiveManifests: Boolean,
+                        preferManifests: Boolean,
+                    ): com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls {
+                        calls += 1
+                        return com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls(
+                            videoUrl = "https://rr$calls---sn.googlevideo.com/videoplayback?id=seg_a1",
+                        )
+                    }
+                }
+            try {
+                val item = repo.playlist().first { it.metadata.exif.description == "AAAAAAAAAAA" }
+                repo.preloadPlayback(item)
+                assertEquals(1, calls)
+                assertTrue(repo.hasPreloadedStream(item))
+
+                val preloadedResolved = repo.resolvePlayback(item)
+                assertEquals(1, calls)
+                val cdnUrl = requireNotNull(preloadedResolved.streamUrl)
+                assertTrue(repo.hasPreloadedStream(preloadedResolved))
+
+                repo.invalidatePlayback(preloadedResolved)
+                assertEquals(false, repo.hasPreloadedStream(item))
+
+                val reResolved = repo.resolvePlayback(item)
+                assertEquals(2, calls)
+                assertEquals("https://rr2---sn.googlevideo.com/videoplayback?id=seg_a1", reResolved.streamUrl)
+
+                val forced = repo.resolvePlayback(item, forceFresh = true)
+                assertEquals(3, calls)
+                assertEquals("https://rr3---sn.googlevideo.com/videoplayback?id=seg_a1", forced.streamUrl)
+                assertTrue(cdnUrl.contains("rr1---sn.googlevideo.com"))
+            } finally {
+                CuratedRepository.testStreamExtractorOverride = originalOverride
+            }
+        }
+
     private class FakeCuratedDao : CuratedDao {
         private val sourceMap = linkedMapOf<String, ApprovedSource>()
         private val segmentMap = linkedMapOf<String, ApprovedSegment>()
