@@ -35,7 +35,7 @@ jobs:
           cache-dependency-path: scripts/requirements-ci.txt
 
       - name: Install Python CI test dependencies
-        run: python3 -m pip install --no-cache-dir -r scripts/requirements-ci.txt
+        run: python3 -m pip install -r scripts/requirements-ci.txt
 
       - name: Run Python script unit tests & catalog compatibility guard
         run: |
