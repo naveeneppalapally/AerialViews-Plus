@@ -28,6 +28,7 @@ import com.neilturner.aerialviews.models.enums.ProgressBarLocation
 import com.neilturner.aerialviews.models.music.MusicPlaylist
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.models.prefs.SonosPrefs
+import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
@@ -124,6 +125,10 @@ class ScreenController(
     private var preloadJob: Job? = null
     private var upcomingPreloadTriggered = false
     private var playlistRefreshJob: Job? = null
+    private var youtubeRecoveryJob: Job? = null
+    private var burnInShiftJob: Job? = null
+    private var youtubeRecoveryAttempt = 0
+    private var lastMixedRecoveryRefreshAtMs = 0L
     private var showOverlaysAfterDelayJob: Job? = null
     private var hideOverlaysJob: Job? = null
     private var lastTinyPlaylistPrebuildAt = 0L
@@ -490,10 +495,21 @@ class ScreenController(
     private fun loadItem(media: AerialMedia) {
         val mediaToLoad = consumePreloadedMedia(media) ?: media
 
-        // Reset pause state when loading new item
+        // Reset pause state and recovery overlays when loading new item
         isPaused = false
         pauseStartTime = 0
         upcomingPreloadTriggered = false
+        youtubeRecoveryJob?.cancel()
+        youtubeRecoveryJob = null
+        burnInShiftJob?.cancel()
+        burnInShiftJob = null
+        youtubeRecoveryAttempt = 0
+        loadingContainer.translationX = 0f
+        loadingContainer.translationY = 0f
+        loadingText.alpha = 1f
+        if (mediaToLoad.source == AerialMediaSource.YOUTUBE) {
+            youtubeUnavailableNotified = false
+        }
         currentMedia = mediaToLoad
         overlayStateStore.resetForNextMedia()
 
@@ -598,6 +614,10 @@ class ScreenController(
         preloadJob?.cancel()
         preloadedNextMedia = null
         preloadedNextSourceUri = null
+
+        if (YouTubeThrottling.isYouTubeUnavailable()) {
+            return
+        }
 
         if (!this::playlist.isInitialized || playlist.size <= 1) {
             return
@@ -749,6 +769,7 @@ class ScreenController(
         if (skipYouTube && !playlist.hasAnyOtherSourceInWindow(AerialMediaSource.YOUTUBE)) {
             return null
         }
+        maybeRefreshPlaylistAfterYouTubeRecovery(skipYouTube)
 
         var candidate = playlist.nextItem() ?: return null
         val avoidVideoId =
@@ -767,6 +788,7 @@ class ScreenController(
         while (attempts < playlist.size &&
             (
                 (skipYouTube && candidate.source == AerialMediaSource.YOUTUBE) ||
+                    isCandidateSuppressed(candidate) ||
                     (
                         avoidSameAs != null &&
                             (
@@ -781,10 +803,60 @@ class ScreenController(
             attempts++
         }
 
-        if (skipYouTube && candidate.source == AerialMediaSource.YOUTUBE) {
+        if ((skipYouTube && candidate.source == AerialMediaSource.YOUTUBE) || isCandidateSuppressed(candidate)) {
             return null
         }
         return candidate
+    }
+
+    private fun isCandidateSuppressed(media: AerialMedia): Boolean {
+        if (media.source != AerialMediaSource.YOUTUBE) {
+            return false
+        }
+        val videoKey =
+            media.metadata.exif.description
+                ?.takeIf { it.isNotBlank() }
+                ?: media.uri.toString()
+        return YouTubeThrottling.isVideoSuppressed(videoKey)
+    }
+
+    private fun maybeRefreshPlaylistAfterYouTubeRecovery(skipYouTube: Boolean) {
+        if (!this::playlist.isInitialized) return
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val shouldRefresh =
+            YouTubeRecoveryPolicy.shouldRefreshPlaylistOnYouTubeRecovery(
+                youtubeEnabled = YouTubeVideoPrefs.enabled,
+                youtubeCurrentlyUnavailable = skipYouTube,
+                playlistHasYouTube = playlist.hasSourceInWindow(AerialMediaSource.YOUTUBE),
+                lastRefreshAttemptElapsedMs = lastMixedRecoveryRefreshAtMs,
+                nowElapsedMs = nowElapsedMs,
+            )
+        if (!shouldRefresh || pendingPlaylist != null || playlistRefreshJob != null) {
+            return
+        }
+        lastMixedRecoveryRefreshAtMs = nowElapsedMs.coerceAtLeast(1L)
+        playlistRefreshJob =
+            mainScope
+                .launch {
+                    val refreshedPlaylist =
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                MediaService(context).fetchMedia().mediaPlaylist
+                            }.onFailure { exception ->
+                                Timber.w(exception, "Failed to refresh playlist after YouTube cooldown recovery")
+                            }.getOrNull()
+                        } ?: return@launch
+
+                    if (refreshedPlaylist.size > 0 && refreshedPlaylist.hasSourceInWindow(AerialMediaSource.YOUTUBE)) {
+                        pendingPlaylist = refreshedPlaylist
+                        youtubeUnavailableNotified = false
+                        Timber.i("Prepared recovered mixed playlist in background: %d items", refreshedPlaylist.size)
+                    }
+                }.also { job ->
+                    job.invokeOnCompletion {
+                        playlistRefreshJob = null
+                    }
+                }
     }
 
     private fun fadeOutLoadingText() {
@@ -1020,12 +1092,20 @@ class ScreenController(
         loadingContainer.alpha = 1f
         loadingContainer.visibility = View.VISIBLE
         if (overrideMessage != null) {
+            youtubeRecoveryJob?.cancel()
+            youtubeRecoveryJob = null
+            burnInShiftJob?.cancel()
+            burnInShiftJob = null
+            loadingContainer.translationX = 0f
+            loadingContainer.translationY = 0f
+            loadingText.alpha = 1f
             loadingText.text = overrideMessage
             loadingSpinner.visibility = View.GONE
             return
         }
         val fallbackMessage = resources.getString(R.string.loading_error)
         val throttlingReason = YouTubeThrottling.unavailableReason()
+        loadingText.alpha = YouTubeRecoveryPolicy.UNAVAILABLE_TEXT_ALPHA
         loadingText.text =
             YouTubeThrottling.resolvePlaybackBlockedMessage(
                 throttlingReason = throttlingReason,
@@ -1051,6 +1131,76 @@ class ScreenController(
             }
         }
         loadingSpinner.visibility = View.GONE
+        startBurnInProtection()
+        scheduleYouTubePlaybackRecovery()
+    }
+
+    private fun startBurnInProtection() {
+        if (burnInShiftJob != null) return
+        burnInShiftJob =
+            mainScope.launch {
+                var tick = 0
+                val density = resources.displayMetrics.density
+                while (true) {
+                    val (dx, dy) = YouTubeRecoveryPolicy.burnInShiftPx(tick, density)
+                    loadingContainer.translationX = dx
+                    loadingContainer.translationY = dy
+                    tick++
+                    delay(YouTubeRecoveryPolicy.BURN_IN_SHIFT_INTERVAL_MS.milliseconds)
+                }
+            }
+    }
+
+    private fun scheduleYouTubePlaybackRecovery() {
+        if (!YouTubeVideoPrefs.enabled || youtubeRecoveryJob != null) return
+        youtubeRecoveryJob =
+            mainScope
+                .launch {
+                    while (true) {
+                        val delayMs =
+                            YouTubeRecoveryPolicy.nextRetryDelayMs(
+                                attempt = youtubeRecoveryAttempt,
+                                throttlingCooldownRemainingMs = YouTubeThrottling.activeCooldownRemainingMs(),
+                            )
+                        Timber.i("YouTube recovery retry scheduled in %dms (attempt=%d)", delayMs, youtubeRecoveryAttempt + 1)
+                        delay(delayMs.milliseconds)
+                        youtubeRecoveryAttempt++
+                        val mediaService = MediaService(context)
+                        val refreshed =
+                            withContext(Dispatchers.IO) {
+                                runCatching { mediaService.fetchMedia() }.getOrNull()
+                            }
+                        lastFetchErrorSummary = mediaService.lastFetchErrorSummary
+                        val refreshedPlaylist = refreshed?.mediaPlaylist
+                        val youtubeAvailable = !YouTubeThrottling.isYouTubeUnavailable()
+                        val hasPlayableOther =
+                            refreshedPlaylist != null && refreshedPlaylist.hasAnyOtherSourceInWindow(AerialMediaSource.YOUTUBE)
+                        if (refreshedPlaylist != null && refreshedPlaylist.size > 0 && (youtubeAvailable || hasPlayableOther)) {
+                            playlist = refreshedPlaylist
+                            youtubeUnavailableNotified = false
+                            youtubeRecoveryJob = null
+                            burnInShiftJob?.cancel()
+                            burnInShiftJob = null
+                            loadingContainer.translationX = 0f
+                            loadingContainer.translationY = 0f
+                            loadingText.alpha = 1f
+                            Timber.i("YouTube recovery succeeded; resuming playback with %d items", refreshedPlaylist.size)
+                            loadNextItem()
+                            return@launch
+                        }
+                        loadingText.text =
+                            YouTubeThrottling.resolvePlaybackBlockedMessage(
+                                throttlingReason = YouTubeThrottling.unavailableReason(),
+                                fetchSummary = lastFetchErrorSummary,
+                                curatedUnavailableMessage = null,
+                                fallbackMessage = resources.getString(R.string.loading_error),
+                            )
+                    }
+                }.also { job ->
+                    job.invokeOnCompletion {
+                        youtubeRecoveryJob = null
+                    }
+                }
     }
 
     private fun hideOverlays(delay: Long = 0L) {
@@ -1180,7 +1330,10 @@ class ScreenController(
         }
     }
 
-    private fun loadNextItem(previous: Boolean = false) {
+    private fun loadNextItem(
+        previous: Boolean = false,
+        avoidSameAs: AerialMedia? = null,
+    ) {
         if (!this::playlist.isInitialized || playlist.size == 0) {
             Timber.w("ScreenController: Cannot load an item from an empty playlist")
             showLoadingError()
@@ -1191,7 +1344,7 @@ class ScreenController(
             if (previous) {
                 playlist.previousItem()
             } else {
-                nextPlaylistItem()
+                nextPlaylistItem(avoidSameAs = avoidSameAs)
             }
 
         if (media == null) {
@@ -1252,6 +1405,8 @@ class ScreenController(
         sleepTimerJob?.cancel()
         preloadJob?.cancel()
         playlistRefreshJob?.cancel()
+        youtubeRecoveryJob?.cancel()
+        burnInShiftJob?.cancel()
         showOverlaysAfterDelayJob?.cancel()
         hideOverlaysJob?.cancel()
         scheduledBlackoutJob?.cancel()
@@ -1526,9 +1681,11 @@ class ScreenController(
                     youtubeUnavailableNotified = true
                     NotificationHelper.show(notificationContainer, youtubeUnavailableReason)
                 }
+            } else {
+                youtubeUnavailableNotified = false
             }
             if (loadingView.isVisible) {
-                loadNextItem()
+                loadNextItem(avoidSameAs = currentMedia)
             } else {
                 explicitSkip = true
                 fadeOutCurrentItem()
