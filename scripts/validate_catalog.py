@@ -291,11 +291,26 @@ def validate_catalog_dir(
 
 
 def _git_show_bytes(git_ref: str, repo_rel_path: str) -> bytes:
-    return subprocess.check_output(["git", "show", f"{git_ref}:{repo_rel_path}"])
+    return subprocess.check_output(
+        ["git", "show", "--end-of-options", f"{git_ref}:{repo_rel_path}"], stderr=subprocess.PIPE,
+    )
+
+
+def ci_comparison_base(event: str, base_sha: str | None) -> str | None:
+    """Use the pre-push or PR base even when checkout has already advanced origin/main."""
+    if event == "workflow_dispatch" or (event == "push" and base_sha == "0" * 40):
+        # Manual runs and newly created branches have no previous push SHA.
+        parents = subprocess.check_output(["git", "show", "-s", "--format=%P", "HEAD"], text=True).split()
+        return parents[0] if parents else None
+    if event not in ("push", "pull_request") or not re.fullmatch(r"[0-9a-f]{40}", base_sha or ""):
+        raise ValueError(f"Missing or invalid base SHA for {event}")
+    return base_sha
 
 
 def _resolve_compare_ref(explicit_ref: str | None) -> str | None:
-    if explicit_ref:
+    if explicit_ref is not None:
+        if not explicit_ref.strip():
+            raise ValueError("Empty catalog comparison ref")
         return explicit_ref
     for candidate in ("origin/main", "HEAD^"):
         res = subprocess.run(["git", "rev-parse", "--verify", "--quiet", candidate], capture_output=True)
@@ -317,8 +332,8 @@ def check_git_progression(
     rel_manifest = (root / "current.json").as_posix()
     try:
         prev_bytes = _git_show_bytes(resolved_ref, rel_manifest)
-    except subprocess.CalledProcessError:
-        return []
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"Cannot read catalog comparison manifest at {resolved_ref}:{rel_manifest}") from error
     prev_manifest = json.loads(prev_bytes.decode("utf-8"))
     cur_manifest = json.loads((root / "current.json").read_text(encoding="utf-8"))
     prev_gen = str(prev_manifest.get("generation", ""))
@@ -476,6 +491,7 @@ def main() -> int:
         help="Verify published_at_ms strictly progresses if generation changed vs base commit",
     )
     parser.add_argument("--base-ref", default=None, help="Git ref to compare catalog progression against")
+    parser.add_argument("--ci-event", choices=("push", "pull_request", "workflow_dispatch"))
     parser.add_argument("--warn-drop-pct", type=float, default=15.0)
     parser.add_argument("--max-drop-pct", type=float, default=None)
     parser.add_argument(
@@ -499,11 +515,14 @@ def main() -> int:
         min_published_at_ms=args.min_published_at_ms,
     )
     warnings = list(summary.get("warnings", []))
-    if args.check_git_progression:
+    base_ref = ci_comparison_base(args.ci_event, args.base_ref) if args.ci_event else args.base_ref
+    if args.ci_event and base_ref is None:
+        print("Initial commit has no parent. Validated catalog contents only.")
+    elif args.check_git_progression or base_ref is not None:
         warnings.extend(
             check_git_progression(
                 args.root,
-                git_ref=args.base_ref,
+                git_ref=base_ref,
                 warn_drop_pct=args.warn_drop_pct,
                 max_drop_pct=args.max_drop_pct,
             ),

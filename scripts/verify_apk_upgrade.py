@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import glob
 import hashlib
@@ -24,7 +25,8 @@ STRICT_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 HEX64_RE = re.compile(r"^[a-f0-9]{64}$")
 HEX40_RE = re.compile(r"^[a-f0-9]{40}$")
 CANONICAL_ASSET_PREFIX = "AerialViews-Plus-"
-LEDGER_ARTIFACT_RE = re.compile(r"^allocated-candidate-v\d+\.\d+\.\d+-code-(\d+)$")
+INT32_MAX = 2**31 - 1
+LEDGER_BRANCH = "release-allocations"
 
 
 def load_version_properties(path: Path = Path("version.properties")) -> dict[str, str]:
@@ -176,31 +178,92 @@ def list_all_releases(repo: str, github_token: str | None = None) -> list[dict[s
     return releases
 
 
-def highest_ledger_candidate_code(repo: str, github_token: str | None = None) -> int:
-    """Scan paginated Actions candidate-allocation ledger artifacts so deleted drafts never reuse versionCodes."""
-    if not github_token:
-        return 0
-    max_code = 0
-    page = 1
-    while True:
-        data = _gh_api_request(
-            f"https://api.github.com/repos/{repo}/actions/artifacts?per_page=100&page={page}",
-            github_token=github_token,
+def verify_allocation(repo: str, record: bytes, bundle: bytes, parent: str | None) -> dict[str, Any]:
+    """Authenticate the exact bytes against the candidate workflow, including the Git parent."""
+    allocation = json.loads(record)
+    if not isinstance(allocation, dict) or set(allocation) != {"version", "versionCode", "commitSha", "parent"}:
+        raise ValueError("Malformed candidate allocation")
+    if allocation["parent"] != parent:
+        raise ValueError("Allocation does not match ledger history")
+    if type(allocation["versionCode"]) is not int or not 0 < allocation["versionCode"] <= INT32_MAX:
+        raise ValueError("Invalid ledger versionCode")
+    if not isinstance(allocation["commitSha"], str) or not HEX40_RE.fullmatch(allocation["commitSha"]):
+        raise ValueError("Invalid allocation source commit")
+    if not isinstance(allocation["version"], str) or not STRICT_VERSION_RE.fullmatch(allocation["version"]):
+        raise ValueError("Invalid allocation version")
+    with tempfile.TemporaryDirectory() as td:
+        data_file = Path(td) / "allocation.json"
+        proof_file = Path(td) / "allocation.sigstore.json"
+        data_file.write_bytes(record)
+        proof_file.write_bytes(bundle)
+        subprocess.run(
+            ["gh", "attestation", "verify", str(data_file), "--bundle", str(proof_file),
+             "--repo", repo, "--signer-workflow", f"{repo}/.github/workflows/build.yml",
+             "--source-ref", "refs/heads/main", "--source-digest", allocation["commitSha"],
+             "--deny-self-hosted-runners"],
+            check=True, stdout=subprocess.DEVNULL,
         )
-        artifacts = (data or {}).get("artifacts")
-        if not isinstance(artifacts, list):
-            raise ValueError(f"Unexpected Actions artifacts response on page {page}")
-        if not artifacts:
-            break
-        for artifact in artifacts:
-            name = str(artifact.get("name") or "")
-            match = LEDGER_ARTIFACT_RE.match(name)
-            if match:
-                max_code = max(max_code, int(match.group(1)))
-        if len(artifacts) < 100:
-            break
-        page += 1
-    return max_code
+    return allocation
+
+
+def read_ledger(repo: str, token: str, initialize: bool = False) -> tuple[str | None, int]:
+    """Only explicit first-use initialization may proceed without a ledger."""
+    api = f"https://api.github.com/repos/{repo}"
+    try:
+        ref = _gh_api_request(f"{api}/git/ref/heads/{LEDGER_BRANCH}", github_token=token)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        if initialize:
+            return None, 0
+        raise ValueError("Allocation history missing. Restore it, or explicitly initialize on first use.") from error
+    if initialize:
+        raise ValueError("Allocation history already exists. Disable first-use initialization.")
+    head = ref["object"]["sha"]
+    if not HEX40_RE.fullmatch(head):
+        raise ValueError("Invalid ledger head")
+    commit = _gh_api_request(f"{api}/git/commits/{head}", github_token=token)
+    parents = commit["parents"]
+    if commit["sha"] != head or len(parents) > 1:
+        raise ValueError("Unexpected ledger history")
+    parent = parents[0]["sha"] if parents else None
+
+    def contents(name: str) -> bytes:
+        obj = _gh_api_request(f"{api}/contents/{name}?ref={head}", github_token=token)
+        if obj["type"] != "file" or obj["encoding"] != "base64":
+            raise ValueError(f"Invalid ledger file {name}")
+        return base64.b64decode(obj["content"])
+
+    allocation = verify_allocation(repo, contents("allocation.json"), contents("allocation.sigstore.json"), parent)
+    return head, allocation["versionCode"]
+
+
+def record_allocation(repo: str, token: str, record: bytes, bundle: bytes, initialize: bool = False) -> None:
+    """Append a verified allocation before deleting a rejected draft or attempting a build."""
+    head, previous_code = read_ledger(repo, token, initialize)
+    allocation = verify_allocation(repo, record, bundle, head)
+    code = allocation["versionCode"]
+    if code <= previous_code:
+        raise ValueError("Allocation must advance the ledger")
+    api = f"https://api.github.com/repos/{repo}/git"
+
+    def write(path: str, payload: dict, method: str = "POST") -> dict:
+        return _gh_api_request(f"{api}/{path}", github_token=token, method=method, payload=payload)
+
+    files = {"allocation.json": record, "allocation.sigstore.json": bundle}
+    tree = write("trees", {"tree": [
+        {"path": name, "mode": "100644", "type": "blob", "content": data.decode("utf-8")}
+        for name, data in files.items()
+    ]})
+    commit = write("commits", {"message": f"Allocate versionCode {code}", "tree": tree["sha"],
+                               "parents": [head] if head else []})
+    # A concurrent append makes this a non-fast-forward update, which GitHub rejects.
+    if head:
+        write(f"refs/heads/{LEDGER_BRANCH}", {"sha": commit["sha"], "force": False}, method="PATCH")
+    else:
+        write("refs", {"ref": f"refs/heads/{LEDGER_BRANCH}", "sha": commit["sha"]})
+    if read_ledger(repo, token) != (commit["sha"], code):
+        raise ValueError("Allocation read-back failed")
 
 
 def assert_no_concurrent_release_runs(
@@ -374,20 +437,24 @@ def fetch_published_baseline(
     if include_drafts_in_code_floor:
         for d in drafts:
             d_assets = d.get("assets") or []
-            meta_asset = next((a for a in d_assets if a.get("name") == "update-metadata.json"), None)
-            if meta_asset is not None:
-                raw_meta = _download_asset_bytes(repo, meta_asset, github_token=github_token)
-                meta = json.loads(raw_meta.decode("utf-8"))
-                if type(meta.get("versionCode")) is int:
-                    highest_allocated_code = max(highest_allocated_code, int(meta["versionCode"]))
+            # Draft metadata alone is editable. Only a verified APK or the ledger can reserve a code.
+            verified_codes = set()
             for a in d_assets:
                 if (a.get("name") or "").endswith(".apk"):
                     raw_draft_apk = _download_asset_bytes(repo, a, github_token=github_token)
                     with tempfile.TemporaryDirectory() as td:
                         dp = Path(td) / "draft.apk"
                         dp.write_bytes(raw_draft_apk)
-                        highest_allocated_code = max(highest_allocated_code, inspect_apk(dp)["version_code"])
-        highest_allocated_code = max(highest_allocated_code, highest_ledger_candidate_code(repo, github_token=github_token))
+                        info = inspect_apk(dp)
+                    if info["application_id"] != EXPECTED_APPLICATION_ID or info["signer_sha256"] != pinned_signer:
+                        raise ValueError("Untrusted draft APK application ID or signer")
+                    verified_codes.add(info["version_code"])
+                    highest_allocated_code = max(highest_allocated_code, info["version_code"])
+            meta_asset = next((a for a in d_assets if a.get("name") == "update-metadata.json"), None)
+            if meta_asset is not None:
+                meta = json.loads(_download_asset_bytes(repo, meta_asset, github_token=github_token))
+                if type(meta.get("versionCode")) is not int or meta["versionCode"] not in verified_codes:
+                    raise ValueError("Draft metadata versionCode has no matching verified APK")
 
     return {
         "latest_version": max_version,
@@ -505,12 +572,14 @@ def validate_candidate_plan(
     github_token: str | None = None,
     current_run_id: str | None = None,
     offline: bool = False,
+    initialize_ledger: bool = False,
 ) -> dict[str, Any]:
     """Validate prerequisites and compute monotonic candidate versionCode BEFORE deleting any rejected Draft."""
     parsed = parse_strict_version(target_version)
     clean_version = f"{parsed[0]}.{parsed[1]}.{parsed[2]}"
     tag_name = f"v{clean_version}"
 
+    ledger_head = None
     if offline:
         base_code = int(props["lastPublishedVersionCode"].strip())
         baseline = {
@@ -527,7 +596,9 @@ def validate_candidate_plan(
             raise ValueError("GITHUB_TOKEN is required for online release candidate planning")
         assert_no_concurrent_release_runs(repo, github_token=github_token, current_run_id=current_run_id)
         verify_tag_state(repo, tag_name, expected_commit_sha=None, require_absent=True, github_token=github_token)
+        ledger_head, ledger_code = read_ledger(repo, github_token, initialize_ledger)
         baseline = fetch_published_baseline(repo, props, github_token=github_token, include_drafts_in_code_floor=True)
+        baseline["highest_allocated_code"] = max(baseline["highest_allocated_code"], ledger_code)
 
     if compare_versions(clean_version, baseline["latest_version"]) <= 0:
         raise ValueError(
@@ -562,8 +633,12 @@ def validate_candidate_plan(
             )
     else:
         next_code = floor_code + 1
+    if next_code > INT32_MAX:
+        raise ValueError("versionCode exceeds Android signed integer range")
 
     return {
+        "baseline_source": "offline: version.properties only" if offline else "live: GitHub releases, drafts and ledger",
+        "ledger_head": ledger_head,
         "latest_version": baseline["latest_version"],
         "highest_version_code": baseline["highest_version_code"],
         "highest_allocated_code": floor_code,
@@ -779,6 +854,7 @@ def main() -> int:
     parser.add_argument("--expected-release-id", type=int)
     parser.add_argument("--expected-asset-id", type=int)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--initialize-ledger", action="store_true", help="First candidate only, require absent ledger")
     args = parser.parse_args()
 
     props = load_version_properties(args.version_props)
@@ -817,6 +893,10 @@ def main() -> int:
         return 0
 
     if args.compute_next_code:
+        if args.offline and args.check_candidate_slot:
+            parser.error("--check-candidate-slot requires live verification")
+        if args.initialize_ledger and not args.check_candidate_slot:
+            parser.error("--initialize-ledger requires --check-candidate-slot")
         rejected_id: int | None = None
         if args.expected_rejected_release_id.strip():
             if not args.expected_rejected_release_id.strip().isdigit():
@@ -833,6 +913,7 @@ def main() -> int:
             github_token=token,
             current_run_id=os.environ.get("GITHUB_RUN_ID"),
             offline=args.offline or not args.check_candidate_slot and token is None,
+            initialize_ledger=args.initialize_ledger,
         )
         print(json.dumps(plan))
         return 0
@@ -851,16 +932,18 @@ def main() -> int:
         if args.offline
         else fetch_published_baseline(args.repo, props, github_token=token, include_drafts_in_code_floor=False)
     )
-    floor_code = max(
-        int(baseline["highest_version_code"]),
-        highest_ledger_candidate_code(args.repo, github_token=token) - 1 if (not args.offline and token) else 0,
-    )
+    floor_code = int(baseline["highest_version_code"])
+    if not args.offline and token:
+        _, allocated_code = read_ledger(args.repo, token)
+        if args.expected_version_code != allocated_code:
+            raise ValueError("Expected candidate code must match the current allocation")
     info = verify_candidate_apk(
         apk_path=args.apk,
         expected_version_name=clean_version,
         expected_signer_sha256=baseline["expected_signer_sha256"],
         min_published_version=baseline["latest_version"],
         min_published_code=floor_code,
+        expected_version_code=args.expected_version_code,
         expected_app_id=baseline["expected_application_id"],
         expected_sha256_file=args.sha256_file,
         expected_metadata_json=args.metadata_json,

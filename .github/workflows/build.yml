@@ -14,6 +14,11 @@ on:
         description: 'Optional versionCode override (leave blank to auto-increment above highest allocated)'
         required: false
         default: ''
+      initialize_ledger:
+        description: 'First allocation only. Never enable to replace lost allocation history.'
+        required: false
+        type: boolean
+        default: false
       replace_rejected_draft:
         description: 'Set true ONLY with rejected_draft_release_id to delete an unpromoted rejected Draft'
         required: false
@@ -39,6 +44,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
 
     steps:
       - name: Restrict to trusted main branch
@@ -83,18 +90,32 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INITIALIZE_LEDGER: ${{ inputs.initialize_ledger }}
           INPUT_REPLACE_REJECTED: ${{ inputs.replace_rejected_draft }}
           INPUT_REJECTED_ID: ${{ inputs.rejected_draft_release_id }}
         run: |
           FLAGS=(--target-version "$INPUT_VERSION" --requested-version-code "$INPUT_VERSION_CODE" --compute-next-code --check-candidate-slot)
+          if [ "$INITIALIZE_LEDGER" = "true" ]; then
+            FLAGS+=(--initialize-ledger)
+          fi
           if [ "$INPUT_REPLACE_REJECTED" = "true" ]; then
             FLAGS+=(--replace-rejected-draft --expected-rejected-release-id "$INPUT_REJECTED_ID")
           fi
           PLAN_JSON=$(python3 scripts/verify_apk_upgrade.py "${FLAGS[@]}")
           echo "$PLAN_JSON"
           python3 - "$PLAN_JSON" <<'PY' >> "$GITHUB_OUTPUT"
-          import json, sys
+          import json, os, sys
           p = json.loads(sys.argv[1])
+          if p["baseline_source"].startswith("offline"):
+              raise SystemExit("Live verification required")
+          allocation = {
+              "version": p["target_version"],
+              "versionCode": p["next_version_code"],
+              "commitSha": os.environ["GITHUB_SHA"],
+              "parent": p["ledger_head"],
+          }
+          with open("allocation.json", "w", encoding="utf-8") as out:
+              json.dump(allocation, out, sort_keys=True)
           print(f"version={p['target_version']}")
           print(f"version_code={p['next_version_code']}")
           print(f"latest_version={p['latest_version']}")
@@ -102,32 +123,31 @@ jobs:
           print(f"rejected_draft_id={p['rejected_draft_id_to_delete'] or ''}")
           PY
 
-      - name: Persist monotonic candidate allocation ledger before any deletion or build
-        env:
-          VERSION: ${{ steps.plan.outputs.version }}
-          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
-          COMMIT_SHA: ${{ github.sha }}
-        run: |
-          mkdir -p dist-ledger
-          python3 - <<'PY'
-          import json, os
-          payload = {
-              "version": os.environ["VERSION"],
-              "versionCode": int(os.environ["VERSION_CODE"]),
-              "commitSha": os.environ["COMMIT_SHA"],
-          }
-          with open("dist-ledger/candidate-allocation.json", "w", encoding="utf-8") as fh:
-              json.dump(payload, fh, indent=2)
-              fh.write("\n")
-          PY
-
-      # Uploads ONLY the tiny 100-byte JSON version-allocation ledger (zero APK bytes).
-      - name: Record allocation ledger artifact
-        uses: actions/upload-artifact@v4
+      # Attest only public allocation metadata with the workflow identity.
+      - name: Attest candidate versionCode reservation
+        id: allocation
+        uses: actions/attest@v4
         with:
-          name: allocated-candidate-v${{ steps.plan.outputs.version }}-code-${{ steps.plan.outputs.version_code }}
-          path: dist-ledger/candidate-allocation.json
-          retention-days: 90
+          subject-path: allocation.json
+          create-storage-record: false
+
+      - name: Append and verify durable reservation before deleting or signing
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUNDLE_PATH: ${{ steps.allocation.outputs.bundle-path }}
+          INITIALIZE_LEDGER: ${{ inputs.initialize_ledger }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.verify_apk_upgrade import record_allocation
+
+          record_allocation(
+              os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"],
+              Path("allocation.json").read_bytes(), Path(os.environ["BUNDLE_PATH"]).read_bytes(),
+              initialize=os.environ["INITIALIZE_LEDGER"] == "true",
+          )
+          PY
 
       - name: Delete explicitly replaced rejected Draft after ledger & prerequisites succeed
         if: steps.plan.outputs.rejected_draft_id != ''
@@ -164,6 +184,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.plan.outputs.version }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
         run: |
           APK_PATH=$(find app/build/outputs/apk/github/release -name '*.apk' | head -n 1)
           if [ -z "$APK_PATH" ]; then
@@ -172,6 +193,7 @@ jobs:
           fi
           python3 scripts/verify_apk_upgrade.py \
             --target-version "$VERSION" \
+            --expected-version-code "$VERSION_CODE" \
             --apk "$APK_PATH"
 
       - name: Prepare private Draft assets and checksums

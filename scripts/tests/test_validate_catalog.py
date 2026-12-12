@@ -1,3 +1,4 @@
+import contextlib
 import gzip
 import hashlib
 import json
@@ -223,6 +224,44 @@ class ValidateCatalogTests(unittest.TestCase):
 
         self.assertEqual(vc.MAX_CATALOG_ENTRIES, 10_000)
         self.assertEqual(vc.LEGACY_BUNDLED_ENTRIES_THRESHOLD, 1068)
+
+    def test_ci_compares_against_event_base_when_origin_main_is_head(self) -> None:
+        with tempfile.TemporaryDirectory() as td, contextlib.chdir(td):
+            def git(*args):
+                return subprocess.check_output(["git", *args], text=True).strip()
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            root = Path("catalog")
+            root.mkdir()
+            manifest = root / "current.json"
+
+            def snapshot(generation, timestamp, count):
+                manifest.write_text(json.dumps(dict(generation=generation, published_at_ms=timestamp, entries=count)))
+                git("add", "catalog")
+                git("commit", "-q", "-m", generation)
+                git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+            snapshot("base", 200, 10)
+            base = git("rev-parse", "HEAD")
+            self.assertIsNone(vc.ci_comparison_base("push", "0" * 40))
+            snapshot("older", 199, 9)
+            self.assertEqual(vc.ci_comparison_base("workflow_dispatch", ""), base)
+            self.assertEqual(vc.ci_comparison_base("push", "0" * 40), base)
+            for timestamp in (199, 200):
+                snapshot(f"changed-{timestamp}", timestamp, 9)
+                for event in ("push", "pull_request"):
+                    with self.assertRaisesRegex(ValueError, "strictly advancing"):
+                        vc.check_git_progression(root, git_ref=vc.ci_comparison_base(event, base))
+            for count in (9, 11):
+                snapshot(f"daily-{count}", 201, count)
+                self.assertEqual(vc.check_git_progression(root, git_ref=vc.ci_comparison_base("push", base)), [])
+            with self.assertRaisesRegex(ValueError, "Cannot read catalog comparison"):
+                vc.check_git_progression(root, git_ref="missing-base")
+            for event in ("push", "pull_request"):
+                with self.assertRaises(ValueError):
+                    vc.ci_comparison_base(event, "")
 
     def test_git_progression_allows_daily_pruning_warns_on_large_drop_and_supports_reduction_and_expansion_rollback(self) -> None:
         with tempfile.TemporaryDirectory() as td:

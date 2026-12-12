@@ -26,6 +26,16 @@ class RemoteCatalogUpdaterTest {
         val evidenceBytes: ByteArray,
         val evidenceFile: String,
     ) {
+        fun writeTo(dir: File) {
+            val generationDir = File(dir, "generations/$generation")
+            generationDir.mkdirs()
+            File(dir, "evidence").mkdirs()
+            File(dir, "current.json").writeBytes(manifestBytes)
+            File(generationDir, "catalog.json").writeBytes(catalogBytes)
+            File(generationDir, "catalog.gzip").writeBytes(gzipBytes)
+            File(dir, evidenceFile).writeBytes(evidenceBytes)
+        }
+
         fun asUrlMap(baseUrl: String): MutableMap<String, CatalogFetchResponse> =
             mutableMapOf(
                 "${baseUrl}current.json" to
@@ -455,12 +465,7 @@ class RemoteCatalogUpdaterTest {
                 val baseUrl = "https://example.com/catalog/"
                 val bundle = createBundle("recover1234", "Recovered Norway Aerial")
                 val backupDir = File(filesDir, "youtube_catalog.backup")
-                File(backupDir, "generations/${bundle.generation}").mkdirs()
-                File(backupDir, "evidence").mkdirs()
-                File(backupDir, "current.json").writeBytes(bundle.manifestBytes)
-                File(backupDir, "generations/${bundle.generation}/catalog.json").writeBytes(bundle.catalogBytes)
-                File(backupDir, "generations/${bundle.generation}/catalog.gzip").writeBytes(bundle.gzipBytes)
-                File(backupDir, bundle.evidenceFile).writeBytes(bundle.evidenceBytes)
+                bundle.writeTo(backupDir)
 
                 val stagedDir = File(filesDir, "youtube_catalog.staged")
                 stagedDir.mkdirs()
@@ -592,6 +597,72 @@ class RemoteCatalogUpdaterTest {
         }
 
     @Test
+    fun `corrupt target with intact manifest recovers valid backup`() {
+        val dir = Files.createTempDirectory("catalog-corrupt-target").toFile()
+        try {
+            val target = File(dir, "youtube_catalog")
+            val backup = File(dir, "youtube_catalog.backup")
+            val old = createBundle("recover1234", "Backup")
+            val current = createBundle("staged12345", "Replacement")
+            old.writeTo(backup)
+            current.writeTo(target)
+            File(target, current.evidenceFile).writeText("corrupt")
+
+            RemoteCatalogUpdater.recoverInterruptedBackup(dir)
+
+            assertTrue(File(target, "current.json").readBytes().contentEquals(old.manifestBytes))
+            assertTrue(File(target, old.evidenceFile).readBytes().contentEquals(old.evidenceBytes))
+            assertFalse(backup.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `valid target wins over stale backup`() {
+        val dir = Files.createTempDirectory("catalog-valid-target").toFile()
+        try {
+            val target = File(dir, "youtube_catalog")
+            val backup = File(dir, "youtube_catalog.backup")
+            val current = createBundle("staged12345", "Replacement")
+            createBundle("recover1234", "Backup").writeTo(backup)
+            current.writeTo(target)
+
+            RemoteCatalogUpdater.recoverInterruptedBackup(dir)
+
+            assertTrue(File(target, "current.json").readBytes().contentEquals(current.manifestBytes))
+            assertFalse(backup.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `failed restore leaves backup for next recovery attempt`() {
+        val dir = Files.createTempDirectory("catalog-retry-restore").toFile()
+        try {
+            val target = File(dir, "youtube_catalog")
+            val backup = File(dir, "youtube_catalog.backup")
+            val old = createBundle("recover1234", "Backup")
+            old.writeTo(backup)
+            target.mkdirs()
+            File(target, "current.json").writeText("bad")
+
+            synchronized(RemoteCatalogUpdater.CATALOG_FILE_LOCK) {
+                RemoteCatalogUpdater.recoverInterruptedBackupLocked(dir) { _, _ -> false }
+            }
+            assertFalse(target.exists())
+            assertTrue(File(backup, "current.json").readBytes().contentEquals(old.manifestBytes))
+
+            RemoteCatalogUpdater.recoverInterruptedBackup(dir)
+            assertTrue(File(target, "current.json").readBytes().contentEquals(old.manifestBytes))
+            assertFalse(backup.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `interrupted promotion promotes valid complete stage before removing backup`() =
         runTest {
             val filesDir = Files.createTempDirectory("catalog-complete-stage-recovery").toFile()
@@ -599,20 +670,10 @@ class RemoteCatalogUpdaterTest {
                 val backupBundle = createBundle("recover1234", "Backup V1")
                 val stagedBundle = createBundle("staged12345", "Complete Staged V2")
                 val backupDir = File(filesDir, "youtube_catalog.backup")
-                File(backupDir, "generations/${backupBundle.generation}").mkdirs()
-                File(backupDir, "evidence").mkdirs()
-                File(backupDir, "current.json").writeBytes(backupBundle.manifestBytes)
-                File(backupDir, "generations/${backupBundle.generation}/catalog.json").writeBytes(backupBundle.catalogBytes)
-                File(backupDir, "generations/${backupBundle.generation}/catalog.gzip").writeBytes(backupBundle.gzipBytes)
-                File(backupDir, backupBundle.evidenceFile).writeBytes(backupBundle.evidenceBytes)
+                backupBundle.writeTo(backupDir)
 
                 val stagedDir = File(filesDir, "youtube_catalog.staged")
-                File(stagedDir, "generations/${stagedBundle.generation}").mkdirs()
-                File(stagedDir, "evidence").mkdirs()
-                File(stagedDir, "current.json").writeBytes(stagedBundle.manifestBytes)
-                File(stagedDir, "generations/${stagedBundle.generation}/catalog.json").writeBytes(stagedBundle.catalogBytes)
-                File(stagedDir, "generations/${stagedBundle.generation}/catalog.gzip").writeBytes(stagedBundle.gzipBytes)
-                File(stagedDir, stagedBundle.evidenceFile).writeBytes(stagedBundle.evidenceBytes)
+                stagedBundle.writeTo(stagedDir)
 
                 RemoteCatalogUpdater.recoverInterruptedBackup(filesDir)
                 assertTrue(File(filesDir, "youtube_catalog/current.json").readBytes().contentEquals(stagedBundle.manifestBytes))

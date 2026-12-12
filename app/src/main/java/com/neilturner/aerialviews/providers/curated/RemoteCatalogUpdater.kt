@@ -347,34 +347,6 @@ class RemoteCatalogUpdater internal constructor(
         val publishedAtMs: Long? = null,
     )
 
-    private fun parseAndValidateManifest(manifestBytes: ByteArray): ManifestSummary {
-        val root = Json.parseToJsonElement(manifestBytes.toString(Charsets.UTF_8)).jsonObject
-        val generation = requireString(root, "generation")
-        val catalogSha256 = requireString(root, "catalog_sha256")
-        val gzipSha256 = requireString(root, "gzip_sha256")
-        val evidenceSha256 = requireString(root, "evidence_sha256")
-        val evidenceFile = requireString(root, "evidence_file")
-        val entries = requireInt(root, "entries")
-        val publishedAtMs = optionalPositiveLong(root, "published_at_ms")
-
-        require(generation.matches(SHA256_REGEX)) { "Invalid generation hash" }
-        require(catalogSha256 == generation) { "catalog_sha256 must match generation" }
-        require(gzipSha256.matches(SHA256_REGEX)) { "Invalid gzip_sha256" }
-        require(evidenceSha256.matches(SHA256_REGEX)) { "Invalid evidence_sha256" }
-        require(evidenceFile == "evidence/$evidenceSha256.json") { "Invalid evidence_file path" }
-        require(entries in 1..MAX_CATALOG_ENTRIES) { "Entries out of bounds: $entries" }
-
-        return ManifestSummary(
-            generation = generation,
-            catalogSha256 = catalogSha256,
-            gzipSha256 = gzipSha256,
-            evidenceSha256 = evidenceSha256,
-            evidenceFile = evidenceFile,
-            entries = entries,
-            publishedAtMs = publishedAtMs,
-        )
-    }
-
     fun consumePendingUpdateNotice(): CatalogUpdateNotice? =
         synchronized(pendingNoticeLock) {
             val generation = prefs.getString(KEY_PENDING_NOTICE_GENERATION, null)?.takeIf { it.isNotBlank() } ?: return null
@@ -427,19 +399,6 @@ class RemoteCatalogUpdater internal constructor(
         return previousCatalog?.sources?.mapTo(HashSet()) { it.sourceId }.orEmpty()
     }
 
-    private fun readValidLocalManifest(targetDir: File): ManifestSummary? {
-        val currentFile = File(targetDir, "current.json")
-        if (!currentFile.exists()) return null
-        return runCatching {
-            val manifestBytes = currentFile.readBytes()
-            val summary = parseAndValidateManifest(manifestBytes)
-            YouTubeCatalog.readGeneration(manifestBytes) { path ->
-                File(targetDir, path).readBytes()
-            }
-            summary
-        }.getOrNull()
-    }
-
     private fun writeStagingDirectory(
         stagedDir: File,
         manifest: ManifestSummary,
@@ -478,9 +437,8 @@ class RemoteCatalogUpdater internal constructor(
         targetDir: File,
         backupDir: File,
     ) {
-        if (backupDir.exists()) {
-            check(backupDir.deleteRecursively()) { "Could not clear stale catalog backup" }
-        }
+        // A previous restore may have failed. Never overwrite its only good snapshot.
+        check(!backupDir.exists()) { "Catalog backup recovery is still pending" }
         if (targetDir.exists()) {
             check(targetDir.renameTo(backupDir)) { "Could not move previous catalog to backup" }
             if (!stagedDir.renameTo(targetDir) || readValidLocalManifest(targetDir) == null) {
@@ -499,35 +457,6 @@ class RemoteCatalogUpdater internal constructor(
                 "Could not promote verified staged catalog into place"
             }
         }
-    }
-
-    private fun requireString(
-        obj: JsonObject,
-        key: String,
-    ): String {
-        val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
-        require(primitive.isString) { "Expected string for $key" }
-        return primitive.content
-    }
-
-    private fun requireInt(
-        obj: JsonObject,
-        key: String,
-    ): Int {
-        val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
-        require(!primitive.isString) { "Expected integer for $key" }
-        val value = primitive.content.toLongOrNull() ?: throw IllegalArgumentException("Expected integer for $key")
-        require(value in Int.MIN_VALUE..Int.MAX_VALUE) { "Integer out of range for $key" }
-        return value.toInt()
-    }
-
-    private fun optionalPositiveLong(
-        obj: JsonObject,
-        key: String,
-    ): Long? {
-        val primitive = obj[key]?.jsonPrimitive ?: return null
-        if (primitive.isString) return null
-        return primitive.content.toLongOrNull()?.takeIf { it > 0L }
     }
 
     companion object {
@@ -571,52 +500,115 @@ class RemoteCatalogUpdater internal constructor(
                 .build()
         }
 
+        private fun parseAndValidateManifest(manifestBytes: ByteArray): ManifestSummary {
+            val root = Json.parseToJsonElement(manifestBytes.toString(Charsets.UTF_8)).jsonObject
+            val generation = requireString(root, "generation")
+            val catalogSha256 = requireString(root, "catalog_sha256")
+            val gzipSha256 = requireString(root, "gzip_sha256")
+            val evidenceSha256 = requireString(root, "evidence_sha256")
+            val evidenceFile = requireString(root, "evidence_file")
+            val entries = requireInt(root, "entries")
+            val publishedAtMs = optionalPositiveLong(root, "published_at_ms")
+
+            require(generation.matches(SHA256_REGEX)) { "Invalid generation hash" }
+            require(catalogSha256 == generation) { "catalog_sha256 must match generation" }
+            require(gzipSha256.matches(SHA256_REGEX)) { "Invalid gzip_sha256" }
+            require(evidenceSha256.matches(SHA256_REGEX)) { "Invalid evidence_sha256" }
+            require(evidenceFile == "evidence/$evidenceSha256.json") { "Invalid evidence_file path" }
+            require(entries in 1..MAX_CATALOG_ENTRIES) { "Entries out of bounds: $entries" }
+
+            return ManifestSummary(
+                generation = generation,
+                catalogSha256 = catalogSha256,
+                gzipSha256 = gzipSha256,
+                evidenceSha256 = evidenceSha256,
+                evidenceFile = evidenceFile,
+                entries = entries,
+                publishedAtMs = publishedAtMs,
+            )
+        }
+
+        private fun requireString(
+            obj: JsonObject,
+            key: String,
+        ): String {
+            val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
+            require(primitive.isString) { "Expected string for $key" }
+            return primitive.content
+        }
+
+        private fun requireInt(
+            obj: JsonObject,
+            key: String,
+        ): Int {
+            val primitive = obj[key]?.jsonPrimitive ?: throw IllegalArgumentException("Missing $key")
+            require(!primitive.isString) { "Expected integer for $key" }
+            val value = primitive.content.toLongOrNull() ?: throw IllegalArgumentException("Expected integer for $key")
+            require(value in Int.MIN_VALUE..Int.MAX_VALUE) { "Integer out of range for $key" }
+            return value.toInt()
+        }
+
+        private fun optionalPositiveLong(
+            obj: JsonObject,
+            key: String,
+        ): Long? {
+            val primitive = obj[key]?.jsonPrimitive ?: return null
+            if (primitive.isString) return null
+            return primitive.content.toLongOrNull()?.takeIf { it > 0L }
+        }
+
+        private fun readValidLocalManifest(targetDir: File): ManifestSummary? {
+            val currentFile = File(targetDir, "current.json")
+            if (!currentFile.exists()) return null
+            return runCatching {
+                val manifestBytes = currentFile.readBytes()
+                val summary = parseAndValidateManifest(manifestBytes)
+                YouTubeCatalog.readGeneration(manifestBytes) { path ->
+                    File(targetDir, path).readBytes()
+                }
+                summary
+            }.getOrNull()
+        }
+
         internal fun recoverInterruptedBackup(filesDir: File) {
             synchronized(CATALOG_FILE_LOCK) {
                 recoverInterruptedBackupLocked(filesDir)
             }
         }
 
-        internal fun recoverInterruptedBackupLocked(filesDir: File) {
+        internal fun recoverInterruptedBackupLocked(
+            filesDir: File,
+            restore: (File, File) -> Boolean = File::renameTo,
+        ) {
             val targetDir = File(filesDir, CATALOG_DIR_NAME)
             val stagedDir = File(filesDir, STAGING_DIR_NAME)
             val backupDir = File(filesDir, BACKUP_DIR_NAME)
 
-            if (!targetDir.exists()) {
-                if (stagedDir.exists() && isValidSnapshotDir(stagedDir)) {
-                    if (stagedDir.renameTo(targetDir) && isValidSnapshotDir(targetDir)) {
-                        if (backupDir.exists()) {
-                            backupDir.deleteRecursively()
-                        }
-                        return
+            if (!targetDir.exists() && stagedDir.exists() && readValidLocalManifest(stagedDir) != null) {
+                stagedDir.renameTo(targetDir)
+            }
+            if (backupDir.exists()) {
+                when {
+                    readValidLocalManifest(targetDir) != null -> {
+                        backupDir.deleteRecursively()
                     }
-                    if (targetDir.exists()) {
-                        targetDir.deleteRecursively()
-                    }
-                }
-                if (backupDir.exists()) {
-                    if (isValidSnapshotDir(backupDir)) {
-                        if (!backupDir.renameTo(targetDir)) {
+
+                    readValidLocalManifest(backupDir) != null -> {
+                        // If either operation fails, leave the backup for the next recovery attempt.
+                        if ((!targetDir.exists() || targetDir.deleteRecursively()) && !restore(backupDir, targetDir)) {
                             Timber.tag(TAG).w("Failed to restore interrupted catalog backup")
                         }
-                    } else {
+                    }
+
+                    else -> {
                         backupDir.deleteRecursively()
                     }
                 }
-            } else if (backupDir.exists()) {
-                backupDir.deleteRecursively()
             }
-
             if (stagedDir.exists()) {
                 stagedDir.deleteRecursively()
             }
         }
-
-        private fun isValidSnapshotDir(dir: File): Boolean =
-            runCatching {
-                val manifestBytes = File(dir, "current.json").readBytes()
-                YouTubeCatalog.readGeneration(manifestBytes) { path -> File(dir, path).readBytes() }
-            }.isSuccess
 
         fun get(context: Context): RemoteCatalogUpdater {
             val appContext = context.applicationContext

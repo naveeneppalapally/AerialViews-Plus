@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import subprocess
 import json
 import sys
 import tempfile
@@ -217,7 +219,7 @@ class VerifyApkUpgradeTests(unittest.TestCase):
             "downloadUrl": "https://github.com/naveeneppalapally/AerialViews-Plus/releases/download/v1.5.3/AerialViews-Plus-v1.5.3.apk",
         }).encode("utf-8")
 
-        def make_api(releases, artifacts):
+        def make_api(releases):
             def _api(url: str, **_kwargs):
                 if "/actions/workflows/" in url:
                     return {"workflow_runs": []}
@@ -225,8 +227,8 @@ class VerifyApkUpgradeTests(unittest.TestCase):
                     raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
                 if "/releases?per_page=100&page=1" in url:
                     return releases
-                if "/actions/artifacts?per_page=100&page=1" in url:
-                    return {"artifacts": artifacts}
+                if "/actions/artifacts" in url:
+                    raise AssertionError("Workflow artifacts must not determine the versionCode")
                 if url.endswith("/releases/assets/10"):
                     return b"v152-apk"
                 if url.endswith("/releases/assets/501"):
@@ -256,9 +258,10 @@ class VerifyApkUpgradeTests(unittest.TestCase):
                 "file_sha256": "a" * 64,
             }
 
-        with mock.patch.object(vau, "inspect_apk", side_effect=fake_inspect):
+        with mock.patch.object(vau, "inspect_apk", side_effect=fake_inspect), \
+                mock.patch.object(vau, "read_ledger", return_value=("a" * 40, 141)) as ledger:
             # Replacing rejected Draft 500 requires explicit replace_rejected_draft=True & expected_rejected_release_id=500
-            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api([published_v152, rejected_draft_v153], [])):
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api([published_v152, rejected_draft_v153])):
                 with self.assertRaises(ValueError):
                     vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", False, None, github_token="tok")
                 with self.assertRaises(ValueError):
@@ -267,11 +270,126 @@ class VerifyApkUpgradeTests(unittest.TestCase):
                 self.assertEqual(plan["next_version_code"], 163)
                 self.assertEqual(plan["rejected_draft_id_to_delete"], 500)
 
-            # Even AFTER Draft 500 was deleted (or an interrupted build occurred), ledger artifact preserves 162 -> allocates 163!
-            ledger_artifacts = [{"id": 1, "name": "allocated-candidate-v1.5.3-code-162"}]
-            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api([published_v152], ledger_artifacts)):
+            self.assertIn("live", plan["baseline_source"])
+            orphan = {**rejected_draft_v153, "assets": [rejected_draft_v153["assets"][1]]}
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api([published_v152, orphan])):
+                with self.assertRaisesRegex(ValueError, "no matching verified APK"):
+                    vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", True, 500, github_token="tok")
+            # Draft deleted, all artifacts expired. The durable reservation still counts.
+            ledger.return_value = ("b" * 40, 162)
+            with mock.patch.object(vau, "_gh_api_request", side_effect=make_api([published_v152])):
                 plan2 = vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", False, None, github_token="tok")
                 self.assertEqual(plan2["next_version_code"], 163)
+                self.assertEqual(plan2["ledger_head"], "b" * 40)
+                # An interrupted replacement already reserved 163 before deleting the draft.
+                ledger.return_value = ("c" * 40, 163)
+                plan3 = vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", False, None, github_token="tok")
+                self.assertEqual(plan3["next_version_code"], 164)
+                with self.assertRaisesRegex(ValueError, "strictly exceed"):
+                    vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "162", False, None, github_token="tok")
+
+    def test_offline_plan_is_labeled_and_never_contacts_github(self):
+        props = dict(lastPublishedVersionName="1.5.2", lastPublishedVersionCode="141", expectedSignerSha256=SAMPLE_SIGNER)
+        with mock.patch.object(vau, "_gh_api_request", side_effect=AssertionError):
+            plan = vau.validate_candidate_plan(vau.DEFAULT_REPO, props, "1.5.3", "", False, None, offline=True)
+        self.assertEqual(plan["next_version_code"], 142)
+        self.assertIn("offline", plan["baseline_source"])
+        self.assertIsNone(plan["ledger_head"])
+
+    def test_missing_ledger_requires_explicit_first_use_and_cannot_reset_existing_history(self):
+        absent = urllib.error.HTTPError("https://example.invalid", 404, "missing", {}, None)
+        with mock.patch.object(vau, "_gh_api_request", side_effect=absent):
+            with self.assertRaisesRegex(ValueError, "history missing"):
+                vau.read_ledger(vau.DEFAULT_REPO, "tok")
+            self.assertEqual(vau.read_ledger(vau.DEFAULT_REPO, "tok", initialize=True), (None, 0))
+        with mock.patch.object(vau, "_gh_api_request", return_value={"object": {"sha": "a" * 40}}):
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                vau.read_ledger(vau.DEFAULT_REPO, "tok", initialize=True)
+        denied = urllib.error.HTTPError("https://example.invalid", 403, "forbidden", {}, None)
+        with mock.patch.object(vau, "_gh_api_request", side_effect=denied):
+            with self.assertRaises(urllib.error.HTTPError):
+                vau.read_ledger(vau.DEFAULT_REPO, "tok", initialize=True)
+
+    def test_ledger_rejects_untrusted_workflow_and_replayed_record(self):
+        head, parent = "a" * 40, "b" * 40
+        record = json.dumps(dict(version="1.5.3", versionCode=500, commitSha="c" * 40, parent=parent)).encode()
+
+        def fake_api(url, **kwargs):
+            if url.endswith("/git/ref/heads/release-allocations"):
+                return {"object": {"sha": head}}
+            if url.endswith("/git/commits/" + head):
+                return {"sha": head, "parents": [{"sha": parent}]}
+            if "/contents/" in url and url.endswith("?ref=" + head):
+                data = record if "/allocation.json?" in url else b"untrusted-proof"
+                return {"type": "file", "encoding": "base64", "content": base64.b64encode(data).decode()}
+            raise AssertionError(url)
+
+        with mock.patch.object(vau, "_gh_api_request", side_effect=fake_api), \
+                mock.patch.object(vau.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh")) as verify:
+            with self.assertRaises(subprocess.CalledProcessError):
+                vau.read_ledger(vau.DEFAULT_REPO, "tok")
+            cmd = verify.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--signer-workflow") + 1], f"{vau.DEFAULT_REPO}/.github/workflows/build.yml")
+            self.assertEqual(cmd[cmd.index("--source-ref") + 1], "refs/heads/main")
+            self.assertEqual(cmd[cmd.index("--source-digest") + 1], "c" * 40)
+            self.assertIn("--deny-self-hosted-runners", cmd)
+            with self.assertRaisesRegex(ValueError, "history"):
+                vau.verify_allocation(vau.DEFAULT_REPO, record, b"old-proof", "d" * 40)
+
+    def test_first_allocation_round_trip_without_artifacts_or_drafts(self):
+        record = json.dumps(dict(version="1.5.3", versionCode=162, commitSha="c" * 40, parent=None)).encode()
+        head = "a" * 40
+        files = {}
+        refs = {}
+
+        def api(url, method="GET", payload=None, **kwargs):
+            if url.endswith("/git/ref/heads/release-allocations"):
+                if not refs:
+                    raise urllib.error.HTTPError(url, 404, "missing", {}, None)
+                return {"object": {"sha": refs["refs/heads/release-allocations"]}}
+            if url.endswith("/git/trees") and method == "POST":
+                files.update({item["path"]: item["content"].encode() for item in payload["tree"]})
+                return {"sha": "b" * 40}
+            if url.endswith("/git/commits") and method == "POST":
+                self.assertEqual(payload["parents"], [])
+                return {"sha": head}
+            if url.endswith("/git/refs") and method == "POST":
+                refs[payload["ref"]] = payload["sha"]
+                return {}
+            if url.endswith("/git/commits/" + head):
+                return {"sha": head, "parents": []}
+            if "/contents/" in url and url.endswith("?ref=" + head):
+                data = files[url.split("/contents/")[1].split("?")[0]]
+                return {"type": "file", "encoding": "base64", "content": base64.b64encode(data).decode()}
+            raise AssertionError(url)
+
+        def verify(cmd, **kwargs):
+            self.assertEqual(Path(cmd[3]).read_bytes(), record)
+            self.assertEqual(Path(cmd[cmd.index("--bundle") + 1]).read_bytes(), b"fixture-proof")
+
+        with mock.patch.object(vau, "_gh_api_request", side_effect=api), mock.patch.object(vau.subprocess, "run", side_effect=verify):
+            vau.record_allocation(vau.DEFAULT_REPO, "tok", record, b"fixture-proof", initialize=True)
+            self.assertEqual(vau.read_ledger(vau.DEFAULT_REPO, "tok"), (head, 162))
+
+    def test_ledger_append_is_fast_forward_only_and_checks_readback(self):
+        head, new = "a" * 40, "b" * 40
+        data = json.dumps(dict(version="1.5.3", versionCode=163, commitSha="c" * 40, parent=head)).encode()
+        for readback in [(new, 163), (head, 162)]:
+            with mock.patch.object(vau, "read_ledger", side_effect=[(head, 162), readback]), \
+                    mock.patch.object(vau.subprocess, "run"), \
+                    mock.patch.object(vau, "_gh_api_request", side_effect=[{"sha": "d" * 40}, {"sha": new}, {}]) as api:
+                if readback == (new, 163):
+                    vau.record_allocation(vau.DEFAULT_REPO, "tok", data, b"proof")
+                else:
+                    with self.assertRaisesRegex(ValueError, "read-back"):
+                        vau.record_allocation(vau.DEFAULT_REPO, "tok", data, b"proof")
+                tree, commit, update = api.call_args_list
+                self.assertEqual({item["path"] for item in tree.kwargs["payload"]["tree"]},
+                                 {"allocation.json", "allocation.sigstore.json"})
+                self.assertEqual(commit.kwargs["payload"]["parents"], [head])
+                self.assertTrue(update.args[0].endswith("/git/refs/heads/release-allocations"))
+                self.assertEqual(update.kwargs["payload"], {"sha": new, "force": False})
+                self.assertEqual(update.kwargs["method"], "PATCH")
 
     def test_promotion_bindings_and_pre_patch_reverification(self) -> None:
         apk_bytes = b"verified-apk-content"

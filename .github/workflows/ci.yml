@@ -39,14 +39,11 @@ jobs:
 
       - name: Run Python script unit tests & dynamic catalog guard
         env:
-          PR_BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           python3 -m unittest discover -s scripts/tests -v
-          BASE_FLAG=()
-          if [ -n "$PR_BASE_REF" ]; then
-            BASE_FLAG=(--base-ref "origin/$PR_BASE_REF")
-          fi
-          python3 scripts/validate_catalog.py --check-git-progression "${BASE_FLAG[@]}"
+          python3 scripts/validate_catalog.py --check-git-progression \
+            --ci-event "$GITHUB_EVENT_NAME" --base-ref "$BASE_SHA"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
