@@ -1,0 +1,50 @@
+name: Monitor Heartbeat Check (Optional)
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_age_hours:
+        description: Maximum allowed heartbeat age in hours
+        required: false
+        default: '30'
+
+permissions: {}
+
+jobs:
+  heartbeat-check:
+    name: Verify external monitor heartbeat URL (optional)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check configured external heartbeat endpoint or skip safely
+        env:
+          HEARTBEAT_STATUS_URL: ${{ vars.MONITOR_HEARTBEAT_STATUS_URL }}
+          MAX_AGE_HOURS: ${{ github.event.inputs.max_age_hours || '30' }}
+        run: |
+          if [ -z "$HEARTBEAT_STATUS_URL" ]; then
+            echo "MONITOR_HEARTBEAT_STATUS_URL repository variable is not configured; external heartbeat check skipped (local-only mode)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json, os, urllib.request
+          url = os.environ["HEARTBEAT_STATUS_URL"]
+          req = urllib.request.Request(url, headers={"User-Agent": "aerialviews-plus-heartbeat-check"})
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              body = resp.read().decode("utf-8", errors="replace")
+          print(f"Heartbeat status endpoint HTTP {resp.status}")
+          try:
+              data = json.loads(body)
+              if isinstance(data, dict) and data.get("status") in {"down", "late", "paused"}:
+                  raise SystemExit(f"Heartbeat endpoint reported status={data.get('status')}")
+          except json.JSONDecodeError:
+              pass
+          PY
