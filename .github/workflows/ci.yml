@@ -58,4 +58,4 @@ jobs:
       # Normal CI stays unsigned / debug-signed only (no release keystore secrets).
       - name: Run Spotless, unit tests, and debug build
         run: |
-          ./gradlew --no-daemon :app:spotlessCheck :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:assembleBetaDebug
+          ./gradlew --no-daemon :app:spotlessCheck :youtube-core:spotlessCheck :yt-health-harness:spotlessCheck :youtube-core:test :yt-health-harness:test :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:assembleBetaDebug

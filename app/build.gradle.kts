@@ -314,6 +314,7 @@ dependencies {
     implementation(libs.timber)
     implementation(libs.slf4j.simple)
     implementation(libs.work.runtime.ktx)
+    implementation(project(":youtube-core"))
     implementation(libs.newpipe.extractor) {
         exclude(group = "com.google.protobuf", module = "protobuf-javalite")
     }
