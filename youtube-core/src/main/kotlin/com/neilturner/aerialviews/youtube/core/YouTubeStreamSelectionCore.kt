@@ -27,6 +27,15 @@ object YouTubeStreamSelectionCore {
         UNKNOWN,
     }
 
+    data class DevicePlaybackProfile(
+        val screenHeight: Int = 1080,
+        val supportsUhdDecoding: Boolean = false,
+        val hdrSupported: Boolean = true,
+        val excludeAv1: Boolean = false,
+        val isAmlogicDevice: Boolean = false,
+        val supportResolver: (CodecFamily, VideoStream) -> DecoderSupport = { _, _ -> DecoderSupport.UNKNOWN },
+    )
+
     data class SelectionDecision(
         val videoUrl: String,
         val audioUrl: String = "",
@@ -51,6 +60,8 @@ object YouTubeStreamSelectionCore {
         val diagnosticNote: String = "",
     )
 
+    private const val MIN_DASH_PREFERRED_HEIGHT = 1080
+    private const val MIN_PREFERRED_PROGRESSIVE_HEIGHT = 1080
     private const val MIN_ACCEPTABLE_ASPECT_RATIO = 1.70
     private const val MAX_ACCEPTABLE_ASPECT_RATIO = 1.90
     private val RESOLUTION_PRIORITY = listOf(2160, 1440, 1080, 720, 480)
@@ -172,6 +183,48 @@ object YouTubeStreamSelectionCore {
             minimumFallbackHeight = minimumFallbackHeight,
             allowAdaptiveManifests = allowAdaptiveManifests,
             hdrSupported = hdrSupported,
+            excludeAv1 = excludeAv1,
+            supportResolver = supportResolver,
+            logSink = logSink,
+        )
+    }
+
+    fun selectBestStream(
+        progressiveStreams: List<VideoStream>,
+        videoOnlyStreams: List<VideoStream>,
+        audioStreams: List<AudioStream>,
+        dashUrl: String?,
+        hlsUrl: String?,
+        preferredQuality: String,
+        preferVideoOnly: Boolean,
+        allowAdaptiveManifests: Boolean,
+        preferAdaptiveManifests: Boolean,
+        preferManifests: Boolean,
+        profile: DevicePlaybackProfile,
+        logSink: (String) -> Unit = {},
+    ): SelectionDecision? {
+        val targetHeight =
+            resolveTargetHeight(
+                screenHeight = profile.screenHeight,
+                preferredQuality = preferredQuality,
+                supportsUhdDecoding = profile.supportsUhdDecoding,
+                isAmlogicDevice = profile.isAmlogicDevice,
+                logSink = logSink,
+            )
+        return selectBestStream(
+            progressiveStreams = progressiveStreams,
+            videoOnlyStreams = videoOnlyStreams,
+            audioStreams = audioStreams,
+            dashUrl = dashUrl,
+            hlsUrl = hlsUrl,
+            targetHeight = targetHeight,
+            preferVideoOnly = preferVideoOnly,
+            allowAdaptiveManifests = allowAdaptiveManifests,
+            preferAdaptiveManifests = preferAdaptiveManifests,
+            preferManifests = preferManifests,
+            hdrSupported = profile.hdrSupported,
+            excludeAv1 = profile.excludeAv1 || profile.isAmlogicDevice,
+            supportResolver = profile.supportResolver,
             logSink = logSink,
         )
     }
@@ -180,23 +233,37 @@ object YouTubeStreamSelectionCore {
         screenHeight: Int,
         preferredQuality: String,
         supportsUhdDecoding: Boolean,
+        isAmlogicDevice: Boolean = false,
+        logSink: (String) -> Unit = {},
     ): Int {
-        val effectiveScreenHeight = screenHeight.coerceAtLeast(720)
+        val effectiveScreenHeight =
+            if (isAmlogicDevice && screenHeight in 1 until 1080) {
+                1080
+            } else {
+                screenHeight
+            }
         val screenTargetHeight = targetHeightForScreen(effectiveScreenHeight)
         val qualityTargetHeight = targetHeightForQuality(preferredQuality)
-        return if (qualityTargetHeight == Int.MAX_VALUE) {
-            when {
-                screenTargetHeight >= 2160 -> 2160
-                screenTargetHeight >= 1440 -> 1440
-                screenHeight >= 1080 && supportsUhdDecoding -> 1440
-                else -> minOf(screenTargetHeight, 2160)
+        val targetHeight =
+            if (preferredQuality.trim().equals("best", ignoreCase = true) || qualityTargetHeight == Int.MAX_VALUE) {
+                when {
+                    screenTargetHeight >= 2160 -> 2160
+                    screenTargetHeight >= 1440 -> 1440
+                    screenHeight >= 1080 && supportsUhdDecoding -> 1440
+                    else -> minOf(screenTargetHeight, 2160)
+                }
+            } else if (qualityTargetHeight > 0) {
+                qualityTargetHeight
+            } else {
+                screenTargetHeight
             }
-        } else if (qualityTargetHeight > 0) {
-            qualityTargetHeight
-        } else {
-            screenTargetHeight
-        }
+        logSink(
+            "Screen: ${screenHeight}p (effective=${effectiveScreenHeight}p, screenTarget=${screenTargetHeight}p), quality=$preferredQuality, targeting: ${targetHeight}p",
+        )
+        return targetHeight
     }
+
+    fun maxTargetHeight(targetHeight: Int): Int = maxOf(targetHeight, 1080)
 
     fun minimumAllowedHeight(targetHeight: Int): Int =
         when {
@@ -207,6 +274,59 @@ object YouTubeStreamSelectionCore {
             else -> 360
         }
 
+    fun strictMinimumPreferredHeight(targetHeight: Int): Int =
+        when {
+            targetHeight >= 2160 -> 1440
+            targetHeight >= 1440 -> 1080
+            targetHeight >= 1080 -> 1080
+            targetHeight >= 720 -> 720
+            else -> minimumAllowedHeight(targetHeight)
+        }
+
+    fun applyDeviceCodecRestrictions(
+        streams: List<VideoStream>,
+        excludeAv1: Boolean,
+        logSink: (String) -> Unit = {},
+    ): List<VideoStream> {
+        if (!excludeAv1) {
+            return streams
+        }
+        val nonAv1Candidates = streams.filter { codecFamily(it) != CodecFamily.AV1 }
+        if (nonAv1Candidates.size != streams.size) {
+            logSink(
+                "Applying safe codec restriction: removing AV1 streams (${nonAv1Candidates.size}/${streams.size} remain)",
+            )
+        }
+        return nonAv1Candidates.ifEmpty { streams }
+    }
+
+    fun shouldPreferDashManifest(
+        dashUrl: String?,
+        selectedStream: VideoStream?,
+        targetHeight: Int,
+        allowAdaptiveManifests: Boolean,
+        preferAdaptiveManifests: Boolean,
+    ): Boolean {
+        if (
+            !allowAdaptiveManifests ||
+            !preferAdaptiveManifests ||
+            dashUrl.isNullOrBlank() ||
+            selectedStream == null ||
+            targetHeight < MIN_DASH_PREFERRED_HEIGHT
+        ) {
+            return false
+        }
+
+        val selectedHeight = streamHeight(selectedStream)
+        val selectedCodec = selectedStream.getCodec().orEmpty().lowercase(Locale.US)
+        return selectedHeight < targetHeight ||
+            !meetsBitrateFloor(selectedStream) ||
+            (
+                selectedHeight >= 2160 &&
+                    (selectedCodec.contains("vp9") || selectedCodec.contains("av01") || selectedCodec.contains("av1"))
+            )
+    }
+
     fun selectBestVideoStream(
         streams: List<VideoStream>,
         targetHeight: Int,
@@ -214,68 +334,46 @@ object YouTubeStreamSelectionCore {
         hdrSupported: Boolean = true,
         excludeAv1: Boolean = false,
         supportResolver: (CodecFamily, VideoStream) -> DecoderSupport = { _, _ -> DecoderSupport.UNKNOWN },
+        logSink: (String) -> Unit = {},
     ): VideoStream? {
-        val filteredStreams =
-            if (excludeAv1) {
-                streams.filter { codecFamily(it) != CodecFamily.AV1 }.ifEmpty { streams }
-            } else {
-                streams
-            }
-        val playableStreams = filteredStreams.filter { it.isUrl() && it.getContent().isNotBlank() }
-        if (playableStreams.isEmpty()) {
+        val minimumHeight = minimumAllowedHeight(targetHeight)
+        val deviceSafeCandidates =
+            streams
+                .let { applyDeviceCodecRestrictions(it, excludeAv1, logSink) }
+                .let { candidates -> preferSdrWhenUnsupported(candidates, hdrSupported) }
+                .filter { it.isUrl() && it.getContent().isNotBlank() }
+                .filter { streamHeight(it) > 0 }
+                .filter { streamHeight(it) >= minimumHeight }
+                .filter { streamHeight(it) <= maxTargetHeight(targetHeight) }
+        val aspectRatioCandidates = deviceSafeCandidates.filter(::hasPreferredAspectRatio)
+        val sizeConstrainedCandidates = aspectRatioCandidates.ifEmpty { deviceSafeCandidates }
+        if (sizeConstrainedCandidates.isEmpty()) {
+            logSink("Rejecting YouTube streams: no candidates fit target=${targetHeight}p min=${minimumHeight}p")
             return null
         }
 
-        val highQualityStreams =
-            playableStreams.filterNot { stream ->
-                val itag = stream.getItag()
-                val height = streamHeight(stream)
-                itag in REJECTED_LOW_QUALITY_ITAGS || (height in 1..480)
+        val preferredCandidates =
+            sizeConstrainedCandidates.filter { candidate ->
+                streamHeight(candidate) in MIN_PREFERRED_PROGRESSIVE_HEIGHT..targetHeight &&
+                    candidate.getItag() !in REJECTED_LOW_QUALITY_ITAGS
             }
-        val candidateStreams = highQualityStreams.ifEmpty { playableStreams }
-        val nonPortraitStreams =
-            candidateStreams.filter(::hasPreferredAspectRatio).ifEmpty { candidateStreams }
-        val sdrOrHdrStreams = preferSdrWhenUnsupported(nonPortraitStreams, hdrSupported)
-        val minimumHeight = minimumAllowedHeight(targetHeight)
-        val heightBoundedStreams =
-            sdrOrHdrStreams.filter { stream ->
-                val height = streamHeight(stream)
-                height <= targetHeight && (height <= 0 || height >= minimumHeight)
-            }
-        val selectionPool =
-            heightBoundedStreams.ifEmpty {
-                val upToTarget = sdrOrHdrStreams.filter { streamHeight(it) <= targetHeight }
-                if (upToTarget.isNotEmpty()) {
-                    upToTarget
-                } else {
-                    sdrOrHdrStreams
+        val rankedCandidates = preferredCandidates.ifEmpty { sizeConstrainedCandidates }
+        val strictPreferredMinHeight = strictMinimumPreferredHeight(targetHeight)
+        val strictCandidates =
+            rankedCandidates.filter { candidate -> streamHeight(candidate) >= strictPreferredMinHeight }
+
+        val supportPriority =
+            buildList {
+                add(DecoderSupport.SUPPORTED)
+                add(DecoderSupport.UNKNOWN)
+                if (allowUnsupportedFallback) {
+                    add(DecoderSupport.UNSUPPORTED)
                 }
             }
 
-        val supportedAndUnknown = listOf(DecoderSupport.SUPPORTED, DecoderSupport.UNKNOWN)
-        val candidatePriorities =
-            if (allowUnsupportedFallback) {
-                supportedAndUnknown + DecoderSupport.UNSUPPORTED
-            } else {
-                supportedAndUnknown
-            }
-
-        pickBestFromSupportTiers(
-            candidates = selectionPool,
-            targetHeight = targetHeight,
-            supportPriority = candidatePriorities,
-            supportResolver = supportResolver,
-            hdrSupported = hdrSupported,
-        )?.let { return it }
-
-        if (heightBoundedStreams.isNotEmpty() && sdrOrHdrStreams.size > heightBoundedStreams.size) {
-            pickBestFromSupportTiers(
-                candidates = sdrOrHdrStreams,
-                targetHeight = targetHeight,
-                supportPriority = supportedAndUnknown,
-                supportResolver = supportResolver,
-                hdrSupported = hdrSupported,
-            )?.let { return it }
+        pickBestFromSupportTiers(strictCandidates, targetHeight, supportPriority, supportResolver, hdrSupported)?.let { return it }
+        if (strictCandidates.size != rankedCandidates.size) {
+            pickBestFromSupportTiers(rankedCandidates, targetHeight, supportPriority, supportResolver, hdrSupported)?.let { return it }
         }
 
         return null
@@ -528,6 +626,7 @@ object YouTubeStreamSelectionCore {
                 hdrSupported = hdrSupported,
                 excludeAv1 = excludeAv1,
                 supportResolver = supportResolver,
+                logSink = logSink,
             ) ?: selectBestVideoStream(
                 streams = candidates,
                 targetHeight = targetHeight,
@@ -535,17 +634,13 @@ object YouTubeStreamSelectionCore {
                 hdrSupported = hdrSupported,
                 excludeAv1 = excludeAv1,
                 supportResolver = supportResolver,
+                logSink = logSink,
             ) ?: return null
 
-        val selectedHeight = streamHeight(selection)
-        if (allowAdaptiveManifests &&
-            preferAdaptiveManifests &&
-            !dashUrl.isNullOrBlank() &&
-            selectedHeight in 1 until targetHeight
-        ) {
+        if (shouldPreferDashManifest(dashUrl, selection, targetHeight, allowAdaptiveManifests, preferAdaptiveManifests)) {
             logSink("STREAM PICKED: DASH manifest preferred for ${targetHeight}p")
             return SelectionDecision(
-                videoUrl = dashUrl,
+                videoUrl = checkNotNull(dashUrl),
                 isDashManifest = true,
                 selectedCodec = "dash",
                 selectedResolution = "${targetHeight}p",
@@ -565,22 +660,26 @@ object YouTubeStreamSelectionCore {
         minimumFallbackHeight: Int,
         allowAdaptiveManifests: Boolean,
         hdrSupported: Boolean,
+        excludeAv1: Boolean,
+        supportResolver: (CodecFamily, VideoStream) -> DecoderSupport,
         logSink: (String) -> Unit,
     ): SelectionDecision? {
         val progressiveBudget =
             preferSdrWhenUnsupported(
-                playableProgressiveStreams.filter { streamHeight(it) in minimumFallbackHeight..targetHeight },
+                applyDeviceCodecRestrictions(playableProgressiveStreams, excludeAv1, logSink)
+                    .filter { streamHeight(it) in minimumFallbackHeight..targetHeight },
                 hdrSupported,
             )
         val anyBudget =
             preferSdrWhenUnsupported(
-                playableAnyStreams.filter { streamHeight(it) in minimumFallbackHeight..targetHeight },
+                applyDeviceCodecRestrictions(playableAnyStreams, excludeAv1, logSink)
+                    .filter { streamHeight(it) in minimumFallbackHeight..targetHeight },
                 hdrSupported,
             )
 
         progressiveBudget
             .filter(::meetsBitrateFloor)
-            .sortedWith(streamQualityComparator(hdrSupported = hdrSupported))
+            .sortedWith(streamQualityComparator(supportResolver = supportResolver, hdrSupported = hdrSupported))
             .firstOrNull()
             ?.let { stream ->
                 logSink("STREAM FALLBACK 1 (quality floor ${minimumFallbackHeight}p)")
@@ -589,7 +688,7 @@ object YouTubeStreamSelectionCore {
 
         anyBudget
             .filter(::meetsBitrateFloor)
-            .sortedWith(streamQualityComparator(hdrSupported = hdrSupported))
+            .sortedWith(streamQualityComparator(supportResolver = supportResolver, hdrSupported = hdrSupported))
             .firstOrNull()
             ?.let { stream ->
                 logSink("STREAM FALLBACK 2 (quality floor ${minimumFallbackHeight}p)")

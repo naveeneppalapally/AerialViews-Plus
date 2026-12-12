@@ -7,8 +7,10 @@ without hardcoding catalog counts, video IDs, or hours. Deduplicates by YouTube
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import fcntl
 import gzip
 import hashlib
 import json
@@ -16,7 +18,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
-from typing import Any
+from typing import Any, Iterator
 
 
 def utc_now() -> datetime:
@@ -65,6 +67,34 @@ class CatalogVideoRecord:
     segments: list[ReviewedSegmentRef]
 
 
+@contextmanager
+def monitor_state_lock(lock_path: Path) -> Iterator[None]:
+    """Cross-process advisory file lock protecting queue, incident, and alert state writes."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def load_json_with_corruption_recovery(path: Path) -> tuple[Any, bool]:
+    """Loads JSON cleanly or quarantines corrupt state files instead of crashing."""
+    if not path.exists():
+        return None, False
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), False
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+        stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
+        backup = path.with_name(f"{path.name}.corrupt.{stamp}")
+        try:
+            os.replace(path, backup)
+        except OSError:
+            pass
+        return None, True
+
+
 @dataclass(frozen=True)
 class RollingCoverageStats:
     catalog_generation: str
@@ -74,6 +104,9 @@ class RollingCoverageStats:
     never_checked: int
     healthy_videos: int
     failing_videos: int
+    unknown_videos: int
+    incident_affected_videos: int
+    removal_eligible_videos: int
     configured_batch_size: int
     estimated_full_cycle_days: int
     estimated_backlog_days: int
@@ -190,6 +223,7 @@ class RollingCatalogQueue:
 
     def __init__(self, state_path: Path):
         self.state_path = state_path
+        self.recovered_from_corruption = False
         self.state: dict[str, Any] = {
             "version": self.STATE_VERSION,
             "catalog_generation": "",
@@ -198,24 +232,36 @@ class RollingCatalogQueue:
             "removed_from_catalog": [],
         }
         if state_path.exists():
-            loaded = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("videos"), dict):
+            loaded, corrupted = load_json_with_corruption_recovery(state_path)
+            if corrupted:
+                self.recovered_from_corruption = True
+            elif isinstance(loaded, dict) and isinstance(loaded.get("videos"), dict):
                 self.state = loaded
+            else:
+                # Unexpected JSON type (e.g. list or malformed keys) — treat as corrupt & reset safely.
+                stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
+                backup = state_path.with_name(f"{state_path.name}.corrupt.{stamp}")
+                try:
+                    os.replace(state_path, backup)
+                except OSError:
+                    pass
+                self.recovered_from_corruption = True
 
     def save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=".queue_", suffix=".tmp", dir=str(self.state_path.parent))
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(self.state, fh, indent=2, sort_keys=True)
-                fh.write("\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_path, self.state_path)
-        finally:
-            if tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
+        with monitor_state_lock(self.state_path.with_name(f".{self.state_path.name}.lock")):
+            fd, tmp_name = tempfile.mkstemp(prefix=".queue_", suffix=".tmp", dir=str(self.state_path.parent))
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(self.state, fh, indent=2, sort_keys=True)
+                    fh.write("\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_path, self.state_path)
+            finally:
+                if tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
 
     def reconcile(
         self,
@@ -242,6 +288,7 @@ class RollingCatalogQueue:
                 "next_eligible_check_utc": None,
                 "last_status": "NEVER_CHECKED",
                 "last_failure_category": None,
+                "last_incident_affected": False,
                 "consecutive_failures": 0,
                 "consecutive_removal_eligible": 0,
                 "channel": rec.channel,
@@ -256,6 +303,7 @@ class RollingCatalogQueue:
             entry["channel"] = rec.channel
             entry["themes"] = rec.themes
             entry["segment_ids"] = [s.segment_id for s in rec.segments]
+            entry.setdefault("last_incident_affected", False)
 
         for vid in removed_ids:
             tracked.pop(vid, None)
@@ -276,7 +324,7 @@ class RollingCatalogQueue:
         now: datetime | None = None,
         min_recheck_hours: int = 24,
     ) -> list[str]:
-        """Selects unique video IDs prioritizing new additions, due failures, and oldest healthy entries."""
+        """Selects unique video IDs prioritizing new additions and due failing entries without starvation."""
         if batch_size <= 0:
             return []
         current_time = now or utc_now()
@@ -295,8 +343,9 @@ class RollingCatalogQueue:
                 continue
 
             consec = int(entry.get("consecutive_failures") or 0)
+            last_status = str(entry.get("last_status") or "NEVER_CHECKED").upper()
             next_eligible = parse_iso(entry.get("next_eligible_check_utc"))
-            if consec > 0:
+            if consec > 0 or last_status in {"FAILED", "UNKNOWN"}:
                 if next_eligible is None or next_eligible <= current_time:
                     due_failing.append((format_iso(last_checked), vid))
                 continue
@@ -308,12 +357,28 @@ class RollingCatalogQueue:
         due_failing.sort()
         oldest_checked.sort()
 
+        # Reserve up to 25% of batch slots for due failing/recheck entries so new catalog additions
+        # cannot starve confirmation checks during initial onboarding.
+        reserved_failing = min(len(due_failing), max(1, batch_size // 4)) if due_failing else 0
+        primary_new_cap = max(0, batch_size - reserved_failing)
+
         selected: list[str] = []
-        for bucket in (never_checked, due_failing, oldest_checked):
+        seen: set[str] = set()
+
+        def _append_from(bucket: list[tuple[str, str]], limit: int) -> None:
             for _, vid in bucket:
-                if len(selected) >= batch_size:
-                    return selected
+                if len(selected) >= limit:
+                    break
+                if vid in seen:
+                    continue
+                seen.add(vid)
                 selected.append(vid)
+
+        _append_from(never_checked, primary_new_cap)
+        _append_from(due_failing, len(selected) + reserved_failing)
+        _append_from(never_checked, batch_size)
+        _append_from(due_failing, batch_size)
+        _append_from(oldest_checked, batch_size)
         return selected
 
     def record_check_outcomes(
@@ -322,16 +387,22 @@ class RollingCatalogQueue:
         now: datetime | None = None,
         pause_failure_streaks: bool = False,
     ) -> None:
-        """Records sanitized results into persistent rolling state."""
+        """Records deduplicated, sanitized outcomes separately from removal eligibility."""
         current_time = now or utc_now()
         ts = format_iso(current_time)
         tracked: dict[str, dict[str, Any]] = self.state.get("videos", {})
+        seen_in_run: set[str] = set()
 
         for item in outcomes:
+            if not isinstance(item, dict):
+                continue
             vid = str(item.get("videoId") or "").strip()
+            if not vid or vid in seen_in_run:
+                continue
             entry = tracked.get(vid)
             if entry is None:
                 continue
+            seen_in_run.add(vid)
 
             status = str(item.get("status") or "FAILED").upper()
             category = item.get("failureCategory")
@@ -341,15 +412,37 @@ class RollingCatalogQueue:
                 entry["last_status"] = "OK"
                 entry["last_success_utc"] = ts
                 entry["last_failure_category"] = None
+                entry["last_incident_affected"] = False
                 entry["consecutive_failures"] = 0
                 entry["consecutive_removal_eligible"] = 0
                 entry["next_eligible_check_utc"] = format_iso(current_time + timedelta(days=7))
                 continue
 
-            # During a widespread outage we do NOT advance deletion/removal counters or
-            # punish individual catalog entries.
+            if status == "UNKNOWN" or category in {"MONITOR_INFRASTRUCTURE_FAILURE", "INVALID_VIDEO_INPUT"}:
+                entry["last_status"] = "UNKNOWN"
+                entry["last_failure_category"] = category or "MONITOR_INFRASTRUCTURE_FAILURE"
+                entry["last_incident_affected"] = False
+                # Never punish or clear removal streaks on harness/monitor infra problems,
+                # and never report inconclusive outcomes as healthy.
+                entry["next_eligible_check_utc"] = format_iso(current_time + timedelta(hours=6))
+                history = list(entry.get("failure_history") or [])
+                history.append(
+                    {
+                        "timestamp_utc": ts,
+                        "status": "UNKNOWN",
+                        "category": entry["last_failure_category"],
+                        "http_status": item.get("mediaHttpStatus"),
+                        "widespread_paused": True,
+                    }
+                )
+                entry["failure_history"] = history[-self.MAX_HISTORY_PER_VIDEO :]
+                continue
+
+            # Genuine extraction/playback failure: always update actual availability status
+            # (`last_status = "FAILED"`) even while removal streaks are paused during an outage.
             entry["last_status"] = "FAILED"
             entry["last_failure_category"] = category
+            entry["last_incident_affected"] = bool(pause_failure_streaks)
             if not pause_failure_streaks:
                 consec = int(entry.get("consecutive_failures") or 0) + 1
                 entry["consecutive_failures"] = consec
@@ -366,9 +459,10 @@ class RollingCatalogQueue:
             history.append(
                 {
                     "timestamp_utc": ts,
+                    "status": "FAILED",
                     "category": category,
                     "http_status": item.get("mediaHttpStatus"),
-                    "widespread_paused": pause_failure_streaks,
+                    "widespread_paused": bool(pause_failure_streaks),
                 }
             )
             entry["failure_history"] = history[-self.MAX_HISTORY_PER_VIDEO :]
@@ -381,10 +475,32 @@ class RollingCatalogQueue:
         tracked: dict[str, dict[str, Any]] = self.state.get("videos", {})
         total_videos = len(catalog_videos)
         total_segments = sum(len(v.segments) for v in catalog_videos.values())
-        checked = sum(1 for v in tracked.values() if v.get("last_checked_utc"))
-        never_checked = max(0, total_videos - checked)
-        failing = sum(1 for v in tracked.values() if int(v.get("consecutive_failures") or 0) > 0)
-        healthy = max(0, checked - failing)
+
+        healthy = 0
+        failing = 0
+        unknown = 0
+        never_checked = 0
+        incident_affected = 0
+        removal_eligible = 0
+
+        for vid in catalog_videos:
+            entry = tracked.get(vid)
+            if not entry or not entry.get("last_checked_utc"):
+                never_checked += 1
+                continue
+            status = str(entry.get("last_status") or "UNKNOWN").upper()
+            if status == "OK":
+                healthy += 1
+            elif status == "FAILED":
+                failing += 1
+                if entry.get("last_incident_affected"):
+                    incident_affected += 1
+                if int(entry.get("consecutive_removal_eligible") or 0) > 0:
+                    removal_eligible += 1
+            else:
+                unknown += 1
+
+        checked = healthy + failing + unknown
         safe_batch = max(1, batch_size)
         cycle_days = math.ceil(total_videos / safe_batch) if total_videos > 0 else 0
         backlog_days = math.ceil(never_checked / safe_batch) if never_checked > 0 else 0
@@ -397,6 +513,9 @@ class RollingCatalogQueue:
             never_checked=never_checked,
             healthy_videos=healthy,
             failing_videos=failing,
+            unknown_videos=unknown,
+            incident_affected_videos=incident_affected,
+            removal_eligible_videos=removal_eligible,
             configured_batch_size=batch_size,
             estimated_full_cycle_days=cycle_days,
             estimated_backlog_days=backlog_days,

@@ -7,9 +7,13 @@ data class HarnessVideoRequest(
     val videoId: String,
     val quality: String = "1080p",
     val screenHeight: Int = 1080,
+    val supportsUhdDecoding: Boolean = false,
     val hdrSupported: Boolean = false,
     val preferVideoOnly: Boolean = true,
     val allowAdaptiveManifests: Boolean = true,
+    val preferAdaptiveManifests: Boolean = false,
+    val preferManifests: Boolean = false,
+    val excludeAv1: Boolean = false,
     val probeBytes: Int = 65_536,
 )
 

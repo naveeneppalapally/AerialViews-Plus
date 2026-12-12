@@ -42,9 +42,15 @@ enum class YouTubeFailureCategory {
     YOUTUBE_API_CHANGE,
     UNSUPPORTED_CODEC,
     MISSING_SUITABLE_FORMAT,
+    INVALID_VIDEO_INPUT,
     MEDIA_DOWNLOAD_FAILURE,
     MONITOR_INFRASTRUCTURE_FAILURE,
 }
+
+class InvalidMonitorInputException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalArgumentException(message, cause)
 
 object YouTubeFailureClassifier {
     private val SENSITIVE_QUERY_PARAM_REGEX =
@@ -99,6 +105,10 @@ object YouTubeFailureClassifier {
 
         for (error in chain) {
             when (error) {
+                is InvalidMonitorInputException -> {
+                    return YouTubeFailureCategory.INVALID_VIDEO_INPUT
+                }
+
                 is SignInConfirmNotBotException -> {
                     return YouTubeFailureCategory.BOT_CHALLENGE
                 }
@@ -207,26 +217,66 @@ object YouTubeFailureClassifier {
     }
 
     private fun classifyContentNotAvailableMessage(message: String): YouTubeFailureCategory =
-        when {
-            message.contains("private") -> YouTubeFailureCategory.VIDEO_PRIVATE
+        classifyRestrictedOrUnavailableMessage(message)
+            ?: when {
+                hasExplicitPrivateEvidence(message) -> YouTubeFailureCategory.VIDEO_PRIVATE
+                hasExplicitDeletionEvidence(message) -> YouTubeFailureCategory.VIDEO_DELETED
+                else -> YouTubeFailureCategory.TEMPORARY_UNAVAILABLE
+            }
 
-            message.contains("has been removed") ||
-                message.contains("video is no longer available") ||
-                message.contains("account associated with this video has been terminated") ||
-                message.contains("video does not exist") ||
-                message.contains("copyright") ||
-                message.contains("deleted") -> YouTubeFailureCategory.VIDEO_DELETED
+    private fun classifyRestrictedOrUnavailableMessage(message: String): YouTubeFailureCategory? =
+        when {
+            // Check explicit regional, copyright, age, auth, and members/temporary gates FIRST
+            // so ambiguous messages like "no longer available in your region" or copyright notices
+            // are never misclassified as permanent deletion.
+            message.contains("in your region") ||
+                message.contains("not available in your region") ||
+                message.contains("no longer available in your region") ||
+                message.contains("in your country") ||
+                message.contains("not available in your country") ||
+                message.contains("blocked it in your country") ||
+                message.contains("geographic") ||
+                message.contains("geo-blocked") -> YouTubeFailureCategory.REGIONAL_RESTRICTION
+
+            message.contains("copyright") -> YouTubeFailureCategory.TEMPORARY_UNAVAILABLE
+
+            message.contains("age-restricted") ||
+                message.contains("confirm your age") ||
+                message.contains("sign in to confirm your age") ||
+                message.contains("inappropriate for some users") -> YouTubeFailureCategory.AGE_RESTRICTION
 
             message.contains("members-only") ||
+                message.contains("members only") ||
                 message.contains("join this channel") ||
+                message.contains("sign in to watch") ||
+                message.contains("sign in required") ||
+                message.contains("login required") ||
+                message.contains("authentication required") ||
                 message.contains("premiere") ||
-                message.contains("live event will begin") -> YouTubeFailureCategory.TEMPORARY_UNAVAILABLE
+                message.contains("live event will begin") ||
+                message.contains("live stream recording is not available") ||
+                message.contains("being processed") -> YouTubeFailureCategory.TEMPORARY_UNAVAILABLE
 
-            else -> YouTubeFailureCategory.TEMPORARY_UNAVAILABLE
+            else -> null
         }
 
-    private fun classifyFromMessage(message: String): YouTubeFailureCategory? =
-        when {
+    private fun hasExplicitPrivateEvidence(message: String): Boolean =
+        message.contains("this video is private") ||
+            message.contains("video is private") ||
+            message.contains("private video")
+
+    private fun hasExplicitDeletionEvidence(message: String): Boolean =
+        message.contains("video has been removed by the uploader") ||
+            message.contains("has been removed for violating") ||
+            message.contains("removed by the uploader") ||
+            message.contains("account associated with this video has been terminated") ||
+            message.contains("video has been deleted") ||
+            message.contains("this video does not exist")
+
+    private fun classifyFromMessage(message: String): YouTubeFailureCategory? {
+        classifyRestrictedOrUnavailableMessage(message)?.let { return it }
+
+        return when {
             message.contains("confirm you're not a bot") ||
                 message.contains("confirm not a bot") ||
                 message.contains("sign in to confirm") -> {
@@ -245,22 +295,12 @@ object YouTubeFailureClassifier {
                 YouTubeFailureCategory.HTTP_403
             }
 
-            message.contains("private video") || message.contains("this video is private") -> {
+            hasExplicitPrivateEvidence(message) -> {
                 YouTubeFailureCategory.VIDEO_PRIVATE
             }
 
-            message.contains("has been removed") ||
-                message.contains("video is no longer available") ||
-                message.contains("video has been deleted") -> {
+            hasExplicitDeletionEvidence(message) -> {
                 YouTubeFailureCategory.VIDEO_DELETED
-            }
-
-            message.contains("in your country") || message.contains("geographic") -> {
-                YouTubeFailureCategory.REGIONAL_RESTRICTION
-            }
-
-            message.contains("age-restricted") || message.contains("confirm your age") -> {
-                YouTubeFailureCategory.AGE_RESTRICTION
             }
 
             message.contains("rejected non-16:9") || message.contains("unsupported codec") -> {
@@ -285,6 +325,7 @@ object YouTubeFailureClassifier {
                 null
             }
         }
+    }
 
     private fun looksLikeApiChange(message: String): Boolean =
         message.contains("innertube") ||

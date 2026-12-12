@@ -17,7 +17,15 @@ object YouTubeRequestConfig {
     const val READ_TIMEOUT_SECONDS = 15L
     const val WRITE_TIMEOUT_SECONDS = 10L
 
-    private val QUERY_VIDEO_ID_REGEX = Regex("[?&]v=([^&#]+)")
+    private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+    private val QUERY_VIDEO_ID_REGEX = Regex("(?:^|[?&])v=([^&#]+)")
+    private val ALLOWED_HOSTS =
+        setOf(
+            "youtube.com",
+            "youtu.be",
+            "youtube-nocookie.com",
+        )
+    private val SUPPORTED_EMBED_SEGMENTS = setOf("embed", "shorts", "live", "v")
     private val NON_VIDEO_ID_PATH_SEGMENTS =
         setOf(
             "watch",
@@ -28,6 +36,7 @@ object YouTubeRequestConfig {
             "hashtag",
             "shorts",
             "live",
+            "embed",
         )
 
     fun playbackRequestHeaders(): Map<String, String> =
@@ -37,23 +46,83 @@ object YouTubeRequestConfig {
             "Origin" to ORIGIN,
         )
 
-    fun extractVideoId(videoPageUrl: String): String? {
-        QUERY_VIDEO_ID_REGEX
-            .find(videoPageUrl)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
+    fun isValidVideoId(candidate: String): Boolean = YOUTUBE_VIDEO_ID_REGEX.matches(candidate)
 
-        val trimmedPath =
-            videoPageUrl
-                .substringAfter("://", videoPageUrl)
-                .substringAfter('/', "")
-                .substringBefore('?')
-                .substringBefore('#')
-                .substringAfterLast('/')
+    fun extractVideoId(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isBlank() || trimmed.any(Char::isWhitespace)) {
+            return null
+        }
 
-        // A bare endpoint path (".../watch" with no ?v=) is not a video ID.
-        return trimmedPath.takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in NON_VIDEO_ID_PATH_SEGMENTS }
+        if ('/' !in trimmed && ':' !in trimmed && '?' !in trimmed && '#' !in trimmed) {
+            return trimmed.takeIf(::isValidVideoId)
+        }
+
+        val hasScheme = trimmed.contains("://")
+        var host = ""
+        var pathAndQuery = trimmed
+        if (hasScheme) {
+            val scheme = trimmed.substringBefore("://").lowercase(Locale.US)
+            if (scheme != "http" && scheme != "https") {
+                return null
+            }
+            val afterScheme = trimmed.substringAfter("://")
+            val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            host = authority.substringAfterLast('@').substringBefore(':').lowercase(Locale.US)
+            if (!isAllowedYouTubeHost(host)) {
+                return null
+            }
+            pathAndQuery =
+                if ('/' in afterScheme) {
+                    "/" + afterScheme.substringAfter('/')
+                } else {
+                    ""
+                }
+        } else if (!trimmed.startsWith("/") && !trimmed.startsWith("?")) {
+            val firstSegment =
+                trimmed
+                    .substringBefore('/')
+                    .substringBefore('?')
+                    .substringBefore('#')
+                    .lowercase(Locale.US)
+            if (isAllowedYouTubeHost(firstSegment)) {
+                host = firstSegment
+                pathAndQuery = if ('/' in trimmed) "/" + trimmed.substringAfter('/') else ""
+            } else {
+                return null
+            }
+        }
+
+        val queryPart = pathAndQuery.substringAfter('?', "").substringBefore('#')
+        if (queryPart.isNotEmpty()) {
+            val queryMatch = QUERY_VIDEO_ID_REGEX.find(queryPart)?.groupValues?.getOrNull(1)
+            if (queryMatch != null) {
+                return queryMatch.takeIf(::isValidVideoId)
+            }
+        }
+
+        val cleanPath = pathAndQuery.substringBefore('?').substringBefore('#')
+        val segments = cleanPath.split('/').filter { it.isNotBlank() }
+        if (segments.isEmpty()) {
+            return null
+        }
+
+        val candidate =
+            if (host == "youtu.be" || host.endsWith(".youtu.be")) {
+                segments.singleOrNull()
+            } else if (segments.first().lowercase(Locale.US) in SUPPORTED_EMBED_SEGMENTS) {
+                segments.getOrNull(1)
+            } else {
+                null
+            }
+
+        return candidate?.takeIf {
+            it.lowercase(Locale.US) !in NON_VIDEO_ID_PATH_SEGMENTS && isValidVideoId(it)
+        }
+    }
+
+    private fun isAllowedYouTubeHost(host: String): Boolean {
+        if (host.isBlank()) return false
+        return ALLOWED_HOSTS.any { allowed -> host == allowed || host.endsWith(".$allowed") }
     }
 }

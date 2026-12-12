@@ -25,6 +25,7 @@ fun main(args: Array<String>) {
     var retryAttempts = 2
     var delayMs = 1_500L
     var outputPath: String? = null
+    var offlineSimulate = false
 
     var index = 0
     while (index < args.size) {
@@ -61,10 +62,14 @@ fun main(args: Array<String>) {
                 outputPath = args.getOrNull(++index)
             }
 
+            "--offline-simulate" -> {
+                offlineSimulate = true
+            }
+
             "--help", "-h" -> {
                 println(
                     """
-                    Usage: yt-health-harness [--batch-file <json> | --video-id <id>] [--quality <2160p|1080p|best>] [--hdr] [--probe-bytes <n>] [--retry-attempts <n>] [--delay-ms <n>] [--output <file>]
+                    Usage: yt-health-harness [--batch-file <json> | --video-id <id>] [--quality <2160p|1080p|best>] [--hdr] [--probe-bytes <n>] [--retry-attempts <n>] [--delay-ms <n>] [--offline-simulate] [--output <file>]
                     """.trimIndent(),
                 )
                 return
@@ -102,7 +107,12 @@ fun main(args: Array<String>) {
             }
         }
 
-    val runner = HealthHarnessRunner()
+    val runner =
+        if (offlineSimulate) {
+            HealthHarnessRunner.offlineSimulatedRunner()
+        } else {
+            HealthHarnessRunner()
+        }
     val output = runner.runBatch(input)
     val serialized = prettyJson.encodeToString(output)
     if (!outputPath.isNullOrBlank()) {
