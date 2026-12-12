@@ -5,7 +5,10 @@ import android.content.SharedPreferences
 import android.os.Debug
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
 import androidx.lifecycle.Lifecycle
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,17 +23,20 @@ import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
 import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import timber.log.Timber
 import java.io.File
+import java.lang.ref.WeakReference
 
 @RunWith(AndroidJUnit4::class)
 class LifecycleAndMemoryStabilityTest {
@@ -109,43 +115,95 @@ class LifecycleAndMemoryStabilityTest {
         localServer = null
     }
 
+    private data class CycleWeakRefs(
+        val controllerRef: WeakReference<Any>,
+        val videoPlayerRef: WeakReference<Any>,
+        val exoPlayerRef: WeakReference<Any>,
+    )
+
+    private fun runLaunchStopCycle(cycle: Int): CycleWeakRefs {
+        var controller: Any? = null
+        var videoPlayer: PlayerView? = null
+        var exoPlayer: ExoPlayer? = null
+        ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+            val c = ScreenControllerProbe.controller(scenario)
+            controller = c
+            videoPlayer = ScreenControllerProbe.getField(c, "videoPlayer")
+            exoPlayer = ScreenControllerProbe.getField(videoPlayer!!, "exoPlayer")
+
+            val snapshot =
+                ScreenControllerProbe.waitFor(
+                    scenario = scenario,
+                    timeoutMs = 25_000L,
+                    description = "cycle $cycle rendered playback",
+                ) { it.canSkip && it.isRenderingVideo && it.videoId.isNotBlank() }
+            assertTrue("Expected non-zero frame on launch cycle $cycle", snapshot.renderedFrames > 0)
+        }
+
+        val stoppedController = checkNotNull(controller)
+        val releasedVideoPlayer = checkNotNull(videoPlayer)
+        val releasedExoPlayer = checkNotNull(exoPlayer)
+
+        val stopped = ScreenControllerProbe.getField<Boolean>(stoppedController, "isStopped")
+        val controllerScope = ScreenControllerProbe.getField<CoroutineScope>(stoppedController, "mainScope")
+        val metadataJobs = ScreenControllerProbe.getField<Map<*, *>>(stoppedController, "metadataJobs")
+        val destroyed = ScreenControllerProbe.getField<Boolean>(releasedVideoPlayer, "isDestroyed")
+        val listener = ScreenControllerProbe.getField<Any?>(releasedVideoPlayer, "listener")
+        val mainScopeJob = ScreenControllerProbe.getField<Job>(releasedVideoPlayer, "mainScopeJob")
+        val resolveJob = ScreenControllerProbe.getField<Job?>(releasedVideoPlayer, "resolveVideoJob")
+
+        assertTrue("Controller not stopped after cycle $cycle", stopped)
+        assertTrue(
+            "ScreenController mainScope not cancelled after cycle $cycle",
+            controllerScope.coroutineContext[Job]?.isCancelled == true,
+        )
+        assertTrue("ScreenController metadataJobs not cleared after cycle $cycle", metadataJobs.isEmpty())
+        assertTrue("VideoPlayerView not destroyed after cycle $cycle", destroyed)
+        assertNull("VideoPlayerView kept active ExoPlayer reference after cycle $cycle", releasedVideoPlayer.player)
+        assertNull("VideoPlayerView listener not cleared after cycle $cycle", listener)
+        assertNull("VideoPlayerView remained attached to parent ViewGroup after cycle $cycle", (releasedVideoPlayer as View).parent)
+        assertTrue("VideoPlayerView mainScopeJob not cancelled after cycle $cycle", mainScopeJob.isCancelled)
+        assertTrue("resolveVideoJob still active after cycle $cycle", resolveJob == null || !resolveJob.isActive)
+
+        return CycleWeakRefs(
+            controllerRef = WeakReference(stoppedController),
+            videoPlayerRef = WeakReference(releasedVideoPlayer),
+            exoPlayerRef = WeakReference(releasedExoPlayer),
+        )
+    }
+
     @Test
     fun repeatedScreensaverLaunchStopCyclesReleasePlayersAndCoroutines() {
-        val leakedControllers = mutableListOf<Any>()
-        val leakedPlayers = mutableListOf<Any>()
+        Runtime.getRuntime().gc()
+        SystemClock.sleep(150L)
+        val baselineHeapKb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024L
+        val baselineNativeKb = Debug.getNativeHeapAllocatedSize() / 1024L
 
-        repeat(5) { cycle ->
-            lateinit var controller: Any
-            lateinit var videoPlayer: Any
-            ActivityScenario.launch(TestActivity::class.java).use { scenario ->
-                val c = ScreenControllerProbe.controller(scenario)
-                controller = c
-                videoPlayer = ScreenControllerProbe.getField(c, "videoPlayer")
+        val weakCycles = (0 until 5).map { cycle -> runLaunchStopCycle(cycle) }
 
-                val snapshot =
-                    ScreenControllerProbe.waitFor(
-                        scenario = scenario,
-                        timeoutMs = 25_000L,
-                        description = "cycle $cycle rendered playback",
-                    ) { it.canSkip && it.isRenderingVideo && it.videoId.isNotBlank() }
-                assertTrue("Expected non-zero frame on launch cycle $cycle", snapshot.renderedFrames > 0)
-            }
+        Runtime.getRuntime().gc()
+        SystemClock.sleep(200L)
+        val afterHeapKb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024L
+        val afterNativeKb = Debug.getNativeHeapAllocatedSize() / 1024L
+        val heapDeltaKb = afterHeapKb - baselineHeapKb
+        val nativeDeltaKb = afterNativeKb - baselineNativeKb
 
-            val stopped = ScreenControllerProbe.getField<Boolean>(controller, "isStopped")
-            val destroyed = ScreenControllerProbe.getField<Boolean>(videoPlayer, "isDestroyed")
-            val mainScopeJob = ScreenControllerProbe.getField<Job>(videoPlayer, "mainScopeJob")
-            val resolveJob = ScreenControllerProbe.getField<Job?>(videoPlayer, "resolveVideoJob")
+        val reclaimedControllers = weakCycles.count { it.controllerRef.get() == null }
+        val reclaimedPlayers = weakCycles.count { it.videoPlayerRef.get() == null }
+        val reclaimedExoPlayers = weakCycles.count { it.exoPlayerRef.get() == null }
+        Timber.i(
+            "5-cycle teardown: heapDelta=${heapDeltaKb}KB nativeDelta=${nativeDeltaKb}KB " +
+                "reclaimed(ctrl=$reclaimedControllers/5 view=$reclaimedPlayers/5 exo=$reclaimedExoPlayers/5)",
+        )
 
-            assertTrue("Controller not stopped after cycle $cycle", stopped)
-            assertTrue("VideoPlayerView not destroyed after cycle $cycle", destroyed)
-            assertTrue("VideoPlayerView mainScopeJob not cancelled after cycle $cycle", mainScopeJob.isCancelled)
-            assertTrue("resolveVideoJob still active after cycle $cycle", resolveJob == null || !resolveJob.isActive)
-
-            leakedControllers.add(controller)
-            leakedPlayers.add(videoPlayer)
-        }
-        assertEquals(5, leakedControllers.size)
-        assertEquals(5, leakedPlayers.size)
+        assertTrue(
+            "Runaway Java heap growth across 5 launch/stop cycles: ${heapDeltaKb}KB",
+            heapDeltaKb < 64 * 1024L,
+        )
+        assertTrue(
+            "Runaway native heap growth across 5 launch/stop cycles: ${nativeDeltaKb}KB",
+            nativeDeltaKb < 64 * 1024L,
+        )
     }
 
     @Test
