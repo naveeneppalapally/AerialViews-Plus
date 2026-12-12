@@ -285,7 +285,7 @@ class LocalRangeMediaServer {
                         rangeHeader = rangeHeader,
                         file = behavior.file,
                         contentType = behavior.contentType,
-                        maxBytes = 16_384L,
+                        maxBytes = 49_152L,
                         perChunkDelayMs = behavior.initialChunkDelayMs,
                     )
                 }

@@ -104,6 +104,7 @@ class PlaybackExecutionTest {
             val first = repo.playlist().single()
             val armed = repo.reserve(first)
             repo.arm(armed)
+            repo.rendered(armed, first, 0)
             val next = repo.playlist().single()
             val unarmed = repo.reserve(next)
             dao.recover("NEW_PROCESS")

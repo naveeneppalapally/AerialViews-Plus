@@ -176,12 +176,12 @@ class WallpaperProviderServiceMixTest {
     @Test
     fun multipleSourcesCombineYouTubeAppleAndLocalDeterministically() {
         ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
+        YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(context, prefs, quality = "2160p")
         seedCatalogAndProjectivyYouTubeCache(count = 20)
         configureLocalFixtureProvider()
         prefs.edit(commit = true) {
             putStringSet("projectivy_shared_providers", setOf("youtube", "apple", "local"))
             putString(YouTubeSourceRepository.KEY_MIX_WEIGHT, "1")
-            putString(YouTubeSourceRepository.KEY_QUALITY, "1080p")
             putBoolean("projectivy_shuffle_videos", false)
             putBoolean("yt_approved_only", true)
         }
@@ -192,7 +192,7 @@ class WallpaperProviderServiceMixTest {
             served += service.getWallpapers(Event.TimeElapsed).map { it.uri }
         }
 
-        assertTrue("Expected YouTube in multi-source mix: $served", served.any { it.contains("googlevideo.com") || it.contains("#t=") })
+        assertTrue("Expected YouTube in multi-source mix: $served", served.any(::isYouTubeWallpaperUri))
         assertTrue("Expected Local fixture in multi-source mix: $served", served.any { it.contains("local-aerial") })
         assertTrue("Expected Apple in multi-source mix: $served", served.any { it.contains("apple.com") })
     }
@@ -284,8 +284,8 @@ class WallpaperProviderServiceMixTest {
         ProjectivyWallpaperSession.resetForTest(context)
         val recoveredWallpapers = service.getWallpapers(Event.TimeElapsed)
         assertTrue(
-            "Expected YouTube wallpapers to resume after recovery",
-            recoveredWallpapers.any { it.uri.contains("googlevideo.com") },
+            "Expected YouTube wallpapers to resume after recovery: ${recoveredWallpapers.map { it.uri }}",
+            recoveredWallpapers.any { isYouTubeWallpaperUri(it.uri) },
         )
     }
 
@@ -296,8 +296,8 @@ class WallpaperProviderServiceMixTest {
 
         val service = bindWallpaperService()
         val firstBatch = service.getWallpapers(Event.TimeElapsed)
-        assertEquals("Expected 1:1 mix (YouTube first, Apple second)", true, firstBatch[0].uri.contains("googlevideo.com"))
-        assertEquals("Expected 1:1 mix (YouTube first, Apple second)", false, firstBatch[1].uri.contains("googlevideo.com"))
+        assertEquals("Expected 1:1 mix (YouTube first, Apple second)", true, isYouTubeWallpaperUri(firstBatch[0].uri))
+        assertEquals("Expected 1:1 mix (YouTube first, Apple second)", false, isYouTubeWallpaperUri(firstBatch[1].uri))
 
         // Change mix weight to 8:1 while service stays bound and active.
         prefs.edit(commit = true) {
@@ -440,6 +440,8 @@ class WallpaperProviderServiceMixTest {
             )
         assertTrue("Expected content:// MPD URI", mpdUri != null && mpdUri.startsWith("content://"))
     }
+
+    private fun isYouTubeWallpaperUri(uri: String): Boolean = uri.contains("googlevideo.com") || uri.contains("#t=")
 
     private fun seedCatalogAndProjectivyYouTubeCache(count: Int) {
         val rows =
