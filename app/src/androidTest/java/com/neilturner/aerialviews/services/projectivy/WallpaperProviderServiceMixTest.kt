@@ -26,13 +26,16 @@ import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
 import com.neilturner.aerialviews.providers.curated.CuratedDatabase
 import com.neilturner.aerialviews.providers.curated.CuratedRepository
 import com.neilturner.aerialviews.providers.curated.StreamingCatalogFixtures
+import com.neilturner.aerialviews.providers.youtube.NewPipeHelper
+import com.neilturner.aerialviews.providers.youtube.NewPipeStreamExtractor
 import com.neilturner.aerialviews.providers.youtube.StreamExtractor
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashMediaSpec
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashTrackSpec
-import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
+import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
+import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import kotlinx.coroutines.runBlocking
@@ -44,13 +47,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
+import org.schabi.newpipe.extractor.stream.AudioStream
 import tv.projectivy.plugin.wallpaperprovider.api.Event
 import tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService
+import tv.projectivy.plugin.wallpaperprovider.api.Wallpaper
 import java.io.File
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
@@ -90,9 +100,24 @@ class WallpaperProviderServiceMixTest {
             assetName = "fixture-720p-h264.mp4",
             targetName = "local-aerial-2.mp4",
         )
+        val video1080p =
+            LocalRangeMediaServer.copyTestAsset(
+                testContext = instrumentation.context,
+                targetDir = localFixtureDir.parentFile!!,
+                assetName = "fixture-dash-video.mp4",
+            )
+        val aacAudio =
+            LocalRangeMediaServer.copyTestAsset(
+                testContext = instrumentation.context,
+                targetDir = localFixtureDir.parentFile!!,
+                assetName = "fixture-dash-audio.m4a",
+            )
         server =
             LocalRangeMediaServer().apply {
                 registerFile("/yt-stream.mp4", localClip)
+                registerFile("/yt-video-1080p.mp4", video1080p)
+                registerFile("/yt-audio-aac.m4a", aacAudio, contentType = "audio/mp4")
+                registerFile("/yt-audio-opus.webm", aacAudio, contentType = "audio/webm")
                 start()
             }
     }
@@ -130,8 +155,8 @@ class WallpaperProviderServiceMixTest {
                 collectedUris += batch.map { it.uri }
             }
 
-            // First batch is 8 items; across 3 serves we get up to 24 items covering full cycle(s).
-            val isYouTubeFlags = collectedUris.map { it.contains("googlevideo.com") || it.contains("#t=") }
+            // Verify complete repeating 1:1, 4:1, and 8:1 source-mix cycles across batches.
+            val isYouTubeFlags = collectedUris.map(::isYouTubeWallpaperUri)
             assertTrue(
                 "Expected YouTube items in mixed mode (mixWeight=$mixWeight), got $collectedUris",
                 isYouTubeFlags.any { it },
@@ -141,11 +166,12 @@ class WallpaperProviderServiceMixTest {
                 isYouTubeFlags.any { !it },
             )
 
-            val firstNonYtIndex = isYouTubeFlags.indexOfFirst { !it }
-            assertEquals(
-                "Expected exact leading YouTube count ($expectedYtPerCycle) before first Apple item for mixWeight=$mixWeight: $collectedUris",
-                expectedYtPerCycle,
-                firstNonYtIndex,
+            assertCompleteMixCycles(
+                isYouTubeFlags = isYouTubeFlags,
+                expectedYtPerCycle = expectedYtPerCycle,
+                minCompleteCycles = 2,
+                contextLabel = "enforcesOneToOneFourToOneAndEightToOneMixingRatiosAcrossBatches(mixWeight=$mixWeight)",
+                uris = collectedUris,
             )
         }
     }
@@ -232,61 +258,196 @@ class WallpaperProviderServiceMixTest {
     @Test
     fun temporaryYouTubeExtractionFailureFallsBackToNonYouTubeAndRecovers() {
         val srv = requireNotNull(server)
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
         val rows =
-            (1..12).map { index ->
+            (1..24).map { index ->
                 val padded = index.toString().padStart(4, '0')
-                StreamingCatalogFixtures.row(videoId = "ytfail$padded", start = 0L, end = 180_000L, theme = "NATURE")
+                StreamingCatalogFixtures.row(videoId = "ytfail_$padded", start = 0L, end = 180_000L, theme = "NATURE")
             }
         StreamingCatalogFixtures.install(context, rows, reviewed = true)
 
+        val fixtureIds = rows.map { it.getString("videoId") }.toSet()
+        val fakeNowMs = AtomicLong(System.currentTimeMillis())
+        YouTubeThrottling.setClockForTest { fakeNowMs.get() }
+
         val youtubeBroken = AtomicBoolean(true)
-        CuratedRepository.testStreamExtractorOverride =
-            object : StreamExtractor {
-                override suspend fun extractPlaybackStreams(
-                    videoPageUrl: String,
-                    preferredQuality: String,
-                    preferVideoOnly: Boolean,
-                    allowAdaptiveManifests: Boolean,
-                    preferAdaptiveManifests: Boolean,
-                    preferManifests: Boolean,
-                ): YouTubePlaybackUrls {
-                    if (youtubeBroken.get()) {
-                        throw IOException("Simulated temporary YouTube outage")
-                    }
-                    return YouTubePlaybackUrls(
-                        videoUrl = srv.urlFor("/yt-stream.mp4"),
-                    )
+        val extractionAttempts = AtomicInteger(0)
+        val calledUrls = Collections.synchronizedList(mutableListOf<String>())
+        val aacSelectionVerified = AtomicBoolean(false)
+
+        val videoFixtureUrl = srv.urlFor("/yt-video-1080p.mp4?itag=266&quality_label=2160p")
+        val aacAudioUrl = srv.urlFor("/yt-audio-aac.m4a")
+        val opusAudioUrl = srv.urlFor("/yt-audio-opus.webm")
+
+        YouTubeFeature.testStreamExtractorOverride =
+            NewPipeStreamExtractor.forTest(
+                maxAttempts = 2,
+                delayFn = {},
+            ) { videoPageUrl, _, _, _, _, _ ->
+                require(videoPageUrl.toUri().getQueryParameter("v").orEmpty() in fixtureIds) { "Unexpected catalog URL: $videoPageUrl" }
+                extractionAttempts.incrementAndGet()
+                calledUrls += videoPageUrl
+                if (youtubeBroken.get()) {
+                    throw IOException("Simulated temporary YouTube outage for $videoPageUrl")
                 }
+
+                // Prefer AAC (mp4a.40.2 @ 128kbps) over higher-bitrate Opus (160kbps) via real selector.
+                val opusAudio =
+                    buildTestAudioStream(
+                        itag = 251,
+                        codec = "opus",
+                        bitrate = 160_000,
+                        mediaFormat = MediaFormat.WEBMA,
+                        url = opusAudioUrl,
+                    )
+                val aacAudio =
+                    buildTestAudioStream(
+                        itag = 140,
+                        codec = "mp4a.40.2",
+                        bitrate = 128_000,
+                        mediaFormat = MediaFormat.M4A,
+                        url = aacAudioUrl,
+                    )
+                val chosenAudio =
+                    requireNotNull(NewPipeHelper.selectBestAudioStreamForTest(listOf(opusAudio, aacAudio))) {
+                        "Expected NewPipeHelper audio selector to choose a stream"
+                    }
+                assertEquals("Expected AAC stream (itag 140) to be preferred over Opus", 140, chosenAudio.getItag())
+                assertEquals(aacAudioUrl, chosenAudio.getContent())
+                aacSelectionVerified.set(true)
+
+                // The fragmented fixtures use the Initialization and sidx ranges from FFmpeg's single-file DASH output.
+                NewPipeHelper.PlaybackStreams(
+                    videoUrl = videoFixtureUrl,
+                    audioUrl = chosenAudio.getContent(),
+                    dashMediaSpec =
+                        YouTubeDashMediaSpec(
+                            video =
+                                YouTubeDashTrackSpec(
+                                    url = videoFixtureUrl,
+                                    mimeType = "video/mp4",
+                                    codecs = "avc1.640028",
+                                    bandwidth = 4_000_000,
+                                    width = 1920,
+                                    height = 1080,
+                                    frameRate = 24,
+                                    initStart = 0,
+                                    initEnd = 836,
+                                    indexStart = 837,
+                                    indexEnd = 888,
+                                ),
+                            audio =
+                                YouTubeDashTrackSpec(
+                                    url = chosenAudio.getContent(),
+                                    mimeType = "audio/mp4",
+                                    codecs = chosenAudio.getCodec().orEmpty(),
+                                    bandwidth = chosenAudio.getBitrate(),
+                                    initStart = 0,
+                                    initEnd = 764,
+                                    indexStart = 765,
+                                    indexEnd = 816,
+                                ),
+                            durationMs = 4_000L,
+                        ),
+                )
             }
-        // Wait: Projectivy's YouTubeSourceRepository creates its own NewPipeStreamExtractor unless cached.
-        // Pre-seed YouTubeSourceRepository cache for recovery test after clearing failure mode, and test
-        // YouTubeThrottling unavailability fallback first.
+
         configureMixedYouTubeAndApple(mixWeight = "2", shuffle = false)
-        com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
-            .noteBotBlock()
 
         val service = bindWallpaperService()
         val fallbackWallpapers = service.getWallpapers(Event.TimeElapsed)
+
+        assertTrue(
+            "Expected injected Projectivy StreamExtractor to be called during resolution (attempts=${extractionAttempts.get()})",
+            extractionAttempts.get() >= 6,
+        )
+        assertTrue(
+            "Expected at least 3 distinct catalog videos attempted before incident trip: $calledUrls",
+            calledUrls.distinct().size >= 3,
+        )
+        assertTrue(
+            "Expected real retry/throttling policy to activate incident cooldown organically",
+            YouTubeThrottling.isIncidentCooldownActive(),
+        )
         assertFalse("Expected Apple fallback when YouTube is temporarily unavailable", fallbackWallpapers.isEmpty())
         assertTrue(
-            "Expected Apple wallpapers during YouTube cooldown",
-            fallbackWallpapers.all { !it.uri.contains("googlevideo.com") },
+            "Expected Apple wallpapers during YouTube cooldown: ${fallbackWallpapers.map { it.uri }}",
+            fallbackWallpapers.all { !isYouTubeWallpaperUri(it.uri) },
         )
         assertTrue(
             "YouTube provider selection must remain enabled in prefs during transient fallback",
             ProjectivyPrefs.hasProvider("youtube"),
         )
+        assertTrue("YouTube enabled pref must remain true during transient fallback", YouTubeVideoPrefs.enabled)
 
-        // Simulate recovery + config refresh -> YouTube resumes in configured mix.
-        com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
-            .noteExtractionSuccess()
-        seedCatalogAndProjectivyYouTubeCache(count = 12)
-        ProjectivyWallpaperSession.resetForTest(context)
-        val recoveredWallpapers = service.getWallpapers(Event.TimeElapsed)
-        assertTrue(
-            "Expected YouTube wallpapers to resume after recovery: ${recoveredWallpapers.map { it.uri }}",
-            recoveredWallpapers.any { isYouTubeWallpaperUri(it.uri) },
+        // Advance controlled clock past the 15-minute incident & per-video cooldown without reseeding
+        // session state or manually calling noteExtractionSuccess().
+        srv.clearRequests()
+        val attemptsAtFallback = extractionAttempts.get()
+        youtubeBroken.set(false)
+        fakeNowMs.addAndGet(16 * 60_000L)
+
+        var recoveredWallpaper: Wallpaper? = null
+        for (attempt in 1..6) {
+            val batch = service.getWallpapers(Event.TimeElapsed)
+            val ytCandidate = batch.firstOrNull { isYouTubeWallpaperUri(it.uri) }
+            if (ytCandidate != null) {
+                recoveredWallpaper = ytCandidate
+                break
+            }
+            SystemClock.sleep(150L)
+        }
+        val activeYtWallpaper =
+            requireNotNull(recoveredWallpaper) {
+                "Expected Projectivy to organically recover YouTube playback after cooldown expiry without reseeding"
+            }
+
+        assertFalse(
+            "Expected real retry/extraction path to clear incident cooldown on success",
+            YouTubeThrottling.isIncidentCooldownActive(),
         )
+        assertTrue(
+            "Expected extractor attempts to increase on recovery ($attemptsAtFallback -> ${extractionAttempts.get()})",
+            extractionAttempts.get() > attemptsAtFallback,
+        )
+        assertTrue("Expected AAC audio selection to be verified during recovery", aacSelectionVerified.get())
+        assertTrue(
+            "Expected recovered YouTube wallpaper to serve Projectivy MPD content URI, got ${activeYtWallpaper.uri}",
+            activeYtWallpaper.uri.startsWith("content://"),
+        )
+
+        val mpdXml =
+            context.contentResolver.openInputStream(activeYtWallpaper.uri.toUri())?.use { input ->
+                input.bufferedReader().readText()
+            }
+        assertTrue("Expected readable MPD manifest XML for recovered wallpaper", !mpdXml.isNullOrBlank())
+        assertTrue("Expected MPD manifest to reference AAC fixture /yt-audio-aac.m4a", mpdXml!!.contains("/yt-audio-aac.m4a"))
+        assertTrue("Expected MPD manifest to declare AAC codecs mp4a.40.2", mpdXml.contains("mp4a.40.2"))
+        assertFalse("Expected MPD manifest not to select Opus audio", mpdXml.contains("/yt-audio-opus.webm"))
+
+        // Play recovered Projectivy wallpaper through ExoPlayer and verify HTTP fixture requests.
+        assertExoPlayerPlaysAndRequestsFixtures(
+            wallpaperUri = activeYtWallpaper.uri,
+            server = srv,
+            expectedRequestPaths = listOf("/yt-video-1080p.mp4", "/yt-audio-aac.m4a"),
+            forbiddenRequestPaths = listOf("/yt-audio-opus.webm"),
+        )
+
+        // Verify complete 1:1, 4:1, and 8:1 source mixing cycles continue cleanly post-recovery
+        // without resetting the session or manually seeding caches.
+        for ((mixWeight, expectedYtPerCycle) in listOf("1" to 1, "2" to 4, "3" to 8)) {
+            prefs.edit(commit = true) {
+                putString(YouTubeSourceRepository.KEY_MIX_WEIGHT, mixWeight)
+            }
+            val postRecoveryUris = collectMixedUrisAfterNonYouTubeAnchor(service, minItemsAfterAnchor = (expectedYtPerCycle + 1) * 2)
+            assertCompleteMixCycles(
+                isYouTubeFlags = postRecoveryUris.map(::isYouTubeWallpaperUri),
+                expectedYtPerCycle = expectedYtPerCycle,
+                minCompleteCycles = 2,
+                contextLabel = "post-recovery mixWeight=$mixWeight",
+                uris = postRecoveryUris,
+            )
+        }
     }
 
     @Test
@@ -441,7 +602,150 @@ class WallpaperProviderServiceMixTest {
         assertTrue("Expected content:// MPD URI", mpdUri != null && mpdUri.startsWith("content://"))
     }
 
-    private fun isYouTubeWallpaperUri(uri: String): Boolean = uri.contains("googlevideo.com") || uri.contains("#t=")
+    private fun isYouTubeWallpaperUri(uri: String): Boolean =
+        uri.contains("googlevideo.com") ||
+            uri.contains("projectivy.mpd") ||
+            uri.contains("/yt-video-") ||
+            uri.contains("/yt-stream.mp4") ||
+            uri.contains("#t=")
+
+    private fun buildTestAudioStream(
+        itag: Int,
+        codec: String,
+        bitrate: Int,
+        mediaFormat: MediaFormat,
+        url: String,
+    ): AudioStream {
+        val itagItem = ItagItem(itag, ItagItem.ItagType.AUDIO, mediaFormat, codec)
+        itagItem.setBitrate(bitrate)
+        itagItem.setCodec(codec)
+        return AudioStream
+            .Builder()
+            .setId(itag.toString())
+            .setContent(url, true)
+            .setMediaFormat(mediaFormat)
+            .setItagItem(itagItem)
+            .build()
+    }
+
+    private fun assertCompleteMixCycles(
+        isYouTubeFlags: List<Boolean>,
+        expectedYtPerCycle: Int,
+        minCompleteCycles: Int,
+        contextLabel: String,
+        uris: List<String>,
+    ) {
+        val cycleLength = expectedYtPerCycle + 1
+        val completeCycles = isYouTubeFlags.size / cycleLength
+        assertTrue(
+            "Expected at least $minCompleteCycles complete $expectedYtPerCycle:1 cycles ($contextLabel), got ${isYouTubeFlags.size} items: $uris",
+            completeCycles >= minCompleteCycles,
+        )
+        for (index in 0 until (completeCycles * cycleLength)) {
+            val expectedIsYouTube = (index % cycleLength) < expectedYtPerCycle
+            assertEquals(
+                "Unexpected source at index=$index ($contextLabel, expectedYt=$expectedIsYouTube): $uris",
+                expectedIsYouTube,
+                isYouTubeFlags[index],
+            )
+        }
+    }
+
+    private fun collectMixedUrisAfterNonYouTubeAnchor(
+        service: IWallpaperProviderService,
+        minItemsAfterAnchor: Int,
+    ): List<String> {
+        val collected = mutableListOf<String>()
+        var anchorFound = false
+        for (attempt in 1..40) {
+            val batch = service.getWallpapers(Event.TimeElapsed).map { it.uri }
+            if (!anchorFound) {
+                val firstAppleIndex = batch.indexOfFirst { !isYouTubeWallpaperUri(it) }
+                if (firstAppleIndex >= 0) {
+                    anchorFound = true
+                    collected += batch.drop(firstAppleIndex + 1)
+                }
+            } else {
+                collected += batch
+            }
+            if (anchorFound && collected.size >= minItemsAfterAnchor) {
+                break
+            }
+            SystemClock.sleep(50L)
+        }
+        assertTrue("Expected a non-YouTube anchor item to start clean mix cycles", anchorFound)
+        return collected
+    }
+
+    private fun assertExoPlayerPlaysAndRequestsFixtures(
+        wallpaperUri: String,
+        server: LocalRangeMediaServer,
+        expectedRequestPaths: List<String>,
+        forbiddenRequestPaths: List<String>,
+    ) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val firstFrame = CountDownLatch(1)
+        val errorRef = AtomicReference<PlaybackException?>(null)
+        var player: ExoPlayer? = null
+        var texture: SurfaceTexture? = null
+        var surface: Surface? = null
+
+        try {
+            instrumentation.runOnMainSync {
+                texture = SurfaceTexture(false)
+                surface = Surface(texture)
+                player =
+                    ExoPlayer.Builder(context).build().apply {
+                        setVideoSurface(surface)
+                        addListener(
+                            object : Player.Listener {
+                                override fun onRenderedFirstFrame() {
+                                    firstFrame.countDown()
+                                }
+
+                                override fun onPlayerError(error: PlaybackException) {
+                                    errorRef.set(error)
+                                    firstFrame.countDown()
+                                }
+                            },
+                        )
+                        setMediaItem(MediaItem.fromUri(wallpaperUri.toUri()))
+                        prepare()
+                        play()
+                    }
+            }
+
+            assertTrue("Timed out waiting for recovered Projectivy first frame", firstFrame.await(20, TimeUnit.SECONDS))
+            assertNull("Unexpected ExoPlayer error for recovered Projectivy wallpaper", errorRef.get())
+
+            var posBefore = 0L
+            var posAfter = 0L
+            instrumentation.runOnMainSync { posBefore = requireNotNull(player).currentPosition }
+            // Media3 can render a first frame while the audio track is still buffering.
+            val deadline = SystemClock.elapsedRealtime() + 10_000L
+            do {
+                SystemClock.sleep(100L)
+                instrumentation.runOnMainSync { posAfter = requireNotNull(player).currentPosition }
+                assertNull("Playback failed after the first frame", errorRef.get())
+            } while (posAfter - posBefore < 250L && SystemClock.elapsedRealtime() < deadline)
+            assertTrue("Expected at least 250 ms of recovered playback ($posBefore -> $posAfter)", posAfter - posBefore >= 250L)
+        } finally {
+            instrumentation.runOnMainSync {
+                player?.setVideoSurface(null)
+                player?.release()
+            }
+            surface?.release()
+            texture?.release()
+        }
+
+        val paths = server.recordedRequests().map { it.path }.toSet()
+        for (expectedPath in expectedRequestPaths) {
+            assertTrue("Expected LocalRangeMediaServer request for $expectedPath, saw $paths", expectedPath in paths)
+        }
+        for (forbiddenPath in forbiddenRequestPaths) {
+            assertFalse("Unexpected LocalRangeMediaServer request for $forbiddenPath, saw $paths", forbiddenPath in paths)
+        }
+    }
 
     private fun seedCatalogAndProjectivyYouTubeCache(count: Int) {
         val rows =

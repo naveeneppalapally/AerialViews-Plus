@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
+import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.services.projectivy.ProjectivyWallpaperSession
@@ -43,6 +44,7 @@ object YouTubeInstrumentationFixtures {
         prefs: SharedPreferences,
     ) {
         ProjectivyWallpaperSession.resetForTest(context)
+        YouTubeFeature.resetTestState()
         YouTubeThrottling.clearForTest()
         runBlocking { database.clearAllTables() }
         prefs.edit(commit = true) {

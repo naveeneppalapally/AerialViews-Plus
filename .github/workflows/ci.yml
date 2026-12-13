@@ -7,6 +7,8 @@ on:
   pull_request:
     branches:
       - main
+      - feat/phase2a-2b-playback-projectivy-tests
+      - feat/phase2c-2d-youtube-health-monitor
   workflow_dispatch:
 
 permissions: {}
