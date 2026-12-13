@@ -315,6 +315,58 @@ internal class YouTubeSourceRepositoryTest {
             )
         }
 
+    @Test
+    @DisplayName("Should not extract a second time when cached Projectivy preload extraction fails")
+    fun preloadProjectivyPlaybackDoesNotDoubleExtractOnFailure() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val entryWithoutStream = buildEntries(now).first().copy(streamUrl = "")
+            val cacheDao = FakeYouTubeCacheDao(mutableListOf(entryWithoutStream))
+            val failingExtractor =
+                object : StreamExtractor {
+                    var calls = 0
+
+                    override suspend fun extractPlaybackStreams(
+                        videoPageUrl: String,
+                        preferredQuality: String,
+                        preferVideoOnly: Boolean,
+                        allowAdaptiveManifests: Boolean,
+                        preferAdaptiveManifests: Boolean,
+                        preferManifests: Boolean,
+                    ): YouTubePlaybackUrls {
+                        calls += 1
+                        return YouTubePlaybackUrls(videoUrl = "")
+                    }
+                }
+            val repository =
+                YouTubeSourceRepository(
+                    context = mockk(),
+                    cacheDao = cacheDao,
+                    watchHistoryDao = FakeYouTubeWatchHistoryDao(),
+                    sharedPreferences = freshPrefs(),
+                    extractor = failingExtractor,
+                )
+
+            val result = repository.preloadProjectivyPlayback("https://www.youtube.com/watch?v=video1")
+            assertEquals(null, result)
+            assertEquals(1, failingExtractor.calls)
+
+            // When an existing fresh cached URL is present and re-extraction fails, reuse cached once.
+            val cacheDaoWithFresh = FakeYouTubeCacheDao(buildEntries(now).take(1).toMutableList())
+            failingExtractor.calls = 0
+            val repoWithFresh =
+                YouTubeSourceRepository(
+                    context = mockk(),
+                    cacheDao = cacheDaoWithFresh,
+                    watchHistoryDao = FakeYouTubeWatchHistoryDao(),
+                    sharedPreferences = freshPrefs(),
+                    extractor = failingExtractor,
+                )
+            val cachedFallback = repoWithFresh.preloadProjectivyPlayback("https://www.youtube.com/watch?v=video1")
+            assertEquals("https://cdn.example.com/video1.mp4", cachedFallback?.streamUrl)
+            assertEquals(1, failingExtractor.calls)
+        }
+
     private fun streamSignature(quality: String): String =
         "$quality|videoOnly=true|selector=v${YouTubeSourceRepository.STREAM_SELECTION_STRATEGY_VERSION}"
 

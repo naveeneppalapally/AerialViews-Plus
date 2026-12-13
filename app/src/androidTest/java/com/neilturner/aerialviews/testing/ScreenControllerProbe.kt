@@ -39,6 +39,7 @@ object ScreenControllerProbe {
         val hasActivePlayer: Boolean = false,
         val loadingVisible: Boolean = false,
         val loadingText: String = "",
+        val loadingTextAlpha: Float = 1f,
     ) {
         val isRenderingVideo: Boolean
             get() =
@@ -98,6 +99,7 @@ object ScreenControllerProbe {
                     hasActivePlayer = player != null,
                     loadingVisible = loadingView?.visibility == android.view.View.VISIBLE && (loadingView.alpha > 0.05f),
                     loadingText = loadingTextView?.text?.toString().orEmpty(),
+                    loadingTextAlpha = loadingTextView?.alpha ?: 1f,
                 )
         }
         return result

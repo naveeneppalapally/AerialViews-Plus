@@ -682,6 +682,7 @@ class CuratedRepository internal constructor(
             testStreamExtractorOverride
                 ?: com.neilturner.aerialviews.providers.youtube
                     .NewPipeStreamExtractor(requireNotNull(context)),
+        forceFresh: Boolean = false,
     ): AerialMedia =
         withContext(Dispatchers.IO) {
             if (media.source != AerialMediaSource.YOUTUBE || !isYouTube(media.uri.toString())) return@withContext media
@@ -690,16 +691,26 @@ class CuratedRepository internal constructor(
             // Match the established screensaver path: adaptive manifests first, then high-bitrate
             // video-only renditions with separately merged audio. The player enforces the quality cap.
             val cached =
-                preloadedStream
-                    ?.takeIf {
-                        it.page == page && it.quality == quality &&
-                            android.os.SystemClock.elapsedRealtime() < it.expiresAt
-                    }?.streams
+                if (forceFresh) {
+                    null
+                } else {
+                    preloadedStream
+                        ?.takeIf {
+                            it.page == page && it.quality == quality &&
+                                clockMs() < it.expiresAt
+                        }?.streams
+                }
             val streams =
                 cached
-                    ?: inFlightPreload
-                        ?.takeIf { it.page == page && it.quality == quality }
-                        ?.let { pending -> runCatching { pending.deferred.await() }.getOrNull() }
+                    ?: (
+                        if (forceFresh) {
+                            null
+                        } else {
+                            inFlightPreload
+                                ?.takeIf { it.page == page && it.quality == quality }
+                                ?.let { pending -> runCatching { pending.deferred.await() }.getOrNull() }
+                        }
+                    )
                     ?: extractStreams(page, quality, extractor)
             media.copy(uri = uriParser(streams.videoUrl), streamUrl = streams.videoUrl, audioStreamUrl = streams.audioUrl)
         }
@@ -716,7 +727,7 @@ class CuratedRepository internal constructor(
         val quality = prefsProvider().quality
         if (preloadedStream?.let {
                 it.page == page && it.quality == quality &&
-                    android.os.SystemClock.elapsedRealtime() < it.expiresAt
+                    clockMs() < it.expiresAt
             } == true
         ) {
             return
@@ -734,7 +745,7 @@ class CuratedRepository internal constructor(
                 PreloadedStream(
                     page = page,
                     quality = quality,
-                    expiresAt = android.os.SystemClock.elapsedRealtime() + PRELOADED_STREAM_TTL_MS,
+                    expiresAt = clockMs() + PRELOADED_STREAM_TTL_MS,
                     streams = urls,
                 )
         } catch (cancelled: CancellationException) {
@@ -750,8 +761,47 @@ class CuratedRepository internal constructor(
         }
     }
 
+    fun hasPreloadedStream(media: AerialMedia): Boolean {
+        val current = preloadedStream ?: return false
+        val page = media.uri.toString()
+        val quality = prefsProvider().quality
+        if (current.quality != quality) return false
+        val videoKey =
+            com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+                .normalizeVideoKey(
+                    media.metadata.exif.description
+                        .orEmpty(),
+                )
+                ?: com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+                    .normalizeVideoKey(page)
+        val preloadKey =
+            com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+                .normalizeVideoKey(current.page)
+        return current.page == page ||
+            current.streams.videoUrl == page ||
+            (videoKey != null && videoKey == preloadKey)
+    }
+
     fun invalidatePlayback(media: AerialMedia) {
-        if (preloadedStream?.page == media.uri.toString()) preloadedStream = null
+        val current = preloadedStream ?: return
+        val page = media.uri.toString()
+        val videoKey =
+            com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+                .normalizeVideoKey(
+                    media.metadata.exif.description
+                        .orEmpty(),
+                )
+                ?: com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+                    .normalizeVideoKey(page)
+        val preloadKey =
+            com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+                .normalizeVideoKey(current.page)
+        if (current.page == page ||
+            current.streams.videoUrl == page ||
+            (videoKey != null && videoKey == preloadKey)
+        ) {
+            preloadedStream = null
+        }
     }
 
     private fun isYouTube(url: String): Boolean {

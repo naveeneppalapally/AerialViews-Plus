@@ -46,6 +46,8 @@ object YouTubeInstrumentationFixtures {
         ProjectivyWallpaperSession.resetForTest(context)
         YouTubeFeature.resetTestState()
         YouTubeThrottling.clearForTest()
+        com.neilturner.aerialviews.ui.core.YouTubeRecoveryPolicy
+            .setRetryDelayOverrideForTest(null)
         runBlocking { database.clearAllTables() }
         prefs.edit(commit = true) {
             clear()

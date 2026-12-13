@@ -120,8 +120,12 @@ class YouTubeSourceRepository(
         withContext(Dispatchers.IO) {
             ensureStreamQualitySignatureFresh()
             val projectivyQuality = projectivyPlaybackResolutionQuality()
-            cacheDao.getByVideoPageUrl(videoPageUrl)?.takeIf { !it.isBad }?.let { cachedEntry ->
-                cachedFreshProjectivyPlayback(cachedEntry, projectivyQuality)?.let { freshPlayback ->
+            val existingEntry = cacheDao.getByVideoPageUrl(videoPageUrl)
+            if (existingEntry != null) {
+                if (existingEntry.isBad) {
+                    return@withContext null
+                }
+                cachedFreshProjectivyPlayback(existingEntry, projectivyQuality)?.let { freshPlayback ->
                     return@withContext freshPlayback
                 }
 
@@ -136,7 +140,7 @@ class YouTubeSourceRepository(
                             .orEmpty()
                     val dashJson = resolvedPlayback.dashMediaSpec?.let(YouTubeDashSpecCodec::encode).orEmpty()
                     cacheDao.updateStreamUrlWithDash(
-                        cachedEntry.videoId,
+                        existingEntry.videoId,
                         resolvedPlayback.streamUrl,
                         resolvedAudioUrl,
                         dashJson,
@@ -145,13 +149,14 @@ class YouTubeSourceRepository(
                     return@withContext resolvedPlayback
                 }
 
-                if (hasFreshProjectivyStreamUrl(cachedEntry, projectivyQuality)) {
+                if (hasFreshProjectivyStreamUrl(existingEntry, projectivyQuality)) {
                     return@withContext ProjectivyResolvedPlayback(
-                        streamUrl = cachedEntry.streamUrl,
-                        dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(cachedEntry.dashMetadataJson),
-                        streamUrlExpiresAt = cachedEntry.streamUrlExpiresAt,
+                        streamUrl = existingEntry.streamUrl,
+                        dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(existingEntry.dashMetadataJson),
+                        streamUrlExpiresAt = existingEntry.streamUrlExpiresAt,
                     )
                 }
+                return@withContext null
             }
 
             runCatching {

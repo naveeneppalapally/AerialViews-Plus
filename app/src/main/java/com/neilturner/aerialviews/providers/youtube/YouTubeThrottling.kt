@@ -3,6 +3,7 @@ package com.neilturner.aerialviews.providers.youtube
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import timber.log.Timber
+import java.net.URI
 import java.util.Locale
 
 /**
@@ -27,6 +28,7 @@ object YouTubeThrottling {
     private const val MAX_CONSECUTIVE = 6 // 45m * 2^5 = 24h cap
 
     private const val CONSECUTIVE_INCIDENT_THRESHOLD = 3
+    private const val CONSECUTIVE_PLAYBACK_INCIDENT_THRESHOLD = 5
     private const val INCIDENT_BASE_COOLDOWN_MS = 15L * 60L * 1000L
     private const val MAX_INCIDENT_COOLDOWN_MS = 2L * 60L * 60L * 1000L
     private const val MAX_INCIDENT_EPISODES = 4 // 15m -> 30m -> 60m -> 120m
@@ -35,12 +37,20 @@ object YouTubeThrottling {
     private const val PERMANENT_VIDEO_COOLDOWN_MS = 6L * 60L * 60L * 1000L
     private const val MAX_VIDEO_COOLDOWN_MS = 24L * 60L * 60L * 1000L
     private const val MAX_SUPPRESSED_VIDEOS = 500
+    private const val MAX_TRACKED_FAILURE_KEYS = 100
 
     private const val KEY_BLOCKED_UNTIL = "yt_bot_blocked_until"
     private const val KEY_BLOCK_COUNT = "yt_bot_block_count"
     private const val KEY_INCIDENT_BLOCKED_UNTIL = "yt_incident_blocked_until"
     private const val KEY_INCIDENT_EPISODES = "yt_incident_episodes"
+    private const val KEY_INCIDENT_STAGE = "yt_incident_stage"
     private const val KEY_CONSECUTIVE_FAILURES = "yt_consecutive_failures"
+    private const val KEY_CONSECUTIVE_PLAYBACK_FAILURES = "yt_consecutive_playback_failures"
+    private const val KEY_EXTRACTION_FAILURE_KEYS = "yt_extraction_failure_keys"
+    private const val KEY_PLAYBACK_FAILURE_KEYS = "yt_playback_failure_keys"
+
+    private const val STAGE_EXTRACTION = "extraction"
+    private const val STAGE_PLAYBACK = "playback"
 
     private data class VideoSuppressionState(
         val failureCount: Int,
@@ -63,8 +73,16 @@ object YouTubeThrottling {
     private var incidentEpisodes: Int = 0
 
     @Volatile
+    private var activeIncidentStage: String = ""
+
+    @Volatile
     private var consecutiveGlobalFailures: Int = 0
 
+    @Volatile
+    private var consecutivePlaybackFailures: Int = 0
+
+    private val distinctExtractionFailureKeys = LinkedHashSet<String>()
+    private val distinctPlaybackFailureKeys = LinkedHashSet<String>()
     private val suppressedVideos = LinkedHashMap<String, VideoSuppressionState>()
 
     @Volatile
@@ -78,7 +96,28 @@ object YouTubeThrottling {
         consecutiveBlocks = sharedPreferences.getInt(KEY_BLOCK_COUNT, 0)
         incidentBlockedUntilMs = sharedPreferences.getLong(KEY_INCIDENT_BLOCKED_UNTIL, 0L)
         incidentEpisodes = sharedPreferences.getInt(KEY_INCIDENT_EPISODES, 0)
-        consecutiveGlobalFailures = sharedPreferences.getInt(KEY_CONSECUTIVE_FAILURES, 0)
+        activeIncidentStage = sharedPreferences.getString(KEY_INCIDENT_STAGE, "") ?: ""
+
+        distinctExtractionFailureKeys.clear()
+        sharedPreferences
+            .getString(KEY_EXTRACTION_FAILURE_KEYS, "")
+            .orEmpty()
+            .split(',')
+            .mapNotNull(::normalizeVideoKey)
+            .take(MAX_TRACKED_FAILURE_KEYS)
+            .forEach(distinctExtractionFailureKeys::add)
+
+        distinctPlaybackFailureKeys.clear()
+        sharedPreferences
+            .getString(KEY_PLAYBACK_FAILURE_KEYS, "")
+            .orEmpty()
+            .split(',')
+            .mapNotNull(::normalizeVideoKey)
+            .take(MAX_TRACKED_FAILURE_KEYS)
+            .forEach(distinctPlaybackFailureKeys::add)
+
+        consecutiveGlobalFailures = distinctExtractionFailureKeys.size
+        consecutivePlaybackFailures = distinctPlaybackFailureKeys.size
     }
 
     /**
@@ -106,7 +145,7 @@ object YouTubeThrottling {
      * Records an extraction failure for a specific YouTube video after any
      * bounded retries are exhausted (or immediately for permanent errors).
      * Suppresses that video temporarily and trips the incident cooldown after
-     * [CONSECUTIVE_INCIDENT_THRESHOLD] consecutive failures.
+     * [CONSECUTIVE_INCIDENT_THRESHOLD] consecutive failures across distinct videos.
      */
     @Synchronized
     fun noteVideoExtractionFailure(
@@ -114,6 +153,83 @@ object YouTubeThrottling {
         permanent: Boolean = false,
     ) {
         val now = clock()
+        val videoKey = suppressVideoLocked(videoPageUrlOrId, permanent, STAGE_EXTRACTION, now) ?: return
+
+        if (now < incidentBlockedUntilMs) {
+            return
+        }
+        if (incidentBlockedUntilMs > 0L) {
+            incidentBlockedUntilMs = 0L
+        }
+
+        recordDistinctFailureLocked(distinctExtractionFailureKeys, videoKey)
+        consecutiveGlobalFailures = distinctExtractionFailureKeys.size
+        if (distinctExtractionFailureKeys.size >= CONSECUTIVE_INCIDENT_THRESHOLD) {
+            tripIncidentCooldownLocked(STAGE_EXTRACTION, distinctExtractionFailureKeys.size, now)
+            distinctExtractionFailureKeys.clear()
+            consecutiveGlobalFailures = 0
+        }
+        persist()
+    }
+
+    /**
+     * Records a stream playback failure (e.g. HTTP 403/404/timeout on resolved media)
+     * so repeated playback failures cool down that video and trip the incident breaker
+     * after [CONSECUTIVE_PLAYBACK_INCIDENT_THRESHOLD] consecutive failures across distinct videos.
+     */
+    @Synchronized
+    fun noteVideoPlaybackFailure(
+        videoPageUrlOrId: String,
+        permanent: Boolean = false,
+    ) {
+        val now = clock()
+        val videoKey = suppressVideoLocked(videoPageUrlOrId, permanent, STAGE_PLAYBACK, now) ?: return
+
+        if (now < incidentBlockedUntilMs) {
+            return
+        }
+        if (incidentBlockedUntilMs > 0L) {
+            incidentBlockedUntilMs = 0L
+        }
+
+        recordDistinctFailureLocked(distinctPlaybackFailureKeys, videoKey)
+        consecutivePlaybackFailures = distinctPlaybackFailureKeys.size
+        if (distinctPlaybackFailureKeys.size >= CONSECUTIVE_PLAYBACK_INCIDENT_THRESHOLD) {
+            tripIncidentCooldownLocked(STAGE_PLAYBACK, distinctPlaybackFailureKeys.size, now)
+            distinctPlaybackFailureKeys.clear()
+            consecutivePlaybackFailures = 0
+        }
+        persist()
+    }
+
+    /** A real playback rendered frames: reset playback failure streak (and playback incident state). */
+    @Synchronized
+    fun noteVideoPlaybackSuccess(videoPageUrlOrId: String? = null) {
+        val videoKey = videoPageUrlOrId?.let(::normalizeVideoKey)
+        val removedVideo = videoKey != null && suppressedVideos.remove(videoKey) != null
+        val clearedPlaybackOutage =
+            activeIncidentStage == STAGE_PLAYBACK &&
+                (incidentBlockedUntilMs != 0L || incidentEpisodes != 0)
+        val hadPlaybackFailures = distinctPlaybackFailureKeys.isNotEmpty() || consecutivePlaybackFailures != 0
+
+        distinctPlaybackFailureKeys.clear()
+        consecutivePlaybackFailures = 0
+        if (activeIncidentStage == STAGE_PLAYBACK) {
+            incidentBlockedUntilMs = 0L
+            incidentEpisodes = 0
+            activeIncidentStage = ""
+        }
+        if (removedVideo || clearedPlaybackOutage || hadPlaybackFailures) {
+            persist()
+        }
+    }
+
+    private fun suppressVideoLocked(
+        videoPageUrlOrId: String,
+        permanent: Boolean,
+        stage: String,
+        now: Long,
+    ): String? {
         val videoKey = normalizeVideoKey(videoPageUrlOrId)
         if (videoKey != null) {
             val previous = suppressedVideos[videoKey]
@@ -122,33 +238,35 @@ object YouTubeThrottling {
             suppressedVideos[videoKey] = VideoSuppressionState(failureCount, now + cooldownMs)
             pruneSuppressedVideosLocked(now)
             Timber.tag(TAG).w(
-                "Suppressing YouTube video %s for %d min (failures=%d, permanent=%s)",
+                "Suppressing YouTube video %s for %d min after %s failure (failures=%d, permanent=%s)",
                 videoKey,
                 (cooldownMs + 59_999L) / 60_000L,
+                stage,
                 failureCount,
                 permanent,
             )
         }
-
-        if (now < incidentBlockedUntilMs) {
-            return
-        }
-
-        consecutiveGlobalFailures += 1
-        if (consecutiveGlobalFailures >= CONSECUTIVE_INCIDENT_THRESHOLD) {
-            incidentEpisodes = (incidentEpisodes + 1).coerceAtMost(MAX_INCIDENT_EPISODES)
-            incidentBlockedUntilMs = now + incidentCooldownFor(incidentEpisodes)
-            Timber.tag(TAG).w(
-                "YouTube extraction failed %d consecutive times (episode %d); pausing YouTube for %d min",
-                consecutiveGlobalFailures,
-                incidentEpisodes,
-                remainingIncidentCooldownMinutes(),
-            )
-        }
-        persist()
+        return videoKey
     }
 
-    /** A real extraction succeeded: clear bot gate, incident state, and per-video suppression. */
+    private fun tripIncidentCooldownLocked(
+        stage: String,
+        failureCount: Int,
+        now: Long,
+    ) {
+        incidentEpisodes = (incidentEpisodes + 1).coerceAtMost(MAX_INCIDENT_EPISODES)
+        incidentBlockedUntilMs = now + incidentCooldownFor(incidentEpisodes)
+        activeIncidentStage = stage
+        Timber.tag(TAG).w(
+            "YouTube %s failed %d consecutive times across distinct videos (episode %d); pausing YouTube for %d min",
+            stage,
+            failureCount,
+            incidentEpisodes,
+            remainingIncidentCooldownMinutes(),
+        )
+    }
+
+    /** A real extraction succeeded: clear bot gate, extraction failure streak, and extraction outage state. */
     @Synchronized
     fun noteExtractionSuccess() {
         noteExtractionSuccess(null)
@@ -161,21 +279,26 @@ object YouTubeThrottling {
             suppressedVideos.remove(videoKey)
         }
 
+        val clearsIncident = activeIncidentStage != STAGE_PLAYBACK
         val hadState =
             consecutiveBlocks != 0 ||
                 blockedUntilMs != 0L ||
-                incidentBlockedUntilMs != 0L ||
-                incidentEpisodes != 0 ||
-                consecutiveGlobalFailures != 0
+                distinctExtractionFailureKeys.isNotEmpty() ||
+                consecutiveGlobalFailures != 0 ||
+                (clearsIncident && (incidentBlockedUntilMs != 0L || incidentEpisodes != 0 || activeIncidentStage.isNotEmpty()))
         if (!hadState) {
             return
         }
 
         consecutiveBlocks = 0
         blockedUntilMs = 0L
-        incidentBlockedUntilMs = 0L
-        incidentEpisodes = 0
+        distinctExtractionFailureKeys.clear()
         consecutiveGlobalFailures = 0
+        if (clearsIncident) {
+            incidentBlockedUntilMs = 0L
+            incidentEpisodes = 0
+            activeIncidentStage = ""
+        }
         persist()
     }
 
@@ -190,6 +313,8 @@ object YouTubeThrottling {
     fun remainingIncidentCooldownMs(): Long = (incidentBlockedUntilMs - clock()).coerceAtLeast(0L)
 
     fun remainingIncidentCooldownMinutes(): Long = (remainingIncidentCooldownMs() + 59_999L) / 60_000L
+
+    fun activeCooldownRemainingMs(): Long = maxOf(remainingCooldownMs(), remainingIncidentCooldownMs())
 
     fun isYouTubeUnavailable(): Boolean = isBlocked() || isIncidentCooldownActive()
 
@@ -247,6 +372,10 @@ object YouTubeThrottling {
 
     internal fun consecutiveGlobalFailuresForTest(): Int = consecutiveGlobalFailures
 
+    internal fun consecutivePlaybackFailuresForTest(): Int = consecutivePlaybackFailures
+
+    internal fun activeIncidentStageForTest(): String = activeIncidentStage
+
     @Synchronized
     internal fun suppressedVideoCountForTest(): Int {
         pruneSuppressedVideosLocked(clock())
@@ -266,14 +395,22 @@ object YouTubeThrottling {
         consecutiveBlocks = 0
         incidentBlockedUntilMs = 0L
         incidentEpisodes = 0
+        activeIncidentStage = ""
         consecutiveGlobalFailures = 0
+        consecutivePlaybackFailures = 0
+        distinctExtractionFailureKeys.clear()
+        distinctPlaybackFailureKeys.clear()
         suppressedVideos.clear()
         prefs?.edit {
             remove(KEY_BLOCKED_UNTIL)
             remove(KEY_BLOCK_COUNT)
             remove(KEY_INCIDENT_BLOCKED_UNTIL)
             remove(KEY_INCIDENT_EPISODES)
+            remove(KEY_INCIDENT_STAGE)
             remove(KEY_CONSECUTIVE_FAILURES)
+            remove(KEY_CONSECUTIVE_PLAYBACK_FAILURES)
+            remove(KEY_EXTRACTION_FAILURE_KEYS)
+            remove(KEY_PLAYBACK_FAILURE_KEYS)
         }
     }
 
@@ -314,53 +451,71 @@ object YouTubeThrottling {
         }
     }
 
+    private fun recordDistinctFailureLocked(
+        bucket: LinkedHashSet<String>,
+        videoKey: String,
+    ) {
+        bucket.remove(videoKey)
+        bucket.add(videoKey)
+        while (bucket.size > MAX_TRACKED_FAILURE_KEYS) {
+            val eldest = bucket.firstOrNull() ?: break
+            bucket.remove(eldest)
+        }
+    }
+
     private fun persist() {
         prefs?.edit {
             putLong(KEY_BLOCKED_UNTIL, blockedUntilMs)
             putInt(KEY_BLOCK_COUNT, consecutiveBlocks)
             putLong(KEY_INCIDENT_BLOCKED_UNTIL, incidentBlockedUntilMs)
             putInt(KEY_INCIDENT_EPISODES, incidentEpisodes)
+            putString(KEY_INCIDENT_STAGE, activeIncidentStage)
             putInt(KEY_CONSECUTIVE_FAILURES, consecutiveGlobalFailures)
+            putInt(KEY_CONSECUTIVE_PLAYBACK_FAILURES, consecutivePlaybackFailures)
+            putString(KEY_EXTRACTION_FAILURE_KEYS, distinctExtractionFailureKeys.joinToString(","))
+            putString(KEY_PLAYBACK_FAILURE_KEYS, distinctPlaybackFailureKeys.joinToString(","))
         }
     }
 
     internal fun normalizeVideoKey(videoPageUrlOrId: String): String? {
         val trimmed = videoPageUrlOrId.trim()
-        if (trimmed.isBlank()) {
-            return null
-        }
+        if (VIDEO_TOKEN_REGEX.matches(trimmed)) return trimmed
+        val uri = runCatching { URI(if ("://" in trimmed) trimmed else "https://$trimmed") }.getOrNull() ?: return null
+        if (uri.scheme?.lowercase(Locale.US) !in setOf("http", "https")) return null
+        val host = uri.host?.lowercase(Locale.US) ?: return null
+        val parts = uri.rawPath.trim('/').split('/')
+        val candidate =
+            when {
+                host == "youtu.be" || host.endsWith(".youtu.be") -> {
+                    parts.singleOrNull()
+                }
 
-        QUERY_VIDEO_ID_REGEX
-            .find(trimmed)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
+                host == "youtube.com" || host.endsWith(".youtube.com") ||
+                    host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") -> {
+                    when {
+                        parts.singleOrNull() == "watch" -> {
+                            uri.rawQuery
+                                ?.split('&')
+                                ?.firstOrNull { it.startsWith("v=") }
+                                ?.removePrefix("v=")
+                        }
 
-        if (trimmed.contains("://") || trimmed.contains('/')) {
-            val candidate =
-                trimmed
-                    .substringAfter("://", trimmed)
-                    .substringAfter('/', "")
-                    .substringBefore('?')
-                    .substringBefore('#')
-                    .substringAfterLast('/')
-            return candidate.takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in NON_VIDEO_ID_PATH_SEGMENTS }
-        }
+                        parts.size == 2 && parts.first() in setOf("embed", "shorts", "live", "v") -> {
+                            parts.last()
+                        }
 
-        return trimmed.takeIf { it.lowercase(Locale.US) !in NON_VIDEO_ID_PATH_SEGMENTS }
+                        else -> {
+                            null
+                        }
+                    }
+                }
+
+                else -> {
+                    null
+                }
+            }
+        return candidate?.takeIf(VIDEO_TOKEN_REGEX::matches)
     }
 
-    private val QUERY_VIDEO_ID_REGEX = Regex("[?&]v=([^&#]+)")
-    private val NON_VIDEO_ID_PATH_SEGMENTS =
-        setOf(
-            "watch",
-            "results",
-            "playlist",
-            "channel",
-            "feed",
-            "hashtag",
-            "shorts",
-            "live",
-        )
+    private val VIDEO_TOKEN_REGEX = Regex("[A-Za-z0-9_-]{11}")
 }
