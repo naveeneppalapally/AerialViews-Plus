@@ -126,7 +126,10 @@ object VideoPlayerHelper {
         context: Context,
         prefs: GeneralPrefs,
     ): ExoPlayer {
-        val parametersBuilder = Parameters.Builder()
+        val parametersBuilder =
+            Parameters
+                .Builder()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
 
         // Video effects bypass the tunneled playback path, so vivid mode needs it off
         if (prefs.enableTunneling && !prefs.vividVideo) {

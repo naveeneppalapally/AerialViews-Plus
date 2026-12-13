@@ -44,7 +44,18 @@ object YouTubeFeature {
     private var repository: YouTubeSourceRepository? = null
     private var initialized = false
 
+    @Volatile
+    internal var testStreamExtractorOverride: StreamExtractor? = null
+
     fun isInitialized() = initialized
+
+    internal fun resetTestState() {
+        synchronized(this) {
+            repository = null
+            initialized = false
+            testStreamExtractorOverride = null
+        }
+    }
 
     fun initialize(context: Context) {
         if (initialized) return

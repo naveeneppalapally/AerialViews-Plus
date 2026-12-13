@@ -24,9 +24,13 @@ class YouTubeSourceRepository(
     private val sharedPreferences: SharedPreferences,
     extractor: StreamExtractor? = null,
 ) {
-    private val streamExtractor: StreamExtractor by lazy {
-        extractor ?: NewPipeStreamExtractor(context.applicationContext)
+    private val injectedExtractor: StreamExtractor? = extractor
+    private val defaultStreamExtractor: StreamExtractor by lazy {
+        NewPipeStreamExtractor(context.applicationContext)
     }
+
+    private fun activeStreamExtractor(): StreamExtractor =
+        injectedExtractor ?: YouTubeFeature.testStreamExtractorOverride ?: defaultStreamExtractor
 
     suspend fun markAsPlayed(videoId: String) {
         val now = System.currentTimeMillis()
@@ -262,7 +266,7 @@ class YouTubeSourceRepository(
             if (!hasFreshStreamUrl(entry)) {
                 try {
                     val updatedPlayback =
-                        streamExtractor.extractPlaybackStreams(
+                        activeStreamExtractor().extractPlaybackStreams(
                             entry.videoPageUrl,
                             preferredQuality(),
                             preferVideoOnly = true,
@@ -313,7 +317,7 @@ class YouTubeSourceRepository(
         runCatching {
             val now = System.currentTimeMillis()
             val urls =
-                streamExtractor.extractPlaybackStreams(
+                activeStreamExtractor().extractPlaybackStreams(
                     videoPageUrl,
                     preferredQuality,
                     preferVideoOnly = true,
@@ -518,7 +522,7 @@ class YouTubeSourceRepository(
     ): YouTubeCacheEntity? {
         val videoId = extractVideoId(videoPageUrl) ?: return null
         val playbackStreams =
-            streamExtractor.extractPlaybackStreams(
+            activeStreamExtractor().extractPlaybackStreams(
                 videoPageUrl,
                 preferredQuality,
                 preferVideoOnly = preferVideoOnly,

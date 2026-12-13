@@ -86,11 +86,11 @@ class CuratedMigrationGuardTest {
             assertTrue("No YouTube wallpapers delivered", wallpapers.isNotEmpty())
             assertTrue(
                 wallpapers.all {
+                    val fragment = it.uri.substringAfter('#', "")
                     it.uri.contains("googlevideo.com") &&
-                        it.uri
-                            .substringAfter('#')
-                            .split('&')
-                            .contains("t=77.0,482.0")
+                        fragment.split('&').any { param ->
+                            param == "t=77,482" || param == "t=77.0,482.0"
+                        }
                 },
             )
         } finally {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.view.KeyEvent
+import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,22 +16,18 @@ import com.neilturner.aerialviews.providers.curated.StreamingCatalogFixtures
 import com.neilturner.aerialviews.providers.youtube.StreamExtractor
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
+import com.neilturner.aerialviews.testing.LocalRangeMediaServer
+import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import timber.log.Timber
-import java.io.BufferedInputStream
 import java.io.File
-import java.io.RandomAccessFile
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
 @RunWith(AndroidJUnit4::class)
@@ -52,11 +49,25 @@ class ScreensaverYouTubeBehaviorTest {
         runBlocking { CuratedDatabase.get(context).clearAllTables() }
         YouTubeInstrumentationFixtures.resetAppState(context, database, prefs)
 
-        val fixtureFile = File(context.cacheDir, "screensaver-smoke-fixture.mp4")
-        instrumentation.context.assets.open("curation-boundary-fixture.mp4").use { input ->
-            fixtureFile.outputStream().use { output -> input.copyTo(output) }
-        }
-        val server = LocalRangeMediaServer(fixtureFile).also { it.start() }
+        val fixtureDir = File(context.cacheDir, "screensaver-smoke-fixtures")
+        val fixtureFile =
+            LocalRangeMediaServer.copyTestAsset(
+                testContext = instrumentation.context,
+                targetDir = fixtureDir,
+                assetName = "curation-boundary-fixture.mp4",
+            )
+        val shortFixtureFile =
+            LocalRangeMediaServer.copyTestAsset(
+                testContext = instrumentation.context,
+                targetDir = fixtureDir,
+                assetName = "fixture-720p-h264.mp4",
+            )
+        val server =
+            LocalRangeMediaServer().apply {
+                registerFile("/fixture.mp4", fixtureFile)
+                registerFile("/short-4s.mp4", shortFixtureFile)
+                start()
+            }
         localServer = server
 
         YouTubeInstrumentationFixtures.configureYouTubeOnlyPlayback(
@@ -91,7 +102,7 @@ class ScreensaverYouTubeBehaviorTest {
                 ): YouTubePlaybackUrls {
                     val videoId = videoPageUrl.substringAfter("v=").ifBlank { "smoketv0001" }
                     return YouTubePlaybackUrls(
-                        videoUrl = "http://127.0.0.1:${server.port}/fixture.mp4?vid=$videoId",
+                        videoUrl = "${server.urlFor("/fixture.mp4")}?vid=$videoId",
                     )
                 }
             }
@@ -108,15 +119,31 @@ class ScreensaverYouTubeBehaviorTest {
     }
 
     @Test
-    fun dpadRightAdvancesToDifferentYouTubeVideoWithinReasonableTime() {
+    fun dpadRightAdvancesToDifferentYouTubeVideoWithinReasonableTimeAndRendersFrames() {
+        lateinit var controllerRef: Any
+        lateinit var videoPlayerRef: Any
         ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+            val controller = ScreenControllerProbe.controller(scenario)
+            controllerRef = controller
+            videoPlayerRef = ScreenControllerProbe.getField(controller, "videoPlayer")
+
             val initialSnapshot =
-                waitForSnapshot(
+                ScreenControllerProbe.waitFor(
                     scenario = scenario,
                     timeoutMs = 30_000L,
+                    description = "initial rendered YouTube playback",
                 ) { snapshot ->
-                    snapshot.canSkip && snapshot.videoId.isNotBlank()
+                    snapshot.canSkip && snapshot.videoId.isNotBlank() && snapshot.isRenderingVideo
                 }
+
+            val posBefore = initialSnapshot.currentPositionMs
+            SystemClock.sleep(1_200L)
+            val afterPlay = ScreenControllerProbe.capture(scenario)
+            assertTrue(
+                "Expected initial playback position to advance (before=$posBefore, after=${afterPlay.currentPositionMs})",
+                afterPlay.currentPositionMs > posBefore,
+            )
+            assertTrue("Expected non-zero video dimensions", afterPlay.videoWidth > 0 && afterPlay.videoHeight > 0)
 
             val latenciesMs = mutableListOf<Long>()
             val transitions = mutableListOf<String>()
@@ -124,19 +151,32 @@ class ScreensaverYouTubeBehaviorTest {
 
             repeat(10) {
                 val startedAt = SystemClock.elapsedRealtime()
-                dispatchNextKey(scenario)
+                dispatchKey(scenario, KeyEvent.KEYCODE_DPAD_RIGHT)
                 val nextSnapshot =
-                    waitForSnapshot(
+                    ScreenControllerProbe.waitFor(
                         scenario = scenario,
-                        timeoutMs = 10_000L,
+                        timeoutMs = 12_000L,
+                        description = "skip transition from $previousVideoId with rendered frame",
                     ) { snapshot ->
-                        snapshot.canSkip && snapshot.videoId.isNotBlank() && snapshot.videoId != previousVideoId
+                        snapshot.canSkip &&
+                            snapshot.videoId.isNotBlank() &&
+                            snapshot.videoId != previousVideoId &&
+                            snapshot.isRenderingVideo
                     }
 
                 latenciesMs += SystemClock.elapsedRealtime() - startedAt
                 transitions += "$previousVideoId -> ${nextSnapshot.videoId}"
                 previousVideoId = nextSnapshot.videoId
             }
+
+            // Confirm the final video continues advancing smoothly and does not remain stuck buffering.
+            val finalPosBefore = ScreenControllerProbe.capture(scenario).currentPositionMs
+            SystemClock.sleep(1_000L)
+            val finalSnapshot = ScreenControllerProbe.capture(scenario)
+            assertTrue(
+                "Expected final video position to advance (before=$finalPosBefore, after=${finalSnapshot.currentPositionMs})",
+                finalSnapshot.currentPositionMs > finalPosBefore,
+            )
 
             val sortedLatencies = latenciesMs.sorted()
             val medianLatencyMs =
@@ -163,199 +203,94 @@ class ScreensaverYouTubeBehaviorTest {
             assertTrue("Expected all skip transitions to stay under 8000ms, got $latenciesMs", maxLatencyMs < 8_000L)
             assertTrue("Expected median skip latency under 4000ms, got $medianLatencyMs ms", medianLatencyMs < 4_000L)
         }
+
+        // Verify ScreenController.stop() and VideoPlayerView.release() executed cleanly on teardown.
+        val stopped = ScreenControllerProbe.getField<Boolean>(controllerRef, "isStopped")
+        val destroyed = ScreenControllerProbe.getField<Boolean>(videoPlayerRef, "isDestroyed")
+        assertTrue("Expected ScreenController to be stopped after activity close", stopped)
+        assertTrue("Expected VideoPlayerView to be destroyed after activity close", destroyed)
     }
 
-    private fun dispatchNextKey(scenario: ActivityScenario<TestActivity>) {
-        scenario.onActivity { activity ->
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
-            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+    @Test
+    fun pauseResumeAndNaturalClipEndTransitionVerifyRealPlayback() {
+        val server = requireNotNull(localServer)
+        CuratedRepository.testStreamExtractorOverride =
+            object : StreamExtractor {
+                override suspend fun extractPlaybackStreams(
+                    videoPageUrl: String,
+                    preferredQuality: String,
+                    preferVideoOnly: Boolean,
+                    allowAdaptiveManifests: Boolean,
+                    preferAdaptiveManifests: Boolean,
+                    preferManifests: Boolean,
+                ): YouTubePlaybackUrls {
+                    val videoId = videoPageUrl.substringAfter("v=").ifBlank { "smoketv0001" }
+                    return YouTubePlaybackUrls(
+                        videoUrl = "${server.urlFor("/short-4s.mp4")}?vid=$videoId",
+                    )
+                }
+            }
+
+        ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+            val playing =
+                ScreenControllerProbe.waitFor(
+                    scenario = scenario,
+                    timeoutMs = 25_000L,
+                    description = "playing short fixture",
+                ) { snapshot ->
+                    snapshot.canSkip && snapshot.isRenderingVideo && snapshot.videoId.isNotBlank()
+                }
+            val firstVideoId = playing.videoId
+
+            // Pause playback and confirm position freezes.
+            scenario.onActivity {
+                ScreenControllerProbe.controller(scenario).togglePause()
+            }
+            val paused =
+                ScreenControllerProbe.waitFor(
+                    scenario = scenario,
+                    timeoutMs = 5_000L,
+                    description = "paused state",
+                ) { it.isPaused && !it.isPlaying }
+            val pausedPos = paused.currentPositionMs
+            SystemClock.sleep(800L)
+            val pausedPosAfter = ScreenControllerProbe.capture(scenario).currentPositionMs
+            assertTrue(
+                "Expected playback position to remain paused (before=$pausedPos, after=$pausedPosAfter)",
+                kotlin.math.abs(pausedPosAfter - pausedPos) < 250L,
+            )
+
+            // Resume playback and confirm natural completion transitions to the next video.
+            scenario.onActivity {
+                ScreenControllerProbe.controller(scenario).togglePause()
+            }
+            val transitioned =
+                ScreenControllerProbe.waitFor(
+                    scenario = scenario,
+                    timeoutMs = 20_000L,
+                    description = "natural end transition to next video",
+                ) { snapshot ->
+                    snapshot.videoId.isNotBlank() &&
+                        snapshot.videoId != firstVideoId &&
+                        snapshot.isRenderingVideo
+                }
+            assertFalse("Expected second video after transition", transitioned.videoId == firstVideoId)
+
+            // Verify foreground lifecycle remains stable when moving STARTED -> RESUMED.
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            SystemClock.sleep(500L)
+            val afterLifecycle = ScreenControllerProbe.capture(scenario)
+            assertFalse("Expected controller to remain active while resumed", afterLifecycle.isStopped)
         }
     }
 
-    private fun waitForSnapshot(
+    private fun dispatchKey(
         scenario: ActivityScenario<TestActivity>,
-        timeoutMs: Long,
-        predicate: (ControllerSnapshot) -> Boolean,
-    ): ControllerSnapshot {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        var lastSnapshot = ControllerSnapshot()
-        while (SystemClock.elapsedRealtime() < deadline) {
-            lastSnapshot = currentSnapshot(scenario)
-            if (predicate(lastSnapshot)) {
-                return lastSnapshot
-            }
-            SystemClock.sleep(100L)
-        }
-        throw AssertionError("Timed out waiting for screensaver snapshot. Last snapshot=$lastSnapshot")
-    }
-
-    private fun currentSnapshot(scenario: ActivityScenario<TestActivity>): ControllerSnapshot {
-        var snapshot = ControllerSnapshot()
-        scenario.onActivity { activity ->
-            val controller = runCatching { getFieldValue<Any?>(activity, "screenController") }.getOrNull()
-            if (controller == null) {
-                snapshot = ControllerSnapshot()
-                return@onActivity
-            }
-
-            val canSkip = runCatching { getFieldValue<Boolean>(controller, "canSkip") }.getOrDefault(false)
-            val currentMedia = runCatching { getFieldValue<Any?>(controller, "currentMedia") }.getOrNull()
-            val currentUri =
-                currentMedia
-                    ?.let { media ->
-                        runCatching {
-                            media.javaClass
-                                .getMethod("getUri")
-                                .invoke(media)
-                                ?.toString()
-                                .orEmpty()
-                        }.getOrDefault("")
-                    }.orEmpty()
-            val videoId =
-                currentMedia
-                    ?.let { media ->
-                        runCatching {
-                            val metadata = media.javaClass.getMethod("getMetadata").invoke(media)
-                            val exif = metadata?.javaClass?.getMethod("getExif")?.invoke(metadata)
-                            exif
-                                ?.javaClass
-                                ?.getMethod("getDescription")
-                                ?.invoke(exif)
-                                ?.toString()
-                                .orEmpty()
-                        }.getOrDefault("")
-                    }.orEmpty()
-            snapshot = ControllerSnapshot(canSkip = canSkip, videoId = videoId, uri = currentUri)
-        }
-        return snapshot
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> getFieldValue(
-        instance: Any,
-        fieldName: String,
-    ): T {
-        var currentClass: Class<*>? = instance.javaClass
-        while (currentClass != null) {
-            val field = runCatching { currentClass.getDeclaredField(fieldName) }.getOrNull()
-            if (field != null) {
-                field.isAccessible = true
-                return field.get(instance) as T
-            }
-            currentClass = currentClass.superclass
-        }
-        error("Unable to find field $fieldName on ${instance.javaClass.name}")
-    }
-
-    private data class ControllerSnapshot(
-        val canSkip: Boolean = false,
-        val videoId: String = "",
-        val uri: String = "",
-    )
-
-    private class LocalRangeMediaServer(
-        private val file: File,
+        keyCode: Int,
     ) {
-        private val running = AtomicBoolean(false)
-        private val executor = Executors.newCachedThreadPool()
-        private var serverSocket: ServerSocket? = null
-        var port: Int = 0
-            private set
-
-        fun start() {
-            val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
-            serverSocket = socket
-            port = socket.localPort
-            running.set(true)
-            executor.execute {
-                while (running.get()) {
-                    val client = runCatching { socket.accept() }.getOrNull() ?: break
-                    executor.execute { handleClient(client) }
-                }
-            }
-        }
-
-        fun stop() {
-            running.set(false)
-            runCatching { serverSocket?.close() }
-            executor.shutdownNow()
-        }
-
-        private fun handleClient(client: Socket) {
-            client.use { socket ->
-                val input = BufferedInputStream(socket.getInputStream())
-                val requestLine = readLine(input) ?: return
-                val parts = requestLine.split(' ')
-                if (parts.size < 2) return
-                val method = parts[0].uppercase()
-                var rangeHeader: String? = null
-                while (true) {
-                    val line = readLine(input) ?: break
-                    if (line.isEmpty()) break
-                    if (line.startsWith("Range:", ignoreCase = true)) {
-                        rangeHeader = line.substringAfter(':').trim()
-                    }
-                }
-                val fileLength = file.length()
-                var start = 0L
-                var end = fileLength - 1
-                var partial = false
-                if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
-                    val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
-                    val startStr = spec.substringBefore('-', "")
-                    val endStr = spec.substringAfter('-', "")
-                    if (startStr.isNotEmpty()) {
-                        start = startStr.toLongOrNull()?.coerceIn(0L, fileLength - 1) ?: 0L
-                        end = endStr.toLongOrNull()?.coerceIn(start, fileLength - 1) ?: (fileLength - 1)
-                        partial = true
-                    }
-                }
-                val contentLength = (end - start + 1).coerceAtLeast(0L)
-                val status = if (partial) "206 Partial Content" else "200 OK"
-                val headers =
-                    buildString {
-                        append("HTTP/1.1 $status\r\n")
-                        append("Content-Type: video/mp4\r\n")
-                        append("Accept-Ranges: bytes\r\n")
-                        append("Content-Length: $contentLength\r\n")
-                        if (partial) {
-                            append("Content-Range: bytes $start-$end/$fileLength\r\n")
-                        }
-                        append("Connection: close\r\n\r\n")
-                    }
-                val out = socket.getOutputStream()
-                out.write(headers.toByteArray(Charsets.US_ASCII))
-                if (method != "HEAD" && contentLength > 0L) {
-                    RandomAccessFile(file, "r").use { raf ->
-                        raf.seek(start)
-                        val buf = ByteArray(16 * 1024)
-                        var remaining = contentLength
-                        while (remaining > 0L) {
-                            val toRead = minOf(buf.size.toLong(), remaining).toInt()
-                            val n = raf.read(buf, 0, toRead)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                            remaining -= n
-                        }
-                    }
-                }
-                out.flush()
-            }
-        }
-
-        private fun readLine(input: BufferedInputStream): String? {
-            val bytes = ArrayList<Byte>(64)
-            while (true) {
-                val b = input.read()
-                if (b == -1) {
-                    return if (bytes.isEmpty()) null else bytes.toByteArray().toString(Charsets.UTF_8)
-                }
-                if (b == '\n'.code) {
-                    val len = if (bytes.isNotEmpty() && bytes.last() == '\r'.code.toByte()) bytes.size - 1 else bytes.size
-                    return bytes.take(len).toByteArray().toString(Charsets.UTF_8)
-                }
-                bytes.add(b.toByte())
-            }
+        scenario.onActivity { activity ->
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
         }
     }
 }
