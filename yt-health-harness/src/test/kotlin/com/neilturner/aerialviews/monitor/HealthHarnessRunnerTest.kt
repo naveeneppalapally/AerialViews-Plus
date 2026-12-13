@@ -131,6 +131,174 @@ class HealthHarnessRunnerTest {
         assertTrue(sleeps.isNotEmpty())
     }
 
+    @Test
+    fun `screensaver and projectivy profiles probe distinct targets against DASH HLS and direct alternatives`() {
+        val probedUrls = mutableListOf<String>()
+        val validMp4Header =
+            byteArrayOf(
+                0x00,
+                0x00,
+                0x00,
+                0x18,
+                'f'.code.toByte(),
+                't'.code.toByte(),
+                'y'.code.toByte(),
+                'p'.code.toByte(),
+                'i'.code.toByte(),
+                's'.code.toByte(),
+                'o'.code.toByte(),
+                'm'.code.toByte(),
+                0x00,
+                0x00,
+                0x02,
+                0x00,
+                'i'.code.toByte(),
+                's'.code.toByte(),
+                'o'.code.toByte(),
+                'm'.code.toByte(),
+                'm'.code.toByte(),
+                'p'.code.toByte(),
+                '4'.code.toByte(),
+                '1'.code.toByte(),
+                0x00,
+                0x00,
+                0x00,
+                0x20,
+                'm'.code.toByte(),
+                'o'.code.toByte(),
+                'o'.code.toByte(),
+                'v'.code.toByte(),
+            ) + ByteArray(64)
+
+        val runner =
+            HealthHarnessRunner(
+                streamFetcher = { cleanId ->
+                    val itagVideo =
+                        ItagItem(137, ItagItem.ItagType.VIDEO_ONLY, MediaFormat.MPEG_4, "1080p", 5_500_000).apply {
+                            width = 1920
+                            height = 1080
+                            fps = 30
+                        }
+                    val vo1080 =
+                        VideoStream
+                            .Builder()
+                            .setId("v137_$cleanId")
+                            .setContent("https://cdn.invalid/$cleanId/direct_1080p.mp4", true)
+                            .setMediaFormat(MediaFormat.MPEG_4)
+                            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+                            .setIsVideoOnly(true)
+                            .setResolution("1920x1080")
+                            .setItagItem(itagVideo)
+                            .build()
+                    val itagAudio = ItagItem(140, ItagItem.ItagType.AUDIO, MediaFormat.M4A, "128kbps", 128_000)
+                    val audio =
+                        AudioStream
+                            .Builder()
+                            .setId("a140_$cleanId")
+                            .setContent("https://cdn.invalid/$cleanId/audio.m4a", true)
+                            .setMediaFormat(MediaFormat.M4A)
+                            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+                            .setAverageBitrate(128_000)
+                            .setItagItem(itagAudio)
+                            .build()
+                    when (cleanId) {
+                        "dQw4w9WgXcQ", "-_JVIb8Hrbc" -> {
+                            HealthHarnessRunner.ExtractedStreamsSnapshot(
+                                title = "All alternatives",
+                                progressiveStreams = emptyList(),
+                                videoOnlyStreams = listOf(vo1080),
+                                audioStreams = listOf(audio),
+                                dashMpdUrl = "https://cdn.invalid/$cleanId/manifest.mpd",
+                                hlsUrl = "https://cdn.invalid/$cleanId/master.m3u8",
+                            )
+                        }
+
+                        else -> {
+                            HealthHarnessRunner.ExtractedStreamsSnapshot(
+                                title = "HLS fallback only",
+                                progressiveStreams = emptyList(),
+                                videoOnlyStreams = emptyList(),
+                                audioStreams = emptyList(),
+                                dashMpdUrl = null,
+                                hlsUrl = "https://cdn.invalid/$cleanId/master.m3u8",
+                            )
+                        }
+                    }
+                },
+                rangeProber = { url, maxBytes ->
+                    probedUrls += url
+                    val isPlausible =
+                        when {
+                            url.endsWith("manifest.mpd") -> {
+                                YouTubeStreamSelectionCore.isPlausibleMediaSample(
+                                    "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"><Period/></MPD>".toByteArray(),
+                                    "application/dash+xml",
+                                )
+                            }
+
+                            url.endsWith("master.m3u8") -> {
+                                YouTubeStreamSelectionCore.isPlausibleMediaSample(
+                                    "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n".toByteArray(),
+                                    "application/vnd.apple.mpegurl",
+                                )
+                            }
+
+                            else -> {
+                                YouTubeStreamSelectionCore.isPlausibleMediaSample(validMp4Header, "video/mp4")
+                            }
+                        }
+                    YouTubeStreamSelectionCore.MediaRangeProbeResult(
+                        httpStatus = 206,
+                        bytesSampled = minOf(maxBytes, 65_536),
+                        plausibleMedia = isPlausible,
+                        latencyMs = 10L,
+                    )
+                },
+                sleeper = {},
+                nowIso = { "2026-12-12T00:00:00Z" },
+            )
+
+        val output =
+            runner.runBatch(
+                HarnessBatchInput(
+                    requests =
+                        listOf(
+                            // Screensaver default matches CuratedRepository.extractStreams (preferManifests = true -> DASH MPD)
+                            HarnessVideoRequest(videoId = "dQw4w9WgXcQ", playbackProfile = "screensaver"),
+                            // Projectivy default matches YouTubeSourceRepository (preferManifests = false -> direct video + separate audio)
+                            HarnessVideoRequest(videoId = "-_JVIb8Hrbc", playbackProfile = "projectivy"),
+                            // HLS-only fallback when DASH & direct are absent
+                            HarnessVideoRequest(videoId = "_5RY-70P0mM", playbackProfile = "screensaver"),
+                        ),
+                    retryAttempts = 1,
+                    delayBetweenRequestsMs = 0L,
+                ),
+            )
+
+        assertEquals(3, output.results.size)
+        assertTrue(output.results.all { it.status == "OK" })
+        assertEquals(
+            listOf(
+                "https://cdn.invalid/dQw4w9WgXcQ/manifest.mpd",
+                "https://cdn.invalid/-_JVIb8Hrbc/direct_1080p.mp4",
+                "https://cdn.invalid/_5RY-70P0mM/master.m3u8",
+            ),
+            probedUrls,
+        )
+        assertEquals("screensaver", output.results[0].playbackProfile)
+        assertEquals("DASH_MANIFEST", output.results[0].selectedStreamKind)
+        assertEquals("dash_mpd_manifest", output.results[0].probedTarget)
+        assertFalse(output.results[0].separateAudioSelected)
+
+        assertEquals("projectivy", output.results[1].playbackProfile)
+        assertEquals("DIRECT_VIDEO_ONLY_WITH_SEPARATE_AUDIO", output.results[1].selectedStreamKind)
+        assertEquals("direct_video_only_url", output.results[1].probedTarget)
+        assertTrue(output.results[1].separateAudioSelected)
+
+        assertEquals("HLS_MANIFEST", output.results[2].selectedStreamKind)
+        assertEquals("hls_m3u8_manifest", output.results[2].probedTarget)
+    }
+
     private fun sampleStreams(videoUrl: String): HealthHarnessRunner.ExtractedStreamsSnapshot {
         val itagVideo =
             ItagItem(137, ItagItem.ItagType.VIDEO_ONLY, MediaFormat.MPEG_4, "1080p", 5_000_000).apply {

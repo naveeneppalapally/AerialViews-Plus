@@ -155,6 +155,8 @@ class HealthHarnessRunner(
                 supportsUhdDecoding = profile.supportsUhdDecoding,
                 isAmlogicDevice = profile.isAmlogicDevice,
             )
+        val effectiveSurface = request.resolvedSurface()
+        val effectivePreferManifests = request.resolvedPreferManifests()
         val decision =
             YouTubeStreamSelectionCore.selectBestStream(
                 progressiveStreams = extracted.progressiveStreams,
@@ -166,7 +168,7 @@ class HealthHarnessRunner(
                 preferVideoOnly = request.preferVideoOnly,
                 allowAdaptiveManifests = request.allowAdaptiveManifests,
                 preferAdaptiveManifests = request.preferAdaptiveManifests,
-                preferManifests = request.preferManifests,
+                preferManifests = effectivePreferManifests,
                 profile = profile,
             ) ?: return HarnessVideoResult(
                 timestampUtc = nowIso(),
@@ -174,18 +176,42 @@ class HealthHarnessRunner(
                 videoId = videoId,
                 status = "FAILED",
                 selectedQuality = request.quality,
+                playbackProfile = effectiveSurface.profileName,
                 extractionDurationMs = extractionDurationMs,
                 failureCategory = YouTubeFailureCategory.MISSING_SUITABLE_FORMAT.name,
                 retryCount = retryCount,
                 diagnosticNote = "No playable stream matched quality=${request.quality} (${targetHeight}p)",
             )
 
-        val probe = rangeProber(decision.videoUrl, request.probeBytes.coerceIn(2048, 262_144))
+        val (selectedStreamKind, probedTarget, separateAudioSelected) =
+            when {
+                decision.isDashManifest -> {
+                    Triple("DASH_MANIFEST", "dash_mpd_manifest", false)
+                }
+
+                decision.isHlsManifest -> {
+                    Triple("HLS_MANIFEST", "hls_m3u8_manifest", false)
+                }
+
+                decision.selectedVideoStream?.isVideoOnly() == true -> {
+                    Triple(
+                        if (decision.audioUrl.isNotBlank()) "DIRECT_VIDEO_ONLY_WITH_SEPARATE_AUDIO" else "DIRECT_VIDEO_ONLY_NO_AUDIO",
+                        "direct_video_only_url",
+                        decision.audioUrl.isNotBlank(),
+                    )
+                }
+
+                else -> {
+                    Triple("DIRECT_PROGRESSIVE", "direct_progressive_url", false)
+                }
+            }
+
+        val probe = rangeProber(decision.videoUrl, request.probeBytes.coerceIn(2048, 65_536))
         val status = if (probe.plausibleMedia && probe.failureCategory == null) "OK" else "FAILED"
         val note =
             if (status == "OK") {
                 val tier = decision.usedFallbackTier?.let { " ($it)" }.orEmpty()
-                "Verified ${decision.selectedResolution} ${decision.selectedCodec}$tier in ${probe.bytesSampled} bytes"
+                "Verified ${decision.selectedResolution} ${decision.selectedCodec} [$probedTarget]$tier in ${probe.bytesSampled} bytes"
             } else {
                 YouTubeFailureClassifier.sanitizeDiagnostic(probe.diagnosticNote)
             }
@@ -199,6 +225,10 @@ class HealthHarnessRunner(
             selectedCodec = decision.selectedCodec,
             resolution = decision.selectedResolution,
             isHdr = decision.isHdr,
+            playbackProfile = effectiveSurface.profileName,
+            selectedStreamKind = selectedStreamKind,
+            probedTarget = probedTarget,
+            separateAudioSelected = separateAudioSelected,
             extractionDurationMs = extractionDurationMs,
             mediaLatencyMs = probe.latencyMs,
             mediaHttpStatus = probe.httpStatus,

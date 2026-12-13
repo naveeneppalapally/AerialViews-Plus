@@ -20,6 +20,8 @@ class DailyProbeProfile:
     themes: list[str]
     quality: str
     hdr_supported: bool
+    playback_profile: str = "screensaver"
+    prefer_manifests: bool = True
 
 
 def select_representative_daily_sample(
@@ -36,11 +38,11 @@ def select_representative_daily_sample(
     day_ordinal = (now or datetime.now(timezone.utc)).date().toordinal()
 
     desired_slots = [
-        ("normal_1080p", "1080p", False, {"NATURE", "FOREST", "LANDSCAPES"}),
-        ("uhd_4k", "2160p", False, {"SNOW_MOUNTAINS", "DRONE", "AERIAL"}),
-        ("hdr_candidate", "2160p", True, {"OCEAN_BEACH", "SUNSET", "VOLCANO"}),
-        ("diverse_region_creator", "1080p", False, {"CITIES", "DESERT", "WATERFALLS", "UNDERWATER", "SPACE"}),
-        ("fallback_secondary_1080p", "1080p", False, set()),
+        ("normal_1080p", "1080p", False, "screensaver", True, {"NATURE", "FOREST", "LANDSCAPES"}),
+        ("uhd_4k", "2160p", False, "screensaver", True, {"SNOW_MOUNTAINS", "DRONE", "AERIAL"}),
+        ("hdr_candidate", "2160p", True, "screensaver", True, {"OCEAN_BEACH", "SUNSET", "VOLCANO"}),
+        ("projectivy_direct_1080p", "1080p", False, "projectivy", False, {"CITIES", "DESERT", "WATERFALLS", "UNDERWATER", "SPACE"}),
+        ("fallback_secondary_1080p", "1080p", False, "screensaver", True, set()),
     ]
 
     picked: list[DailyProbeProfile] = []
@@ -48,7 +50,7 @@ def select_representative_daily_sample(
     used_channels: set[str] = set()
 
     for slot_index in range(min(target_count, len(desired_slots))):
-        role, quality, hdr_supported, preferred_themes = desired_slots[slot_index]
+        role, quality, hdr_supported, playback_profile, prefer_manifests, preferred_themes = desired_slots[slot_index]
         chosen = _pick_candidate(
             records=sorted_records,
             preferred_themes=preferred_themes,
@@ -69,6 +71,8 @@ def select_representative_daily_sample(
                 themes=list(chosen.themes),
                 quality=quality,
                 hdr_supported=hdr_supported,
+                playback_profile=playback_profile,
+                prefer_manifests=prefer_manifests,
             )
         )
 
@@ -94,6 +98,8 @@ def select_representative_daily_sample(
                 themes=list(extra.themes),
                 quality="1080p" if len(picked) % 2 == 0 else "2160p",
                 hdr_supported=False,
+                playback_profile="screensaver",
+                prefer_manifests=True,
             )
         )
 

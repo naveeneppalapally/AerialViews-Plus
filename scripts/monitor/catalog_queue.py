@@ -323,6 +323,7 @@ class RollingCatalogQueue:
         batch_size: int = 25,
         now: datetime | None = None,
         min_recheck_hours: int = 24,
+        exclude_ids: set[str] | None = None,
     ) -> list[str]:
         """Selects unique video IDs prioritizing new additions and due failing entries without starvation."""
         if batch_size <= 0:
@@ -337,6 +338,8 @@ class RollingCatalogQueue:
         min_recheck_cutoff = current_time - timedelta(hours=max(1, min_recheck_hours))
 
         for vid, entry in tracked.items():
+            if exclude_ids and vid in exclude_ids:
+                continue
             last_checked = parse_iso(entry.get("last_checked_utc"))
             if last_checked is None:
                 never_checked.append((str(entry.get("first_seen_utc") or ""), vid))
@@ -443,6 +446,8 @@ class RollingCatalogQueue:
             entry["last_status"] = "FAILED"
             entry["last_failure_category"] = category
             entry["last_incident_affected"] = bool(pause_failure_streaks)
+            if pause_failure_streaks and category not in {"VIDEO_DELETED", "VIDEO_PRIVATE"}:
+                entry["consecutive_removal_eligible"] = 0
             if not pause_failure_streaks:
                 consec = int(entry.get("consecutive_failures") or 0) + 1
                 entry["consecutive_failures"] = consec

@@ -18,6 +18,8 @@ from scripts.monitor.catalog_queue import (
 from scripts.monitor.daily_selector import select_representative_daily_sample
 from scripts.monitor.youtube_health_monitor import (
     append_bounded_history,
+    detect_widespread_incident,
+    validate_harness_output,
     run_monitoring_cycle,
 )
 
@@ -203,13 +205,13 @@ class YouTubeHealthMonitorTests(unittest.TestCase):
                 mode="daily",
                 catalog_dir=cat_dir,
                 daily_sample_size=4,
-                harness_runner=failing_harness,
+                harness_runner=lambda _: self.fail("cooldown must skip the runner"),
                 connectivity_checker=lambda: {"healthy": True, "probes": []},
                 ytdlp_diagnostic_fn=lambda vid: {"available": True, "videoId": vid, "ok": True, "formatCount": 12},
                 now=t0 + timedelta(minutes=30),
             )
             self.assertIsNone(report2["incident_event"])
-            self.assertEqual(1, report2["active_incident"]["suppressed_duplicate_count"])
+            self.assertEqual("Incident cooldown active", report2["skipped_reason"])
 
             # Verify recovery clears active incident and emits recovery event.
             def healthy_harness(batch: dict) -> dict:
@@ -224,6 +226,7 @@ class YouTubeHealthMonitorTests(unittest.TestCase):
                             "selectedCodec": "vp9",
                             "resolution": "1080p",
                             "mediaHttpStatus": 206,
+                            "mediaBytesSampled": 4096,
                             "plausibleMedia": True,
                         }
                         for req in batch["requests"]
@@ -305,6 +308,9 @@ class YouTubeHealthMonitorTests(unittest.TestCase):
                             "timestampUtc": "2026-12-10T09:00:00Z",
                             "extractorVersion": "0.27.1",
                             "videoId": req["videoId"],
+                            "mediaBytesSampled": 4096 if idx == 0 else 0,
+                            "plausibleMedia": idx == 0,
+                            "mediaHttpStatus": 206 if idx == 0 else None,
                             "status": "OK" if idx == 0 else "FAILED",
                             "failureCategory": None if idx == 0 else "TIMEOUT",
                         }
@@ -359,12 +365,57 @@ class YouTubeHealthMonitorTests(unittest.TestCase):
             )
             self.assertTrue(report["state_recovered_from_corruption"])
             self.assertFalse(report["harness_integrity_ok"])
-            self.assertEqual(1, report["summary"]["ok_count"])
-            self.assertEqual(3, report["summary"]["unknown_count"])
+            self.assertEqual(0, report["summary"]["ok_count"])
+            self.assertEqual(4, report["summary"]["unknown_count"])
             self.assertEqual("MONITOR_INFRASTRUCTURE_FAILURE", report["active_incident"]["classification"])
-            self.assertEqual(1, report["coverage_stats"]["healthy_videos"])
-            self.assertEqual(3, report["coverage_stats"]["unknown_videos"])
+            self.assertEqual(0, report["coverage_stats"]["healthy_videos"])
+            self.assertEqual(4, report["coverage_stats"]["unknown_videos"])
             self.assertEqual(0, report["coverage_stats"]["failing_videos"])
+
+    def test_invalid_or_ambiguous_results_and_small_recovery(self):
+        stamp = "2026-12-10T06:00:00Z"
+        good = dict(timestampUtc=stamp, extractorVersion="v1", videoId="VID_0000001", status="OK",
+                    mediaHttpStatus=206, plausibleMedia=True, mediaBytesSampled=4096)
+        for rows in ([good, good], [dict(good, plausibleMedia=False)], [dict(good, mediaBytesSampled=True)],
+                     [dict(good, failureCategory="VIDEO_PRIVATE")], [dict(good, status="FAILED",
+                      failureCategory="INVALID_VIDEO_INPUT", plausibleMedia=False)]):
+            results, valid, _, _ = validate_harness_output(
+                harness_out={"extractorVersion": "v1", "results": rows}, requested_ids=[good["videoId"]], now_iso=stamp)
+            self.assertFalse(valid)
+            self.assertEqual("UNKNOWN", results[0]["status"])
+        active, event = detect_widespread_incident(results=[good], previous_incident={"status": "OPEN"},
+                                                   recovery_min_healthy=3)
+        self.assertIsNotNone(active)
+        self.assertIsNone(event)
+
+    def test_daily_budget_persists_and_simulation_is_isolated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "state"
+            _write_disposable_catalog(root / "catalog", _sample_rows(6))
+            t0 = datetime(2026, 12, 10, 6, tzinfo=timezone.utc)
+            sizes = []
+
+            def run(batch):
+                sizes.append(len(batch["requests"]))
+                return {"extractorVersion": "v1", "results": [
+                    dict(videoId=r["videoId"], timestampUtc="2026-12-10T06:00:00Z", extractorVersion="v1",
+                         status="OK", plausibleMedia=True, mediaHttpStatus=206, mediaBytesSampled=4096)
+                    for r in batch["requests"]]}
+
+            args = dict(repo_root=root, state_dir=state, catalog_dir=root / "catalog", mode="daily",
+                        max_daily_requests=5, daily_sample_size=4, harness_runner=run)
+            run_monitoring_cycle(**args, now=t0)
+            run_monitoring_cycle(**args, now=t0)
+            self.assertIn("skipped_reason", run_monitoring_cycle(**args, now=t0))
+            snapshot = {f: f.read_bytes() for f in state.iterdir() if f.is_file()}
+            run_monitoring_cycle(**args, now=t0, offline_simulate=True)
+            self.assertTrue((state / "simulation/latest_health_report.json").exists())
+            self.assertEqual(snapshot, {f: f.read_bytes() for f in snapshot})
+            run_monitoring_cycle(**args, now=t0 + timedelta(days=1))
+            self.assertEqual([4, 1, 4, 4], sizes)
+            (state / "daily_budget.json").write_text("{")
+            self.assertIn("skipped_reason", run_monitoring_cycle(**args, now=t0))
 
     def test_due_failing_videos_not_starved_during_large_catalog_onboarding(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -426,3 +477,42 @@ class YouTubeHealthMonitorTests(unittest.TestCase):
             self.assertEqual(set(all_ids), set(results_by_id.keys()))
             failed = [vid for vid, row in results_by_id.items() if row["status"] != "OK"]
             self.assertEqual([], failed)
+
+    def test_daily_and_rolling_profiles_match_screensaver_and_projectivy_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cat_dir = root / "catalog"
+            state_dir = root / "state"
+            _write_disposable_catalog(cat_dir, _sample_rows(10))
+            seen_requests: list[dict] = []
+
+            def capture_harness(batch: dict) -> dict:
+                seen_requests.extend(batch["requests"])
+                return {
+                    "extractorVersion": "v0.27.1",
+                    "results": [
+                        {
+                            "timestampUtc": "2026-12-10T06:00:00Z",
+                            "extractorVersion": "v0.27.1",
+                            "videoId": req["videoId"],
+                            "status": "OK",
+                            "plausibleMedia": True,
+                            "mediaHttpStatus": 206,
+                            "mediaBytesSampled": 4096,
+                        }
+                        for req in batch["requests"]
+                    ],
+                }
+
+            run_monitoring_cycle(
+                repo_root=root,
+                state_dir=state_dir,
+                mode="daily",
+                catalog_dir=cat_dir,
+                daily_sample_size=4,
+                harness_runner=capture_harness,
+                now=datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc),
+            )
+            profiles = {r["playbackProfile"]: r["preferManifests"] for r in seen_requests}
+            self.assertTrue(profiles["screensaver"])
+            self.assertFalse(profiles["projectivy"])

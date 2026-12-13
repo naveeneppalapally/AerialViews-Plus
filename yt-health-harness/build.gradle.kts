@@ -24,6 +24,8 @@ spotless {
 
 dependencies {
     implementation(project(":youtube-core"))
+    // Restore NewPipe runtime dependencies excluded by the Android-facing core.
+    runtimeOnly(libs.newpipe.extractor)
     implementation(libs.kotlin.stdlib)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)

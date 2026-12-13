@@ -26,6 +26,7 @@ fun main(args: Array<String>) {
     var delayMs = 1_500L
     var outputPath: String? = null
     var offlineSimulate = false
+    var playbackProfile = "screensaver"
 
     var index = 0
     while (index < args.size) {
@@ -66,10 +67,14 @@ fun main(args: Array<String>) {
                 offlineSimulate = true
             }
 
+            "--profile" -> {
+                playbackProfile = args.getOrNull(++index) ?: playbackProfile
+            }
+
             "--help", "-h" -> {
                 println(
                     """
-                    Usage: yt-health-harness [--batch-file <json> | --video-id <id>] [--quality <2160p|1080p|best>] [--hdr] [--probe-bytes <n>] [--retry-attempts <n>] [--delay-ms <n>] [--offline-simulate] [--output <file>]
+                    Usage: yt-health-harness [--batch-file <json> | --video-id <id>] [--quality <2160p|1080p|best>] [--profile <screensaver|projectivy>] [--hdr] [--probe-bytes <n>] [--retry-attempts <n>] [--delay-ms <n>] [--offline-simulate] [--output <file>]
                     """.trimIndent(),
                 )
                 return
@@ -93,6 +98,7 @@ fun main(args: Array<String>) {
                                 videoId = videoId,
                                 quality = quality,
                                 hdrSupported = hdrSupported,
+                                playbackProfile = playbackProfile,
                                 probeBytes = probeBytes,
                             ),
                         ),

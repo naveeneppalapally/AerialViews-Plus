@@ -207,6 +207,120 @@ internal class StreamSelectionParityTest {
         )
     }
 
+    @Test
+    @DisplayName("Production Screensaver vs Projectivy surface defaults match shared PlaybackSurface profiles")
+    fun parityScreensaverAndProjectivyDefaultsWithDashHlsAndDirect() {
+        val prog1080 = videoStream(37, "avc1.640028", "1080p", 1080, 5_000_000, MediaFormat.MPEG_4, videoOnly = false)
+        val vo1080 = videoStream(248, "vp09.00.40.08", "1080p", 1080, 5_200_000, MediaFormat.WEBM, videoOnly = true)
+        val audioAac = audioStream(140, "mp4a.40.2", 128_000)
+        val dashUrl = "https://cdn.example.com/manifest.mpd"
+        val hlsUrl = "https://cdn.example.com/master.m3u8"
+
+        val profile = DevicePlaybackProfile(screenHeight = 1080, hdrSupported = false)
+
+        // Screensaver (CuratedRepository.extractStreams: preferManifests = true) selects DASH manifest when present
+        val screensaverApp =
+            NewPipeHelper.selectBestStreamUrlForTest(
+                progressiveStreams = listOf(prog1080),
+                videoOnlyStreams = listOf(vo1080),
+                audioStreams = listOf(audioAac),
+                dashUrl = dashUrl,
+                hlsUrl = hlsUrl,
+                screenHeight = 1080,
+                preferredQuality = "1080p",
+                preferVideoOnly = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.preferVideoOnly,
+                allowAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.allowAdaptiveManifests,
+                preferAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.preferAdaptiveManifests,
+                preferManifests = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.preferManifests,
+                hdrSupported = false,
+            )
+        val screensaverCore =
+            YouTubeStreamSelectionCore.selectBestStream(
+                progressiveStreams = listOf(prog1080),
+                videoOnlyStreams = listOf(vo1080),
+                audioStreams = listOf(audioAac),
+                dashUrl = dashUrl,
+                hlsUrl = hlsUrl,
+                preferredQuality = "1080p",
+                preferVideoOnly = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.preferVideoOnly,
+                allowAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.allowAdaptiveManifests,
+                preferAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.preferAdaptiveManifests,
+                preferManifests = YouTubeStreamSelectionCore.PlaybackSurface.SCREENSAVER.preferManifests,
+                profile = profile,
+            )
+        assertEquals(dashUrl, screensaverApp?.videoUrl)
+        assertEquals(dashUrl, screensaverCore?.videoUrl)
+        assertEquals(true, screensaverCore?.isDashManifest)
+
+        // Projectivy (YouTubeSourceRepository: preferManifests = false) selects direct video-only + separate audio over DASH/HLS
+        val projectivyApp =
+            NewPipeHelper.selectBestStreamUrlForTest(
+                progressiveStreams = listOf(prog1080),
+                videoOnlyStreams = listOf(vo1080),
+                audioStreams = listOf(audioAac),
+                dashUrl = dashUrl,
+                hlsUrl = hlsUrl,
+                screenHeight = 1080,
+                preferredQuality = "1080p",
+                preferVideoOnly = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.preferVideoOnly,
+                allowAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.allowAdaptiveManifests,
+                preferAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.preferAdaptiveManifests,
+                preferManifests = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.preferManifests,
+                hdrSupported = false,
+            )
+        val projectivyCore =
+            YouTubeStreamSelectionCore.selectBestStream(
+                progressiveStreams = listOf(prog1080),
+                videoOnlyStreams = listOf(vo1080),
+                audioStreams = listOf(audioAac),
+                dashUrl = dashUrl,
+                hlsUrl = hlsUrl,
+                preferredQuality = "1080p",
+                preferVideoOnly = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.preferVideoOnly,
+                allowAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.allowAdaptiveManifests,
+                preferAdaptiveManifests = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.preferAdaptiveManifests,
+                preferManifests = YouTubeStreamSelectionCore.PlaybackSurface.PROJECTIVY.preferManifests,
+                profile = profile,
+            )
+        assertEquals(vo1080.getContent(), projectivyApp?.videoUrl)
+        assertEquals(vo1080.getContent(), projectivyCore?.videoUrl)
+        assertEquals(audioAac.getContent(), projectivyApp?.audioUrl)
+        assertEquals(audioAac.getContent(), projectivyCore?.audioUrl)
+        assertEquals(false, projectivyCore?.isDashManifest)
+
+        // When DASH and direct streams are unavailable, both surfaces fall back identically to HLS
+        val hlsOnlyScreensaver =
+            NewPipeHelper.selectBestStreamUrlForTest(
+                progressiveStreams = emptyList(),
+                videoOnlyStreams = emptyList(),
+                audioStreams = emptyList(),
+                dashUrl = null,
+                hlsUrl = hlsUrl,
+                screenHeight = 1080,
+                preferredQuality = "1080p",
+                preferVideoOnly = true,
+                allowAdaptiveManifests = true,
+                preferAdaptiveManifests = false,
+                preferManifests = true,
+            )
+        val hlsOnlyProjectivy =
+            NewPipeHelper.selectBestStreamUrlForTest(
+                progressiveStreams = emptyList(),
+                videoOnlyStreams = emptyList(),
+                audioStreams = emptyList(),
+                dashUrl = null,
+                hlsUrl = hlsUrl,
+                screenHeight = 1080,
+                preferredQuality = "1080p",
+                preferVideoOnly = true,
+                allowAdaptiveManifests = true,
+                preferAdaptiveManifests = false,
+                preferManifests = false,
+            )
+        assertEquals(hlsUrl, hlsOnlyScreensaver?.videoUrl)
+        assertEquals(hlsUrl, hlsOnlyProjectivy?.videoUrl)
+    }
+
     private fun videoStream(
         itag: Int,
         codec: String,

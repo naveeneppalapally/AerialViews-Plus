@@ -181,8 +181,40 @@ class YouTubeCoreTest {
     fun `probeBoundedMediaRange accepts MP4 206 range with app headers and rejects HTML or 403`() {
         MockWebServer().use { server ->
             val mp4Header =
-                byteArrayOf(0x00, 0x00, 0x00, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()) +
-                    ByteArray(128)
+                byteArrayOf(
+                    0x00,
+                    0x00,
+                    0x00,
+                    0x18,
+                    'f'.code.toByte(),
+                    't'.code.toByte(),
+                    'y'.code.toByte(),
+                    'p'.code.toByte(),
+                    'i'.code.toByte(),
+                    's'.code.toByte(),
+                    'o'.code.toByte(),
+                    'm'.code.toByte(),
+                    0x00,
+                    0x00,
+                    0x02,
+                    0x00,
+                    'i'.code.toByte(),
+                    's'.code.toByte(),
+                    'o'.code.toByte(),
+                    'm'.code.toByte(),
+                    'm'.code.toByte(),
+                    'p'.code.toByte(),
+                    '4'.code.toByte(),
+                    '1'.code.toByte(),
+                    0x00,
+                    0x00,
+                    0x00,
+                    0x20,
+                    'm'.code.toByte(),
+                    'o'.code.toByte(),
+                    'o'.code.toByte(),
+                    'v'.code.toByte(),
+                ) + ByteArray(96)
             server.enqueue(
                 MockResponse()
                     .setResponseCode(206)
@@ -214,6 +246,235 @@ class YouTubeCoreTest {
             val forbiddenProbe = YouTubeStreamSelectionCore.probeBoundedMediaRange(client, server.url("/403").toString())
             assertFalse(forbiddenProbe.plausibleMedia)
             assertEquals(YouTubeFailureCategory.HTTP_403, forbiddenProbe.failureCategory)
+        }
+    }
+
+    @Test
+    fun `rejects incomplete boxes and invalid manifests while accepting a bounded prefix`() {
+        val ftyp = byteArrayOf(0, 0, 0, 32) + "ftypisom000000000000".toByteArray()
+        val moov = byteArrayOf(0, 0, 0, 64) + "moovXXXXXXXX".toByteArray()
+        val badDash = "<MPD xmlns='broken'".toByteArray()
+        val badHls = "#EXTM3U\n#EXT-X-FAKE".toByteArray()
+        MockWebServer().use { server ->
+            val client = YouTubeOkHttpDownloader.defaultHttpClient()
+            for (payload in listOf(ftyp, moov, badDash, badHls)) {
+                assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(payload, "video/mp4"))
+                server.enqueue(MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(payload)))
+                assertFalse(YouTubeStreamSelectionCore.probeBoundedMediaRange(client, server.url("/bad").toString()).plausibleMedia)
+            }
+            val prefix = ftyp + ByteArray(8) + byteArrayOf(0, 0, 8, 0) + "moov".toByteArray() + ByteArray(984)
+            server.enqueue(
+                MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-1023/2080").setBody(Buffer().write(prefix)),
+            )
+            val probe = YouTubeStreamSelectionCore.probeBoundedMediaRange(client, server.url("/prefix").toString(), 1024)
+            assertTrue(probe.plausibleMedia)
+            assertEquals(1024, probe.bytesSampled)
+            assertEquals(5, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `isPlausibleMediaSample validates legitimate containers and manifests while rejecting arbitrary or truncated payloads`() {
+        // Real MP4 ('ftyp' + 'isom' + follow-on 'moov'), M4A ('ftyp' + 'M4A '), and WebM (EBML + DocType webm) headers
+        val mp4Sample =
+            byteArrayOf(
+                0x00,
+                0x00,
+                0x00,
+                0x20,
+                'f'.code.toByte(),
+                't'.code.toByte(),
+                'y'.code.toByte(),
+                'p'.code.toByte(),
+                'i'.code.toByte(),
+                's'.code.toByte(),
+                'o'.code.toByte(),
+                'm'.code.toByte(),
+                0x00,
+                0x00,
+                0x02,
+                0x00,
+                'i'.code.toByte(),
+                's'.code.toByte(),
+                'o'.code.toByte(),
+                'm'.code.toByte(),
+                'i'.code.toByte(),
+                's'.code.toByte(),
+                'o'.code.toByte(),
+                '2'.code.toByte(),
+                'a'.code.toByte(),
+                'v'.code.toByte(),
+                'c'.code.toByte(),
+                '1'.code.toByte(),
+                'm'.code.toByte(),
+                'p'.code.toByte(),
+                '4'.code.toByte(),
+                '1'.code.toByte(),
+                0x00,
+                0x00,
+                0x00,
+                0x40,
+                'm'.code.toByte(),
+                'o'.code.toByte(),
+                'o'.code.toByte(),
+                'v'.code.toByte(),
+            ) + ByteArray(64)
+        val m4aSample =
+            byteArrayOf(
+                0x00,
+                0x00,
+                0x00,
+                0x1C,
+                'f'.code.toByte(),
+                't'.code.toByte(),
+                'y'.code.toByte(),
+                'p'.code.toByte(),
+                'M'.code.toByte(),
+                '4'.code.toByte(),
+                'A'.code.toByte(),
+                ' '.code.toByte(),
+                0x00,
+                0x00,
+                0x02,
+                0x00,
+                'M'.code.toByte(),
+                '4'.code.toByte(),
+                'A'.code.toByte(),
+                ' '.code.toByte(),
+                'i'.code.toByte(),
+                's'.code.toByte(),
+                'o'.code.toByte(),
+                'm'.code.toByte(),
+                'i'.code.toByte(),
+                's'.code.toByte(),
+                'o'.code.toByte(),
+                '2'.code.toByte(),
+                0x00,
+                0x00,
+                0x00,
+                0x20,
+                'm'.code.toByte(),
+                'o'.code.toByte(),
+                'o'.code.toByte(),
+                'v'.code.toByte(),
+            ) + ByteArray(64)
+        val webmSample =
+            byteArrayOf(
+                0x1A,
+                0x45,
+                0xDF.toByte(),
+                0xA3.toByte(),
+                0x9F.toByte(),
+                0x42,
+                0x86.toByte(),
+                0x81.toByte(),
+                0x01,
+                0x42,
+                0xF7.toByte(),
+                0x81.toByte(),
+                0x01,
+                0x42,
+                0x82.toByte(),
+                0x84.toByte(),
+                'w'.code.toByte(),
+                'e'.code.toByte(),
+                'b'.code.toByte(),
+                'm'.code.toByte(),
+                0x42,
+                0x87.toByte(),
+                0x81.toByte(),
+                0x02,
+                0x18,
+                0x53,
+                0x80.toByte(),
+                0x67,
+            ) + ByteArray(64)
+        assertTrue(YouTubeStreamSelectionCore.isPlausibleMediaSample(mp4Sample, "video/mp4"))
+        assertTrue(YouTubeStreamSelectionCore.isPlausibleMediaSample(webmSample, "video/webm"))
+        assertTrue(YouTubeStreamSelectionCore.isPlausibleMediaSample(m4aSample, "audio/mp4"))
+
+        // Valid manifests must pass
+        val mpdSample = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"><Period><AdaptationSet/></Period></MPD>".toByteArray()
+        val hlsSample = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n".toByteArray()
+        assertTrue(YouTubeStreamSelectionCore.isPlausibleMediaSample(mpdSample, "application/dash+xml"))
+        assertTrue(YouTubeStreamSelectionCore.isPlausibleMediaSample(hlsSample, "application/vnd.apple.mpegurl"))
+
+        // Arbitrary/random bytes MUST NOT pass even with video/* or audio/* MIME
+        val arbitraryVideoBytes = "NOT_A_MEDIA_FILE_ARBITRARY_BYTES_1234567890".toByteArray()
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(arbitraryVideoBytes, "video/mp4"))
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(arbitraryVideoBytes, "video/webm"))
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(arbitraryVideoBytes, "audio/mp4"))
+
+        // Truncated/corrupt headers MUST NOT pass
+        val truncatedFtyp =
+            byteArrayOf(
+                0x00,
+                0x00,
+                0x00,
+                0x20,
+                'f'.code.toByte(),
+                't'.code.toByte(),
+                'y'.code.toByte(),
+                'p'.code.toByte(),
+                'i'.code.toByte(),
+            )
+        val zeroBrandFtyp =
+            byteArrayOf(0x00, 0x00, 0x00, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()) +
+                ByteArray(24)
+        val truncatedEbml = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0x00, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44)
+        val ebmlMagicOnly = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0x9F.toByte()) + ByteArray(32)
+        val bogusM3u = "#EXTM3U bogus-non-hls-content-123456".toByteArray()
+        val bogusMpd = "<MPD>not-a-valid-dash-manifest</MPD>".toByteArray()
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(truncatedFtyp, "video/mp4"))
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(zeroBrandFtyp, "video/mp4"))
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(truncatedEbml, "video/webm"))
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(ebmlMagicOnly, "video/webm"))
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(bogusM3u, "application/vnd.apple.mpegurl"))
+        assertFalse(YouTubeStreamSelectionCore.isPlausibleMediaSample(bogusMpd, "application/dash+xml"))
+
+        // Bounded probe via MockWebServer rejects arbitrary/truncated payloads even when MIME is video/mp4
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Type", "video/mp4")
+                    .setBody("ARBITRARY_BOGUS_PAYLOAD_WITH_VIDEO_MIME_BYTES"),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Type", "video/webm")
+                    .setBody(Buffer().write(webmSample)),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Type", "application/dash+xml")
+                    .setBody(String(mpdSample)),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                    .setBody(String(hlsSample)),
+            )
+            val client = YouTubeOkHttpDownloader.defaultHttpClient()
+
+            val bogusProbe = YouTubeStreamSelectionCore.probeBoundedMediaRange(client, server.url("/bogus.mp4").toString())
+            assertFalse(bogusProbe.plausibleMedia)
+            assertEquals(YouTubeFailureCategory.MEDIA_DOWNLOAD_FAILURE, bogusProbe.failureCategory)
+
+            val webmProbe = YouTubeStreamSelectionCore.probeBoundedMediaRange(client, server.url("/ok.webm").toString())
+            assertTrue(webmProbe.plausibleMedia)
+            assertNull(webmProbe.failureCategory)
+
+            val manifestProbe = YouTubeStreamSelectionCore.probeBoundedMediaRange(client, server.url("/manifest.mpd").toString())
+            assertTrue(manifestProbe.plausibleMedia)
+            assertNull(manifestProbe.failureCategory)
+
+            val hlsProbe = YouTubeStreamSelectionCore.probeBoundedMediaRange(client, server.url("/master.m3u8").toString())
+            assertTrue(hlsProbe.plausibleMedia)
+            assertNull(hlsProbe.failureCategory)
         }
     }
 }

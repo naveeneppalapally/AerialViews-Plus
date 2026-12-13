@@ -27,6 +27,34 @@ object YouTubeStreamSelectionCore {
         UNKNOWN,
     }
 
+    /**
+     * Canonical stream-selection defaults per playback surface so offline monitors
+     * match production defaults in `CuratedRepository.extractStreams` (screensaver)
+     * and `YouTubeSourceRepository` (Projectivy wallpaper).
+     */
+    enum class PlaybackSurface(
+        val profileName: String,
+        val preferVideoOnly: Boolean,
+        val allowAdaptiveManifests: Boolean,
+        val preferAdaptiveManifests: Boolean,
+        val preferManifests: Boolean,
+    ) {
+        SCREENSAVER(
+            profileName = "screensaver",
+            preferVideoOnly = true,
+            allowAdaptiveManifests = true,
+            preferAdaptiveManifests = false,
+            preferManifests = true,
+        ),
+        PROJECTIVY(
+            profileName = "projectivy",
+            preferVideoOnly = true,
+            allowAdaptiveManifests = true,
+            preferAdaptiveManifests = false,
+            preferManifests = false,
+        ),
+    }
+
     data class DevicePlaybackProfile(
         val screenHeight: Int = 1080,
         val supportsUhdDecoding: Boolean = false,
@@ -494,18 +522,23 @@ object YouTubeStreamSelectionCore {
     /**
      * Fetches a bounded byte range (`bytes=0-(maxBytes-1)`) from a resolved stream/manifest URL
      * using the application's playback headers and verifies plausible media headers.
+     *
+     * Note: When separate video-only + audio streams are selected, only [url] (the selected video
+     * stream or adaptive manifest) is probed here to keep each check within a single bounded HTTP
+     * range request; separate audio URLs are checked structurally during stream selection, not fetched.
      */
     fun probeBoundedMediaRange(
         client: OkHttpClient,
         url: String,
         maxBytes: Int = 65_536,
     ): MediaRangeProbeResult {
+        val boundedMaxBytes = maxBytes.coerceIn(1024, 65_536)
         val startNs = System.nanoTime()
         val requestBuilder =
             Request
                 .Builder()
                 .url(url)
-                .header("Range", "bytes=0-${(maxBytes - 1).coerceAtLeast(1023)}")
+                .header("Range", "bytes=0-${boundedMaxBytes - 1}")
         YouTubeRequestConfig.playbackRequestHeaders().forEach { (key, value) ->
             requestBuilder.header(key, value)
         }
@@ -528,16 +561,19 @@ object YouTubeStreamSelectionCore {
                 }
                 val sample =
                     response.body.source().use { source ->
-                        val out = ByteArray(maxBytes)
+                        val out = ByteArray(boundedMaxBytes)
                         var total = 0
-                        while (total < maxBytes) {
-                            val read = source.read(out, total, maxBytes - total)
+                        while (total < boundedMaxBytes) {
+                            val read = source.read(out, total, boundedMaxBytes - total)
                             if (read <= 0) break
                             total += read
                         }
                         out.copyOf(total)
                     }
-                val plausible = isPlausibleMediaSample(sample, contentType)
+                val resourceSize = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+                val partial =
+                    sample.size == boundedMaxBytes && (resourceSize ?: response.body.contentLength()).let { it < 0 || it > sample.size }
+                val plausible = isPlausibleMediaSample(sample, contentType, partial)
                 if (!plausible) {
                     return MediaRangeProbeResult(
                         httpStatus = status,
@@ -575,36 +611,181 @@ object YouTubeStreamSelectionCore {
     fun isPlausibleMediaSample(
         sample: ByteArray,
         contentType: String = "",
+    ): Boolean = isPlausibleMediaSample(sample, contentType, partial = null)
+
+    private fun isPlausibleMediaSample(
+        sample: ByteArray,
+        contentType: String,
+        // Without HTTP metadata, a complete first box may precede a partially sampled second box.
+        partial: Boolean?,
     ): Boolean {
-        if (sample.size < 4) return false
-        val mime = contentType.lowercase(Locale.US)
-        val asciiPrefix = sample.copyOf(minOf(sample.size, 256)).toString(Charsets.UTF_8).trimStart()
-        if (asciiPrefix.startsWith("<!DOCTYPE", ignoreCase = true) ||
-            asciiPrefix.startsWith("<html", ignoreCase = true)
+        if (sample.size < 16) return false
+        val mime = contentType.substringBefore(';').trim().lowercase()
+        val prefix = sample.toString(Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
+        if (prefix.startsWith("#EXTM3U")) {
+            if (mime == "application/dash+xml") return false
+            val lines =
+                prefix
+                    .lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .iterator()
+            if (lines.next() != "#EXTM3U") return false
+            var expectingUri = false
+            for (line in lines) {
+                if (line.startsWith("#EXT-X-STREAM-INF:") && line.contains("BANDWIDTH=")) expectingUri = true
+                if (line.startsWith("#EXTINF:") &&
+                    line
+                        .substringAfter(':')
+                        .substringBefore(',')
+                        .toDoubleOrNull()
+                        ?.let { it > 0 } == true
+                ) {
+                    expectingUri = true
+                }
+                if (expectingUri && !line.startsWith("#")) return true
+            }
+            return false
+        }
+        if (prefix.startsWith("<")) {
+            if ("mpegurl" in mime) return false
+            val root = DASH_MPD_TAG_REGEX.find(prefix) ?: return false
+            return "urn:mpeg:dash:schema:mpd:2011" in root.value &&
+                DASH_PERIOD_REGEX.containsMatchIn(prefix) && (partial == true || prefix.trimEnd().endsWith("</MPD>"))
+        }
+        if (mime == "application/dash+xml" || "mpegurl" in mime) return false
+        // WebM / Matroska EBML header: 1A 45 DF A3 + valid VINT header size + EBML structure.
+        if (isPlausibleEbmlSample(sample)) {
+            return true
+        }
+        // MP4 / ISOBMFF top-level box structure check.
+        return isPlausibleIsobmffSample(sample, partial)
+    }
+
+    private fun isPlausibleEbmlSample(sample: ByteArray): Boolean {
+        if (sample.size < 24) return false
+        if (sample[0] != 0x1A.toByte() ||
+            sample[1] != 0x45.toByte() ||
+            sample[2] != 0xDF.toByte() ||
+            sample[3] != 0xA3.toByte()
         ) {
             return false
         }
-        // MPEG-DASH or HLS manifest
-        if (asciiPrefix.startsWith("#EXTM3U") || asciiPrefix.contains("<MPD", ignoreCase = true)) {
-            return true
-        }
-        // WebM / Matroska EBML header: 1A 45 DF A3
-        if (sample[0] == 0x1A.toByte() &&
-            sample[1] == 0x45.toByte() &&
-            sample[2] == 0xDF.toByte() &&
-            sample[3] == 0xA3.toByte()
-        ) {
-            return true
-        }
-        // MP4 / ISOBMFF top-level box ('ftyp', 'styp', 'sidx', 'moov', 'moof', 'free', 'mdat')
-        if (sample.size >= 8) {
-            val boxType = String(sample, 4, 4, Charsets.US_ASCII)
-            if (boxType in setOf("ftyp", "styp", "sidx", "moov", "moof", "free", "mdat")) {
-                return true
-            }
-        }
-        return (mime.startsWith("video/") || mime.startsWith("audio/")) && sample.size >= 16
+        // First EBML header size VINT byte cannot be zero.
+        val sizeByte = sample[4].toInt() and 0xFF
+        if (sizeByte == 0) return false
+        val scanLimit = minOf(sample.size, 128)
+        val hasDocTypeElement = containsBytes(sample, 4, scanLimit, byteArrayOf(0x42.toByte(), 0x82.toByte()))
+        val hasEbmlVersionElement = containsBytes(sample, 4, scanLimit, byteArrayOf(0x42.toByte(), 0x86.toByte()))
+        val headerSliceText = sample.copyOfRange(0, scanLimit).toString(Charsets.ISO_8859_1).lowercase(Locale.US)
+        val hasWebmOrMatroskaDocType =
+            hasDocTypeElement && (headerSliceText.contains("webm") || headerSliceText.contains("matroska"))
+        val hasSegmentElement =
+            containsBytes(sample, 16, minOf(sample.size, 256), byteArrayOf(0x18.toByte(), 0x53.toByte(), 0x80.toByte(), 0x67.toByte()))
+        return hasWebmOrMatroskaDocType || (hasEbmlVersionElement && hasSegmentElement)
     }
+
+    private fun isPlausibleIsobmffSample(
+        sample: ByteArray,
+        // Without HTTP metadata, a complete first box may precede a partially sampled second box.
+        partial: Boolean?,
+    ): Boolean {
+        if (sample.size < 16) return false
+        val boxSize = readUInt32BigEndian(sample, 0)
+        val boxType = String(sample, 4, 4, Charsets.US_ASCII)
+        if (boxType !in ISOBMFF_ENTRY_BOX_TYPES) {
+            return false
+        }
+        if (boxSize == 1L) {
+            if (sample.size < 24) return false
+            val largeSize = readUInt64BigEndian(sample, 8)
+            return largeSize >= 24L && (partial == true || largeSize <= sample.size)
+        }
+        if (boxSize < 16L || (partial != true && boxSize > sample.size)) {
+            return false
+        }
+        if (boxType == "ftyp" || boxType == "styp") {
+            if (boxSize > 4096L || sample.size < boxSize) {
+                return false
+            }
+            // Major brand bytes 8..11 must be printable ASCII (e.g. 'isom', 'dash', 'M4A ').
+            for (i in 8 until 12) {
+                val b = sample[i].toInt() and 0xFF
+                if (b !in 0x20..0x7E) return false
+            }
+            val nextBoxOffset = boxSize.toInt()
+            if (nextBoxOffset + 8 <= sample.size) {
+                return hasValidBoxHeaderAt(sample, nextBoxOffset, partial != false)
+            }
+            return true
+        }
+        // 'sidx', 'moov', 'moof'
+        val nextBoxOffset = boxSize.toInt()
+        if (boxSize <= sample.size - 8 && nextBoxOffset >= 16) {
+            return hasValidBoxHeaderAt(sample, nextBoxOffset, partial != false)
+        }
+        return true
+    }
+
+    private fun hasValidBoxHeaderAt(
+        sample: ByteArray,
+        offset: Int,
+        partial: Boolean,
+    ): Boolean {
+        val nextSize = readUInt32BigEndian(sample, offset)
+        if (!partial && nextSize > sample.size - offset) return false
+        if (nextSize != 1L && nextSize < 8L) return false
+        for (i in (offset + 4) until (offset + 8)) {
+            val b = sample[i].toInt() and 0xFF
+            if (b !in 0x20..0x7E) return false
+        }
+        return true
+    }
+
+    private fun readUInt32BigEndian(
+        bytes: ByteArray,
+        offset: Int,
+    ): Long =
+        ((bytes[offset].toLong() and 0xFFL) shl 24) or
+            ((bytes[offset + 1].toLong() and 0xFFL) shl 16) or
+            ((bytes[offset + 2].toLong() and 0xFFL) shl 8) or
+            (bytes[offset + 3].toLong() and 0xFFL)
+
+    private fun readUInt64BigEndian(
+        bytes: ByteArray,
+        offset: Int,
+    ): Long {
+        var result = 0L
+        for (i in 0 until 8) {
+            result = (result shl 8) or (bytes[offset + i].toLong() and 0xFFL)
+        }
+        return result
+    }
+
+    private fun containsBytes(
+        haystack: ByteArray,
+        start: Int,
+        endExclusive: Int,
+        needle: ByteArray,
+    ): Boolean {
+        val maxStart = endExclusive - needle.size
+        if (maxStart < start) return false
+        for (i in start..maxStart) {
+            var matched = true
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return true
+        }
+        return false
+    }
+
+    private val DASH_MPD_TAG_REGEX = Regex("""^(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)?<MPD\s[^>]*>""", RegexOption.DOT_MATCHES_ALL)
+    private val DASH_PERIOD_REGEX = Regex("""<Period(?:\s|/?>)""")
+    private val ISOBMFF_ENTRY_BOX_TYPES = setOf("ftyp", "styp", "sidx", "moov", "moof")
 
     private fun selectCandidateDecision(
         candidates: List<VideoStream>,

@@ -53,6 +53,11 @@ INFRA_CATEGORIES = {"MONITOR_INFRASTRUCTURE_FAILURE", "INVALID_VIDEO_INPUT"}
 
 REMOVAL_ELIGIBLE_CATEGORIES = {"VIDEO_DELETED", "VIDEO_PRIVATE"}
 
+FAILURE_CATEGORIES = WIDESPREAD_CATEGORIES | REMOVAL_ELIGIBLE_CATEGORIES | {
+    "REGIONAL_RESTRICTION", "AGE_RESTRICTION", "TEMPORARY_UNAVAILABLE", "EXPIRED_STREAM_URL",
+    "UNSUPPORTED_CODEC", "MISSING_SUITABLE_FORMAT", "MEDIA_DOWNLOAD_FAILURE",
+}
+
 SENSITIVE_TEXT_REGEX = re.compile(
     r"([?&](?:sig|lsig|signature|n|sparams|token|key|ei|ip|c|cpn|cookie|authuser)=)[^&\s]+",
     re.IGNORECASE,
@@ -203,7 +208,8 @@ def validate_harness_output(
             "unknown",
         )
 
-    extractor_version = str(harness_out.get("extractorVersion") or "").strip() or "unknown"
+    version = harness_out.get("extractorVersion")
+    extractor_version = version.strip() if isinstance(version, str) and version.strip() else "unknown"
     if requested_ids and extractor_version == "unknown":
         errors.append("Harness output omitted extractorVersion")
 
@@ -222,21 +228,44 @@ def validate_harness_output(
         if not isinstance(row, dict):
             errors.append(f"Result row {idx} is not an object")
             continue
-        vid = str(row.get("videoId") or "").strip()
-        if not vid:
+        vid = row.get("videoId")
+        if not isinstance(vid, str) or not vid:
             errors.append(f"Result row {idx} missing videoId")
             continue
         if vid not in expected_set:
             unexpected_ids.append(vid)
             continue
         if vid in seen_ids:
+            valid_rows_by_id.pop(vid, None)
             duplicate_ids.append(vid)
             continue
-        raw_status = str(row.get("status") or "").strip().upper()
-        if raw_status not in {"OK", "FAILED", "UNKNOWN"}:
+        seen_ids.add(vid)
+        raw_status = row.get("status")
+        if raw_status not in ("OK", "FAILED", "UNKNOWN"):
             errors.append(f"Result for {vid} had invalid status={raw_status!r}")
             continue
-        seen_ids.add(vid)
+        stamp = row.get("timestampUtc")
+        category = row.get("failureCategory")
+        sampled = row.get("mediaBytesSampled", 0)
+        http = row.get("mediaHttpStatus")
+        if (not isinstance(stamp, str) or not parse_iso(stamp) or extractor_version == "unknown"
+                or row.get("extractorVersion") != extractor_version
+                or type(sampled) is not int or not 0 <= sampled <= 65536
+                or (http is not None and type(http) is not int)):
+            errors.append(f"Invalid harness metadata for {vid}")
+            continue
+        if raw_status == "OK":
+            if (row.get("plausibleMedia") is not True or category is not None
+                    or http not in (200, 206) or sampled == 0):
+                errors.append(f"Missing or contradictory media evidence for {vid}")
+                continue
+        elif isinstance(category, str) and category in INFRA_CATEGORIES:
+            errors.append(f"Monitor failure for {vid}: {category}")
+            raw_status = "UNKNOWN"
+        elif (raw_status != "FAILED" or row.get("plausibleMedia", False) is not False
+              or not isinstance(category, str) or category not in FAILURE_CATEGORIES):
+            errors.append(f"Invalid failure for {vid}")
+            continue
         normalized = dict(row)
         normalized["videoId"] = vid
         normalized["status"] = raw_status
@@ -252,7 +281,7 @@ def validate_harness_output(
 
     complete_results: list[dict[str, Any]] = []
     for vid in requested_ids:
-        if vid in valid_rows_by_id:
+        if vid in valid_rows_by_id and (not errors or valid_rows_by_id[vid]["status"] == "UNKNOWN"):
             complete_results.append(valid_rows_by_id[vid])
         else:
             complete_results.append(
@@ -304,6 +333,7 @@ def detect_widespread_incident(
             )
             if previous_incident and previous_incident.get("status") == "OPEN":
                 kept = dict(previous_incident)
+                kept["retest_after_utc"] = format_iso(current_time + timedelta(minutes=cooldown_minutes))
                 kept["last_observed_utc"] = ts
                 kept["last_infra_errors"] = list(harness_errors or [])
                 return kept, None
@@ -336,7 +366,7 @@ def detect_widespread_incident(
     # Conservative recovery check: requires meaningful healthy sample size, low failure ratio,
     # and zero active widespread signals.
     if previous_incident and previous_incident.get("status") == "OPEN":
-        required_healthy = recovery_min_healthy if total >= recovery_min_healthy else total
+        required_healthy = max(1, recovery_min_healthy)
         recovery_satisfied = (
             harness_integrity_ok
             and len(succeeded) >= required_healthy
@@ -362,6 +392,7 @@ def detect_widespread_incident(
         if previous_incident and previous_incident.get("status") == "OPEN":
             kept = dict(previous_incident)
             kept["last_observed_utc"] = ts
+            kept["retest_after_utc"] = format_iso(current_time + timedelta(minutes=cooldown_minutes))
             kept["failed_count"] = len(failed)
             kept["healthy_count"] = len(succeeded)
             kept["total_checked"] = total
@@ -541,6 +572,7 @@ def run_monitoring_cycle(
     recovery_max_failure_ratio: float = 0.25,
     enable_ytdlp_diagnostic: bool = False,
     offline_simulate: bool = False,
+    playback_profile: str = "screensaver",
     harness_runner: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     connectivity_checker: Callable[[], dict[str, Any]] = check_internet_connectivity,
     ytdlp_diagnostic_fn: Callable[[str], dict[str, Any]] | None = None,
@@ -552,6 +584,10 @@ def run_monitoring_cycle(
     resolved_catalog_dir = catalog_dir or (repo_root / "app" / "src" / "main" / "assets" / "youtube_catalog")
     generation, catalog_videos = load_catalog_videos(resolved_catalog_dir)
 
+    if offline_simulate:
+        state_dir = state_dir / "simulation"
+        if state_dir.is_symlink():
+            raise ValueError("Simulation directory cannot be a symlink")
     state_dir.mkdir(parents=True, exist_ok=True)
     with monitor_state_lock(state_dir / ".monitor.lock"):
         queue_path = state_dir / "rolling_queue_state.json"
@@ -570,7 +606,32 @@ def run_monitoring_cycle(
         daily_profiles: list[DailyProbeProfile] = []
         rolling_ids: list[str] = []
         requests: list[dict[str, Any]] = []
-        budget = max(1, max_daily_requests)
+        def skipped(reason: str) -> dict[str, Any]:
+            return {"skipped_reason": reason, "timestamp_utc": ts, "offline_simulated": offline_simulate,
+                    "active_incident": previous_incident, "incident_event": None,
+                    "removal_decisions_paused": True, "harness_integrity_ok": False}
+
+        if previous_incident and previous_incident.get("status") == "OPEN":
+            deadline = parse_iso(previous_incident.get("retest_after_utc"))
+            if deadline and current_time < deadline:
+                return skipped("Incident cooldown active")
+
+        budget_path = state_dir / "daily_budget.json"
+        day = ts[:10]
+        used = 0
+        if budget_path.exists():
+            try:
+                ledger = json.loads(budget_path.read_text(encoding="utf-8"))
+                saved_day = datetime.strptime(ledger["day"], "%Y-%m-%d").date().isoformat()
+                if saved_day > day or type(ledger["used"]) is not int or ledger["used"] < 0:
+                    raise ValueError
+                if saved_day == day:
+                    used = ledger["used"]
+            except (ValueError, KeyError, TypeError):
+                return skipped("Invalid daily budget state")
+        budget = max_daily_requests - used
+        if budget <= 0:
+            return skipped("UTC daily video check budget exhausted")
 
         if mode in ("daily", "all"):
             daily_profiles = select_representative_daily_sample(
@@ -588,6 +649,9 @@ def run_monitoring_cycle(
                         "hdrSupported": profile.hdr_supported,
                         "preferVideoOnly": True,
                         "allowAdaptiveManifests": True,
+                        "preferAdaptiveManifests": False,
+                        "preferManifests": profile.prefer_manifests,
+                        "playbackProfile": profile.playback_profile,
                         "probeBytes": 65536,
                     }
                 )
@@ -595,8 +659,12 @@ def run_monitoring_cycle(
         if mode in ("rolling", "all") and len(requests) < budget:
             remaining_budget = budget - len(requests)
             effective_rolling = min(rolling_batch_size, remaining_budget)
-            candidate_rolling = queue.select_next_batch(batch_size=effective_rolling + len(requests), now=current_time)
             already_in_batch = {r["videoId"] for r in requests}
+            candidate_rolling = queue.select_next_batch(
+                batch_size=effective_rolling, now=current_time, exclude_ids=already_in_batch
+            )
+            normalized_profile = "projectivy" if playback_profile.strip().lower() == "projectivy" else "screensaver"
+            rolling_prefer_manifests = normalized_profile != "projectivy"
             for vid in candidate_rolling:
                 if vid in already_in_batch or len(requests) >= budget or len(rolling_ids) >= effective_rolling:
                     continue
@@ -611,6 +679,9 @@ def run_monitoring_cycle(
                         "hdrSupported": False,
                         "preferVideoOnly": True,
                         "allowAdaptiveManifests": True,
+                        "preferAdaptiveManifests": False,
+                        "preferManifests": rolling_prefer_manifests,
+                        "playbackProfile": normalized_profile,
                         "probeBytes": 65536,
                     }
                 )
@@ -624,6 +695,8 @@ def run_monitoring_cycle(
 
         harness_execution_error: str | None = None
         if requests:
+            # Reserve before launch so even a crashed process consumes its allowance.
+            _atomic_write_text(budget_path, json.dumps({"day": day, "used": used + len(requests)}))
             try:
                 if harness_runner is not None:
                     harness_out = harness_runner(batch_input)
@@ -735,7 +808,8 @@ def run_monitoring_cycle(
                 "unknown_count": unknown_count,
                 "daily_sample_count": len(daily_profiles),
                 "rolling_batch_count": len(rolling_ids),
-                "max_daily_requests": budget,
+                "max_daily_requests": max_daily_requests,
+                "daily_checks_remaining": budget - len(requests),
             },
             "coverage_stats": asdict(coverage_stats),
             "active_incident": active_incident,
@@ -781,6 +855,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cooldown-minutes", type=int, default=180)
     parser.add_argument("--recovery-min-healthy", type=int, default=3)
     parser.add_argument("--recovery-max-failure-ratio", type=float, default=0.25)
+    parser.add_argument(
+        "--playback-profile",
+        choices=["screensaver", "projectivy"],
+        default="screensaver",
+        help="Default rolling stream-selection profile matching screensaver or Projectivy production paths",
+    )
     parser.add_argument("--enable-ytdlp-diagnostic", action="store_true")
     parser.add_argument(
         "--offline-simulate",
@@ -807,9 +887,13 @@ def main(argv: list[str] | None = None) -> int:
         recovery_max_failure_ratio=args.recovery_max_failure_ratio,
         enable_ytdlp_diagnostic=args.enable_ytdlp_diagnostic,
         offline_simulate=args.offline_simulate,
+        playback_profile=args.playback_profile,
     )
+    if report.get("skipped_reason"):
+        print(report["skipped_reason"])
+        return 2
     print(render_human_summary(report))
-    if not report.get("harness_integrity_ok", True):
+    if not report.get("harness_integrity_ok") or not report["summary"]["total_checked"]:
         return 2
     return 1 if report["summary"]["failed_count"] > 0 and report.get("active_incident") else 0
 
