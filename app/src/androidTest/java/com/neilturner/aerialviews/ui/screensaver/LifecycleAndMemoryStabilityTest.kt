@@ -161,7 +161,11 @@ class LifecycleAndMemoryStabilityTest {
         assertTrue("VideoPlayerView not destroyed after cycle $cycle", destroyed)
         assertNull("VideoPlayerView kept active ExoPlayer reference after cycle $cycle", releasedVideoPlayer.player)
         assertNull("VideoPlayerView listener not cleared after cycle $cycle", listener)
-        assertNull("VideoPlayerView remained attached to parent ViewGroup after cycle $cycle", (releasedVideoPlayer as View).parent)
+        assertFalse("VideoPlayerView remained attached to window after cycle $cycle", releasedVideoPlayer.isAttachedToWindow)
+        assertNull(
+            "VideoViewBinding root remained attached to parent ViewGroup after cycle $cycle",
+            (releasedVideoPlayer.parent as? View)?.parent,
+        )
         assertTrue("VideoPlayerView mainScopeJob not cancelled after cycle $cycle", mainScopeJob.isCancelled)
         assertTrue("resolveVideoJob still active after cycle $cycle", resolveJob == null || !resolveJob.isActive)
 
