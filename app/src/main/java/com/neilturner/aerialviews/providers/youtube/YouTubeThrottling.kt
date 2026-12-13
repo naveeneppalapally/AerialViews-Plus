@@ -3,6 +3,7 @@ package com.neilturner.aerialviews.providers.youtube
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import timber.log.Timber
+import java.net.URI
 import java.util.Locale
 
 /**
@@ -478,67 +479,43 @@ object YouTubeThrottling {
 
     internal fun normalizeVideoKey(videoPageUrlOrId: String): String? {
         val trimmed = videoPageUrlOrId.trim()
-        if (trimmed.isBlank() || trimmed.any(Char::isWhitespace)) {
-            return null
-        }
-
-        QUERY_VIDEO_ID_REGEX
-            .find(trimmed)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.takeIf(::isValidVideoToken)
-            ?.let { return it }
-
-        if (trimmed.contains("://") || trimmed.contains('/')) {
-            val withoutQuery = trimmed.substringBefore('?').substringBefore('#').trimEnd('/')
-            val pathPart =
-                if (trimmed.contains("://")) {
-                    withoutQuery.substringAfter("://").substringAfter('/', "")
-                } else {
-                    withoutQuery
+        if (VIDEO_TOKEN_REGEX.matches(trimmed)) return trimmed
+        val uri = runCatching { URI(if ("://" in trimmed) trimmed else "https://$trimmed") }.getOrNull() ?: return null
+        if (uri.scheme?.lowercase(Locale.US) !in setOf("http", "https")) return null
+        val host = uri.host?.lowercase(Locale.US) ?: return null
+        val parts = uri.rawPath.trim('/').split('/')
+        val candidate =
+            when {
+                host == "youtu.be" || host.endsWith(".youtu.be") -> {
+                    parts.singleOrNull()
                 }
-            if (pathPart.isBlank()) {
-                return null
-            }
-            val segments = pathPart.split('/').filter { it.isNotBlank() }
-            val candidate =
-                when {
-                    segments.isEmpty() -> return null
 
-                    segments[0].equals("shorts", ignoreCase = true) ||
-                        segments[0].equals("embed", ignoreCase = true) ||
-                        segments[0].equals("live", ignoreCase = true) ||
-                        segments[0].equals("v", ignoreCase = true) -> segments.getOrNull(1)
+                host == "youtube.com" || host.endsWith(".youtube.com") ||
+                    host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") -> {
+                    when {
+                        parts.singleOrNull() == "watch" -> {
+                            uri.rawQuery
+                                ?.split('&')
+                                ?.firstOrNull { it.startsWith("v=") }
+                                ?.removePrefix("v=")
+                        }
 
-                    segments.size == 1 && !trimmed.contains("://") -> segments.first()
+                        parts.size == 2 && parts.first() in setOf("embed", "shorts", "live", "v") -> {
+                            parts.last()
+                        }
 
-                    trimmed.contains("://") && segments.size == 1 -> segments.first()
-
-                    else -> segments.lastOrNull()
+                        else -> {
+                            null
+                        }
+                    }
                 }
-            return candidate?.takeIf {
-                isValidVideoToken(it) && it.lowercase(Locale.US) !in NON_VIDEO_ID_PATH_SEGMENTS
-            }
-        }
 
-        return trimmed.takeIf {
-            isValidVideoToken(it) && it.lowercase(Locale.US) !in NON_VIDEO_ID_PATH_SEGMENTS
-        }
+                else -> {
+                    null
+                }
+            }
+        return candidate?.takeIf(VIDEO_TOKEN_REGEX::matches)
     }
 
-    private fun isValidVideoToken(token: String): Boolean = token.isNotBlank() && VIDEO_TOKEN_REGEX.matches(token)
-
-    private val VIDEO_TOKEN_REGEX = Regex("[A-Za-z0-9_-]{1,64}")
-    private val QUERY_VIDEO_ID_REGEX = Regex("[?&]v=([^&#]+)")
-    private val NON_VIDEO_ID_PATH_SEGMENTS =
-        setOf(
-            "watch",
-            "results",
-            "playlist",
-            "channel",
-            "feed",
-            "hashtag",
-            "shorts",
-            "live",
-        )
+    private val VIDEO_TOKEN_REGEX = Regex("[A-Za-z0-9_-]{11}")
 }

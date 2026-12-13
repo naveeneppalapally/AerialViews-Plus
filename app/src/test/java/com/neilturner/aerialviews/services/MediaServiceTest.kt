@@ -78,9 +78,9 @@ internal class MediaServiceTest {
     @Test
     fun `surfaces clear non-crashing error when YouTube fails and no other sources are available`() =
         runTest {
-            YouTubeThrottling.noteVideoExtractionFailure("fail1", permanent = false)
-            YouTubeThrottling.noteVideoExtractionFailure("fail2", permanent = false)
-            YouTubeThrottling.noteVideoExtractionFailure("fail3", permanent = false)
+            YouTubeThrottling.noteVideoExtractionFailure("fail0000001", permanent = false)
+            YouTubeThrottling.noteVideoExtractionFailure("fail0000002", permanent = false)
+            YouTubeThrottling.noteVideoExtractionFailure("fail0000003", permanent = false)
 
             val ytProvider =
                 YouTubeMediaProvider.forTest(
@@ -113,9 +113,9 @@ internal class MediaServiceTest {
     @Test
     fun `falls back to other enabled sources when consecutive YouTube failures trip incident cooldown`() =
         runTest {
-            YouTubeThrottling.noteVideoExtractionFailure("fail1", permanent = false)
-            YouTubeThrottling.noteVideoExtractionFailure("fail2", permanent = false)
-            YouTubeThrottling.noteVideoExtractionFailure("fail3", permanent = false)
+            YouTubeThrottling.noteVideoExtractionFailure("fail0000001", permanent = false)
+            YouTubeThrottling.noteVideoExtractionFailure("fail0000002", permanent = false)
+            YouTubeThrottling.noteVideoExtractionFailure("fail0000003", permanent = false)
             assertTrue(YouTubeThrottling.isIncidentCooldownActive())
 
             val liveYt = testYouTubeMedia("fail4")

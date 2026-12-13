@@ -15,6 +15,27 @@ internal class YouTubeThrottlingTest {
     }
 
     @Test
+    fun malformedKeysCannotTripEitherBreaker() {
+        YouTubeThrottling.init(InMemorySharedPreferences(mutableMapOf()))
+        listOf(
+            "a",
+            "b",
+            "https://example.org/abcdefghijk",
+            "https://example.org/watch?v=abcdefghijk",
+            "youtube.com/watch?v=short",
+            "https://youtube.com/channel/abcdefghijk",
+        ).forEach {
+            YouTubeThrottling.noteVideoExtractionFailure(it)
+            YouTubeThrottling.noteVideoPlaybackFailure(it)
+            assertFalse(YouTubeThrottling.isVideoSuppressed(it))
+        }
+        assertFalse(YouTubeThrottling.isYouTubeUnavailable())
+        assertEquals(0, YouTubeThrottling.consecutiveGlobalFailuresForTest())
+        assertEquals(0, YouTubeThrottling.consecutivePlaybackFailuresForTest())
+        assertEquals("-_JVIb8Hrbc", YouTubeThrottling.normalizeVideoKey("https://youtu.be/-_JVIb8Hrbc?t=30"))
+    }
+
+    @Test
     @DisplayName("Should open with 45 minutes on first block")
     fun testFirstBlockOpens45Minutes() {
         YouTubeThrottling.init(InMemorySharedPreferences(mutableMapOf()))
