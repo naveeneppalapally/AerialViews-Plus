@@ -1,61 +1,26 @@
-# Aerial Views Privacy Policy
+# AerialViews+ privacy policy
 
-Updated: November 2025
+Updated 13 December 2026
 
-## 1. What information we collect
+## Diagnostics and usage
 
-Aerial Views collects only fully anonymous usage data and crash reports. This includes:
+The GitHub release of AerialViews+ enables Google Firebase Crashlytics, Analytics and Performance Monitoring by default. These services help the maintainer find playback problems, understand which settings people use and identify slow network requests. The F-Droid build excludes the Firebase SDKs.
 
-* App performance metrics (such as launch events, errors, usage flow)
+* **Crashlytics** can receive crash reports, app hangs and selected errors that the app recovers from. Reports can include stack traces, exception messages, app and Android versions, device information and installation identifiers. These identifiers help distinguish affected installations.
+* **Playback diagnostics** add a fixed error category and, for decoder failures, a codec label. They also include counts of playback starts, errors and recoveries and the average startup time for the current app process. The app limits each category to one report per hour per process, with separate limits for each decoder codec. Restarting the process resets those limits.
+* **Analytics** can receive app usage events, including the names of settings screens you open. The GitHub build removes advertising ID permissions and disables advertising storage, ad user data and ad personalization by default.
+* **Performance Monitoring** can collect startup and network timing, response codes, request sizes and URL patterns. Google uses installation identifiers and can estimate the country of a performance event from its IP address.
 
-* Anonymous crash logs (no personal details)
+The custom playback fields exclude media titles, URLs, file paths, video IDs, credentials and original exception text. The playback watchdog checks timing and frame counters without capturing screenshots or recording audio or video. Standard crash reports and network performance data are separate from those custom fields.
 
-* We do not collect names, emails, physical location, account data, or media content — only aggregated, anonymous information.
+## Services and data handling
 
-Here are the links to the privacy policy of third-party service providers used by the app...
+Google processes Firebase data for the project. The maintainer can review individual error events and aggregate statistics. See [Firebase privacy and retention details](https://firebase.google.com/support/privacy), [Performance Monitoring network traces](https://firebase.google.com/docs/perf-mon/network-traces) and [Google Analytics for Firebase](https://firebase.google.com/policies/analytics).
 
-* [Google Play Services](https://www.google.com/policies/privacy/)
-* [Google Analytics for Firebase](https://firebase.google.com/policies/analytics)
-* [Firebase Crashlytics](https://firebase.google.com/support/privacy/)
+When you use online media, weather, update checks or a server you configure, the app contacts the relevant service. That service receives your network request and IP address and may receive information needed for the feature, such as a selected location for weather or a media request. Its own privacy policy applies.
 
-## 2. Why we collect this data
+## Questions and updates
 
-We use Firebase Analytics and crash reporting to:
+For general questions, use the [AerialViews+ project page](https://github.com/naveeneppalapally/AerialViews-Plus). Public posts are visible to others. Keep credentials, private server addresses, media links and unredacted logs out of them.
 
-* Help us understand how the app is used (eg. are some features unused? what are the most popular features?)
-
-* Identify and fix crashes or bugs
-
-* Improve features and reliability
-
-No personal information is ever collected or linked to a real person or device.
-
-## 3. Examples of data collected and why
-
-1. We once saw a crash that only affected a specific device language. Including the device's language and region (without any personal identifiers) helped us diagnose and fix the issue.
-
-2. The weather feature uses a third‑party API with rate limits. We record anonymous request counts to ensure the app stays within those limits and to tune the frequency of weather updates in the future.
-
-3. We track which media sources users enable and generalized counts of videos/photos. No actual media file names, paths, or content is collected. This helps us understand where optimisations are needed.
-
-## 4. How your data is protected
-
-Analytics and crash data is transmitted using industry-standard encryption (e.g., HTTPS)
-
-No identifying data is collected or stored
-
-Crash logs and event stats remain anonymous
-
-## 5. Do we share your data?
-
-We do not share your data with advertisers, marketers, or any third parties.
-
-The information is used exclusively for improving Aerial Views.
-
-## 6. Updates to this policy
-
-If anything changes (e.g. new data collection is added), this page will be updated with the new effective date. We’ll also include a note in app release notes.
-
-## 7. Contact & support
-
-If you have questions or concerns about your privacy, feel free to email: <support@neilturner.com>
+Changes to this policy will appear on this page with an updated date.

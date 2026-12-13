@@ -23,6 +23,7 @@ import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import com.neilturner.aerialviews.ui.screensaver.TestActivity
+import com.neilturner.aerialviews.utils.PlaybackMetrics
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -96,6 +97,7 @@ class FailureRecoveryIntegrationTest {
                 ),
         )
 
+        val before = PlaybackMetrics.process.totals
         ActivityScenario.launch(TestActivity::class.java).use { scenario ->
             val healthyStart =
                 ScreenControllerProbe.waitFor(
@@ -117,6 +119,11 @@ class FailureRecoveryIntegrationTest {
                 "Expected advancing playback position on healthy video",
                 healthyAdvanced.currentPositionMs > healthyStart.currentPositionMs,
             )
+            val after = PlaybackMetrics.process.totals
+            assertTrue("The 404 must reach playback diagnostics", after.failures > before.failures)
+            assertTrue("One recovery after the healthy first frame", after.recoveries == before.recoveries + 1)
+            assertTrue("Count one startup across fallback", after.starts == before.starts + 1)
+            assertTrue("Include the time spent on fallback", after.startupMs > before.startupMs)
         }
     }
 

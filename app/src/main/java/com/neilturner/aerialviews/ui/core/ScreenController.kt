@@ -62,6 +62,8 @@ import com.neilturner.aerialviews.ui.overlays.state.OverlayEventBridge
 import com.neilturner.aerialviews.ui.overlays.state.OverlayStateStore
 import com.neilturner.aerialviews.ui.overlays.state.OverlayUiState
 import com.neilturner.aerialviews.utils.DreamTiming
+import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.PlaybackSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,6 +94,7 @@ class ScreenController(
     private var overlayHelper: OverlayHelper
     private val resources by lazy { context.resources }
     private var isStopped = false
+    private val playbackSession = PlaybackSession(SystemClock::elapsedRealtime)
     private val decoderFailureTracker = DecoderFailureTracker()
 
     private var nowPlayingService: NowPlayingService? = null
@@ -307,17 +310,26 @@ class ScreenController(
 
             // Build playlist and start screensaver
             val mediaService = MediaService(context)
+            val startupDeadline =
+                launch {
+                    delay(60_000L)
+                    if (!blackOutMode) PlaybackIssue.SCREENSAVER_LOADING_60S.report()
+                }
             val mediaResult =
-                mediaService.fetchMedia { status ->
-                    mainScope.launch {
-                        loadingText.text =
-                            when (status) {
-                                LoadingStatus.RESUMING -> resources.getString(R.string.loading_resuming)
-                                LoadingStatus.BUILDING -> resources.getString(R.string.loading_building)
-                                LoadingStatus.LOADING -> resources.getString(R.string.loading_title)
-                            }
-                        loadingSpinner.visibility = View.VISIBLE
+                try {
+                    mediaService.fetchMedia { status ->
+                        mainScope.launch {
+                            loadingText.text =
+                                when (status) {
+                                    LoadingStatus.RESUMING -> resources.getString(R.string.loading_resuming)
+                                    LoadingStatus.BUILDING -> resources.getString(R.string.loading_building)
+                                    LoadingStatus.LOADING -> resources.getString(R.string.loading_title)
+                                }
+                            loadingSpinner.visibility = View.VISIBLE
+                        }
                     }
+                } finally {
+                    startupDeadline.cancel()
                 }
             lastFetchErrorSummary = mediaService.lastFetchErrorSummary
             playlist = mediaResult.mediaPlaylist
@@ -343,6 +355,7 @@ class ScreenController(
                 }
                 scheduleScheduledBlackout()
             } else {
+                PlaybackIssue.SCREENSAVER_EMPTY_START.report()
                 showLoadingError(lastFetchErrorSummary)
             }
 
@@ -1376,6 +1389,7 @@ class ScreenController(
     }
 
     fun stop() {
+        Timber.d("Screensaver process metrics %s", com.neilturner.aerialviews.utils.PlaybackMetrics.process.totals)
         if (isStopped) return
         isStopped = true
 
@@ -1443,6 +1457,7 @@ class ScreenController(
      * blackout ineffective when the first item was still loading.
      */
     private fun enterBlackOutMode(source: BlackOutSource) {
+        playbackSession.reset()
         blackOutMode = true
         blackOutSource = source
         sleepTimerJob?.cancel()
@@ -1648,6 +1663,7 @@ class ScreenController(
 
     private fun handleError(isDecoderFailure: Boolean = false) {
         if (isStopped || blackOutMode) return
+        playbackSession.failure()
 
         if (isDecoderFailure) {
             if (decoderFailureTracker.recordFailure()) {
@@ -1732,6 +1748,14 @@ class ScreenController(
         // A video can still report a finish after the screen has moved on to a photo.
         if (!PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
         fadeOutCurrentItem()
+    }
+
+    override fun onVideoRetry() {
+        if (!isStopped && !blackOutMode && PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) playbackSession.failure()
+    }
+
+    override fun onVideoFirstFrame() {
+        if (!isStopped && !blackOutMode && PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) playbackSession.displayed()
     }
 
     override fun onVideoPrepared() {
@@ -1914,7 +1938,8 @@ class ScreenController(
 
     override fun onImagePrepared() {
         Timber.d("onImagePrepared")
-        if (blackOutMode || currentMedia?.type != AerialMediaType.IMAGE) return
+        if (isStopped || blackOutMode || currentMedia?.type != AerialMediaType.IMAGE) return
+        playbackSession.displayed()
         currentMedia
             ?.takeIf { it.type == AerialMediaType.IMAGE }
             ?.let { updateMetadataOverlayData(it) }

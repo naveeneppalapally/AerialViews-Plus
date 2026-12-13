@@ -36,7 +36,11 @@ import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.ui.helpers.VolumeHelper
 import com.neilturner.aerialviews.utils.DreamTiming
 import com.neilturner.aerialviews.utils.FirebaseHelper
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import com.neilturner.aerialviews.utils.PlaybackTiming
+import com.neilturner.aerialviews.utils.VideoCodec
+import com.neilturner.aerialviews.utils.excessiveDrops
+import com.neilturner.aerialviews.utils.resolveYouTube
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,6 +111,16 @@ class VideoPlayerView
         private val refreshRateHelper by lazy { RefreshRateHelper(context) }
         private val mainScopeJob = SupervisorJob()
         private val mainScope = CoroutineScope(Dispatchers.Main + mainScopeJob)
+        private val watchdog = PlaybackWatchdog(mainScope, renderedFrames = ::renderedFrames)
+
+        @OptIn(UnstableApi::class)
+        private fun renderedFrames(): Int? {
+            if (!sourceInstalled || !exoPlayer.isPlaying || exoPlayer.videoFormat == null) return null
+            val counters = exoPlayer.videoDecoderCounters ?: return null
+            counters.ensureUpdated()
+            return counters.renderedOutputBufferCount
+        }
+
         private var resolveVideoJob: Job? = null
         private var lastStaleUrlRetryVideoId: String? = null
         private var canChangePlaybackSpeed = true
@@ -186,6 +200,16 @@ class VideoPlayerView
             player?.addListener(this)
             exoPlayer.addAnalyticsListener(
                 object : AnalyticsListener {
+                    override fun onDroppedVideoFrames(
+                        eventTime: AnalyticsListener.EventTime,
+                        droppedFrames: Int,
+                        elapsedMs: Long,
+                    ) {
+                        if (sourceInstalled && startRequested && exoPlayer.isPlaying && excessiveDrops(droppedFrames, elapsedMs)) {
+                            PlaybackIssue.EXCESSIVE_FRAME_DROPS.report()
+                        }
+                    }
+
                     override fun onVideoDecoderInitialized(
                         eventTime: AnalyticsListener.EventTime,
                         decoderName: String,
@@ -351,6 +375,7 @@ class VideoPlayerView
                         }
                         throw exception
                     } catch (exception: Exception) {
+                        PlaybackIssue.VIDEO_PREPARATION.report()
                         CuratedRepository.get(context).abandon(selectedState.reservationId)
                         Timber.e(
                             exception,
@@ -447,6 +472,7 @@ class VideoPlayerView
         }
 
         fun pause() {
+            watchdog.reset()
             checkpoint(discontinuity = true)
             wasPlaying = startRequested
             startRequested = false
@@ -474,6 +500,7 @@ class VideoPlayerView
         }
 
         fun suspendPlayback(skipped: Boolean = false) {
+            watchdog.reset()
             startRequested = false
             sourceInstalled = false
             state.pendingApprovedSeekJob?.cancel()
@@ -501,6 +528,23 @@ class VideoPlayerView
 
         val currentPosition
             get() = exoPlayer.currentPosition.toInt()
+
+        @OptIn(UnstableApi::class)
+        override fun onEvents(
+            player: Player,
+            events: Player.Events,
+        ) {
+            if (player !== exoPlayer) return
+            if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) watchdog.reset()
+            watchdog.update(
+                active =
+                    sourceInstalled && startRequested && !isDestroyed && player.playWhenReady &&
+                        player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                buffering = player.playbackState == Player.STATE_BUFFERING,
+                playing = player.isPlaying,
+                rendered = state.rendered,
+            )
+        }
 
         @OptIn(UnstableApi::class)
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -646,6 +690,7 @@ class VideoPlayerView
 
         override fun onPlayerError(error: PlaybackException) {
             super.onPlayerError(error)
+            watchdog.reset()
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
             Log.e("VideoPlayerView", "onPlayerError: ${error.errorCodeName} ${error.localizedMessage}", error)
@@ -653,7 +698,25 @@ class VideoPlayerView
             val decoderFailure = DecoderFailureTracker.isDecoderError(error.errorCode)
             if (!decoderFailure && retryWithoutSeparateAudio()) return
 
-            FirebaseHelper.crashlyticsException(error.cause)
+            when {
+                decoderFailure -> {
+                    PlaybackIssue.DECODER_FAILURE.reportDecoder(
+                        VideoCodec.fromMime(
+                            (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType
+                                ?: exoPlayer.videoFormat?.sampleMimeType,
+                        ),
+                    )
+                }
+
+                error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> {
+                    PlaybackIssue.AUDIO_OUTPUT.report()
+                }
+
+                else -> {
+                    PlaybackIssue.VIDEO_PLAYBACK.report()
+                }
+            }
             val captured = state
             if (!decoderFailure) {
                 captured.currentMedia?.let { CuratedRepository.get(context).invalidatePlayback(it) }
@@ -673,6 +736,7 @@ class VideoPlayerView
             }
 
             if (!decoderFailure && tryStaleYouTubeUrlRetry()) {
+                listener?.onVideoRetry()
                 return
             }
             if (!decoderFailure && captured.currentMedia?.source == AerialMediaSource.YOUTUBE) {
@@ -727,6 +791,7 @@ class VideoPlayerView
                         }
                     if (state !== failedState || isDestroyed) return@launch
                     if (resolved == null) {
+                        PlaybackIssue.YOUTUBE_RESOLUTION.report()
                         post(onErrorRunnable)
                         return@launch
                     }
@@ -752,6 +817,8 @@ class VideoPlayerView
             }
 
             Timber.w("Playback failed with a separate audio stream, retrying video only: ${media.audioUri ?: media.audioStreamUrl}")
+            listener?.onVideoRetry()
+            PlaybackIssue.SEPARATE_AUDIO_RETRY.report()
             separateAudioFailed = true
             state.prepared = false
             state.loopCount = 0
@@ -866,6 +933,7 @@ class VideoPlayerView
                     .recordPlayed(context, media)
             }
             state.rendered = true
+            listener?.onVideoFirstFrame()
             if (id.isNotBlank()) {
                 val position = exoPlayer.currentPosition
                 historyWriter.record(id, position)
@@ -886,9 +954,11 @@ class VideoPlayerView
                     val curated = CuratedRepository.get(context)
                     if (media.source == AerialMediaSource.YOUTUBE) {
                         val resolved =
-                            withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
-                                curated.resolvePlayback(media)
-                            } ?: throw IllegalStateException("Timed out resolving catalog YouTube stream")
+                            resolveYouTube {
+                                withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
+                                    curated.resolvePlayback(media)
+                                } ?: throw IllegalStateException("Timed out resolving catalog YouTube stream")
+                            }
                         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                             selectedState.reservationId = curated.reserve(media)
                         }
@@ -929,9 +999,11 @@ class VideoPlayerView
                             audioUrl = media.audioStreamUrl,
                         )
                     } else {
-                        withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
-                            repository.resolveVideoPlayback(mediaUrl)
-                        } ?: throw IllegalStateException("Timed out resolving YouTube stream URL")
+                        resolveYouTube {
+                            withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
+                                repository.resolveVideoPlayback(mediaUrl)
+                            } ?: throw IllegalStateException("Timed out resolving YouTube stream URL")
+                        }
                     }
                 val resolveDurationMs = SystemClock.elapsedRealtime() - resolveStartedAt
                 logFirstYouTubeResolveTiming(
@@ -1308,6 +1380,10 @@ class VideoPlayerView
             fun onApprovedFootageExhausted() {
                 onVideoError()
             }
+
+            fun onVideoRetry() {}
+
+            fun onVideoFirstFrame() {}
 
             fun onVideoPrepared()
 

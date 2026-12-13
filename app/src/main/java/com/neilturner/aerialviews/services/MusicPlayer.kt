@@ -13,7 +13,7 @@ import com.neilturner.aerialviews.models.music.MusicPlaylist
 import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.ui.core.VideoPlayerHelper
 import com.neilturner.aerialviews.ui.helpers.VolumeHelper
-import com.neilturner.aerialviews.utils.FirebaseHelper
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import timber.log.Timber
 
 private const val FADE_DURATION_MS = 500L
@@ -182,6 +182,7 @@ class MusicPlayer(
     private fun targetVolume(): Float = GeneralPrefs.videoVolume.toFloat() / 100
 
     private fun handleError(error: PlaybackException) {
+        PlaybackIssue.MUSIC_PLAYBACK.report()
         val trackIndex = player?.currentMediaItemIndex ?: -1
         if (trackIndex >= 0) {
             failedTrackIndices += trackIndex
@@ -236,10 +237,7 @@ class MusicPlayer(
 
     private fun giveUpOnMusic(error: PlaybackException) {
         Timber.e(error, "MusicPlayer: giving up on background music after $consecutiveErrors consecutive errors")
-        FirebaseHelper.crashlyticsLogMessage(
-            "MusicPlayer: background music abandoned after $consecutiveErrors consecutive errors, last track $lastKnownTrackIndex",
-        )
-        FirebaseHelper.crashlyticsException(error.cause)
+        PlaybackIssue.MUSIC_ABANDONED.report()
 
         shouldPlay = false
         volumeHelper.cancel()

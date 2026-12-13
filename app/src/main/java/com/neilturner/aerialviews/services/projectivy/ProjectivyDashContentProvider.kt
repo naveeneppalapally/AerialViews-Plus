@@ -7,6 +7,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -73,7 +74,10 @@ class ProjectivyDashContentProvider : ContentProvider() {
             extractValidatedFileName(uri)
                 ?: throw FileNotFoundException("Invalid MPD URI: $uri")
         return ProjectivyDashManifestStore.resolveOrRebuildManifestFile(appContext, fileName)
-            ?: throw FileNotFoundException("MPD manifest unavailable: $fileName")
+            ?: run {
+                PlaybackIssue.PROJECTIVY_MANIFEST_UNAVAILABLE.report()
+                throw FileNotFoundException("MPD manifest unavailable: $fileName")
+            }
     }
 
     override fun query(

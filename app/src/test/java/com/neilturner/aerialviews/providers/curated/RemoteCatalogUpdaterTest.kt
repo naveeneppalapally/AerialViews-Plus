@@ -169,6 +169,7 @@ class RemoteCatalogUpdaterTest {
             try {
                 val baseUrl = "https://example.invalid/catalog/"
                 val goodBundle = createBundle("EColTNIbOko", "Good Snapshot")
+                var reports = 0
                 var activeResponses = goodBundle.asUrlMap(baseUrl)
                 var now = 1_000_000L
                 val prefs = LocalTestSharedPreferences()
@@ -179,6 +180,7 @@ class RemoteCatalogUpdaterTest {
                         prefs = prefs,
                         baseUrlProvider = { baseUrl },
                         fetcher = { url, _, _ -> activeResponses[url] ?: CatalogFetchResponse(500) },
+                        reportFailure = { reports++ },
                         clockMs = { now },
                     )
 
@@ -207,6 +209,9 @@ class RemoteCatalogUpdaterTest {
                     }
                 val httpErrResult = updater.sync(force = true)
                 assertTrue(httpErrResult is CatalogSyncResult.Failed)
+                assertEquals(3, reports)
+                assertEquals(CatalogSyncResult.SkippedRateLimited, updater.syncIfDue())
+                assertEquals(3, reports)
 
                 // Previous working snapshot must still be intact and readable!
                 val installedDir = File(filesDir, "youtube_catalog")
@@ -327,6 +332,7 @@ class RemoteCatalogUpdaterTest {
                 )
             val baseUrl = "https://example.invalid/catalog/"
             var activeMap = olderRemote.asUrlMap(baseUrl)
+            var stale = 0
 
             try {
                 val updater =
@@ -335,7 +341,8 @@ class RemoteCatalogUpdaterTest {
                         prefs = prefs,
                         baseUrlProvider = { baseUrl },
                         fetcher = { url, _, _ -> activeMap[url] ?: CatalogFetchResponse(404) },
-                        clockMs = { 10_000L },
+                        clockMs = { 30L * 86_400_000 + 2_000L },
+                        reportStale = { stale++ },
                         minSyncIntervalMs = 0L,
                         bundledManifestProvider = { bundled.manifestBytes },
                     )
@@ -343,6 +350,7 @@ class RemoteCatalogUpdaterTest {
                 assertEquals(CatalogSyncResult.UpToDate, updater.sync(force = true))
                 assertFalse(File(filesDir, "youtube_catalog/current.json").exists())
 
+                assertEquals(1, stale)
                 activeMap = prunedNewerRemote.asUrlMap(baseUrl)
                 assertEquals(
                     CatalogSyncResult.Updated(
@@ -355,6 +363,7 @@ class RemoteCatalogUpdaterTest {
                     updater.sync(force = true),
                 )
                 assertTrue(File(filesDir, "youtube_catalog/current.json").exists())
+                assertEquals(1, stale, "promoting a fresh snapshot must clear the stale condition")
             } finally {
                 filesDir.deleteRecursively()
             }

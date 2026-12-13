@@ -42,6 +42,8 @@ The app targets 2160p on 4K displays and 1080p on 1080p displays. If a clip occa
 
 ## Installation
 
+The GitHub APK uses Firebase for crash reports, playback diagnostics, usage analytics and performance monitoring. See the [privacy policy](docs/privacy/index.md) for details.
+
 1. Download the latest APK from the [Releases tab](https://github.com/naveeneppalapally/AerialViews-Plus/releases/latest)
 2. On your Android TV, enable `Install unknown apps` in Settings
 3. Transfer the APK to your TV and install it with a file manager
