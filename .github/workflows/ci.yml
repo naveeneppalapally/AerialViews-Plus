@@ -39,14 +39,6 @@ jobs:
       - name: Install Python CI test dependencies
         run: python3 -m pip install -r scripts/requirements-ci.txt
 
-      - name: Run Python script unit tests & dynamic catalog guard
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          python3 -m unittest discover -s scripts/tests -v
-          python3 scripts/validate_catalog.py --check-git-progression \
-            --ci-event "$GITHUB_EVENT_NAME" --base-ref "$BASE_SHA"
-
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -58,6 +50,15 @@ jobs:
         run: chmod +x gradlew
 
       # Normal CI stays unsigned / debug-signed only (no release keystore secrets).
-      - name: Run Spotless, unit tests, and debug build
+      - name: Run Spotless, unit tests, CLI installDist, and debug build
         run: |
-          ./gradlew --no-daemon :app:spotlessCheck :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:assembleBetaDebug
+          ./gradlew --no-daemon :app:spotlessCheck :youtube-core:spotlessCheck :yt-health-harness:spotlessCheck :youtube-core:test :yt-health-harness:test :yt-health-harness:installDist :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:assembleBetaDebug
+
+      - name: Run Python script unit tests & dynamic catalog guard
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          java -cp "yt-health-harness/build/install/yt-health-harness/lib/*" scripts/tests/ExtractorRuntimeCheck.java
+          python3 -m unittest discover -s scripts/tests -v
+          python3 scripts/validate_catalog.py --check-git-progression \
+            --ci-event "$GITHUB_EVENT_NAME" --base-ref "$BASE_SHA"
