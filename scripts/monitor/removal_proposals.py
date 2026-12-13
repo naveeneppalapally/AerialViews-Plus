@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ from typing import Any
 
 from scripts.monitor.catalog_queue import (
     CatalogVideoRecord,
+    compute_segment_id,
+    monitor_state_lock,
     RollingCatalogQueue,
     format_iso,
     load_catalog_videos,
@@ -68,13 +71,14 @@ def _select_independent_confirmations(
         if ev_status == "OK":
             trailing_streak.clear()
             continue
-        if ev.get("widespread_paused"):
+        if ev_status == "UNKNOWN":
             continue
-        if cat not in ELIGIBLE_REMOVAL_CATEGORIES:
+        if ev_status != "FAILED" or cat not in ELIGIBLE_REMOVAL_CATEGORIES:
             # Contradictory failure (e.g. regional restriction, timeout, 403): reset deletion streak.
             trailing_streak.clear()
             continue
-        trailing_streak.append(ev)
+        if not ev.get("widespread_paused"):
+            trailing_streak.append(ev)
 
     if len(trailing_streak) < min_confirmations:
         return []
@@ -194,6 +198,53 @@ def evaluate_removal_candidates(
     }
 
 
+def _verified_evidence(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    digest = manifest.get("evidence_sha256")
+    if not digest or manifest.get("evidence_file") != f"evidence/{digest}.json":
+        raise ValueError("Invalid evidence reference")
+    data = (root / manifest["evidence_file"]).read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Evidence digest mismatch")
+    return json.loads(data)
+
+
+def _clear_staged_catalog(proposal_output_dir: Path, exclude_tmp_name: str | None = None) -> None:
+    """Removes only managed staging artifacts while preserving unrelated user files."""
+    if not proposal_output_dir.exists():
+        return
+    staged_dir = proposal_output_dir / "staged_catalog"
+    if staged_dir.is_symlink() or staged_dir.is_file():
+        staged_dir.unlink(missing_ok=True)
+    elif staged_dir.exists():
+        shutil.rmtree(staged_dir)
+    for leftover in proposal_output_dir.glob(".staged_catalog_tmp_*"):
+        if exclude_tmp_name and leftover.name == exclude_tmp_name:
+            continue
+        if leftover.is_symlink() or leftover.is_file():
+            leftover.unlink(missing_ok=True)
+        elif leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
+
+
+def _validate_output(repo_root: Path, source_catalog_dir: Path, proposal_output_dir: Path) -> None:
+    protected_assets = repo_root / "app" / "src" / "main" / "assets"
+    if _paths_overlap(proposal_output_dir, source_catalog_dir) or _paths_overlap(
+        proposal_output_dir, protected_assets
+    ):
+        raise ValueError(
+            f"Refusing unsafe proposal_output_dir={proposal_output_dir} overlapping source or production assets"
+        )
+
+
+def _invalidate_proposal(output: Path, timestamp: str, error: str) -> None:
+    # Withdraw the readiness marker before removing or replacing its target.
+    _write_proposal_reports(output, {
+        "status": "FAILED", "timestamp_utc": timestamp, "staged_catalog_dir": None,
+        "error": error, "proposed_removals": [],
+    })
+    _clear_staged_catalog(output)
+
+
 def generate_removal_proposal(
     repo_root: Path,
     source_catalog_dir: Path,
@@ -211,183 +262,204 @@ def generate_removal_proposal(
             "External PR creation is disabled by default; remove --create-pr or wait for explicit owner approval."
         )
 
-    protected_assets = repo_root / "app" / "src" / "main" / "assets"
-    if _paths_overlap(proposal_output_dir, source_catalog_dir) or _paths_overlap(
-        proposal_output_dir, protected_assets
-    ):
-        raise ValueError(
-            f"Refusing unsafe proposal_output_dir={proposal_output_dir} overlapping source or production assets"
-        )
-
+    _validate_output(repo_root, source_catalog_dir, proposal_output_dir)
     current_time = now or utc_now()
     ts = format_iso(current_time)
 
-    # Validate current source catalog first before evaluating any queue state.
-    current_generation, before_videos = load_catalog_videos(source_catalog_dir)
-    if reconcile_if_stale and str(queue.state.get("catalog_generation") or "") != current_generation:
-        queue.reconcile(generation=current_generation, catalog_videos=before_videos, now=current_time)
-
-    evaluation = evaluate_removal_candidates(
-        queue=queue,
-        active_incident=active_incident,
-        catalog_videos=before_videos,
-        expected_generation=current_generation,
-        config=config,
-    )
-
-    if evaluation.get("stale_generation"):
-        report = {
-            "status": "STALE_QUEUE_GENERATION",
-            "timestamp_utc": ts,
-            "current_generation": current_generation,
-            "queue_generation": queue.state.get("catalog_generation"),
-            "reason": evaluation["freeze_reason"],
-            "proposed_removals": [],
-        }
-        _write_proposal_reports(proposal_output_dir, report)
-        return report
-
-    if evaluation["frozen"]:
-        report = {
-            "status": "FROZEN",
-            "timestamp_utc": ts,
-            "freeze_reason": evaluation["freeze_reason"],
-            "proposed_removals": [],
-        }
-        _write_proposal_reports(proposal_output_dir, report)
-        return report
-
-    candidates = evaluation["candidates"]
-    if not candidates:
-        report = {
-            "status": "NO_CANDIDATES",
-            "timestamp_utc": ts,
-            "proposed_removals": [],
-        }
-        _write_proposal_reports(proposal_output_dir, report)
-        return report
-
-    before_manifest = (
-        json.loads((source_catalog_dir / "current.json").read_text(encoding="utf-8"))
-        if (source_catalog_dir / "current.json").exists()
-        else {}
-    )
-    remove_ids = {c["video_id"] for c in candidates}
-
-    # Work strictly in an isolated staging copy inside `proposal_output_dir`.
-    staged_dir = proposal_output_dir / "staged_catalog"
-    if staged_dir.exists():
-        shutil.rmtree(staged_dir)
-    shutil.copytree(source_catalog_dir, staged_dir)
-
-    catalog_json_path = staged_dir / "catalog.json"
-    original_rows: list[dict[str, Any]] = json.loads(catalog_json_path.read_text(encoding="utf-8"))
-    filtered_rows = [r for r in original_rows if str(r.get("videoId") or "") not in remove_ids]
-    removed_rows = [r for r in original_rows if str(r.get("videoId") or "") in remove_ids]
-    catalog_json_path.write_text(json.dumps(filtered_rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-    # Preserve revocations/evidence deterministically by pointing --audit-results to an empty JSON list.
-    empty_audit_file = proposal_output_dir / ".empty_audit.json"
-    proposal_output_dir.mkdir(parents=True, exist_ok=True)
-    empty_audit_file.write_text("[]", encoding="utf-8")
+    _invalidate_proposal(proposal_output_dir, ts, "Evaluation incomplete")
     try:
-        publish_script = repo_root / "scripts" / "publish_catalog.py"
-        pub_proc = subprocess.run(
-            [
-                sys.executable,
-                str(publish_script),
-                "--root",
-                str(staged_dir),
-                "--keep-raw-titles",
-                "--audit-results",
-                str(empty_audit_file),
-            ],
+        # Validate current source catalog first before evaluating any queue state.
+        current_generation, before_videos = load_catalog_videos(source_catalog_dir)
+        if reconcile_if_stale and str(queue.state.get("catalog_generation") or "") != current_generation:
+            queue.reconcile(generation=current_generation, catalog_videos=before_videos, now=current_time)
+
+        evaluation = evaluate_removal_candidates(
+            queue=queue,
+            active_incident=active_incident,
+            catalog_videos=before_videos,
+            expected_generation=current_generation,
+            config=config,
+        )
+
+        if evaluation.get("stale_generation"):
+            report = {
+                "status": "STALE_QUEUE_GENERATION",
+                "timestamp_utc": ts,
+                "staged_catalog_dir": None,
+                "current_generation": current_generation,
+                "queue_generation": queue.state.get("catalog_generation"),
+                "reason": evaluation["freeze_reason"],
+                "proposed_removals": [],
+            }
+            _write_proposal_reports(proposal_output_dir, report)
+            return report
+
+        if evaluation["frozen"]:
+            report = {
+                "status": "FROZEN",
+                "timestamp_utc": ts,
+                "staged_catalog_dir": None,
+                "freeze_reason": evaluation["freeze_reason"],
+                "proposed_removals": [],
+            }
+            _write_proposal_reports(proposal_output_dir, report)
+            return report
+
+        candidates = evaluation["candidates"]
+        if not candidates:
+            report = {
+                "status": "NO_CANDIDATES",
+                "timestamp_utc": ts,
+                "staged_catalog_dir": None,
+                "proposed_removals": [],
+            }
+            _write_proposal_reports(proposal_output_dir, report)
+            return report
+
+        proposal_output_dir.mkdir(parents=True, exist_ok=True)
+        staged_dir = proposal_output_dir / "staged_catalog"
+        tmp_staged_dir = Path(tempfile.mkdtemp(prefix=".staged_catalog_tmp_", dir=str(proposal_output_dir)))
+        before_manifest = (
+            json.loads((source_catalog_dir / "current.json").read_text(encoding="utf-8"))
+            if (source_catalog_dir / "current.json").exists()
+            else {}
+        )
+        raw = (source_catalog_dir / "catalog.json").read_bytes()
+        if (before_manifest.get("generation") != current_generation
+                or hashlib.sha256(raw).hexdigest() != before_manifest.get("catalog_sha256")
+                or before_manifest.get("catalog_sha256") != current_generation):
+            raise ValueError("Raw catalog does not match validated generation")
+        original_rows = json.loads(raw)
+        prior_evidence = _verified_evidence(source_catalog_dir, before_manifest)
+        remove_ids = {c["video_id"] for c in candidates}
+
+        # Work strictly in an isolated temporary staging copy inside `proposal_output_dir` until verified.
+        shutil.copytree(source_catalog_dir, tmp_staged_dir, dirs_exist_ok=True)
+
+        catalog_json_path = tmp_staged_dir / "catalog.json"
+        if json.loads((tmp_staged_dir / "current.json").read_bytes()) != before_manifest:
+            raise ValueError("Source generation changed during staging")
+        filtered_rows = [r for r in original_rows if str(r.get("videoId") or "") not in remove_ids]
+        removed_rows = [r for r in original_rows if str(r.get("videoId") or "") in remove_ids]
+        catalog_json_path.write_text(json.dumps(filtered_rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+        # Preserve revocations/evidence deterministically by pointing --audit-results to an empty JSON list.
+        empty_audit_file = proposal_output_dir / ".empty_audit.json"
+        empty_audit_file.write_text("[]", encoding="utf-8")
+        try:
+            publish_script = repo_root / "scripts" / "publish_catalog.py"
+            pub_proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(publish_script),
+                    "--root",
+                    str(tmp_staged_dir),
+                    "--keep-raw-titles",
+                    "--audit-results",
+                    str(empty_audit_file),
+                ],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if pub_proc.returncode != 0:
+                raise RuntimeError(f"publish_catalog.py failed on staged proposal: {pub_proc.stderr or pub_proc.stdout}")
+        finally:
+            empty_audit_file.unlink(missing_ok=True)
+
+        # Guarantee strictly increasing published_at_ms even if prior fixture timestamp was future-dated.
+        staged_manifest_path = tmp_staged_dir / "current.json"
+        staged_manifest = json.loads(staged_manifest_path.read_text(encoding="utf-8"))
+        prior_ts_ms = int(before_manifest.get("published_at_ms") or 0)
+        if int(staged_manifest.get("published_at_ms") or 0) <= prior_ts_ms:
+            staged_manifest["published_at_ms"] = prior_ts_ms + 1000
+            staged_manifest_path.write_text(
+                json.dumps(staged_manifest, separators=(",", ":"), sort_keys=True),
+                encoding="utf-8",
+            )
+
+        validate_script = repo_root / "scripts" / "validate_catalog.py"
+        val_cmd = [
+            sys.executable,
+            str(validate_script),
+            "--root",
+            str(tmp_staged_dir),
+            "--min-entries",
+            "1",
+        ]
+        if prior_ts_ms > 0:
+            val_cmd.extend(["--min-published-at-ms", str(prior_ts_ms + 1)])
+        val_proc = subprocess.run(
+            val_cmd,
             cwd=str(repo_root),
             capture_output=True,
             text=True,
             check=False,
         )
-        if pub_proc.returncode != 0:
-            raise RuntimeError(f"publish_catalog.py failed on staged proposal: {pub_proc.stderr or pub_proc.stdout}")
-    finally:
-        empty_audit_file.unlink(missing_ok=True)
+        if val_proc.returncode != 0:
+            raise RuntimeError(f"validate_catalog.py failed on staged proposal: {val_proc.stderr or val_proc.stdout}")
 
-    # Guarantee strictly increasing published_at_ms even if prior fixture timestamp was future-dated.
-    staged_manifest_path = staged_dir / "current.json"
-    staged_manifest = json.loads(staged_manifest_path.read_text(encoding="utf-8"))
-    prior_ts_ms = int(before_manifest.get("published_at_ms") or 0)
-    if int(staged_manifest.get("published_at_ms") or 0) <= prior_ts_ms:
-        staged_manifest["published_at_ms"] = prior_ts_ms + 1000
-        staged_manifest_path.write_text(
-            json.dumps(staged_manifest, separators=(",", ":"), sort_keys=True),
-            encoding="utf-8",
-        )
+        retained_ids = {compute_segment_id(r["videoId"], r["startMs"], r["endMs"]) for r in filtered_rows}
+        expected_evidence = {
+            "segments": {sid: prior_evidence["segments"][sid] for sid in retained_ids},
+            "revocations": prior_evidence["revocations"],
+        }
+        if (json.loads(catalog_json_path.read_bytes()) != filtered_rows
+                or hashlib.sha256(catalog_json_path.read_bytes()).hexdigest() != staged_manifest["catalog_sha256"]
+                or _verified_evidence(tmp_staged_dir, staged_manifest) != expected_evidence
+                or json.loads((source_catalog_dir / "current.json").read_bytes()) != before_manifest):
+            raise ValueError("Staged catalog differs from the approved removal set")
 
-    validate_script = repo_root / "scripts" / "validate_catalog.py"
-    val_cmd = [
-        sys.executable,
-        str(validate_script),
-        "--root",
-        str(staged_dir),
-        "--min-entries",
-        "1",
-    ]
-    if prior_ts_ms > 0:
-        val_cmd.extend(["--min-published-at-ms", str(prior_ts_ms + 1)])
-    val_proc = subprocess.run(
-        val_cmd,
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if val_proc.returncode != 0:
-        raise RuntimeError(f"validate_catalog.py failed on staged proposal: {val_proc.stderr or val_proc.stdout}")
+        before_entries = len(original_rows)
+        after_entries = len(filtered_rows)
+        before_video_count = len(before_videos)
+        after_video_count = len({str(r.get("videoId") or "") for r in filtered_rows})
+        before_hours = round(sum((int(r["endMs"]) - int(r["startMs"])) / 3_600_000.0 for r in original_rows), 2)
+        after_hours = round(sum((int(r["endMs"]) - int(r["startMs"])) / 3_600_000.0 for r in filtered_rows), 2)
+        drop_pct = round(((before_entries - after_entries) / before_entries * 100.0), 2) if before_entries else 0.0
 
-    before_entries = len(original_rows)
-    after_entries = len(filtered_rows)
-    before_video_count = len(before_videos)
-    after_video_count = len({str(r.get("videoId") or "") for r in filtered_rows})
-    before_hours = round(sum((int(r["endMs"]) - int(r["startMs"])) / 3_600_000.0 for r in original_rows), 2)
-    after_hours = round(sum((int(r["endMs"]) - int(r["startMs"])) / 3_600_000.0 for r in filtered_rows), 2)
-    drop_pct = round(((before_entries - after_entries) / before_entries * 100.0), 2) if before_entries else 0.0
-
-    report = {
-        "status": "PROPOSAL_READY",
-        "timestamp_utc": ts,
-        "external_pr_creation_enabled": False,
-        "staged_catalog_dir": str(staged_dir),
-        "capped_overflow": evaluation["capped_overflow"],
-        "proposed_removals": candidates,
-        "affected_segment_count": len(removed_rows),
-        "catalog_impact": {
-            "before_videos": before_video_count,
-            "after_videos": after_video_count,
-            "before_entries": before_entries,
-            "after_entries": after_entries,
-            "before_hours": before_hours,
-            "after_hours": after_hours,
-            "entry_drop_percent": drop_pct,
-        },
-        "proposed_generation": {
-            "generation": staged_manifest.get("generation"),
-            "catalog_sha256": staged_manifest.get("catalog_sha256"),
-            "gzip_sha256": staged_manifest.get("gzip_sha256"),
-            "evidence_sha256": staged_manifest.get("evidence_sha256"),
-            "published_at_ms": staged_manifest.get("published_at_ms"),
-        },
-        "rollback": {
-            "prior_generation": before_manifest.get("generation"),
-            "prior_catalog_sha256": before_manifest.get("catalog_sha256"),
-            "prior_published_at_ms": prior_ts_ms,
-            "instructions": (
-                "Because the live catalog was not modified, discard this proposal directory to ignore. "
-                "If later applied via an owner-approved PR, revert that merge commit cleanly."
-            ),
-        },
-    }
-    _write_proposal_reports(proposal_output_dir, report)
-    return report
+        report = {
+            "status": "PROPOSAL_READY",
+            "timestamp_utc": ts,
+            "external_pr_creation_enabled": False,
+            "staged_catalog_dir": str(staged_dir),
+            "capped_overflow": evaluation["capped_overflow"],
+            "proposed_removals": candidates,
+            "affected_segment_count": len(removed_rows),
+            "catalog_impact": {
+                "before_videos": before_video_count,
+                "after_videos": after_video_count,
+                "before_entries": before_entries,
+                "after_entries": after_entries,
+                "before_hours": before_hours,
+                "after_hours": after_hours,
+                "entry_drop_percent": drop_pct,
+            },
+            "proposed_generation": {
+                "generation": staged_manifest.get("generation"),
+                "catalog_sha256": staged_manifest.get("catalog_sha256"),
+                "gzip_sha256": staged_manifest.get("gzip_sha256"),
+                "evidence_sha256": staged_manifest.get("evidence_sha256"),
+                "published_at_ms": staged_manifest.get("published_at_ms"),
+            },
+            "rollback": {
+                "prior_generation": before_manifest.get("generation"),
+                "prior_catalog_sha256": before_manifest.get("catalog_sha256"),
+                "prior_published_at_ms": prior_ts_ms,
+                "instructions": (
+                    "Because the live catalog was not modified, discard this proposal directory to ignore. "
+                    "If later applied via an owner-approved PR, revert that merge commit cleanly."
+                ),
+            },
+        }
+        _clear_staged_catalog(proposal_output_dir, exclude_tmp_name=tmp_staged_dir.name)
+        os.replace(tmp_staged_dir, staged_dir)
+        _write_proposal_reports(proposal_output_dir, report)
+        return report
+    except Exception as exc:
+        _invalidate_proposal(proposal_output_dir, ts, f"{type(exc).__name__}: {exc}")
+        raise
 
 
 def render_proposal_markdown(report: dict[str, Any]) -> str:
@@ -402,6 +474,9 @@ def render_proposal_markdown(report: dict[str, Any]) -> str:
         return "\n".join(lines) + "\n"
     if status == "FROZEN":
         lines.append(f"- **Frozen reason:** {report.get('freeze_reason')}")
+        return "\n".join(lines) + "\n"
+    if status == "FAILED":
+        lines.append(f"- **Staging error:** {report.get('error')}")
         return "\n".join(lines) + "\n"
     if status == "NO_CANDIDATES":
         lines.append("- No videos satisfied conservative multi-check deletion/private confirmation thresholds.")
@@ -466,25 +541,34 @@ def main(argv: list[str] | None = None) -> int:
 
     source_catalog_dir = args.catalog_dir or (args.repo_root / "app" / "src" / "main" / "assets" / "youtube_catalog")
     output_dir = args.output_dir or (args.state_dir / "removal_proposal")
-    queue = RollingCatalogQueue(args.state_dir / "rolling_queue_state.json")
-    incident_path = args.state_dir / "active_incident.json"
-    active_incident = json.loads(incident_path.read_text(encoding="utf-8")) if incident_path.exists() else None
+    with monitor_state_lock(args.state_dir / ".monitor.lock"):
+        _validate_output(args.repo_root, source_catalog_dir, output_dir)
+        try:
+            queue = RollingCatalogQueue(args.state_dir / "rolling_queue_state.json")
+            incident_path = args.state_dir / "active_incident.json"
+            active_incident = json.loads(incident_path.read_text(encoding="utf-8")) if incident_path.exists() else None
 
-    report = generate_removal_proposal(
-        repo_root=args.repo_root,
-        source_catalog_dir=source_catalog_dir,
-        proposal_output_dir=output_dir,
-        queue=queue,
-        active_incident=active_incident,
-        config=RemovalPolicyConfig(
-            min_independent_confirmations=args.min_confirmations,
-            min_time_span_hours=args.min_span_hours,
-            min_interval_hours=args.min_interval_hours,
-            max_removals_per_proposal=args.max_removals,
-        ),
-        reconcile_if_stale=args.reconcile_stale,
-        create_pr=args.create_pr,
-    )
+            if active_incident is not None and not isinstance(active_incident, dict):
+                raise ValueError("Invalid incident state")
+        except Exception as exc:
+            _invalidate_proposal(output_dir, format_iso(utc_now()), f"{type(exc).__name__}: {exc}")
+            raise
+
+        report = generate_removal_proposal(
+            repo_root=args.repo_root,
+            source_catalog_dir=source_catalog_dir,
+            proposal_output_dir=output_dir,
+            queue=queue,
+            active_incident=active_incident,
+            config=RemovalPolicyConfig(
+                min_independent_confirmations=args.min_confirmations,
+                min_time_span_hours=args.min_span_hours,
+                min_interval_hours=args.min_interval_hours,
+                max_removals_per_proposal=args.max_removals,
+            ),
+            reconcile_if_stale=args.reconcile_stale,
+            create_pr=args.create_pr,
+        )
     print(render_proposal_markdown(report))
     return 0
 

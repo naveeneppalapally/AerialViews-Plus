@@ -16,6 +16,7 @@ from scripts.monitor.alerts import (
     LocalReportNotifier,
     WebhookNotifier,
     evaluate_report_alerts,
+    run_cli,
 )
 from scripts.monitor.catalog_queue import RollingCatalogQueue, format_iso, load_catalog_videos
 from scripts.monitor.heartbeat import (
@@ -25,6 +26,7 @@ from scripts.monitor.heartbeat import (
 )
 from scripts.monitor.removal_proposals import (
     RemovalPolicyConfig,
+    main as proposal_cli,
     evaluate_removal_candidates,
     generate_removal_proposal,
 )
@@ -89,6 +91,13 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
                     now=t0 + timedelta(hours=hr),
                 )
 
+            for hr in (0, 24, 36, 72):
+                q.record_check_outcomes(
+                    [{"videoId": "VID_0000004", "status": "FAILED",
+                      "failureCategory": "REGIONAL_RESTRICTION" if hr == 36 else "VIDEO_DELETED"}],
+                    now=t0 + timedelta(hours=hr), pause_failure_streaks=hr == 36,
+                )
+
             # Frozen during active widespread incident: returns empty candidates.
             frozen_eval = evaluate_removal_candidates(q, active_incident={"incident_id": "inc-1", "classification": "BOT"})
             self.assertTrue(frozen_eval["frozen"])
@@ -145,6 +154,14 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
             _, after_source_videos = load_catalog_videos(cat_dir)
             self.assertIn("VID_0000003", after_source_videos)
 
+            # Unrelated raw row removed while the verified gzip remains untouched.
+            raw = cat_dir / "catalog.json"
+            raw.write_text(json.dumps(json.loads(raw.read_bytes())[1:]))
+            with self.assertRaisesRegex(ValueError, "Raw catalog"):
+                generate_removal_proposal(repo_root=self.REPO_ROOT, source_catalog_dir=cat_dir,
+                                          proposal_output_dir=root / "mismatch", queue=q, active_incident=None)
+            self.assertFalse((root / "mismatch/staged_catalog").exists())
+
     def test_alert_dedup_cooldown_recovery_and_heartbeat_freshness(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "monitor"
@@ -198,13 +215,14 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
             sim_fail = SimulatedExternalNotifier(should_succeed=False)
             sim_fail.name = "sim_email"
 
+            second_worker = AlertDispatcher(state_dir / "alert_state.json", cooldown_hours=12)
             res_live = dispatcher.dispatch(alerts1, [outbox, sim_ok, sim_fail], dry_run=False, now=t0 + timedelta(minutes=1))
             self.assertEqual("PARTIAL_FAILURE_RETRYABLE", res_live[0]["status"])
             self.assertEqual(1, len(sim_ok.sent))
 
             # Retry 30m later with sim_email now succeeding: sim_webhook stays cooled down while sim_email delivers!
             sim_fail.should_succeed = True
-            res_retry = dispatcher.dispatch(
+            res_retry = second_worker.dispatch(
                 alerts1, [sim_ok, sim_fail], dry_run=False, now=t0 + timedelta(minutes=30)
             )
             self.assertEqual("DISPATCHED", res_retry[0]["status"])
@@ -255,9 +273,12 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
                 "timestamp_utc": format_iso(t0),
                 "mode": "all",
                 "catalog_generation": "gen123",
+                "offline_simulated": False,
+                "results": [{"videoId": f"VID_{i:07d}", "status": "FAILED", "failureCategory": "HTTP_403"}
+                            for i in range(4)],
                 "harness_integrity_ok": True,
                 "active_incident": {"incident_id": "inc-1"},
-                "summary": {"ok_count": 0, "failed_count": 4, "total_checked": 4},
+                "summary": {"ok_count": 0, "failed_count": 4, "total_checked": 4, "unknown_count": 0},
             }
             hb_outage = record_heartbeat(hb_path, valid_outage_report, dry_run=True, now=t0)
             self.assertTrue(hb_outage["recorded"])
@@ -265,6 +286,15 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
             self.assertFalse(hb_outage["heartbeat"]["youtube_healthy"])
             self.assertTrue(check_heartbeat_freshness(hb_path, max_age_hours=30, now=t0 + timedelta(hours=10))["healthy"])
 
+            original = hb_path.read_bytes()
+            for changes in ({"offline_simulated": True}, {"summary": {}}, {"results": []},
+                            {"active_incident": {"classification": "MONITOR_INFRASTRUCTURE_FAILURE"}},
+                            {"results": [{"status": "FAILED", "failureCategory": "INVALID_VIDEO_INPUT"}] * 4},
+                            {"summary": dict(valid_outage_report["summary"], total_checked=5)}):
+                rejected = record_heartbeat(hb_path, {**valid_outage_report, **changes}, now=t0 + timedelta(minutes=1))
+                self.assertFalse(rejected["recorded"])
+                self.assertEqual(original, hb_path.read_bytes())
+            self.assertFalse(evaluate_report_alerts(dict(inc_report, offline_simulated=True)))
             # Stale, crashed, or empty reports MUST NOT mint fresh heartbeats.
             self.assertFalse(record_heartbeat(hb_path, {}, dry_run=True, now=t0)["recorded"])
             self.assertFalse(
@@ -385,6 +415,8 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
 
     def test_remote_heartbeat_payload_enforces_freshness_and_rejects_malformed(self) -> None:
         now = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+        for bad in ({"status": "failed"}, {"monitor_healthy": "false"}, {"status": "up", "offline_simulated": True}):
+            self.assertFalse(evaluate_heartbeat_payload(dict(bad, last_ping=format_iso(now)), max_age_hours=30, now=now)["healthy"])
         self.assertFalse(evaluate_heartbeat_payload("not a dict", max_age_hours=30, now=now)["healthy"])
         self.assertFalse(evaluate_heartbeat_payload({}, max_age_hours=30, now=now)["healthy"])
         self.assertFalse(
@@ -404,3 +436,298 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
                 now=now,
             )["healthy"]
         )
+
+    def test_pending_recovery_persists_across_report_replacement_restart_and_cli_exit_codes(self) -> None:
+        class FakeNotifier:
+            def __init__(self, name: str, should_succeed: bool = True):
+                self.name = name
+                self.should_succeed = should_succeed
+                self.sent: list[dict] = []
+
+            def send(self, alert, dry_run: bool = True) -> dict:
+                if dry_run or not self.should_succeed:
+                    return {"provider": self.name, "delivered": False, "dry_run": dry_run}
+                self.sent.append({"key": alert.dedup_key, "is_recovery": alert.is_recovery})
+                return {"provider": self.name, "delivered": True, "dry_run": False}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            t0 = datetime(2026, 12, 12, 8, 0, tzinfo=timezone.utc)
+            outbox = LocalReportNotifier(state_dir / "alert_outbox")
+            prov_a = FakeNotifier("fake_a", should_succeed=True)
+            prov_b = FakeNotifier("fake_b", should_succeed=True)
+
+            # 1. Incident delivered to both fake external providers.
+            inc_report = {
+                "timestamp_utc": format_iso(t0),
+                "harness_integrity_ok": True,
+                "offline_simulated": False,
+                "incident_event": {
+                    "incident_id": "inc-restart",
+                    "classification": "YOUTUBE_BOT_OR_RATE_LIMIT",
+                    "failed_count": 4,
+                    "total_checked": 4,
+                    "failure_categories": ["BOT_CHALLENGE"],
+                },
+            }
+            (state_dir / "latest_health_report.json").write_text(json.dumps(inc_report), encoding="utf-8")
+            rc1 = run_cli(["--state-dir", str(state_dir), "--live-send"], notifier_factory=lambda _: [outbox, prov_a, prov_b])
+            self.assertEqual(0, rc1)
+            self.assertEqual(1, len(prov_a.sent))
+            self.assertEqual(1, len(prov_b.sent))
+
+            # 2. Recovery report arrives; prov_a succeeds recovery, prov_b fails -> nonzero exit & pending recovery saved.
+            prov_b.should_succeed = False
+            rec_report = {
+                "timestamp_utc": format_iso(t0 + timedelta(hours=2)),
+                "harness_integrity_ok": True,
+                "offline_simulated": False,
+                "recovery_event": {
+                    "incident_id": "inc-restart",
+                    "classification": "YOUTUBE_BOT_OR_RATE_LIMIT",
+                    "recovered_at_utc": format_iso(t0 + timedelta(hours=2)),
+                    "healthy_sample_count": 4,
+                    "total_checked": 4,
+                },
+            }
+            (state_dir / "latest_health_report.json").write_text(json.dumps(rec_report), encoding="utf-8")
+            rc2 = run_cli(["--state-dir", str(state_dir), "--live-send"], notifier_factory=lambda _: [outbox, prov_a, prov_b])
+            self.assertNotEqual(0, rc2)
+            self.assertEqual(2, len(prov_a.sent))  # incident + recovery
+            self.assertEqual(1, len(prov_b.sent))  # incident only; recovery failed
+
+            # 3. Monitor replaces latest_health_report.json with clean healthy report (no recovery_event),
+            #    and a fresh CLI process restarts with prov_b still failing then succeeding.
+            healthy_report = {
+                "timestamp_utc": format_iso(t0 + timedelta(hours=4)),
+                "harness_integrity_ok": True,
+                "offline_simulated": False,
+                "summary": {"ok_count": 4, "total_checked": 4, "failed_count": 0},
+                "active_incident": None,
+                "recovery_event": None,
+            }
+            (state_dir / "latest_health_report.json").write_text(json.dumps(healthy_report), encoding="utf-8")
+
+            # Dry-run still previews pending recovery without altering live state or failing CLI.
+            rc_dry = run_cli(["--state-dir", str(state_dir), "--dry-run"], notifier_factory=lambda _: [outbox, prov_a, prov_b])
+            self.assertEqual(0, rc_dry)
+            self.assertEqual(2, len(prov_a.sent))
+            self.assertEqual(1, len(prov_b.sent))
+
+            # Live retry while prov_b still fails returns nonzero and never resends prov_a.
+            rc3 = run_cli(["--state-dir", str(state_dir), "--live-send"], notifier_factory=lambda _: [outbox, prov_a, prov_b])
+            self.assertNotEqual(0, rc3)
+            self.assertEqual(2, len(prov_a.sent))
+            self.assertEqual(1, len(prov_b.sent))
+
+            # Flip prov_b back to healthy: only prov_b receives recovery, returns 0, pending state clears.
+            prov_b.should_succeed = True
+            rc4 = run_cli(["--state-dir", str(state_dir), "--live-send"], notifier_factory=lambda _: [outbox, prov_a, prov_b])
+            self.assertEqual(0, rc4)
+            self.assertEqual(2, len(prov_a.sent))
+            self.assertEqual(2, len(prov_b.sent))
+            saved = json.loads((state_dir / "alert_state.json").read_text(encoding="utf-8"))
+            self.assertEqual({}, saved["pending_recoveries"])
+            self.assertIn("incident:inc-restart", saved["recovered_keys"])
+
+            # Subsequent restart does not duplicate recovery notification.
+            rc5 = run_cli(["--state-dir", str(state_dir), "--live-send"], notifier_factory=lambda _: [outbox, prov_a, prov_b])
+            self.assertEqual(0, rc5)
+            self.assertEqual(2, len(prov_a.sent))
+            self.assertEqual(2, len(prov_b.sent))
+            recovery_outbox_files = [
+                p for p in (state_dir / "alert_outbox").glob("*.json")
+                if json.loads(p.read_text(encoding="utf-8")).get("is_recovery")
+                and not json.loads(p.read_text(encoding="utf-8")).get("dry_run")
+            ]
+            self.assertEqual(1, len(recovery_outbox_files))
+
+    def test_local_recovery_write_failure_retries_after_restart(self) -> None:
+        class FakeOutbox:
+            name = LocalReportNotifier.name
+            fail = True
+
+            def send(self, alert, dry_run=True):
+                if self.fail and alert.is_recovery:
+                    raise OSError("outbox full")
+                delivered.append((self.name, alert.is_recovery))
+                return {"provider": self.name, "delivered": True}
+
+        for mixed in (False, True):
+            with self.subTest(mixed=mixed), tempfile.TemporaryDirectory() as tmp:
+                delivered = []
+                local = FakeOutbox()
+                external = FakeOutbox()
+                external.name, external.fail = "fake_external", False
+                providers = [local, external] if mixed else [local]
+                state = Path(tmp)
+                report = state / "latest_health_report.json"
+                event = {"incident_id": "disk", "classification": "YOUTUBE_BOT_OR_RATE_LIMIT",
+                         "total_checked": 4, "failed_count": 4}
+                def dispatch():
+                    return run_cli(["--state-dir", tmp, "--live-send"], notifier_factory=lambda _: providers)
+
+                report.write_text(json.dumps({"incident_event": event, "harness_integrity_ok": True}))
+                self.assertEqual(0, dispatch())
+                report.write_text(json.dumps({"recovery_event": event, "harness_integrity_ok": True}))
+                self.assertEqual(1, dispatch())
+                report.unlink()
+                self.assertEqual(1, dispatch())
+                local.fail = False
+                self.assertEqual(0, dispatch())
+                self.assertEqual(0, dispatch())
+                for provider in providers:
+                    self.assertEqual(1, delivered.count((provider.name, True)))
+
+    def test_ready_proposal_invalidated_across_frozen_stale_empty_failed_while_preserving_unrelated_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cat_dir = self._seed_disposable_source(root, count=6)
+            gen, videos = load_catalog_videos(cat_dir)
+            t0 = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+            q = RollingCatalogQueue(root / "queue.json")
+            q.reconcile(gen, videos, now=t0)
+            for hr in (0, 26, 52):
+                q.record_check_outcomes(
+                    [{"videoId": "VID_0000001", "status": "FAILED", "failureCategory": "VIDEO_DELETED"}],
+                    now=t0 + timedelta(hours=hr),
+                )
+
+            prop_dir = root / "proposals"
+            prop_dir.mkdir(parents=True, exist_ok=True)
+            note_file = prop_dir / "owner_notes.txt"
+            note_file.write_text("keep-me\n", encoding="utf-8")
+            sub_keep = prop_dir / "custom_keep" / "audit.txt"
+            sub_keep.parent.mkdir(parents=True, exist_ok=True)
+            sub_keep.write_text("sub-keep\n", encoding="utf-8")
+
+            def assert_unrelated_preserved() -> None:
+                self.assertEqual("keep-me\n", note_file.read_text(encoding="utf-8"))
+                self.assertEqual("sub-keep\n", sub_keep.read_text(encoding="utf-8"))
+
+            def seed_ready(now_offset_h: int) -> dict:
+                res = generate_removal_proposal(
+                    repo_root=self.REPO_ROOT,
+                    source_catalog_dir=cat_dir,
+                    proposal_output_dir=prop_dir,
+                    queue=q,
+                    active_incident=None,
+                    now=t0 + timedelta(hours=now_offset_h),
+                )
+                self.assertEqual("PROPOSAL_READY", res["status"])
+                self.assertTrue((prop_dir / "staged_catalog" / "current.json").is_file())
+                return res
+
+            # Transition READY -> FROZEN clears staged_catalog and suppresses proposal alerts.
+            seed_ready(53)
+            frozen = generate_removal_proposal(
+                repo_root=self.REPO_ROOT,
+                source_catalog_dir=cat_dir,
+                proposal_output_dir=prop_dir,
+                queue=q,
+                active_incident={"incident_id": "inc-freeze", "classification": "BOT"},
+                now=t0 + timedelta(hours=54),
+            )
+            self.assertEqual("FROZEN", frozen["status"])
+            self.assertIsNone(frozen["staged_catalog_dir"])
+            self.assertFalse((prop_dir / "staged_catalog").exists())
+            disk_frozen = json.loads((prop_dir / "removal_proposal.json").read_text(encoding="utf-8"))
+            self.assertEqual("FROZEN", disk_frozen["status"])
+            self.assertIsNone(disk_frozen["staged_catalog_dir"])
+            assert_unrelated_preserved()
+            alerts_frozen = evaluate_report_alerts(
+                {
+                    "timestamp_utc": format_iso(t0 + timedelta(hours=54)),
+                    "catalog_generation": gen,
+                    "harness_integrity_ok": True,
+                    "removal_decisions_paused": True,
+                    "active_incident": {"incident_id": "inc-freeze", "classification": "BOT"},
+                },
+                removal_proposal=disk_frozen,
+            )
+            self.assertFalse(any(a.dedup_key.startswith("removal_proposal:") for a in alerts_frozen))
+
+            # Transition READY -> STALE_QUEUE_GENERATION clears staged_catalog and suppresses proposal alerts.
+            seed_ready(55)
+            stale_q = RollingCatalogQueue(root / "stale_queue.json")
+            stale_q.reconcile("old_gen", videos, now=t0)
+            stale_rep = generate_removal_proposal(
+                repo_root=self.REPO_ROOT,
+                source_catalog_dir=cat_dir,
+                proposal_output_dir=prop_dir,
+                queue=stale_q,
+                active_incident=None,
+                now=t0 + timedelta(hours=56),
+            )
+            self.assertEqual("STALE_QUEUE_GENERATION", stale_rep["status"])
+            self.assertIsNone(stale_rep["staged_catalog_dir"])
+            self.assertFalse((prop_dir / "staged_catalog").exists())
+            assert_unrelated_preserved()
+            alerts_stale = evaluate_report_alerts(
+                {
+                    "timestamp_utc": format_iso(t0 + timedelta(hours=56)),
+                    "catalog_generation": gen,
+                    "harness_integrity_ok": True,
+                    "removal_decisions_paused": False,
+                },
+                removal_proposal=json.loads((prop_dir / "removal_proposal.json").read_text(encoding="utf-8")),
+            )
+            self.assertEqual([], alerts_stale)
+
+            # Transition READY -> NO_CANDIDATES clears staged_catalog and suppresses proposal alerts.
+            seed_ready(57)
+            empty_q = RollingCatalogQueue(root / "empty_queue.json")
+            empty_q.reconcile(gen, videos, now=t0 + timedelta(hours=58))
+            empty_rep = generate_removal_proposal(
+                repo_root=self.REPO_ROOT,
+                source_catalog_dir=cat_dir,
+                proposal_output_dir=prop_dir,
+                queue=empty_q,
+                active_incident=None,
+                now=t0 + timedelta(hours=58),
+            )
+            self.assertEqual("NO_CANDIDATES", empty_rep["status"])
+            self.assertIsNone(empty_rep["staged_catalog_dir"])
+            self.assertFalse((prop_dir / "staged_catalog").exists())
+            assert_unrelated_preserved()
+
+            # Failures before staging must also retire an existing READY proposal.
+            seed_ready(59)
+            manifest = cat_dir / "current.json"
+            original = manifest.read_bytes()
+            manifest.write_text("{")
+            with self.assertRaises(json.JSONDecodeError):
+                generate_removal_proposal(self.REPO_ROOT, cat_dir, prop_dir, q, None)
+            manifest.write_bytes(original)
+            for bad_input in ("manifest", "incident"):
+                if bad_input == "incident":
+                    seed_ready(59)
+                    (root / "active_incident.json").write_text("{")
+                    with self.assertRaises(json.JSONDecodeError):
+                        proposal_cli(["--state-dir", str(root), "--catalog-dir", str(cat_dir),
+                                      "--output-dir", str(prop_dir)])
+                disk = json.loads((prop_dir / "removal_proposal.json").read_text())
+                self.assertEqual("FAILED", disk["status"])
+                self.assertIsNone(disk["staged_catalog_dir"])
+                self.assertFalse((prop_dir / "staged_catalog").exists())
+                assert_unrelated_preserved()
+
+            # Transition READY -> FAILED staging exception removes prior READY report and staged_catalog.
+            seed_ready(59)
+            raw_cat = cat_dir / "catalog.json"
+            raw_cat.write_text(json.dumps(json.loads(raw_cat.read_bytes())[1:]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Raw catalog"):
+                generate_removal_proposal(
+                    repo_root=self.REPO_ROOT,
+                    source_catalog_dir=cat_dir,
+                    proposal_output_dir=prop_dir,
+                    queue=q,
+                    active_incident=None,
+                    now=t0 + timedelta(hours=60),
+                )
+            self.assertFalse((prop_dir / "staged_catalog").exists())
+            failed_disk = json.loads((prop_dir / "removal_proposal.json").read_text(encoding="utf-8"))
+            self.assertEqual("FAILED", failed_disk["status"])
+            self.assertIsNone(failed_disk["staged_catalog_dir"])
+            assert_unrelated_preserved()

@@ -33,7 +33,9 @@ def validate_report_for_heartbeat(
     """Ensures stale, crashed, or incomplete monitor runs never produce fresh success heartbeats."""
     if not isinstance(report, dict) or not report:
         return False, "Health report is empty or not a JSON object"
-    if report.get("harness_integrity_ok") is False:
+    if report.get("offline_simulated") is not False or report.get("skipped_reason"):
+        return False, "Require a completed live monitor run"
+    if report.get("harness_integrity_ok") is not True or report.get("harness_errors"):
         return False, "Monitor run failed harness integrity checks (incomplete/invalid runner output)"
     ts_raw = report.get("timestamp_utc")
     report_dt = parse_iso(ts_raw if isinstance(ts_raw, str) else None)
@@ -52,6 +54,22 @@ def validate_report_for_heartbeat(
     summary = report.get("summary")
     if not isinstance(summary, dict):
         return False, "Health report missing summary object"
+    infra = ("INVALID_VIDEO_INPUT", "INVALID_MONITOR_INPUT", "MONITOR_INFRASTRUCTURE_FAILURE")
+    incident = report.get("active_incident") or {}
+    if not isinstance(incident, dict) or incident.get("classification") in infra:
+        return False, "Monitor infrastructure incident"
+    counts = [summary.get(k) for k in ("total_checked", "ok_count", "failed_count", "unknown_count")]
+    if any(type(n) is not int or n < 0 for n in counts):
+        return False, "Invalid health report counts"
+    total, ok, failed, unknown = counts
+    rows = report.get("results")
+    if not total or unknown or total != ok + failed or not isinstance(rows, list) or len(rows) != total:
+        return False, "Incomplete health report"
+    if any(not isinstance(r, dict) or r.get("status") not in ("OK", "FAILED")
+           or r.get("failureCategory") in infra for r in rows):
+        return False, "Invalid monitor results"
+    if sum(r["status"] == "OK" for r in rows) != ok:
+        return False, "Health report counts disagree with results"
     return True, None
 
 
@@ -131,11 +149,13 @@ def evaluate_heartbeat_payload(
     if not isinstance(data, dict):
         return {"healthy": False, "reason": "Heartbeat payload must be a JSON object", "age_hours": None}
 
-    if data.get("monitor_healthy") is False or data.get("healthy") is False:
+    if (data.get("offline_simulated", False) is not False
+            or any(data[k] is not True for k in ("healthy", "monitor_healthy") if k in data)):
         return {"healthy": False, "reason": "Heartbeat payload reported monitor_healthy=false", "age_hours": None}
 
     remote_status = str(data.get("status") or "").strip().lower()
-    if remote_status in {"down", "late", "paused", "new", "grace", "error", "unhealthy"}:
+    if (("status" in data and remote_status not in {"up", "ok", "healthy"})
+            or not any(key in data for key in ("status", "monitor_healthy", "healthy"))):
         return {"healthy": False, "reason": f"Heartbeat endpoint reported status={remote_status}", "age_hours": None}
 
     raw_ts = data.get("last_heartbeat_utc") or data.get("last_ping")
