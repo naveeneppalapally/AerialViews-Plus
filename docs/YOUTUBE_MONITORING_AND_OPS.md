@@ -12,7 +12,8 @@ Phase 2 splits verification and maintenance across four focused layers so Androi
    - `LocalRangeMediaServer` + tiny deterministic H.264/VP9/AAC emulator fixtures (`app/src/androidTest/assets/fixture-*.mp4/.webm/.m4a`) test real ExoPlayer frame rendering, advancing positions, segment seek boundaries, quality/codec selection, HTTP `403`/`404`/`429`/`5xx`/truncated/corrupt faults, lifecycle cleanup, soak stability, and Projectivy `1:1` / `4:1` / `8:1` source mixing completely offline on GitHub Actions KVM emulators.
    - `YouTubeRecoveryPolicy`, `YouTubeThrottling`, `CuratedRepository.invalidatePlayback`, and `ScreenController` recovery logic prevent infinite retries on dead videos, preserve mixed sources during temporary YouTube outages, and show a dimmed, shifted OLED-safe unavailable notice with conservative backoff recovery in YouTube-only mode.
 2. **Shared Application-Equivalent Core (`:youtube-core`, PR #7):**
-   - Pure Kotlin/JVM library shared by both the Android app (`NewPipeHelper`) and the standalone JVM monitoring harness (`:yt-health-harness`), reusing pinned `NewPipeExtractor` (`v0.27.1`), `YouTubeOkHttpDownloader`, `YouTubeRequestConfig` headers/timeouts, `YouTubeStreamSelectionCore` quality/codec/HDR/bitrate selection, and `YouTubeFailureClassifier`.
+   - Pure Kotlin/JVM library shared by both the Android app (`NewPipeHelper`) and the standalone JVM monitoring harness (`:yt-health-harness`), reusing pinned `NewPipeExtractor` (`v0.27.1`), `YouTubeOkHttpDownloader`, `YouTubeRequestConfig` (strict ID/URL parser & playback headers/timeouts), `YouTubeStreamSelectionCore` (single canonical quality/codec/HDR/bitrate/aspect-ratio/manifest/fallback selection engine parameterized by `DevicePlaybackProfile`), and `YouTubeFailureClassifier`.
+   - **Unavoidable differences between `:yt-health-harness` and Android TV playback:** The JVM harness models target height, HDR, AV1 exclusion, and adaptive preference via explicit `DevicePlaybackProfile` parameters, whereas actual Android TV runtime inspects hardware `MediaCodecList` decoder capabilities, `DisplayManager` WideColor/HDR state, `ExoPlayer` adaptive switching, and Projectivy IPC/Surface lifecycle. Stream *filtering and ranking* rules are identical; real hardware decode/rendering still requires physical TV verification (`docs/PHYSICAL_TV_VERIFICATION.md`).
    - Zero extra APK bloat (`:yt-health-harness` is never packaged into `:app`).
 3. **Residential YouTube Monitor & Rolling Catalog Queue (`scripts/monitor/`, PR #7):**
    - Lightweight Python + JVM CLI (`:yt-health-harness`) runnable from a home Linux machine or spare Android/Termux device (no Android emulator required).
@@ -59,22 +60,32 @@ GitHub Actions datacenter IPs frequently trigger YouTube anti-bot gates (`SignIn
    cd /opt/aerialviews-monitor
    ./gradlew --no-daemon :yt-health-harness:installDist
    ```
-3. Perform a manual dry-run first:
+3. Perform a **offline simulation check** first (zero YouTube network traffic — verifies catalog parsing, Kotlin CLI handoff, stream selection, and alert formatting), then test a manual live run when ready:
    ```sh
+   # Completely offline verification (does NOT contact youtube.com):
+   python3 -m scripts.monitor.youtube_health_monitor \
+     --mode all \
+     --daily-sample-size 4 \
+     --rolling-batch-size 12 \
+     --offline-simulate \
+     --state-dir "/tmp/aerialviews-monitor-sim"
+
+   # Live residential check (contacts YouTube via pinned NewPipeExtractor + 64 KB range probe):
    python3 -m scripts.monitor.youtube_health_monitor \
      --mode all \
      --daily-sample-size 4 \
      --rolling-batch-size 25 \
      --state-dir "$HOME/.local/share/aerialviews-plus-monitor"
    python3 -m scripts.monitor.removal_proposals --state-dir "$HOME/.local/share/aerialviews-plus-monitor"
+   # Alert preview writes only to local alert_outbox and never consumes live cooldown:
    python3 -m scripts.monitor.alerts --state-dir "$HOME/.local/share/aerialviews-plus-monitor" --dry-run
    python3 -m scripts.monitor.heartbeat --state-dir "$HOME/.local/share/aerialviews-plus-monitor"
    ```
-4. **Optional cron entry** (daily at 04:15 local time, quiet unless incident/recovery):
+4. **Optional cron entry** (daily at 04:15 local time, quiet unless incident/recovery; **do not** use `&&` after `youtube_health_monitor`, because exit `1` indicates a completed run that detected a genuine YouTube outage and must still record execution heartbeat; only exit `>= 2` indicates a monitor/harness crash):
    ```cron
-   15 4 * * * cd /opt/aerialviews-monitor && python3 -m scripts.monitor.youtube_health_monitor --mode all --state-dir "$HOME/.local/share/aerialviews-plus-monitor" >> "$HOME/.local/share/aerialviews-plus-monitor/cron.log" 2>&1 && python3 -m scripts.monitor.heartbeat --state-dir "$HOME/.local/share/aerialviews-plus-monitor"
+   15 4 * * * cd /opt/aerialviews-monitor && { python3 -m scripts.monitor.youtube_health_monitor --mode all --state-dir "$HOME/.local/share/aerialviews-plus-monitor" >> "$HOME/.local/share/aerialviews-plus-monitor/cron.log" 2>&1; rc=$?; [ "$rc" -le 1 ] && python3 -m scripts.monitor.heartbeat --state-dir "$HOME/.local/share/aerialviews-plus-monitor" >> "$HOME/.local/share/aerialviews-plus-monitor/cron.log" 2>&1; }
    ```
-   Or a **systemd user timer** (`~/.config/systemd/user/aerialviews-monitor.service` + `.timer` with `OnCalendar=daily` and `RandomizedDelaySec=20m`).
+   Or a **systemd user service/timer** (`~/.config/systemd/user/aerialviews-monitor.service` + `.timer` with `OnCalendar=daily`, `RandomizedDelaySec=20m`, and `SuccessExitStatus=0 1` so `ExecStartPost` runs `heartbeat.py` on both healthy `0` and YouTube-outage `1` runs while skipping heartbeat if the harness crashes with `2`).
 
 ### Option B: Spare Android TV / Box via Termux (Lightweight CLI, No Emulator)
 
@@ -117,24 +128,25 @@ Because `:yt-health-harness` is a pure Kotlin/JVM program, it runs cleanly insid
 
 **Safe removal gates (`scripts/monitor/removal_proposals.py`):**
 1. Active widespread incident automatically **freezes** all removal proposals.
-2. Requires `>= 3` independent confirming `VIDEO_DELETED` or `VIDEO_PRIVATE` runs spanning `>= 48` hours (default cooldowns space retries over 24h -> 48h -> 72h, so confirmation naturally spans several days).
-3. Caps removals per proposal (`--max-removals 10`).
-4. Stages the proposed catalog into a disposable output directory using `scripts/publish_catalog.py` + `scripts/validate_catalog.py`, preserving all unrelated segment evidence and monotonically increasing timestamps.
+2. Requires current catalog generation match (stale queue generations are rejected with `STALE_QUEUE_GENERATION`), `>= 3` genuinely independent confirming `VIDEO_DELETED` or `VIDEO_PRIVATE` checks separated by `>= 12` hours each and spanning `>= 48` hours total, and invalidates streaks on any contradictory recovery or ambiguous restriction.
+3. Caps removals per proposal (`--max-removals 10`), derives affected segment IDs directly from the validated catalog, and rejects unsafe output directories overlapping repository assets.
+4. Stages the proposed catalog into a disposable output directory using `scripts/publish_catalog.py` + `scripts/validate_catalog.py`, preserving all unrelated segment evidence, revocations, and monotonically increasing timestamps.
 5. **External PR creation and direct pushes to `main` are disabled by default** (`create_pr=False`). Review `removal_proposal.md` locally before deciding whether to apply any catalog update.
 
 ---
 
 ## 7. Alerts, Incident Recovery & Heartbeat Design
 
-- **Deduplication & cooldown:** `alerts.py` groups failures under one `dedup_key`, enforces a 12-hour default cooldown per incident key, suppresses daily "all OK" messages by default (`notify_on_success=False`), and resets cooldown on `INCIDENT_RECOVERED` so recovery notifications arrive promptly.
+- **Deduplication & per-provider cooldown:** `alerts.py` groups failures under stable incident IDs (`incident:<incident_id>`), tracks delivery and 12-hour cooldowns **independently per external notifier** only after confirmed non-dry-run delivery (`--dry-run` never consumes live cooldown), suppresses daily "all OK" messages by default (`notify_on_success=False`), and resets cooldown once on `INCIDENT_RECOVERED` only for providers that delivered the opening alert.
 - **Replaceable notifiers (`--dry-run` by default):**
-  - `LocalReportNotifier` (default local-only JSON outbox, capped to 60 files)
-  - `GitHubIssueNotifier` (uses hidden marker tag to deduplicate open issues & auto-close on recovery when `--live-send` + `GITHUB_TOKEN` are explicitly provided)
+  - `LocalReportNotifier` (default local-only JSON preview/audit outbox, capped to 60 files; never counts as external delivery)
+  - `GitHubIssueNotifier` (paginated `/issues` search excluding PRs, matching hidden marker tag to deduplicate & close on recovery when `--live-send` + `GITHUB_TOKEN` are explicitly provided)
   - `WebhookNotifier` (Slack/Discord/ntfy/Gotify JSON POST)
   - `EmailNotifier` (SMTP STARTTLS)
 - **Independent silent-stop heartbeat detection (free):**
+  - **Execution vs. YouTube health:** `heartbeat.py` rejects empty, stale (`> 6h`), or harness-failed (`harness_integrity_ok=false`) reports, while recording a valid execution heartbeat whenever monitoring itself succeeded even if YouTube is experiencing an outage.
   - **Free recommended option:** Create a free [Healthchecks.io](https://healthchecks.io) check (24h period + 6h grace) and pass `--live-ping --ping-url <your-ping-url>` on your home machine after `youtube_health_monitor.py`. If the home machine loses power, internet, or cron stops firing, Healthchecks alerts you independently of GitHub.
-  - **Optional GitHub manual check:** `.github/workflows/monitor-heartbeat.yml` can check a configured `vars.MONITOR_HEARTBEAT_STATUS_URL` read-only without exposing secrets or running on untrusted PRs.
+  - **Optional GitHub manual & scheduled check:** `.github/workflows/monitor-heartbeat.yml` enforces `max_age_hours` freshness and strict JSON validation against `vars.MONITOR_HEARTBEAT_STATUS_URL`, remaining safely dormant with zero noise when `MONITOR_HEARTBEAT_STATUS_URL` is unset.
 - **Bounded retention:** `health_history.jsonl` retains only the newest 90 entries, and `failure_history` keeps at most 12 events per video.
 
 ---

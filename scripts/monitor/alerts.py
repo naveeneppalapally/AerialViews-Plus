@@ -14,7 +14,13 @@ import tempfile
 from typing import Any, Protocol
 import urllib.request
 
-from scripts.monitor.catalog_queue import format_iso, parse_iso, utc_now
+from scripts.monitor.catalog_queue import (
+    format_iso,
+    load_json_with_corruption_recovery,
+    monitor_state_lock,
+    parse_iso,
+    utc_now,
+)
 
 
 @dataclass(frozen=True)
@@ -108,11 +114,23 @@ class GitHubIssueNotifier:
         return {"provider": self.name, "delivered": True, "action": "created", "issue_number": created.get("number")}
 
     def _find_open_issue_by_marker(self, marker: str) -> dict[str, Any] | None:
-        issues = self._api_request("GET", f"/repos/{self.repo}/issues?state=open&per_page=100", None)
-        if isinstance(issues, list):
+        page = 1
+        while True:
+            issues = self._api_request(
+                "GET",
+                f"/repos/{self.repo}/issues?state=open&per_page=100&page={page}",
+                None,
+            )
+            if not isinstance(issues, list) or not issues:
+                break
             for issue in issues:
+                if not isinstance(issue, dict) or "pull_request" in issue:
+                    continue
                 if marker in str(issue.get("body") or ""):
                     return issue
+            if len(issues) < 100:
+                break
+            page += 1
         return None
 
     def _api_request(self, method: str, path: str, payload: dict[str, Any] | None) -> Any:
@@ -215,13 +233,15 @@ def evaluate_report_alerts(
     recovery = health_report.get("recovery_event")
     if recovery:
         cls_name = str(recovery.get("classification") or "YOUTUBE_INCIDENT")
+        inc_id = str(recovery.get("incident_id") or "").strip()
+        dedup_key = f"incident:{inc_id}" if inc_id else f"incident:{cls_name.lower()}"
         alerts.append(
             AlertMessage(
-                dedup_key=f"incident:{cls_name.lower()}",
+                dedup_key=dedup_key,
                 severity="RECOVERY",
                 title=f"Recovered: {cls_name}",
                 summary=(
-                    f"Incident `{recovery.get('incident_id')}` recovered at {recovery.get('recovered_at_utc')} "
+                    f"Incident `{inc_id or cls_name}` recovered at {recovery.get('recovered_at_utc')} "
                     f"({recovery.get('healthy_sample_count')}/{recovery.get('total_checked')} healthy)."
                 ),
                 details=recovery,
@@ -232,9 +252,11 @@ def evaluate_report_alerts(
     incident_event = health_report.get("incident_event") or health_report.get("active_incident")
     if incident_event:
         cls_name = str(incident_event.get("classification") or "YOUTUBE_OUTAGE")
+        inc_id = str(incident_event.get("incident_id") or "").strip()
+        dedup_key = f"incident:{inc_id}" if inc_id else f"incident:{cls_name.lower()}"
         alerts.append(
             AlertMessage(
-                dedup_key=f"incident:{cls_name.lower()}",
+                dedup_key=dedup_key,
                 severity="CRITICAL",
                 title=f"YouTube Monitor Alert: {cls_name}",
                 summary=(
@@ -286,20 +308,29 @@ def evaluate_report_alerts(
 
 
 class AlertDispatcher:
-    """Applies cooldown deduplication and routes alerts through configured notifiers."""
+    """Applies per-provider cooldown deduplication without letting dry-runs block live alerts."""
+
+    MAX_RECOVERED_KEYS = 100
 
     def __init__(self, state_path: Path, cooldown_hours: int = 12):
         self.state_path = state_path
         self.cooldown_hours = cooldown_hours
-        self.state: dict[str, Any] = {"alerts": {}}
+        self.recovered_from_corruption = False
+        self.state: dict[str, Any] = {"alerts": {}, "recovered_keys": []}
         if state_path.exists():
-            loaded = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("alerts"), dict):
+            loaded, corrupted = load_json_with_corruption_recovery(state_path)
+            if corrupted:
+                self.recovered_from_corruption = True
+            elif isinstance(loaded, dict) and isinstance(loaded.get("alerts"), dict):
+                loaded.setdefault("recovered_keys", [])
                 self.state = loaded
+            else:
+                self.recovered_from_corruption = True
 
     def save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(self.state_path, json.dumps(self.state, indent=2, sort_keys=True) + "\n")
+        with monitor_state_lock(self.state_path.with_name(f".{self.state_path.name}.lock")):
+            _atomic_write(self.state_path, json.dumps(self.state, indent=2, sort_keys=True) + "\n")
 
     def dispatch(
         self,
@@ -310,41 +341,179 @@ class AlertDispatcher:
     ) -> list[dict[str, Any]]:
         current_time = now or utc_now()
         ts = format_iso(current_time)
-        tracked: dict[str, dict[str, Any]] = self.state.setdefault("alerts", {})
-        results: list[dict[str, Any]] = []
+        with monitor_state_lock(self.state_path.with_name(f".{self.state_path.name}.lock")):
+            tracked: dict[str, dict[str, Any]] = self.state.setdefault("alerts", {})
+            recovered_keys: list[str] = list(self.state.get("recovered_keys") or [])
+            results: list[dict[str, Any]] = []
 
-        for alert in alerts:
-            prev = tracked.get(alert.dedup_key)
-            if not alert.is_recovery and prev:
-                last_sent = parse_iso(prev.get("last_notified_utc"))
-                if last_sent and current_time < last_sent + timedelta(hours=self.cooldown_hours):
+            for alert in alerts:
+                if alert.is_recovery:
+                    recovery_fp = f"{alert.dedup_key}@{alert.details.get('recovered_at_utc') or ts}"
+                    if alert.dedup_key in recovered_keys or recovery_fp in recovered_keys:
+                        results.append(
+                            {
+                                "dedup_key": alert.dedup_key,
+                                "status": "SUPPRESSED_ALREADY_RECOVERED",
+                                "dry_run": dry_run,
+                                "deliveries": [],
+                            }
+                        )
+                        continue
+
+                    prev_entry = tracked.get(alert.dedup_key) or {}
+                    prev_providers: dict[str, dict[str, Any]] = prev_entry.get("providers") or {}
+                    deliveries: list[dict[str, Any]] = []
+
+                    for notifier in notifiers:
+                        was_delivered = bool((prev_providers.get(notifier.name) or {}).get("delivered"))
+                        is_local = notifier.name == LocalReportNotifier.name
+                        if not dry_run and not was_delivered and not is_local:
+                            deliveries.append(
+                                {
+                                    "provider": notifier.name,
+                                    "delivered": False,
+                                    "skipped": "no_prior_delivered_incident",
+                                }
+                            )
+                            continue
+                        outcome = _safe_send(notifier, alert, dry_run=dry_run)
+                        deliveries.append(outcome)
+                        if (
+                            not dry_run
+                            and was_delivered
+                            and (outcome.get("delivered") or outcome.get("reason") == "no matching open issue")
+                        ):
+                            prev_providers.pop(notifier.name, None)
+
+                    if dry_run:
+                        results.append(
+                            {
+                                "dedup_key": alert.dedup_key,
+                                "status": "DRY_RUN_RECOVERY_PREVIEW",
+                                "dry_run": True,
+                                "deliveries": deliveries,
+                            }
+                        )
+                        continue
+
+                    remaining_live = [
+                        p_name
+                        for p_name, p_state in prev_providers.items()
+                        if p_name != LocalReportNotifier.name and p_state.get("delivered")
+                    ]
+                    if not remaining_live:
+                        tracked.pop(alert.dedup_key, None)
+                        recovered_keys.append(alert.dedup_key)
+                        recovered_keys = recovered_keys[-self.MAX_RECOVERED_KEYS :]
+                        self.state["recovered_keys"] = recovered_keys
                     results.append(
                         {
                             "dedup_key": alert.dedup_key,
-                            "status": "SUPPRESSED_COOLDOWN",
-                            "deliveries": [],
+                            "status": "RECOVERY_DISPATCHED" if not remaining_live else "RECOVERY_PARTIAL_RETRYABLE",
+                            "dry_run": False,
+                            "deliveries": deliveries,
                         }
                     )
                     continue
 
-            deliveries = [n.send(alert, dry_run=dry_run) for n in notifiers]
-            if alert.is_recovery:
-                tracked.pop(alert.dedup_key, None)
-            else:
-                tracked[alert.dedup_key] = {
-                    "last_notified_utc": ts,
-                    "severity": alert.severity,
-                    "title": alert.title,
-                }
-            results.append(
-                {
-                    "dedup_key": alert.dedup_key,
-                    "status": "RECOVERY_DISPATCHED" if alert.is_recovery else "DISPATCHED",
-                    "deliveries": deliveries,
-                }
-            )
-        self.save()
-        return results
+                prev_entry = tracked.setdefault(alert.dedup_key, {"providers": {}})
+                prev_providers = prev_entry.setdefault("providers", {})
+                deliveries = []
+                any_sent = False
+                any_failed = False
+
+                for notifier in notifiers:
+                    prov_state = prev_providers.get(notifier.name) or {}
+                    last_sent = parse_iso(prov_state.get("last_notified_utc"))
+                    if (
+                        not dry_run
+                        and prov_state.get("delivered")
+                        and last_sent
+                        and current_time < last_sent + timedelta(hours=self.cooldown_hours)
+                    ):
+                        deliveries.append(
+                            {
+                                "provider": notifier.name,
+                                "delivered": False,
+                                "suppressed_cooldown": True,
+                            }
+                        )
+                        continue
+
+                    outcome = _safe_send(notifier, alert, dry_run=dry_run)
+                    deliveries.append(outcome)
+
+                    # Only live external/confirmed non-dry-run deliveries consume cooldown.
+                    is_confirmed_live = (
+                        not dry_run
+                        and not outcome.get("dry_run")
+                        and bool(outcome.get("delivered"))
+                    )
+                    if is_confirmed_live:
+                        any_sent = True
+                        prev_providers[notifier.name] = {
+                            "delivered": True,
+                            "last_notified_utc": ts,
+                            "severity": alert.severity,
+                            "title": alert.title,
+                        }
+                    elif not dry_run and notifier.name != LocalReportNotifier.name:
+                        any_failed = True
+
+                if dry_run:
+                    # Clean up empty state placeholder created for dry-run so cooldown/state isn't polluted.
+                    if not prev_providers:
+                        tracked.pop(alert.dedup_key, None)
+                    results.append(
+                        {
+                            "dedup_key": alert.dedup_key,
+                            "status": "DRY_RUN_PREVIEW",
+                            "dry_run": True,
+                            "deliveries": deliveries,
+                        }
+                    )
+                    continue
+
+                if not prev_providers:
+                    tracked.pop(alert.dedup_key, None)
+                else:
+                    prev_entry["severity"] = alert.severity
+                    prev_entry["title"] = alert.title
+                    prev_entry["last_updated_utc"] = ts
+
+                if any_sent and not any_failed:
+                    dispatch_status = "DISPATCHED"
+                elif any_sent and any_failed:
+                    dispatch_status = "PARTIAL_FAILURE_RETRYABLE"
+                elif all(d.get("suppressed_cooldown") for d in deliveries if not d.get("skipped")):
+                    dispatch_status = "SUPPRESSED_COOLDOWN"
+                else:
+                    dispatch_status = "FAILED_RETRYABLE"
+
+                results.append(
+                    {
+                        "dedup_key": alert.dedup_key,
+                        "status": dispatch_status,
+                        "dry_run": False,
+                        "deliveries": deliveries,
+                    }
+                )
+
+            if not dry_run:
+                _atomic_write(self.state_path, json.dumps(self.state, indent=2, sort_keys=True) + "\n")
+            return results
+
+
+def _safe_send(notifier: AlertNotifier, alert: AlertMessage, dry_run: bool) -> dict[str, Any]:
+    try:
+        return notifier.send(alert, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "provider": notifier.name,
+            "delivered": False,
+            "dry_run": dry_run,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
 
 
 def _atomic_write(path: Path, text: str) -> None:
