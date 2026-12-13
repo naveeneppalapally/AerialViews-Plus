@@ -270,3 +270,67 @@ menu entirely for a one-off launch, start the screensaver directly:
 ```sh
 adb shell am start -n com.neilturner.aerialviews/com.neilturner.aerialviews.ui.screensaver.TestActivity
 ```
+
+## Playback diagnostics
+
+On a debug build, filter Logcat with `adb logcat -s PlaybackDiagnostic:D`.
+The Projectivy fallback test with the injected failing extractor should emit
+`PROJECTIVY_YOUTUBE_RESOLUTION` while still serving the non-YouTube fallback.
+F-Droid has a no-op reporter. The new non-fatal events require a non-debug
+Firebase build configured for project `aerialviews-plus` with Crashlytics
+collection enabled. In Crashlytics include non-fatals and remove any phone-only
+device filter. Look for `PlaybackFailures.<method>`, then check `playback_issue`
+and, for decoder errors, `video_codec` in the event's Keys tab. Earlier builds
+can still appear under the shared `IssueReporter.record` issue.
+Changing project settings alone does not migrate installed APKs.
+
+Keep a distinct exception creation method for each category and decoder codec.
+The R8 rule preserves these names. A shared creation site previously left only
+one of six decoder events visible in a single session, even with different keys.
+For a regression check, send the six codecs together in one isolated debug
+session, then exercise the three watchdog conditions and two startup reports
+together in a second one. Restart to upload each session. Compare the saved
+events with the dashboard after processing. Retrying each case in its own
+session can hide grouping problems. Keep these Firebase checks out of CI.
+Firebase [retains only the latest eight non-fatal exceptions](https://firebase.google.com/docs/crashlytics/android/customize-crash-reports#report-exceptions).
+
+Each category is sampled at most once per process per hour, separately by codec for decoder failures. Counts underestimate repeated
+failures. These hooks add only fixed categories and numeric process totals. Crashlytics still
+includes its standard app, device and stack information. The original logging
+cutoff remains in place for older free-text diagnostics.
+
+- Screensaver startup reports an empty playlist or a fetch still pending at 60 seconds.
+- Continuous buffering for 30 seconds and playing for 15 seconds without a first
+  frame are separate signals. Pausing or changing items cancels the pending timer.
+  After the first frame, a 15-second sample interval without any increase in
+  rendered decoder output signals a possible freeze. A seek resets the sample.
+  No pixels are captured. Rendered black frames, repeated identical images and
+  display hardware freezes can go undetected.
+- A failed resolution, decoder error or separate audio retry can precede successful
+  recovery. Projectivy reports candidate, wallpaper and manifest availability.
+  Rendering inside the external launcher is outside the provider's visibility.
+- Failed catalog refreshes count even when the previous snapshot remains usable.
+  Rate limiting and unchanged catalogs do not count as errors.
+
+
+### Interpreting the additional playback signals
+
+| Signal | When to investigate |
+| --- | --- |
+| FROZEN_VIDEO | Media3 reports active video playback but consecutive samples of its rendered buffer count match. |
+| FAILURE_LOOP | Three screensaver errors or retry attempts occur in 60 seconds without a displayed replacement. |
+| EXCESSIVE_FRAME_DROPS | Media3 reports at least 30 drops in a single positive interval of five seconds or less. |
+| DECODER_FAILURE | Check the video_codec key. Unrecognized or missing formats use OTHER. |
+| MEMORY_PRESSURE | Android delivered a running-low, running-critical or low-memory callback. This cannot predict every out-of-memory kill. |
+| STALE_CATALOG | The active validated manifest is at least 30 days old at sync time. No timestamp, future date or rate-limited sync yields no age report. This does not trigger a download or change the catalog. |
+
+Screensaver startup measures elapsed time from controller creation to the first
+video frame or prepared image. Entering blackout discards a pending measurement.
+One successful display after one or more errors counts as one recovery, including
+when a different item succeeds. These counts cover the screensaver player only.
+
+Debug builds log aggregate totals at controller stop. Later sampled issues carry
+process_starts, process_mean_startup_ms, process_playback_errors and process_recoveries.
+These counters reset when the process ends. Successful sessions do not generate
+non-fatal events, so the reports cannot provide fleet-wide timing averages or
+recovery percentages.

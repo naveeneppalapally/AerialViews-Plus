@@ -1,65 +1,45 @@
 {
   "project_info": {
-    "project_number": "791639863634",
-    "project_id": "aerial-views-153c9",
-    "storage_bucket": "aerial-views-153c9.appspot.com"
+    "project_number": "345244107980",
+    "project_id": "aerialviews-plus",
+    "storage_bucket": "aerialviews-plus.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:791639863634:android:e382263c88192469ed8a8b",
+        "mobilesdk_app_id": "1:345244107980:android:6b11e7ae600321ea31ee69",
         "android_client_info": {
           "package_name": "com.naveen.aerialviewsplus"
         }
       },
-      "oauth_client": [
-        {
-          "client_id": "791639863634-jjo9t8mgfv05dt6o28jk4hqeoosiddat.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
+      "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyC98z0PK9Eg1eCducbOehHr47Uh0BqtXss"
+          "current_key": "AIzaSyBUvHoHCbQXKzc9-NvlK4zVvpa46tdNc-c"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "791639863634-jjo9t8mgfv05dt6o28jk4hqeoosiddat.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
+          "other_platform_oauth_client": []
         }
       }
     },
     {
       "client_info": {
-        "mobilesdk_app_id": "1:791639863634:android:7d0672961f4c5f43ed8a8b",
+        "mobilesdk_app_id": "1:345244107980:android:ebb08dcd789fc73431ee69",
         "android_client_info": {
           "package_name": "com.naveen.aerialviewsplus.debug"
         }
       },
-      "oauth_client": [
-        {
-          "client_id": "791639863634-jjo9t8mgfv05dt6o28jk4hqeoosiddat.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
+      "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyC98z0PK9Eg1eCducbOehHr47Uh0BqtXss"
+          "current_key": "AIzaSyBUvHoHCbQXKzc9-NvlK4zVvpa46tdNc-c"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "791639863634-jjo9t8mgfv05dt6o28jk4hqeoosiddat.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
+          "other_platform_oauth_client": []
         }
       }
     }

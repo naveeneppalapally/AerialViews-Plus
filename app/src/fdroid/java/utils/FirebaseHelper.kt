@@ -3,6 +3,8 @@ package com.neilturner.aerialviews.utils
 import android.os.Bundle
 
 object FirebaseHelper {
+    internal fun recordPlaybackIssue(diagnostic: PlaybackDiagnostic) = Unit
+
     fun logException(ex: Throwable) {
         // No op
     }

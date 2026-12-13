@@ -3,7 +3,9 @@ package com.neilturner.aerialviews.providers.curated
 import android.content.Context
 import android.content.SharedPreferences
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import com.neilturner.aerialviews.utils.getPackageInfoCompat
+import com.neilturner.aerialviews.utils.staleCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -79,6 +81,8 @@ class RemoteCatalogUpdater internal constructor(
     private val minSyncIntervalMs: Long = DEFAULT_MIN_SYNC_INTERVAL_MS,
     private val bundledManifestProvider: () -> ByteArray? = { null },
     private val bundledCatalogProvider: () -> ApprovedCatalog? = { null },
+    private val reportFailure: () -> Unit = PlaybackIssue.CATALOG_UPDATE::report,
+    private val reportStale: () -> Unit = PlaybackIssue.STALE_CATALOG::report,
     private val beforeStagedValidateForTest: ((File) -> Unit)? = null,
 ) {
     private val syncMutex = Mutex()
@@ -108,6 +112,14 @@ class RemoteCatalogUpdater internal constructor(
         }
 
     private suspend fun syncLocked(
+        minIntervalMs: Long?,
+        emitUpdateNotice: Boolean,
+    ): CatalogSyncResult =
+        updateSnapshot(minIntervalMs, emitUpdateNotice).also {
+            if (it is CatalogSyncResult.Failed) reportFailure()
+        }
+
+    private suspend fun updateSnapshot(
         minIntervalMs: Long?,
         emitUpdateNotice: Boolean,
     ): CatalogSyncResult {
@@ -140,6 +152,7 @@ class RemoteCatalogUpdater internal constructor(
                 null
             }
         val effectiveManifest = localValidManifest ?: bundledValidManifest
+        var activePublishedMs = effectiveManifest?.publishedAtMs
         val headers =
             buildMap {
                 if (effectiveManifest != null) {
@@ -283,6 +296,7 @@ class RemoteCatalogUpdater internal constructor(
                         "Staged catalog failed on-disk verification before promotion"
                     }
                     promoteAtomicallyLocked(stagedDir, targetDir, backupDir)
+                    activePublishedMs = parsedManifest.publishedAtMs
                     prevIds
                 }
 
@@ -329,6 +343,7 @@ class RemoteCatalogUpdater internal constructor(
             Timber.tag(TAG).w(error, "Remote catalog update rejected; keeping existing snapshot")
             CatalogSyncResult.Failed(error.message ?: error.javaClass.simpleName, error)
         } finally {
+            if (staleCatalog(activePublishedMs, now)) reportStale()
             synchronized(CATALOG_FILE_LOCK) {
                 if (stagedDir.exists()) {
                     stagedDir.deleteRecursively()

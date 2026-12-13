@@ -30,6 +30,7 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeMediaProvider
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -200,6 +201,7 @@ internal class ProjectivyWallpaperSession private constructor(
                         buildPreparedWallpaperEntry(allowBlockingPoolBuild = true, refreshStalePool = false)
                     }
                 if (resolvedEntry == null) {
+                    if (selectedProviderKeys().isNotEmpty()) PlaybackIssue.PROJECTIVY_NO_WALLPAPER.report()
                     Log.w(LOG_TAG, "No playable Projectivy candidate resolved for $eventLabel")
                     schedulePrepareNextAsync(refreshStalePool = true)
                     return@runBlocking emptyList()
@@ -1115,6 +1117,7 @@ internal class ProjectivyWallpaperSession private constructor(
                 )
                 return index to preparedMedia
             }
+            PlaybackIssue.PROJECTIVY_YOUTUBE_RESOLUTION.report()
         }
 
         Log.w(LOG_TAG, "Projectivy exhausted $youtubeAttempts YouTube candidate resolve attempts")

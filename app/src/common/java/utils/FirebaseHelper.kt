@@ -1,15 +1,40 @@
 package com.neilturner.aerialviews.utils
 
 import android.os.Bundle
+import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.analytics.analytics
+import com.google.firebase.crashlytics.CustomKeysAndValues
 import com.google.firebase.crashlytics.crashlytics
+import com.neilturner.aerialviews.BuildConfig
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
 object FirebaseHelper {
+    internal fun recordPlaybackIssue(diagnostic: PlaybackDiagnostic) {
+        if (BuildConfig.DEBUG) {
+            Log.d("PlaybackDiagnostic", "${diagnostic.issue} codec=${diagnostic.codec} totals=${diagnostic.totals}")
+            return
+        }
+        if (FirebaseApp.getInstance().options.projectId != "aerialviews-plus") return
+        val sdk = Firebase.crashlytics
+        if (!sdk.isCrashlyticsCollectionEnabled) return
+        val keys =
+            CustomKeysAndValues
+                .Builder()
+                .putString("playback_issue", diagnostic.issue.name)
+                .putLong("process_starts", diagnostic.totals.starts)
+                .putLong("process_mean_startup_ms", diagnostic.totals.meanStartupMs)
+                .putLong("process_playback_errors", diagnostic.totals.failures)
+                .putLong("process_recoveries", diagnostic.totals.recoveries)
+                .apply { diagnostic.codec?.let { putString("video_codec", it.name) } }
+                .build()
+        sdk.recordException(diagnostic, keys)
+    }
+
     private const val LOGGING_END_DATE = "2026-11-01"
 
     private fun isWithinLoggingPeriod(): Boolean {
