@@ -1,0 +1,39 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "schedule:weekly"
+  ],
+  "enabledManagers": [
+    "gradle",
+    "gradle-wrapper"
+  ],
+  "automerge": false,
+  "prConcurrentLimit": 3,
+  "packageRules": [
+    {
+      "matchPackageNames": [
+        "junit:junit",
+        "io.mockk:*"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "groupName": "Test library patches"
+    },
+    {
+      "matchPackageNames": [
+        "androidx.media3:*"
+      ],
+      "groupName": "AndroidX Media3"
+    },
+    {
+      "matchPackageNames": [
+        "com.github.TeamNewPipe:NewPipeExtractor"
+      ],
+      "registryUrls": [
+        "https://jitpack.io"
+      ]
+    }
+  ]
+}
