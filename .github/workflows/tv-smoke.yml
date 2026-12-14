@@ -10,6 +10,9 @@ on:
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
       - 'gradle/libs.versions.toml'
+      - 'gradle/wrapper/**'
+      - 'gradlew'
+      - 'gradlew.bat'
       - 'scripts/verify_connected_test_results.py'
       - '.github/workflows/tv-smoke.yml'
 
