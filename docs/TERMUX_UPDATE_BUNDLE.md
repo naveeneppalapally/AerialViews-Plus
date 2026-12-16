@@ -81,16 +81,60 @@ review the diff, update the pin together, and rerun offline verification of
 existing and new proofs. Never download trust material from the public
 update branch or replace it automatically after a verification failure.
 
-**No live phone reader is wired in this change.** Before unattended use, a
-fresh Termux installation must independently seed its approved initial
-version/minimum run number. The reader must store a high-water run number for
-this workflow alongside the last good receipt, reject older signed manifests
-(even after a deliberate local rollback), and allow equal run numbers only
-for an identical previously accepted index. Verify the exact ZIP size and
-digest before unpacking. Failed, unavailable or stale proof/downloads leave
-the last good installation running. The public channel is not a source for
-updating its own trust or bootstrap. The offline activation tool described
-below remains a manual trial using independent approval of the commit and ZIP.
+### Standalone reader (not a live scheduled job)
+
+The reviewed bootstrap needs `scripts/fetch_termux_bundle.py`,
+`termux_bundle_proof.py`, the pinned `trust/` file above, and the three
+activation scripts below. Keep that layout together in a **separate** trusted
+directory outside the install root. Nothing downloaded can update these files,
+the CLI, Java, Python or the trust root. The CLI accepts no alternate channel,
+URL, token, repository, or rehearsal switch.
+
+After a production channel exists, obtain the CI **run number** of a known
+published production index independently from reviewed release evidence.
+Do not use the Actions run ID, the latest unrelated CI run, a rehearsal number,
+or a number taken only from the public download. Seed a new private store
+once. Never reset a damaged store from an untrusted response.
+
+```sh
+root="$HOME/av-verified-updates"
+python3 -IB scripts/fetch_termux_bundle.py --root "$root" --minimum-run "$TRUSTED_CI_RUN_NUMBER"
+# Subsequent polls, without any credentials:
+python3 -IB scripts/fetch_termux_bundle.py --root "$root"
+```
+
+Each poll holds the same exclusive lock as manual installation and rollback.
+It performs direct HTTPS GETs only, refuses redirects and non-identity encoding,
+limits each request to 15 seconds idle and 60 seconds total, requests cache
+revalidation and rejects stale warnings or index Age over five minutes. A replay
+of an older run is rejected even without HTTP cache headers. An unchanged
+valid index cannot prove a newer publication was not withheld.
+
+Before requesting the ZIP, the reader checks the production signature and
+atomically records the highest signed run number and exact index hash in
+`channel.json`. Older runs and conflicting equal runs cannot install. A retry
+of that exact pending index can resume after a failed download, interrupted
+process, out-of-space error, incompatible bundle or failed probe. It checks
+the exact signed size and SHA-256 **before** parsing the ZIP. Only a successful
+offline activation writes `last_applied` together with both receipts in
+`active.json`. A deliberate local rollback retains both the high-water mark
+and that applied marker. Re-polling the same release will not undo the
+rollback; a newer signed release can proceed. Keep both JSON files together.
+
+The reader holds at most three installed slots in a dedicated store, requires
+space for the full unpacking limit, ZIP and 32 MiB reserve, and cleans only
+managed scratch and complete revalidated slots not referenced by either
+receipt or the incoming index. Never store live state, outputs, or registries
+in `versions/` or `.termux-update-work/`. A future job consuming these slots
+must coordinate with the same lock for the entire time it uses one.
+
+The command emits JSON. Exit 0 reports `activated`, `already_current`, or
+`rollback_held`. Exit 1 reports a reason: e.g. `channel_unavailable` (index
+404), `missing_file`, `rate_limited`, `timeout`, `stale_release`, `invalid_proof`,
+`low_storage`, `bootstrap_required` or `storage_review`. Do not loop on
+failures, downgrade verification, or discard a good installation. A missing
+channel is expected before first publication. This standalone command does
+not run the daily job, change any schedule, or prove Android CLI compatibility.
 
 ## What the ZIP contains
 
@@ -164,8 +208,8 @@ ZIP and read-only extracted tree in `versions/<sha256>/`. Only then is
 the command prints the selected directory. Retrying the same version preserves
 the previous receipt. Rollback rechecks the saved ZIP and installed files and
 reruns the offline probe. A failed candidate does not change the pointer.
-There is no automatic garbage collection or protection against another process
-running as the same owner that can rewrite this private store.
+The manual tool does not prune installed versions. Neither tool protects
+against another process running as the same owner rewriting the private store.
 
 This trial does **not** change any existing scheduled job or deliver updates to
 the phone. Unlike the public channel, Actions artifact downloads require authenticated

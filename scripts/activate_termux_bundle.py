@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import io
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -33,17 +36,25 @@ def private_dir(path: Path) -> None:
         raise ValueError(f"Use an owner-only directory, not shared storage or a symlink: {path}")
 
 
-def read_state(pointer: Path) -> tuple[dict | None, dict | None]:
+def read_state(pointer: Path) -> tuple[dict | None, dict | None, dict | None]:
     if pointer.is_symlink():
         raise ValueError("Refusing a symlinked active pointer")
     if not pointer.exists():
-        return None, None
+        return None, None, None
     if not pointer.is_file() or pointer.stat().st_size > 4096:
         raise ValueError("Invalid active pointer")
     data = json.loads(pointer.read_bytes())
     current = receipt(**data["current"])
     previous = data["previous"]
-    return current, None if previous is None else receipt(**previous)
+    if set(data) - {"current", "previous", "last_applied"}:
+        raise ValueError("Unknown active pointer format")
+    applied = data.get("last_applied")
+    if "last_applied" in data and (
+            not isinstance(applied, dict) or set(applied) != {"run_number", "index_sha256"}
+            or type(applied["run_number"]) is not int or applied["run_number"] <= 0
+            or not SHA256.fullmatch(applied["index_sha256"])):
+        raise ValueError("Invalid applied release")
+    return current, None if previous is None else receipt(**previous), applied
 
 
 def approved_bytes(path: Path, expected: str) -> bytes:
@@ -100,51 +111,123 @@ def probe(candidate: Path, state: Path, generation: str) -> None:
         raise ValueError("Offline harness, catalog, or sample check failed")
 
 
-def activate(root: Path, archive: Path | None = None, *, source: str = "", sha256: str = "") -> Path:
-    """No archive means rollback to the previous locally approved receipt."""
+def clear_stage(path: Path) -> None:
+    # Retired slots and interrupted installs can contain read-only directories.
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError("Unsafe staging directory")
+    for directory, _, _ in os.walk(path, followlinks=False):
+        Path(directory).chmod(0o700)
+    shutil.rmtree(path)
+
+
+@contextmanager
+def locked(root: Path):
+    """One lock for downloads, receipts, scratch cleanup, installs and rollback."""
     private_dir(root)
     root = root.resolve()
-    # Lock the directory itself: no removable lock file, no concurrent writers.
     fd = os.open(root, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        versions = root / "versions"
-        private_dir(versions)
-        pointer = root / "active.json"
-        current, previous = read_state(pointer)
-        target = receipt(source, sha256) if archive is not None else previous
-        if target is None:
-            raise ValueError("No previous approved version")
-        slot = versions / target["sha256"]
-        if slot.is_symlink():
-            raise ValueError("Refusing a symlinked version")
-        raw = approved_bytes(archive if archive is not None else slot / "bundle.zip", target["sha256"])
-        info, files = read_payload(io.BytesIO(raw), target["source"])
-        files["bundle.zip"] = raw  # Retain exact input for revalidation on rollback.
-        if slot.exists():
-            check_tree(slot, files, installed=True)
-            if target == current:
-                return slot  # Do not discard rollback history on a retry.
+        private_dir(root / "versions")
+        work = root / ".termux-update-work"
+        private_dir(work)
 
-        with tempfile.TemporaryDirectory(dir=root, prefix=".stage-") as tmp:
-            stage = Path(tmp)
-            candidate = stage / "candidate"
-            candidate.mkdir()
-            materialize(files, candidate)
-            probe(candidate, stage / "probe-state", info["catalog"]["generation"])
-            check_tree(candidate, files)
-            if not slot.exists():
-                for path in candidate.rglob("*"):
-                    path.chmod(0o500 if path.is_dir() else 0o400)
-                candidate.rename(slot)  # Moving across parents needs owner write access.
-                slot.chmod(0o500)
-            check_tree(slot, files, installed=True)
-            pending = stage / "active.json"
-            pending.write_text(json.dumps({"current": target, "previous": current}) + "\n")
-            os.replace(pending, pointer)  # One commit point for both references.
-            return slot
+        def cleanup(stage: Path) -> None:
+            # Read-only directories can only be renamed within their own
+            # parent. A matching private stage owns this transfer name until
+            # the final rename or cleanup, even after a killed process.
+            private_dir(stage)
+            transfer = root / "versions" / stage.name
+            if transfer.exists():
+                clear_stage(transfer)
+            clear_stage(stage)
+
+        # Only this dedicated namespace, never root globs or daily state.
+        for stale in work.iterdir():
+            if re.fullmatch(r"\.stage-[a-z0-9_]{8}", stale.name):
+                cleanup(stale)
+        stage = Path(tempfile.mkdtemp(dir=work, prefix=".stage-"))
+        try:
+            yield root, stage
+        finally:
+            cleanup(stage)
     finally:
         os.close(fd)
+
+
+def write_atomic(stage: Path, pointer: Path, data: dict) -> None:
+    pending = stage / pointer.name
+    with pending.open("x") as stream:
+        json.dump(data, stream, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(pending, pointer)
+    fd = os.open(pointer.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def installed(slot: Path, target: dict) -> None:
+    """Revalidate a retained slot without executing anything from it."""
+    if slot.is_symlink() or slot.name != target["sha256"]:
+        raise ValueError("Unexpected version directory")
+    raw = approved_bytes(slot / "bundle.zip", target["sha256"])
+    _, files = read_payload(io.BytesIO(raw), target["source"])
+    check_tree(slot, files | {"bundle.zip": raw}, installed=True)
+
+
+def activate_locked(root: Path, stage: Path, archive: Path | bytes | None = None, *,
+                    source: str = "", sha256: str = "", applied: dict | None = None) -> Path:
+    """Caller holds locked(root); no archive means rollback to a local receipt."""
+    pointer = root / "active.json"
+    current, previous, last_applied = read_state(pointer)
+    target = receipt(source, sha256) if archive is not None else previous
+    if target is None:
+        raise ValueError("No previous approved version")
+    slot = root / "versions" / target["sha256"]
+    if slot.is_symlink():
+        raise ValueError("Refusing a symlinked version")
+    if isinstance(archive, bytes):
+        raw = archive
+        if len(raw) > MAX_TOTAL_BYTES + 2 * 1024 * 1024 or digest(raw) != target["sha256"]:
+            raise ValueError("Inner ZIP size or SHA-256 mismatch")
+    else:
+        raw = approved_bytes(archive if archive is not None else slot / "bundle.zip", target["sha256"])
+    info, files = read_payload(io.BytesIO(raw), target["source"])
+    files["bundle.zip"] = raw  # Retain exact input for revalidation on rollback.
+    if slot.exists():
+        check_tree(slot, files, installed=True)
+        if target == current and (applied is None or applied == last_applied):
+            return slot  # Do not discard rollback history on a retry.
+
+    candidate = stage / "candidate"
+    candidate.mkdir()
+    materialize(files, candidate)
+    probe(candidate, stage / "probe-state", info["catalog"]["generation"])
+    check_tree(candidate, files)
+    if not slot.exists():
+        for path in candidate.rglob("*"):
+            path.chmod(0o500 if path.is_dir() else 0o400)
+        pending = slot.with_name(stage.name)
+        candidate.rename(pending)
+        pending.chmod(0o500)
+        pending.rename(slot)  # Never expose a writable version by its final name.
+    check_tree(slot, files, installed=True)
+    state = {"current": target, "previous": previous if target == current else current}
+    # The release marker changes atomically with the active pointer. A manual
+    # rollback or install must never waive the already-applied generation.
+    if applied is not None or last_applied is not None:
+        state["last_applied"] = applied if applied is not None else last_applied
+    write_atomic(stage, pointer, state)
+    return slot
+
+
+def activate(root: Path, archive: Path | None = None, *, source: str = "", sha256: str = "") -> Path:
+    with locked(root) as (root, stage):
+        return activate_locked(root, stage, archive, source=source, sha256=sha256)
 
 
 def main() -> None:

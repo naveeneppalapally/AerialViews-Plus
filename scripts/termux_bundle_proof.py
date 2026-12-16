@@ -32,6 +32,10 @@ ROOT_SHA256 = "3c2cc7f357dc064ec527fdcd78da6e9245c21a381e1abaa0f2b62b186bcac1a1"
 PREDICATE = "https://slsa.dev/provenance/v1"
 
 
+class BootstrapError(ValueError):
+    """The preinstalled trust root or verifier needs operator attention."""
+
+
 @dataclass(frozen=True)
 class Policy:
     channel: str
@@ -148,12 +152,15 @@ def check_attestation(raw: bytes, sigstore: bytes, index: dict, policy: Policy) 
     """Pin both Sigstore trust and the certificate's GitHub-issued claims."""
     if not 0 < len(sigstore) <= MAX_PROOF_BYTES:
         raise ValueError("Missing, empty or oversized Sigstore proof")
-    roots = read_regular(ROOT, 256 * 1024)
+    try:
+        roots = read_regular(ROOT, 256 * 1024)
+    except (ValueError, OSError) as exc:
+        raise BootstrapError("Trusted public Sigstore root not available") from exc
     if digest(roots) != ROOT_SHA256:
-        raise ValueError("Trusted public Sigstore root changed")
+        raise BootstrapError("Trusted public Sigstore root changed")
     gh = shutil.which("gh")
     if not gh:
-        raise ValueError("A trusted GitHub CLI with offline attestation support is required")
+        raise BootstrapError("A trusted GitHub CLI with offline attestation support is required")
     gh = str(Path(gh).resolve())
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
