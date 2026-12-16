@@ -1,29 +1,26 @@
 #!/usr/bin/env python3
-"""Publish one verified bundle to the isolated Git channel, or rehearse locally."""
+"""Publish the exact signed, verified monitoring ZIP, or rehearse locally."""
 from __future__ import annotations
 
 import argparse
 import io
 import json
 import os
-import re
 from pathlib import Path
-import stat
+import re
 import subprocess
 import sys
 import tempfile
 import zipfile
 
-# Import only the trusted checkout, never Python from an artifact.
+# Import only from the trusted checkout, never from the downloaded ZIP.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_termux_bundle as bundle
+import termux_bundle_proof as proof
 
-REPO = "naveeneppalapally/AerialViews-Plus"
-OWNER = REPO.split("/")[0]
-REMOTE = f"https://github.com/{REPO}.git"
-MAIN = "refs/heads/main"
+REMOTE = f"{proof.REPOSITORY_URI}.git"
+MAIN = proof.MAIN
 CHANNEL = "refs/heads/termux-bundles"
-MAX_BYTES = 16 * 1024 * 1024
 MAX_PUBLICATIONS = 32
 
 
@@ -31,43 +28,14 @@ def git(*args: str, data: bytes = b"") -> bytes:
     return subprocess.check_output(["git", *args], input=data)
 
 
-def trusted_push(source: str) -> None:
-    required = {
-        "GITHUB_REPOSITORY": REPO,
-        "GITHUB_EVENT_NAME": "push",
-        "GITHUB_REF": MAIN,
-        "GITHUB_REF_PROTECTED": "true",
-        "GITHUB_SHA": source,
-        "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/ci.yml@{MAIN}",
-        "GITHUB_WORKFLOW_SHA": source,
-        "GITHUB_ACTOR": OWNER,
-        "GITHUB_TRIGGERING_ACTOR": OWNER,
-    }
-    if not bundle.COMMIT.fullmatch(source) or any(os.getenv(k) != v for k, v in required.items()):
-        raise ValueError("Only the owner's protected main CI push can publish")
-
-
-def manifest(source: str, sha: str, size: int) -> bytes:
-    if (not bundle.COMMIT.fullmatch(source) or not bundle.SHA256.fullmatch(sha)
-            or type(size) is not int or not 0 < size <= MAX_BYTES):
-        raise ValueError("Invalid public bundle identity or size")
-    return (json.dumps({
-        "schema_version": 1, "source_commit": source, "sha256": sha,
-        "size_bytes": size, "path": f"bundles/{sha}.zip",
-    }, sort_keys=True) + "\n").encode("ascii")
-
-
-def candidate(path: Path, source: str, sha: str) -> tuple[bytes, dict]:
-    if not bundle.COMMIT.fullmatch(source) or git("rev-parse", "HEAD").decode().strip() != source:
+def candidate(path: Path, source: str, sha: str, index: dict) -> tuple[bytes, dict]:
+    if not proof.SOURCE.fullmatch(source) or git("rev-parse", "HEAD").decode().strip() != source:
         raise ValueError("Not the exact tested checkout")
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError("Expected a regular ZIP")
-        data = stream.read(MAX_BYTES + 1)
-    manifest(source, sha, len(data))
-    if bundle.digest(data) != sha:
-        raise ValueError("ZIP does not match the tested inner digest")
-    # Recheck the exact bytes against Git, allowlist, catalog and per-file hashes.
+    if index["source_commit"] != source or index["sha256"] != sha:
+        raise ValueError("Index does not match the tested source and ZIP digest")
+    data = proof.read_regular(path, proof.MAX_ZIP_BYTES)
+    if len(data) != index["size_bytes"] or proof.digest(data) != sha:
+        raise ValueError("ZIP does not match the tested size and digest")
     return data, bundle.verify(io.BytesIO(data), source)
 
 
@@ -76,44 +44,56 @@ def refs(remote: str) -> dict[str, str]:
     return {ref: oid for oid, ref in (line.split("\t") for line in lines)}
 
 
-def previous(parent: str) -> tuple[dict, str, dict]:
-    """Validate the current index and retain only its matching ZIP blob, never a checkout."""
-    entries = git("ls-tree", "-r", "-z", parent).rstrip(b"\0").split(b"\0")
-    if not 2 <= len(entries) <= 3 or any(not re.fullmatch(
-            rb"100644 blob [0-9a-f]{40}\t(?:latest\.json|bundles/[0-9a-f]{64}\.zip)", entry
-    ) for entry in entries):
+def blob_at(parent: str, path: str, limit: int) -> tuple[str, bytes]:
+    oid = git("rev-parse", "--verify", f"{parent}:{path}").decode().strip()
+    if not 0 < int(git("cat-file", "-s", oid)) <= limit:
+        raise ValueError("Missing, empty or oversized channel data")
+    return oid, git("cat-file", "blob", oid)
+
+
+def previous(parent: str, policy: proof.Policy) -> tuple[dict, dict[str, str], dict]:
+    """Require the current channel data to hold an independently verified proof."""
+    lines = git("ls-tree", "-r", "-z", parent).rstrip(b"\0").split(b"\0")
+    entries = set()
+    for line in lines:
+        entry = re.fullmatch(rb"100644 blob [0-9a-f]{40}\t(latest\.json|bundles/[0-9a-f]{64}\.(?:zip|sigstore\.json))", line)
+        if not entry:
+            raise ValueError("Refusing an unexpected channel tree")
+        entries.add(entry[1].decode())
+    zips = {name for name in entries if name.endswith(".zip")}
+    if (not 1 <= len(zips) <= 2 or entries != {"latest.json"} | zips
+            | {p.removesuffix(".zip") + ".sigstore.json" for p in zips}):
         raise ValueError("Refusing an unexpected channel tree")
-    entry = f"{parent}:latest.json"
-    if int(git("cat-file", "-s", entry)) > 1024:
-        raise ValueError("Oversized public manifest")
-    raw = git("cat-file", "blob", entry)
-    old = json.loads(raw)
-    if raw != manifest(old["source_commit"], old["sha256"], old["size_bytes"]):
-        raise ValueError("Unexpected public manifest schema or path")
-    blob = git("rev-parse", f"{parent}:{old['path']}").decode().strip()
-    if int(git("cat-file", "-s", blob)) != old["size_bytes"]:
-        raise ValueError("Previous ZIP size mismatch")
-    data = git("cat-file", "blob", blob)
-    if bundle.digest(data) != old["sha256"]:
-        raise ValueError("Previous ZIP hash mismatch")
-    # Compare content, not just the source SHA, so unrelated app edits do not
-    # add another multi-MiB Git object. Never run or unpack the previous ZIP.
+    _, raw = blob_at(parent, "latest.json", proof.MAX_INDEX_BYTES)
+    index = proof.parse_index(raw, policy)
+    proof_oid, sig = blob_at(parent, index["proof_path"], proof.MAX_PROOF_BYTES)
+    proof.check_attestation(raw, sig, index, policy)
+    zip_oid, data = blob_at(parent, index["path"], index["size_bytes"])
+    if len(data) != index["size_bytes"] or proof.digest(data) != index["sha256"]:
+        raise ValueError("Previous ZIP size or hash mismatch")
+    # The old byte stream was attested under its old allowlist. Inspect only
+    # its small manifest for a no-op comparison; new allowlist rules are for
+    # the new candidate, not for a previously verified release.
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        if archive.getinfo(bundle.MANIFEST).file_size > 256 * 1024:
-            raise ValueError("Oversized previous bundle manifest")
+        if (archive.namelist().count(bundle.MANIFEST) != 1
+                or archive.getinfo(bundle.MANIFEST).file_size > 256 * 1024):
+            raise ValueError("Invalid previous bundle manifest")
         info = json.loads(archive.read(bundle.MANIFEST))
-    if info["source_commit"] != old["source_commit"]:
+    if info["source_commit"] != index["source_commit"]:
         raise ValueError("Previous source mismatch")
-    return old, blob, info
+    return index, {index["path"]: zip_oid, index["proof_path"]: proof_oid}, info
 
 
-def make_commit(parent: str | None, source: str, index: bytes, versions: dict[str, str]) -> str:
-    # Git plumbing: no working tree, index, source history or incidental files.
-    entries = "".join(f"100644 blob {blob}\t{sha}.zip\n" for sha, blob in sorted(versions.items()))
+def hash_object(data: bytes) -> str:
+    return git("hash-object", "-w", "--stdin", data=data).decode().strip()
+
+
+def make_commit(parent: str | None, source: str, index: bytes, files: dict[str, str]) -> str:
+    # Build a data-only tree with Git plumbing, never a cross-branch checkout.
+    entries = "".join(f"100644 blob {oid}\t{Path(path).name}\n" for path, oid in sorted(files.items()))
     folder = git("mktree", data=entries.encode()).decode().strip()
-    blob = git("hash-object", "-w", "--stdin", data=index).decode().strip()
     root = git("mktree", data=(
-        f"040000 tree {folder}\tbundles\n100644 blob {blob}\tlatest.json\n"
+        f"040000 tree {folder}\tbundles\n100644 blob {hash_object(index)}\tlatest.json\n"
     ).encode()).decode().strip()
     parents = ["-p", parent] if parent else []
     return git("-c", "user.name=github-actions[bot]",
@@ -138,70 +118,95 @@ def push(remote: str, commit: str, token: str | None) -> None:
         subprocess.run([
             "git", "-c", "credential.helper=", "-c", "http.followRedirects=false",
             "-c", "core.hooksPath=/dev/null", "push", "--quiet",
-            f"https://x-access-token@github.com/{REPO}.git", target,
+            f"https://x-access-token@github.com/{proof.REPO}.git", target,
         ], check=True, env={**os.environ, "GIT_ASKPASS": str(askpass),
                             "GIT_TERMINAL_PROMPT": "0", "CHANNEL_TOKEN": token})
 
 
-def publish(remote: str, source: str, sha: str, path: Path, token: str | None = None) -> str:
-    data, info = candidate(path, source, sha)
-    index = manifest(source, sha, len(data))
+def check_sequence(index: dict, old: dict) -> bool:
+    """True means the exact source/ZIP is already published; never move backward."""
+    if index["source_commit"] == old["source_commit"]:
+        if index["sha256"] != old["sha256"]:
+            raise ValueError("Refusing different bytes for an already published source")
+        if (index["run_number"] < old["run_number"]
+                or (index["run_number"] == old["run_number"] and (
+                    index["run_id"] != old["run_id"] or index["run_attempt"] < old["run_attempt"]
+                ))):
+            raise ValueError("Refusing an older or inconsistent CI sequence")
+        return True
+    if index["run_number"] <= old["run_number"]:
+        raise ValueError("Refusing a non-increasing CI sequence")
+    return False
+
+
+def publish(
+    remote: str, source: str, sha: str, archive: Path, raw: bytes, sig: bytes,
+    policy: proof.Policy, token: str | None = None,
+) -> str:
+    if token is not None:
+        if not token or remote != REMOTE or policy != proof.PRODUCTION:
+            raise ValueError("Invalid public channel destination or policy")
+    elif not Path(remote).is_absolute() or policy != proof.REHEARSAL:
+        raise ValueError("Rehearsal must use the non-production policy and a local repository")
+    index = proof.verify_index(raw, sig, policy)
+    data, info = candidate(archive, source, sha, index)
     initial = refs(remote)
     if initial.get(MAIN) != source:
         raise ValueError("Stale build: main no longer matches this run")
     parent = initial.get(CHANNEL)
-    versions = {}
+    files = {}
     if parent:
         git("fetch", "--quiet", "--no-tags", remote, CHANNEL)
         if git("rev-parse", "FETCH_HEAD").decode().strip() != parent:
             raise ValueError("Channel moved during verification")
-        old, blob, old_info = previous(parent)
-        if old["source_commit"] == source:
-            if old["sha256"] != sha:
-                raise ValueError("Refusing different bytes for an already published source")
+        old, files, old_info = previous(parent, policy)
+        if check_sequence(index, old):
             return "Already published"
         git("merge-base", "--is-ancestor", old["source_commit"], source)
         if old_info | {"source_commit": source} == info:
             return "No payload changes; retained the previous tested version"
         if int(git("rev-list", "--count", parent)) >= MAX_PUBLICATIONS:
             raise ValueError("Channel history limit reached; owner review required")
-        versions[old["sha256"]] = blob
-    versions[sha] = git("hash-object", "-w", "--stdin", data=data).decode().strip()
-    commit = make_commit(parent, source, index, versions)
+    files |= {index["path"]: hash_object(data), index["proof_path"]: hash_object(sig)}
+    commit = make_commit(parent, source, raw, files)
     if refs(remote) != initial:
         raise ValueError("Main or channel changed; refusing stale publication")
-    # One ordinary fast-forward push exposes the ZIP and index together. A
-    # concurrent, divergent channel tip causes Git to reject this push.
     push(remote, commit, token)
     if refs(remote).get(CHANNEL) != commit:
         raise ValueError("Cannot confirm the published channel tip")
-    return f"Verified channel commit {commit} for {source}, ZIP SHA-256 {sha}"
+    return f"Verified signed channel commit {commit} for {source}, ZIP SHA-256 {sha}"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true", help="Owner's protected CI push only")
     parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--index", required=True, type=Path)
+    parser.add_argument("--proof", required=True, type=Path)
     parser.add_argument("--source", required=True)
     parser.add_argument("--sha256", required=True)
     args = parser.parse_args()
+    policy = proof.PRODUCTION if args.publish else proof.REHEARSAL
     token = os.environ.pop("CHANNEL_TOKEN", None)
+    if (bool(token) != args.publish or git("rev-parse", "--is-shallow-repository").strip() != b"false"):
+        raise ValueError("Incorrect publication credential or missing Git ancestry")
+    run = proof.trusted_push(args.source, policy)
+    raw = proof.read_regular(args.index, proof.MAX_INDEX_BYTES)
+    sig = proof.read_regular(args.proof, proof.MAX_PROOF_BYTES)
+    if proof.run_identity(proof.parse_index(raw, policy)) != run:
+        raise ValueError("Signed manifest is not from this exact CI run and attempt")
+    params = args.source, args.sha256, args.archive, raw, sig, policy
     if args.publish:
-        trusted_push(args.source)
-        if not token or git("rev-parse", "--is-shallow-repository").strip() != b"false":
-            raise ValueError("Need a job credential and full ancestry")
-        print(publish(REMOTE, args.source, args.sha256, args.archive, token))
+        print(publish(REMOTE, *params, token))
     else:
-        if token is not None:
-            raise ValueError("A rehearsal must not receive write credentials")
         with tempfile.TemporaryDirectory() as tmp:
             remote = str(Path(tmp) / "rehearsal.git")
             git("clone", "--quiet", "--bare", "--no-hardlinks", "--single-branch", "--no-tags", ".", remote)
             git("--git-dir", remote, "update-ref", MAIN, args.source)
-            print("LOCAL REHEARSAL ONLY:", publish(remote, args.source, args.sha256, args.archive))
-            if publish(remote, args.source, args.sha256, args.archive) != "Already published":
-                raise ValueError("Local publication retry was not idempotent")
-            print("Local bare Git readback and retry passed. No public ref changed.")
+            print("LOCAL REHEARSAL ONLY:", publish(remote, *params))
+            if publish(remote, *params) != "Already published":
+                raise ValueError("Local retry was not idempotent")
+            print("Local signed publication, detached-proof readback and retry passed. No public ref changed.")
 
 
 if __name__ == "__main__":

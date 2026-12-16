@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build_termux_bundle as bundle
 import publish_termux_bundle as channel
+import termux_bundle_proof as proof
 
 REPO = Path(__file__).resolve().parents[2]
 git = channel.git
@@ -41,11 +41,21 @@ class TermuxChannelTest(unittest.TestCase):
             (lib / "yt-health-harness.jar").write_bytes(content)
             path = Path(f"fixture-{i}.zip")
             bundle.build(source, lib, path)
-            cls.builds.append((source, bundle.digest(path.read_bytes()), path))
+            sha = bundle.digest(path.read_bytes())
+            raw = proof.manifest(source, sha, path.stat().st_size, (i + 1, i + 1, 1), proof.REHEARSAL)
+            cls.builds.append((source, sha, path, raw, proof.digest(raw).encode(), proof.REHEARSAL))
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # Git/unit tests substitute only the Sigstore subprocess boundary.
+        # The review workflow verifies and rejects real attestations offline.
+        def offline_fixture(raw, sig, _index, _policy):
+            if sig != proof.digest(raw).encode():
+                raise ValueError("Fixture proof mismatch")
+        verifier = patch.object(proof, "check_attestation", side_effect=offline_fixture)
+        verifier.start()
+        self.addCleanup(verifier.stop)
         self.remote = str(Path(tmp.name) / "mirror.git")
         git("init", "--bare", "-q", self.remote)
 
@@ -67,18 +77,20 @@ class TermuxChannelTest(unittest.TestCase):
         self.assertEqual(channel.publish(self.remote, *first), "Already published")
         self.assertEqual(self.tip(), before)
         for i in (1, 2):
-            source, sha, path = self.select(i)
-            channel.publish(self.remote, source, sha, path)
+            selected = self.select(i)
+            source, sha, path, raw, signature, _ = selected
+            channel.publish(self.remote, *selected)
             self.assertEqual(git("rev-parse", self.tip() + "^").decode().strip(), before)
             before = self.tip()
-            index = json.loads(git("show", f"{before}:latest.json"))
-            self.assertEqual(index, {
-                "schema_version": 1, "source_commit": source, "sha256": sha,
-                "path": f"bundles/{sha}.zip", "size_bytes": path.stat().st_size,
-            })
+            self.assertEqual(git("show", f"{before}:latest.json"), raw)
+            index = proof.parse_index(raw, proof.REHEARSAL)
             self.assertEqual(git("show", f"{before}:{index['path']}"), path.read_bytes())
-            self.assertEqual(set(git("ls-tree", "-r", "--name-only", before).decode().splitlines()),
-                             {"latest.json", index["path"], f"bundles/{self.builds[i-1][1]}.zip"})
+            self.assertEqual(git("show", f"{before}:{index['proof_path']}"), signature)
+            prior_sha = self.builds[i - 1][1]
+            self.assertEqual(set(git("ls-tree", "-r", "--name-only", before).decode().splitlines()), {
+                "latest.json", index["path"], index["proof_path"],
+                f"bundles/{prior_sha}.zip", f"bundles/{prior_sha}.sigstore.json",
+            })
         self.assertIn("No payload changes", channel.publish(self.remote, *self.select(3)))
         self.assertEqual(self.tip(), before)
 
@@ -103,19 +115,19 @@ class TermuxChannelTest(unittest.TestCase):
         self.assertEqual(self.tip(), before)
         # Simulate a competing writer after the last comparison. An unrelated
         # commit cannot replace the channel with an ordinary Git push.
-        with self.assertRaises(subprocess.CalledProcessError) as error:
+        with self.assertRaises(channel.subprocess.CalledProcessError) as error:
             channel.push(self.remote, second[0], None)
         self.assertNotEqual(error.exception.returncode, 0)
         self.assertEqual(self.tip(), before)
 
     def test_bad_digest_source_and_size_fail_before_creating_channel(self):
-        source, sha, path = self.select(0)
+        source, sha, path, *signed = self.select(0)
         with self.assertRaisesRegex(ValueError, "digest"):
-            channel.publish(self.remote, source, "0" * 64, path)
+            channel.publish(self.remote, source, "0" * 64, path, *signed)
         with self.assertRaisesRegex(ValueError, "checkout"):
-            channel.publish(self.remote, self.builds[1][0], sha, path)
-        with patch.object(channel, "MAX_BYTES", 1024), self.assertRaisesRegex(ValueError, "size"):
-            channel.publish(self.remote, source, sha, path)
+            channel.publish(self.remote, self.builds[1][0], sha, path, *signed)
+        with patch.object(proof, "MAX_ZIP_BYTES", 1024), self.assertRaisesRegex(ValueError, "size"):
+            channel.publish(self.remote, source, sha, path, *signed)
         self.assertIsNone(self.tip())
 
     def test_unexpected_channel_content_is_not_overwritten(self):
@@ -133,21 +145,44 @@ class TermuxChannelTest(unittest.TestCase):
             channel.publish(self.remote, *self.select(1))
         self.assertEqual(self.tip(), before)
 
+    def test_rejects_unsigned_or_tampered_release_before_mutation(self):
+        source, sha, path, raw, signature, policy = self.select(0)
+        for index, sig in (
+            (proof.encode({"schema_version": 1}), signature),
+            (raw, b""),
+            (raw, b"copied from another run"),
+            (proof.encode(json.loads(raw) | {"run_number": 99}), signature),
+        ):
+            with self.subTest(index=index, sig=sig), self.assertRaises(ValueError):
+                channel.publish(self.remote, source, sha, path, index, sig, policy)
+            self.assertIsNone(self.tip())
+
+    def test_refuses_nonincreasing_sequence_even_for_real_main_successor(self):
+        channel.publish(self.remote, *self.select(0))
+        before = self.tip()
+        source, sha, path, _, _, policy = self.select(1)
+        raw = proof.manifest(source, sha, path.stat().st_size, (1, 1, 2), policy)
+        with self.assertRaisesRegex(ValueError, "non-increasing"):
+            channel.publish(self.remote, source, sha, path, raw, proof.digest(raw).encode(), policy)
+        self.assertEqual(self.tip(), before)
+
     def test_production_context_is_fail_closed(self):
         source = self.builds[0][0]
         required = {
-            "GITHUB_REPOSITORY": channel.REPO, "GITHUB_EVENT_NAME": "push",
-            "GITHUB_REF": channel.MAIN, "GITHUB_REF_PROTECTED": "true", "GITHUB_SHA": source,
-            "GITHUB_WORKFLOW_REF": f"{channel.REPO}/.github/workflows/ci.yml@{channel.MAIN}",
-            "GITHUB_WORKFLOW_SHA": source, "GITHUB_ACTOR": channel.OWNER,
-            "GITHUB_TRIGGERING_ACTOR": channel.OWNER,
+            "GITHUB_REPOSITORY": proof.REPO, "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REPOSITORY_ID": str(proof.REPO_ID), "GITHUB_REPOSITORY_OWNER_ID": str(proof.OWNER_ID),
+            "GITHUB_REF": proof.MAIN, "GITHUB_REF_PROTECTED": "true", "GITHUB_SHA": source,
+            "GITHUB_WORKFLOW_REF": f"{proof.REPO}/{proof.WORKFLOW}@{proof.MAIN}",
+            "GITHUB_WORKFLOW_SHA": source, "GITHUB_ACTOR": proof.OWNER, "GITHUB_ACTOR_ID": str(proof.OWNER_ID),
+            "GITHUB_TRIGGERING_ACTOR": proof.OWNER,
+            "GITHUB_RUN_ID": "331", "GITHUB_RUN_NUMBER": "20", "GITHUB_RUN_ATTEMPT": "2",
         }
         with patch.dict(os.environ, required):
-            channel.trusted_push(source)
+            self.assertEqual(proof.trusted_push(source, proof.PRODUCTION), (331, 20, 2))
             for name in required:
                 with self.subTest(name=name), patch.dict(os.environ, {name: "untrusted"}):
                     with self.assertRaises(ValueError):
-                        channel.trusted_push(source)
+                        proof.trusted_push(source, proof.PRODUCTION)
 
 
 if __name__ == "__main__":

@@ -2,65 +2,95 @@
 
 ## Public distribution and its limits
 
-A push to `codex/termux-update-bundle` or a manual **Build Termux Update Bundle**
-run is a **rehearsal only**. It builds a seven-day Actions artifact and a
-second, read-only job downloads the exact artifact ID, rechecks the pinned
-inner ZIP and tries publication twice against a disposable local bare Git
-repository. This never updates a public channel. The bootstrap and publisher
-are reviewed separately and are not installed from the archive.
+Pushing `codex/termux-update-bundle` runs **CI** and rehearses publication
+in a disposable local Git repository. The rehearsal uses a signed index, but
+a different channel label and source ref that production rejects. Running
+**Build Termux Update Bundle** manually builds and tests an expiring Actions
+artifact; a manual run neither signs an index nor publishes a bundle.
 
-Only after these changes are reviewed and merged into protected `main` can the
-following channel be created. For an owner-initiated, non-forced push, the
-existing **CI / Format, Catalog & Unit Tests** job must pass. CI calls the
-read-only builder from that same commit, including its isolated activation
-and local publication rehearsal. A fresh job in that same CI run can then
-write only the verified bundle using a short-lived GitHub Actions credential.
-It never executes files from the artifact, uses no persistent checkout
-credential, and sends no token to the phone. Forks, PR runs, manual dispatch,
-collaborator/bot pushes and non-owner reruns do not publish. The actor gate
-assumes the owner reviews changes before merging; GitHub branch protection
-by itself does not imply a human approval.
+A public update requires an owner-initiated, non-forced push to protected
+`main` in this repository. **CI / Format, Catalog & Unit Tests** must pass.
+A separate builder checks the exact same source, packages the monitor and
+curation resources, and verifies it offline. A clean signing job receives
+only the tested digest and size, and signs only the index using GitHub OIDC
+and Sigstore. It has no content-write permission or candidate ZIP. Then a
+fresh contents-write job independently verifies the detached proof, exact
+ZIP digest and size, source allowlist and catalog. That job never executes
+files from the ZIP and has no OIDC signing privilege.
 
-The intended public endpoint (not live until the first successful publication) is:
+No fork, PR run, collaborator/bot push, manual dispatch or non-owner rerun
+can advance the live channel. A review-branch proof cannot pass the main
+policy. Branch protection alone is not a human review: the owner is
+responsible for reviewing changes before merging. Nothing here changes
+an APK, GitHub Release, signing key, live job, or phone installation.
+
+The intended endpoint (not live until the first successful publication) is:
 
 ```text
 https://raw.githubusercontent.com/naveeneppalapally/AerialViews-Plus/termux-bundles/latest.json
 ```
 
-The ASCII JSON index is at most 1 KiB and has exactly five fields:
+The ASCII JSON index is at most 1 KiB. It binds:
 
-- `schema_version`: integer 1
-- `source_commit`: exact tested main Git SHA (40 lowercase hex digits)
-- `sha256`: inner ZIP digest (64 lowercase hex digits)
-- `size_bytes`: positive integer, at most 16 MiB
-- `path`: exactly `bundles/<sha256>.zip`, relative to that fixed HTTPS directory
+- Schema version 2, channel `termux-bundles`, and event `push`.
+- Repository ID `1177138810`, owner ID `42688274`, workflow
+  `.github/workflows/ci.yml` (ID `343953923`), ref `refs/heads/main`.
+- Exact tested source commit (40 lowercase hex digits), exact inner ZIP
+  SHA-256 (64 lowercase hex digits) and size (positive and at most 16 MiB).
+- CI run ID, run number and attempt; all are positive integers.
+- Fixed relative paths `bundles/<sha256>.zip` and
+  `bundles/<sha256>.sigstore.json`. Only these paths on the fixed public
+  HTTPS endpoint are valid; never use an arbitrary URL. Missing proof,
+  unsigned schema 1 and incomplete or mismatched proofs are rejected.
 
-The publisher compares the artifact against a digest recorded **before**
-smoke testing, the exact checkout, allowed paths, per-file hashes and catalog.
-It checks that source is still the main tip, refuses regressions and different
-bytes for the same commit, and rechecks main and the channel just before a
-single non-forced push. The content-only branch begins with an orphan commit.
-Each update fast-forwards that branch with the ZIP and index in one tree.
-If a channel push races another, Git rejects a divergent update. Main and the
-channel are separate refs, not one cross-branch transaction.
+The publisher checks that source is still the main tip, refuses older
+source commits and non-increasing run numbers for new versions, and rechecks
+main and the channel just before a single non-forced push. The content-only
+branch begins with an orphan commit. Each update fast-forwards the ZIP,
+proof and index together. Git rejects divergent writes, but main and the
+channel are separate refs rather than one cross-branch transaction.
 
-Each eligible push is tested. When only the source SHA changes and all payload
-files and metadata are unchanged, the prior tested index stays in place.
-The current tree keeps the newest and preceding ZIP for clients with a cached
-index; a client missing one should refresh the index and otherwise keep its
-working copy. Older blobs remain in Git history. Publication stops at 32
-distinct versions (at most 512 MiB of ZIP payloads) pending owner review of
-storage/rollover. Do not force-push to prune history. Protect `termux-bundles`
-against deletion, force pushes and unauthorized writes before relying on it.
+Each eligible push is tested. If only the source SHA changes and the payload
+files and metadata are unchanged, the previous signed index stays valid.
+The detached proof is independent of the seven-day workflow artifact. The
+public tree keeps the newest and preceding ZIP/proof pairs for cached clients.
+Older blobs remain in Git history. Publication stops at 32 distinct versions
+(at most 512 MiB of ZIP payloads plus proofs) pending owner review of storage
+and rollover. Protect `termux-bundles` against deletion, force pushes and
+unauthorized writes before relying on the channel; do not rewrite it to prune.
 
-**This is distribution, not automatic trust or activation.** Anyone can read
-the index and ZIP without signing in. A checksum from the same public branch
-detects corruption, not malicious replacement or replay. Before unattended
-activation a separate trusted consumer still needs an independent binding to
-the reviewed commit and digest (or a verified signature/attestation), rollback
-protection and a last-known-good fallback. For now use the independently
-approved inner SHA-256 and commit described below. No phone job, live catalog,
-GitHub Release, signing key or APK publication is changed here.
+### Trust setup before any unattended installation
+
+The detached proof signs the exact index bytes; matching a checksum from the
+same public branch alone is not enough. The verifier uses a trusted GitHub CLI
+(`gh`, tested with 2.107.0) and a pinned **Sigstore public-good** root. It
+requires one valid timestamp and attestation from GitHub’s OIDC issuer, the
+exact workflow and commit, the protected-main source ref and push event, the
+repository and owner IDs, the exact run/attempt, and a GitHub-hosted runner.
+
+The reviewed root file is `scripts/trust/termux-sigstore-public-root.jsonl`.
+It was obtained independently with the official CLI's TUF-validated
+`gh attestation trusted-root --hostname github.com`, selecting the public
+root with the public Rekor log, not a file using GitHub's private Sigstore
+instance. The checked-in SHA-256 (also pinned in the verifier) is
+`3c2cc7f357dc064ec527fdcd78da6e9245c21a381e1abaa0f2b62b186bcac1a1`.
+Obtain the initial CLI and roots through a trusted package/bootstrap path.
+Keep all trust files and the verifier outside the download/version store.
+When signing keys rotate, refresh roots through the official TUF trust path,
+review the diff, update the pin together, and rerun offline verification of
+existing and new proofs. Never download trust material from the public
+update branch or replace it automatically after a verification failure.
+
+**No live phone reader is wired in this change.** Before unattended use, a
+fresh Termux installation must independently seed its approved initial
+version/minimum run number. The reader must store a high-water run number for
+this workflow alongside the last good receipt, reject older signed manifests
+(even after a deliberate local rollback), and allow equal run numbers only
+for an identical previously accepted index. Verify the exact ZIP size and
+digest before unpacking. Failed, unavailable or stale proof/downloads leave
+the last good installation running. The public channel is not a source for
+updating its own trust or bootstrap. The offline activation tool described
+below remains a manual trial using independent approval of the commit and ZIP.
 
 ## What the ZIP contains
 

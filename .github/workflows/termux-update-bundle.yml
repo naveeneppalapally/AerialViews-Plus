@@ -7,14 +7,14 @@ on:
         value: ${{ jobs.bundle.outputs.artifact_id }}
       zip_sha256:
         value: ${{ jobs.bundle.outputs.zip_sha256 }}
+      zip_size:
+        value: ${{ jobs.bundle.outputs.zip_size }}
   workflow_dispatch:
-  push:
-    branches: [codex/termux-update-bundle]
 
 permissions: {}
 
 concurrency:
-  group: termux-bundle-${{ github.ref }}
+  group: termux-bundle-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,6 +28,7 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       zip_sha256: ${{ steps.smoke.outputs.zip_sha256 }}
+      zip_size: ${{ steps.smoke.outputs.zip_size }}
     permissions:
       contents: read
 
@@ -107,6 +108,7 @@ jobs:
             ' bash "$fixture_py" "$state" "$GITHUB_WORKSPACE" "$archive" "$GITHUB_SHA" "$digest"
           echo "$digest  $archive" | sha256sum --check -
           echo "zip_sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "zip_size=$(stat -c%s "$archive")" >> "$GITHUB_OUTPUT"
           echo "$digest  termux-update-bundle.zip" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload only the verified bundle
@@ -118,39 +120,3 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-
-  rehearse:
-    name: Rehearse public channel locally (no publication)
-    needs: bundle
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Require a single artifact ID and an independently recorded inner digest
-        env:
-          ARTIFACT_ID: ${{ needs.bundle.outputs.artifact_id }}
-          EXPECTED_SHA: ${{ needs.bundle.outputs.zip_sha256 }}
-        run: |
-          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ && "$EXPECTED_SHA" =~ ^[a-f0-9]{64}$ ]]
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          artifact-ids: ${{ needs.bundle.outputs.artifact_id }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/incoming
-
-      - name: Verify pinned bytes and rehearse the channel in a temporary bare Git repository
-        env:
-          EXPECTED_SHA: ${{ needs.bundle.outputs.zip_sha256 }}
-        run: |
-          python3 -IB scripts/publish_termux_bundle.py \
-            --archive "$RUNNER_TEMP/incoming/termux-update-bundle.zip" \
-            --source "$GITHUB_SHA" --sha256 "$EXPECTED_SHA"
