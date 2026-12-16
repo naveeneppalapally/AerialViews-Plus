@@ -339,6 +339,14 @@ def clip_result_usable(result: Any) -> bool:
             and type(result.get("flagged_non_scenic")) is bool)
 
 
+def ocr_result_complete(result: Any) -> bool:
+    """Both OCR passes must have actually completed without a reported failure."""
+    return (isinstance(result, dict) and result.get("available") is True
+            and result.get("complete") is True and type(result.get("passes")) is int
+            and result["passes"] == 2 and result.get("timeout", False) is False
+            and result.get("reason") is None and type(result.get("flagged")) is bool)
+
+
 def full_audit_pass(row: Any) -> bool:
     """A historical PASS_80 label alone is not evidence that the full audit ran."""
     if not isinstance(row, dict):
@@ -349,7 +357,7 @@ def full_audit_pass(row: Any) -> bool:
             and row["audit_version"] == AUDIT_VERSION and row.get("audit_stage") == "full_visual"
             and row.get("disclosure_state") == "clear" and row.get("flags") == []
             and isinstance(checks, dict) and checks_complete(checks)
-            and isinstance(ocr, dict) and ocr.get("complete") is True and ocr.get("flagged") is False
+            and ocr_result_complete(ocr) and ocr["flagged"] is False
             and isinstance(row.get("clip_scene"), str) and bool(row["clip_scene"].strip())
             and type(prob) in (int, float) and math.isfinite(prob) and 0 <= prob <= 1)
 
@@ -374,10 +382,13 @@ def audit_evidence_snapshot(row: dict) -> dict:
 
 
 def audit_catalog_rows(path: Path, out: Path, batch_run: str | None = None) -> list:
-    data = json.loads(path.read_bytes())
+    if path.name == "daily_batch.json" and path.is_symlink():
+        raise ValueError("Current candidate batch cannot be a symlink")
+    raw = path.read_bytes()
+    data = json.loads(raw)
     if path.name != "daily_batch.json" and batch_run is None and isinstance(data, list):
         return data  # Standalone/PC handoff catalogs are explicit and are audited from scratch.
-    if (path.name != "daily_batch.json" or path.is_symlink() or batch_run is None
+    if (path.name != "daily_batch.json" or batch_run is None
             or not RUN_ID.fullmatch(batch_run) or not isinstance(data, dict)
             or data.get("type") != BATCH_TYPE or data.get("mode") != "live"
             or data.get("status") != "ready" or data.get("run_id") != batch_run
@@ -385,6 +396,9 @@ def audit_catalog_rows(path: Path, out: Path, batch_run: str | None = None) -> l
             or not 0 <= time.time() - data["created_at"] <= BATCH_MAX_AGE_S
             or out.resolve() != (path.parent.resolve() / "runs" / batch_run)):
         raise ValueError("Candidate batch is not the current, ready, fresh audit run")
+    snapshot = out / "batch.json"
+    if snapshot.is_symlink() or snapshot.read_bytes() != raw:
+        raise ValueError("Current candidate batch does not match its run snapshot")
     candidates = data.get("candidates")
     if not isinstance(candidates, list) or not candidates or data.get("candidate_count") != len(candidates):
         raise ValueError("Invalid candidate batch contents")

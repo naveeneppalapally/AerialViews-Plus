@@ -27,7 +27,7 @@ def _verified_audit():
         "audit_checks": {name: check_state("completed", attempted=True) for name in REQUIRED_AUDIT_CHECKS},
         "max_resolution": "3840x2160", "clip_scene": "FOREST", "clip_junk_prob": 0.025,
         "bars": {"has_bars": False}, "audio": {"audio_class": "HAS_AUDIO"},
-        "ocr_overlay": {"available": True, "complete": True, "flagged": False},
+        "ocr_overlay": {"available": True, "complete": True, "passes": 2, "flagged": False},
         "frame_quality_metrics": {"motion_pairs": 6, "mean_sharpness": 12.0, "mean_blown_pct": 1.0,
                                   "mean_oversat_pct": 2.0, "mean_pair_diff": 4.0},
     }

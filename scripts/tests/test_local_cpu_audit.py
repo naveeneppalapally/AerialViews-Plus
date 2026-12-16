@@ -207,6 +207,20 @@ class ActualVisualAuditTest(unittest.TestCase):
         self.assertEqual(row["status"], PENDING_FULL_AUDIT)
         self.assertEqual(row["audit_next"], "retry")
 
+    def test_contradictory_ocr_report_cannot_complete_or_prove_full_audit(self):
+        valid = self.audit()
+        self.assertTrue(full_audit_pass(valid))
+        ocr = valid["ocr_overlay"]
+        for conflict in ({"available": False}, {"passes": 1}, {"timeout": True},
+                         {"reason": "invalid_ocr_output"}):
+            with self.subTest(conflict=conflict):
+                bad = ocr | conflict
+                self.assertFalse(full_audit_pass(dict(valid, ocr_overlay=bad)))
+                self.ocr.return_value = bad
+                row = self.audit()
+                self.assertEqual(row["status"], PENDING_FULL_AUDIT)
+                self.assertNotEqual(row["audit_checks"]["ocr"]["status"], "completed")
+
     def test_metadata_uncertainty_and_definitive_rejection_are_distinct(self):
         self.bundle["watch_meta"] = {"ok": True}  # The old false success.
         self.assertEqual(self.audit()["status"], PENDING_FULL_AUDIT)

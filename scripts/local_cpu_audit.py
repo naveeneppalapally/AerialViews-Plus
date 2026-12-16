@@ -61,7 +61,7 @@ from curation_policy import (
     AUDIT_VERSION, DEFAULT_BLOCKED_CHANNELS, DEFAULT_BLOCKED_JSON, DEFAULT_CATALOG, DEFAULT_REGISTRY_JSON,
     PENDING_FULL_AUDIT, REQUIRED_AUDIT_CHECKS, audit_catalog_rows, check_output, check_state,
     checks_complete, clip_result_usable, extraction_kind, full_audit_pass, is_channel_blocked,
-    load_shared_blocked_channels, match_ai_keywords, prepare_state_dir, retryable, save_json,
+    load_shared_blocked_channels, match_ai_keywords, ocr_result_complete, prepare_state_dir, retryable, save_json,
 )
 
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
@@ -946,7 +946,7 @@ def _evaluate_extracted_bundle(
         tile_scores, corner_scores, caption_scores, full_edge_map, corner_edges = _compute_fullframe_watermark_grid(raw_imgs)
         quality_metrics = _compute_frame_quality_metrics(raw_imgs, pair_diffs)
         ocr_info = _run_ocr_overlay_check(raw_imgs)
-        ocr_status = ("completed" if ocr_info.get("complete") is True else
+        ocr_status = ("completed" if ocr_result_complete(ocr_info) else
                       "failed" if ocr_info.get("available") else "unavailable")
         checks["ocr"] = check_state(ocr_status, ocr_info.get("reason"), attempted=True)
         bad_tiles = [k for k, v in tile_scores.items() if v >= CORNER_STATIC_EDGE_PCT_THRESHOLD]

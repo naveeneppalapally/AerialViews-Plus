@@ -29,7 +29,8 @@ def verified_result(vid=VID):
     return {"videoId": vid, "status": "PASS_80", "flags": [], "channel_id": CHANNEL,
             "channel": "Vista", "elapsed_s": 1, "title": ENTRY["title"], "audit_version": policy.AUDIT_VERSION,
             "audit_stage": "full_visual", "disclosure_state": "clear", "clip_scene": "NATURE",
-            "clip_junk_prob": 0.02, "ocr_overlay": {"complete": True, "flagged": False},
+            "clip_junk_prob": 0.02,
+            "ocr_overlay": {"available": True, "complete": True, "passes": 2, "flagged": False},
             "audit_checks": {key: policy.check_state("completed", attempted=True)
                              for key in policy.REQUIRED_AUDIT_CHECKS}}
 
@@ -377,6 +378,27 @@ for path in [Path(sys.argv[2]), Path(sys.argv[3])]:
                 self.assertEqual(cpu.main(), 1)
         self.assertFalse(out.exists())
         self.extract.assert_not_called()
+
+    def test_audit_cli_rejects_missing_or_different_snapshot_for_current_run(self):
+        pointer = self.out / "daily_batch.json"
+        run = "c" * 32
+        out = self.out / "runs" / run
+        out.mkdir(parents=True)
+        snapshot = out / "batch.json"
+        batch = {"type": policy.BATCH_TYPE, "mode": "live", "status": "ready", "created_at": NOW,
+                 "run_id": run, "candidate_count": 1, "candidates": [{"videoId": VID}]}
+        policy.save_json(pointer, batch)
+        argv = ["local_cpu_audit.py", "--catalog", str(pointer), "--out", str(out), "--batch-run", run]
+        with patch.object(sys, "argv", argv), patch.object(cpu.time, "time", return_value=NOW):
+            self.assertEqual(cpu.main(), 1)
+            policy.save_json(snapshot, dict(batch, candidates=[{"videoId": OTHER}]))
+            self.assertEqual(cpu.main(), 1)
+            self.extract.assert_not_called()
+            self.assertFalse((out / "audit_results.json").exists())
+            policy.save_json(snapshot, batch)
+            self.assertEqual(cpu.main(), 0)
+        self.extract.assert_called_once()
+        self.assertEqual(self.read(f"runs/{run}/audit_results.json")[0]["videoId"], VID)
 
     def test_concurrent_writer_is_refused_without_changing_live_batch_or_plan(self):
         current = self.out / "daily_batch.json"
