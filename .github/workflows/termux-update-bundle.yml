@@ -1,0 +1,98 @@
+name: Build Termux Update Bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/termux-update-bundle]
+
+permissions: {}
+
+concurrency:
+  group: termux-bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: Build and verify monitor and curation bundle
+    if: >-
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/termux-update-bundle')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Prepare pinned Linux curation fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/termux-fixture-venv"
+          "$RUNNER_TEMP/termux-fixture-venv/bin/python" -m pip install --only-binary=:all: --no-deps -r scripts/requirements-curation-ci.lock
+
+      - name: Build and test standalone JVM modules (no Android build tasks)
+        run: |
+          ./gradlew --no-daemon :youtube-core:test :yt-health-harness:test :yt-health-harness:installDist
+
+      - name: Package verified catalog, scripts and runtime from this commit
+        run: |
+          python -m unittest discover -s scripts/tests -p test_termux_bundle.py -v
+          python scripts/build_termux_bundle.py build --source "$GITHUB_SHA" \
+            --lib yt-health-harness/build/install/yt-health-harness/lib \
+            --archive "$RUNNER_TEMP/termux-update-bundle.zip"
+          python scripts/build_termux_bundle.py verify --source "$GITHUB_SHA" \
+            --archive "$RUNNER_TEMP/termux-update-bundle.zip" --extract-to "$RUNNER_TEMP/termux-smoke"
+
+      - name: Smoke-test the unpacked bundle without internet or live state
+        run: |
+          fixture_py="$RUNNER_TEMP/termux-fixture-venv/bin/python"
+          state="$RUNNER_TEMP/termux-smoke-state"
+          unpacked="$RUNNER_TEMP/termux-smoke"
+          mkdir "$unpacked/scripts/tests"
+          cp scripts/tests/{test_intro_detector,test_local_cpu_audit,test_poi_formatter}.py "$unpacked/scripts/tests/"
+          cp scripts/tests/ExtractorRuntimeCheck.java "$unpacked/"
+          cd "$unpacked"
+          sudo --non-interactive unshare --net -- setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups -- \
+            env "JAVA_HOME=$JAVA_HOME" "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 \
+            bash -euo pipefail -c '
+              python="$1"
+              state="$2"
+              java -cp "runtime/yt-health-harness/lib/*" ExtractorRuntimeCheck.java
+              "$python" -m scripts.monitor.youtube_health_monitor --mode all --offline-simulate \
+                --state-dir "$state" --daily-sample-size 4 --rolling-batch-size 4
+              "$python" -c "import json, pathlib, sys; report = json.loads((pathlib.Path(sys.argv[1]) / \"simulation/latest_health_report.json\").read_text()); assert report[\"offline_simulated\"] and report[\"harness_integrity_ok\"] and report[\"summary\"][\"ok_count\"] > 0" "$state"
+              "$python" -m unittest discover -s scripts/tests -v
+              for cmd in daily_curator discover_candidates local_cpu_audit refine_clean_catalog method3_hybrid_curate; do
+                "$python" "scripts/$cmd.py" --help >/dev/null
+              done
+              mkdir "$state/curation"
+              cp scripts/channels/channel_registry.json "$state/curation/registry.json"
+              "$python" scripts/daily_curator.py --existing-quota 0 --new-quota 0 --plan-only \
+                --registry "$state/curation/registry.json" --out "$state/curation"
+              test -s "$state/curation/daily_batch.json"
+              echo "Offline checks passed from the unpacked artifact."
+            ' bash "$fixture_py" "$state"
+          sha256sum "$RUNNER_TEMP/termux-update-bundle.zip" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload only the verified bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: termux-update-bundle-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/termux-update-bundle.zip
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
