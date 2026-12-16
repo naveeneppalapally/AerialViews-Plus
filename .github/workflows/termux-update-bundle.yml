@@ -49,7 +49,7 @@ jobs:
 
       - name: Package verified catalog, scripts and runtime from this commit
         run: |
-          python -m unittest discover -s scripts/tests -p test_termux_bundle.py -v
+          "$RUNNER_TEMP/termux-fixture-venv/bin/python" -m unittest discover -s scripts/tests -v
           python scripts/build_termux_bundle.py build --source "$GITHUB_SHA" \
             --lib yt-health-harness/build/install/yt-health-harness/lib \
             --archive "$RUNNER_TEMP/termux-update-bundle.zip"
@@ -61,6 +61,9 @@ jobs:
           fixture_py="$RUNNER_TEMP/termux-fixture-venv/bin/python"
           state="$RUNNER_TEMP/termux-smoke-state"
           unpacked="$RUNNER_TEMP/termux-smoke"
+          archive="$RUNNER_TEMP/termux-update-bundle.zip"
+          # Trusted producer output: pin the inner ZIP before crossing into the activation check.
+          digest="$(sha256sum "$archive" | cut -d" " -f1)"
           mkdir "$unpacked/scripts/tests"
           cp scripts/tests/{test_intro_detector,test_local_cpu_audit,test_poi_formatter}.py "$unpacked/scripts/tests/"
           cp scripts/tests/ExtractorRuntimeCheck.java "$unpacked/"
@@ -71,6 +74,11 @@ jobs:
             bash -euo pipefail -c '
               python="$1"
               state="$2"
+              "$python" -IB "$3/scripts/activate_termux_bundle.py" --root "$state-updates" install \
+                --archive "$4" --source "$5" --sha256 "$6"
+              test -s "$state-updates/active.json"
+              test -s "$state-updates/versions/$6/bundle-manifest.json"
+              echo "Isolated activation and 8/8 offline harness probes passed."
               java -cp "runtime/yt-health-harness/lib/*" ExtractorRuntimeCheck.java
               "$python" -m scripts.monitor.youtube_health_monitor --mode all --offline-simulate \
                 --state-dir "$state" --daily-sample-size 4 --rolling-batch-size 4
@@ -85,7 +93,7 @@ jobs:
                 --registry "$state/curation/registry.json" --out "$state/curation"
               test -s "$state/curation/daily_batch.json"
               echo "Offline checks passed from the unpacked artifact."
-            ' bash "$fixture_py" "$state"
+            ' bash "$fixture_py" "$state" "$GITHUB_WORKSPACE" "$archive" "$GITHUB_SHA" "$digest"
           sha256sum "$RUNNER_TEMP/termux-update-bundle.zip" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload only the verified bundle

@@ -1,4 +1,4 @@
-# Termux update bundle (build only)
+# Termux update bundle and isolated activation trial
 
 On the review branch, pushing runs **Build Termux Update Bundle**. Once the
 workflow is on the default branch, it can also be dispatched manually from
@@ -36,7 +36,53 @@ offline curation fixture tests against the unpacked scripts and verifies the
 curator command-line imports and a zero-network planning run on a copied channel registry. This does not test live YouTube or your particular
 Termux installation.
 
-## Manual evaluation later
+## Isolated local activation test (not an automatic updater)
+
+This is a **separate trusted bootstrap**, not code to launch from the ZIP.
+Keep the reviewed `scripts/activate_termux_bundle.py`,
+`scripts/build_termux_bundle.py` and `scripts/validate_catalog.py` together
+outside the version store. It uses Python 3.10+ on Unix and Java 21+, with no
+Git, network download, package installation, token, scheduler or live monitor
+state required. Use a dedicated directory under private storage, not shared
+Android storage, and a trusted system Python, Java and PATH.
+
+Only approve the exact 40-character commit and 64-character SHA-256 for the
+**inner** `termux-update-bundle.zip` from a trusted, reviewed producer run.
+Use the checksum in its Actions job summary, not the outer GitHub artifact
+digest or a hash taken from an untrusted download. The producer also compares
+non-JAR sources to Git. The local bootstrap relies on that approval and verifies
+the pinned bytes, declared commit, allowlist, per-file hashes and catalog before
+running any candidate code. Simulation is a functional test, **not a sandbox**
+for untrusted scripts or JARs. The workflow runs the real activation command
+inside its isolated network namespace.
+
+```sh
+# Set APPROVED_COMMIT, APPROVED_SHA256 and LOCAL_ZIP from the trusted run first.
+root="$HOME/av-update-trial"
+python3 -IB scripts/activate_termux_bundle.py --root "$root" install \
+  --archive "$LOCAL_ZIP" --source "$APPROVED_COMMIT" --sha256 "$APPROVED_SHA256"
+
+# After activating a second version, restore the preceding approved one:
+python3 -IB scripts/activate_termux_bundle.py --root "$root" rollback
+```
+
+The updater takes a non-blocking exclusive lock. It stages into a fresh directory,
+uses a temporary HOME and state directory, and requires 8/8 simulated checks,
+harness integrity and the matching catalog generation. It retains the approved
+ZIP and read-only extracted tree in `versions/<sha256>/`. Only then is
+`active.json` atomically replaced with both `current` and `previous` receipts;
+the command prints the selected directory. Retrying the same version preserves
+the previous receipt. Rollback rechecks the saved ZIP and installed files and
+reruns the offline probe. A failed candidate does not change the pointer.
+There is no automatic garbage collection or protection against another process
+running as the same owner that can rewrite this private store.
+
+This trial does **not** change any existing scheduled job or deliver updates to
+the phone. Actions downloads require authenticated access and expire; unattended
+delivery still needs an approved source and a trusted way to bind a commit to
+its ZIP digest. Do not put a GitHub token in the bundle or use an arbitrary URL.
+
+## Manual verification against a Git checkout
 
 Only use a trusted run for an exact reviewed commit. Hashes detect corruption;
 they do not make an untrusted branch safe. Run the verifier from a separate

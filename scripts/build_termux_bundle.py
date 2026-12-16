@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import tempfile
+from typing import BinaryIO
 import zipfile
 
 from validate_catalog import validate_catalog_dir
@@ -140,7 +141,8 @@ def build(source: str, lib: Path, output: Path) -> None:
             archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
 
-def verify(archive_path: Path, source: str, destination: Path | None = None) -> dict:
+def read_payload(archive_path: Path | BinaryIO, source: str) -> tuple[dict, dict[str, bytes]]:
+    """Shared structural checks. The caller must independently authenticate the ZIP."""
     with zipfile.ZipFile(archive_path) as archive:
         members = archive.infolist()
         names = {member.filename for member in members}
@@ -162,20 +164,26 @@ def verify(archive_path: Path, source: str, destination: Path | None = None) -> 
                     or member.file_size > MAX_FILE_BYTES or member.flag_bits & 0x1):
                 raise ValueError(f"Non-regular, oversized, or encrypted bundle member: {name!r}")
         files = {name: archive.read(name) for name in sorted(names)}
-    info = json.loads(files.pop(MANIFEST))
+    manifest = files.pop(MANIFEST)
+    info = json.loads(manifest)
     if (info.get("schema_version") != 1 or info.get("java_major_min") != 21
             or not COMMIT.fullmatch(source) or info.get("source_commit") != source):
         raise ValueError("Unknown bundle schema, Java version, or unexpected source commit")
     hashes = {name: {"sha256": digest(data), "bytes": len(data)} for name, data in files.items()}
     if info.get("files") != hashes or info.get("catalog") != check_payload(files):
         raise ValueError("Bundle digest, file list, or catalog summary mismatch")
+    files[MANIFEST] = manifest
+    return info, files
+
+
+def verify(archive_path: Path, source: str, destination: Path | None = None) -> dict:
+    info, files = read_payload(archive_path, source)
     for name, data in files.items():
-        if not jar_path(name) and data != committed_file(source, name):
+        if name != MANIFEST and not jar_path(name) and data != committed_file(source, name):
             raise ValueError(f"Bundled source does not match the expected commit: {name}")
     if destination is not None:
         destination.mkdir()  # Refuse existing directories, including live state and symlinks.
         materialize(files, destination)
-        (destination / MANIFEST).write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
     return info
 
 
