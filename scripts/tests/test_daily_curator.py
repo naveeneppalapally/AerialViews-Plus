@@ -1,6 +1,7 @@
 """No live YouTube calls: drive both CLI entry points against scripted responses."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +20,18 @@ VID = "aBcdEf01234"
 CHANNEL = "UC0000000000000000000000"
 ENTRY = {"id": VID, "title": "Mountain clouds", "duration": 600, "channel_id": CHANNEL, "channel": "Vista"}
 NOW = 1_700_000_000
+OTHER = "bBcdEf01234"
+
+
+def verified_result(vid=VID):
+    # This mock is only for orchestration/recovery. The real evaluator and all
+    # evidence requirements are exercised in test_local_cpu_audit.py.
+    return {"videoId": vid, "status": "PASS_80", "flags": [], "channel_id": CHANNEL,
+            "channel": "Vista", "elapsed_s": 1, "title": ENTRY["title"], "audit_version": policy.AUDIT_VERSION,
+            "audit_stage": "full_visual", "disclosure_state": "clear", "clip_scene": "NATURE",
+            "clip_junk_prob": 0.02, "ocr_overlay": {"complete": True, "flagged": False},
+            "audit_checks": {key: policy.check_state("completed", attempted=True)
+                             for key in policy.REQUIRED_AUDIT_CHECKS}}
 
 
 class DailyCuratorTest(unittest.TestCase):
@@ -38,22 +51,24 @@ class DailyCuratorTest(unittest.TestCase):
         self.flat = self.mock(daily, "_extract_flat", return_value=[ENTRY])
         self.mock(daily.time, "sleep")
         self.mock(daily, "_collect_new_channels", return_value=[])
-        self.mock(daily.subprocess, "call", side_effect=self.audit)
+        self.call = self.mock(daily.subprocess, "call", side_effect=self.audit)
+        self.mock(cpu, "_audit_environment_missing", return_value=[])
         ydl = self.mock(cpu.yt_dlp, "YoutubeDL")
         self.extract = ydl.return_value.__enter__.return_value.extract_info
-        self.extract.return_value = {"formats": [{}], "duration": 600}
-        self.watch = self.mock(cpu, "_fetch_watch_ai_metadata", return_value={"ok": True})
-        self.evaluate = self.mock(cpu, "_evaluate_extracted_bundle", return_value={
-            "videoId": VID, "status": "PASS_80", "flags": [], "channel_id": CHANNEL,
-            "channel": "Vista", "elapsed_s": 1, "title": ENTRY["title"],
+        self.extract.return_value = {"id": VID, "formats": [{}], "duration": 600}
+        self.watch = self.mock(cpu, "_fetch_watch_ai_metadata", return_value={
+            "ok": True, "videoId": VID, "disclosure_state": "clear", "disclosed": False,
         })
+        self.evaluate = self.mock(cpu, "_evaluate_extracted_bundle", side_effect=lambda item, *a, **kw:
+                                  verified_result(item["videoId"]))
 
     def mock(self, obj, name, **opts):
         mock = patch.object(obj, name, **opts)
         self.addCleanup(mock.stop)
         return mock.start()
 
-    def audit(self, cmd):
+    def audit(self, cmd, *, pass_fds):
+        self.assertTrue(pass_fds)
         with patch.object(sys, "argv", cmd[1:]):
             return cpu.main()
 
@@ -129,8 +144,12 @@ for path in [Path(sys.argv[2]), Path(sys.argv[3])]:
 
     def test_plan_only_changes_only_batch(self):
         before = self.registry.read_bytes()
+        live = self.out / "daily_batch.json"
+        live.write_text('{"untouched":true}')
         self.assertEqual(self.curate("--plan-only"), 0)
-        self.assertEqual(self.read("daily_batch.json")[0]["videoId"], VID)
+        self.assertEqual(self.read("daily_plan.json")["candidates"][0]["videoId"], VID)
+        self.assertEqual(self.read("daily_plan.json")["status"], "planned")
+        self.assertEqual(live.read_text(), '{"untouched":true}')
         self.assertEqual(self.registry.read_bytes(), before)
         self.assertFalse((self.out / "curation_retry.json").exists())
         absent = self.out / "private.json"
@@ -141,13 +160,13 @@ for path in [Path(sys.argv[2]), Path(sys.argv[3])]:
     def test_read_only_inputs_and_aliases_are_rejected_before_writes(self):
         self.assertEqual(self.curate("--registry", str(policy.DEFAULT_REGISTRY_JSON)), 1)
         self.assertEqual(self.curate("--out", str(policy.DEFAULT_CATALOG.parent), "--plan-only"), 1)
-        alias = self.out / "daily_batch.json"
+        alias = self.out / "daily_plan.json"
         alias.symlink_to(self.registry)
         self.assertEqual(self.curate("--plan-only"), 1)
         self.flat.assert_not_called()
 
     def test_timeout_deferred_then_success_next_day_without_rediscovery(self):
-        self.extract.side_effect = [TimeoutError(), {"formats": [{}], "duration": 600}]
+        self.extract.side_effect = [TimeoutError(), {"id": VID, "formats": [{}], "duration": 600}]
         self.assertEqual(self.curate(), 3)
         self.assertEqual(self.read("registry.json")["channels"][CHANNEL]["fails"], 0)
         self.assertEqual(self.read("curation_retry.json")["pending"][VID]["retry_after"], NOW + daily.DAY)
@@ -235,9 +254,189 @@ for path in [Path(sys.argv[2]), Path(sys.argv[3])]:
             daily._defer(pending, {"videoId": f"{i:011d}", "channel_id": CHANNEL}, NOW)
         (self.out / "curation_retry.json").write_text(json.dumps({"pending": pending, "blocked_until": 0}))
         self.assertEqual(self.curate("--plan-only", "--new-quota", "50", now=NOW + daily.DAY), 0)
-        self.assertEqual(len(self.read("daily_batch.json")), daily.MAX_RETRIES_PER_RUN)
+        self.assertEqual(len(self.read("daily_plan.json")["candidates"]), daily.MAX_RETRIES_PER_RUN)
         self.flat.assert_not_called()
         self.assertEqual(len(self.read("curation_retry.json")["pending"]), daily.MAX_PENDING)
+
+
+    def test_unexpected_child_exit_preserves_batch_before_first_result(self):
+        def fail(cmd, *, pass_fds):
+            run = self.read("daily_batch.json")["run_id"]
+            journal = self.read("curation_retry.json")["outstanding"]
+            self.assertEqual(journal["run_id"], run)
+            self.assertEqual(journal["candidates"][0]["videoId"], VID)
+            self.assertEqual(Path(cmd[cmd.index("--out") + 1]), self.out / "runs" / run)
+            self.assertTrue(pass_fds)
+            return 1
+        self.call.side_effect = fail
+        self.assertEqual(self.curate(), 1)
+        self.assertIsNone(self.read("curation_retry.json").get("outstanding"))
+        self.assertEqual(self.read("curation_retry.json")["pending"][VID]["attempts"], 1)
+        self.assertEqual(self.read("daily_batch.json")["status"], "incomplete")
+        self.assertFalse(self.read("marathon_winners.json"))
+
+    def test_recovery_after_partial_child_and_second_interruption_is_idempotent(self):
+        self.flat.return_value = [ENTRY, dict(ENTRY, id=OTHER)]
+        def interrupted(cmd, *, pass_fds):
+            run = self.read("daily_batch.json")["run_id"]
+            stage = self.out / "runs" / run
+            policy.save_json(stage / "audit_results.json", [
+                {"videoId": VID, "audit_run_id": run, "channel_id": CHANNEL, "channel": "Vista",
+                 "status": "FAIL_80", "flags": ["AI_DISCLOSED"]},
+                # A row copied from another run must not score or complete the second candidate.
+                dict(verified_result(OTHER), audit_run_id="a" * 32),
+            ])
+            raise KeyboardInterrupt()
+        self.call.side_effect = interrupted
+        with self.assertRaises(KeyboardInterrupt):
+            self.curate("--existing-quota", "2")
+        self.assertIn("outstanding", self.read("curation_retry.json"))
+        self.assertEqual(self.read("registry.json")["channels"][CHANNEL]["fails"], 0)
+
+        def save_and_interrupt(path, data):
+            if path.name == "marathon_all.json":
+                raise KeyboardInterrupt()
+            return policy.save_json(path, data)
+        with patch.object(daily, "save_json", side_effect=save_and_interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.curate("--existing-quota", "0")
+        self.assertEqual(self.read("registry.json")["channels"][CHANNEL]["ai_disclosed_count"], 1)
+        self.assertIn("outstanding", self.read("curation_retry.json"))
+
+        self.assertEqual(self.curate("--existing-quota", "0"), 0)
+        self.assertEqual(self.curate("--existing-quota", "0"), 0)
+        channel = self.read("registry.json")["channels"][CHANNEL]
+        self.assertEqual((channel["fails"], channel["ai_disclosed_count"]), (1, 1))
+        self.assertEqual(self.read("marathon_all.json")[0]["videoId"], VID)
+        self.assertEqual(self.read("marathon_all.json")[0]["status"], "FAIL_80")
+        self.assertFalse(self.read("marathon_winners.json"))
+        self.call.assert_called_once()
+
+    def test_recover_completed_pass_and_defer_only_unfinished_candidate(self):
+        self.flat.return_value = [ENTRY, dict(ENTRY, id=OTHER)]
+        def killed(cmd, *, pass_fds):
+            run = self.read("daily_batch.json")["run_id"]
+            policy.save_json(self.out / "runs" / run / "audit_results.json",
+                             [dict(verified_result(), audit_run_id=run)])
+            raise KeyboardInterrupt
+        self.call.side_effect = killed
+        with self.assertRaises(KeyboardInterrupt):
+            self.curate("--existing-quota", "2")
+        self.assertEqual(self.curate("--existing-quota", "0"), 3)
+        self.assertEqual(self.curate("--existing-quota", "0"), 3)
+        self.assertEqual(list(self.read("curation_retry.json")["pending"]), [OTHER])
+        self.assertEqual(self.read("curation_retry.json")["pending"][OTHER]["attempts"], 1)
+        self.assertEqual(self.read("marathon_winners.json")[0]["videoId"], VID)
+        self.assertEqual(self.read("registry.json")["channels"][CHANNEL]["passes"], 1)
+        self.call.assert_called_once()
+
+    def test_ready_batch_transitions_never_expose_previous_candidate(self):
+        current = self.out / "daily_batch.json"
+        fixtures = (
+            (daily.DiscoveryError("RATE_LIMITED"), 2, "rate_limited"),
+            (daily.DiscoveryError("TEMPORARY"), 3, "failed"),
+            (None, 0, "empty"),
+            (KeyboardInterrupt(), None, "preparing"),
+        )
+        for idx, (err, code, state) in enumerate(fixtures, 1):
+            now = NOW + 2 * idx * daily.DAY
+            with self.subTest(state=state):
+                old = daily._new_batch(current, False)
+                daily._publish_batch(current, old, "ready", [{"videoId": VID}])
+                self.flat.side_effect = err
+                self.flat.return_value = []
+                if code is None:
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.curate(now=now)
+                else:
+                    self.assertEqual(self.curate(now=now), code)
+                new = self.read("daily_batch.json")
+                self.assertNotEqual(new["run_id"], old["run_id"])
+                self.assertEqual(new["status"], state)
+                self.assertEqual(new["candidates"], [])
+        self.flat.side_effect = None
+        self.flat.return_value = [ENTRY]
+        self.assertEqual(self.curate(now=NOW + 10 * daily.DAY), 0)
+        self.assertEqual(self.read("daily_batch.json")["status"], "completed")
+
+    def test_audit_cli_rejects_stale_or_mismatched_batch_before_work(self):
+        path = self.out / "daily_batch.json"
+        run = "a" * 32
+        val = {"type": policy.BATCH_TYPE, "mode": "live", "status": "ready",
+               "created_at": NOW, "run_id": run, "candidate_count": 1, "candidates": [{"videoId": VID}]}
+        out = self.out / "runs" / run
+        for payload, expected, now in (
+                ([{"videoId": VID}], run, NOW),
+                (val, "b" * 32, NOW),
+                (val, run, NOW + policy.BATCH_MAX_AGE_S + 1),
+                (dict(val, status="preparing"), run, NOW),
+                (dict(val, mode="plan"), run, NOW)):
+            path.write_text(json.dumps(payload))
+            argv = ["local_cpu_audit.py", "--catalog", str(path), "--out", str(out), "--batch-run", expected]
+            with self.subTest(payload=payload, expected=expected), patch.object(sys, "argv", argv),                     patch.object(cpu.time, "time", return_value=now):
+                self.assertEqual(cpu.main(), 1)
+        self.assertFalse(out.exists())
+        self.extract.assert_not_called()
+
+    def test_concurrent_writer_is_refused_without_changing_live_batch_or_plan(self):
+        current = self.out / "daily_batch.json"
+        current.write_text('{"untouched": true}')
+        with daily._state_lock(self.out):
+            self.assertEqual(self.curate(), 1)
+            self.assertEqual(self.curate("--plan-only"), 1)
+        self.assertEqual(current.read_text(), '{"untouched": true}')
+        self.assertFalse((self.out / "daily_plan.json").exists())
+        self.flat.assert_not_called()
+
+    def test_child_inherits_an_exclusive_state_lock_after_parent_closes_it(self):
+        reader, writer = os.pipe()
+        try:
+            with daily._state_lock(self.out) as fd:
+                proc = subprocess.Popen([sys.executable, "-Bc", f"import os; os.read({reader}, 1)"],
+                                        pass_fds=(fd, reader))
+            try:
+                with self.assertRaisesRegex(ValueError, "already in use"):
+                    with daily._state_lock(self.out):
+                        pass
+            finally:
+                os.close(writer)
+                writer = None
+                self.assertEqual(proc.wait(timeout=3), 0)
+            with daily._state_lock(self.out):
+                pass
+        finally:
+            os.close(reader)
+            if writer is not None:
+                os.close(writer)
+
+    def test_pending_full_audit_is_a_private_handoff_not_an_automatic_retry(self):
+        self.evaluate.side_effect = None
+        self.evaluate.return_value = dict(verified_result(), status=policy.PENDING_FULL_AUDIT, audit_next="full_audit")
+        self.assertEqual(self.curate(), 3)
+        self.assertTrue(self.read("curation_retry.json")["pending"][VID]["full_audit"])
+        self.assertEqual(self.read("pending_full_audit.json")[0]["videoId"], VID)
+        self.assertFalse(self.read("marathon_winners.json"))
+        self.assertEqual(self.read("registry.json")["channels"][CHANNEL]["passes"], 0)
+        self.assertEqual(self.curate(now=NOW + daily.DAY), 3)
+        self.extract.assert_called_once()
+        self.evaluate.return_value = verified_result()
+        self.assertEqual(self.curate("--retry-full-audits", now=NOW + daily.DAY), 0)
+        self.assertEqual(self.read("pending_full_audit.json"), [])
+
+    def test_legacy_and_incomplete_passes_cannot_promote_but_current_proof_can(self):
+        audit_path = self.out / "reviewed.json"
+        trusted = self.out / "trusted.json"
+        argv = ["discover_candidates.py", "--trusted", str(trusted), "--promote-from", str(audit_path),
+                "--out", str(self.out / "candidates.json"), "--learn-only"]
+        passing = verified_result()
+        for row, expected in (({"videoId": VID, "channel_id": CHANNEL, "status": "PASS_80"}, 0),
+                              (dict(passing, status=policy.PENDING_FULL_AUDIT), 0),
+                              (dict(passing, ocr_overlay={"complete": False}), 0), (passing, 1)):
+            trusted.write_text("[]")
+            audit_path.write_text(json.dumps([row]))
+            with patch.object(sys, "argv", argv):
+                self.assertEqual(discover.main(), 0)
+            self.assertEqual(len(json.loads(trusted.read_bytes())), expected)
 
 
 if __name__ == "__main__":

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -299,8 +301,97 @@ def save_json(path: Path, data: Any) -> None:
             tmp.flush()
             os.fsync(tmp.fileno())
         pending.replace(path)
+        if hasattr(os, "O_DIRECTORY"):
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         pending.unlink(missing_ok=True)
+
+
+AUDIT_VERSION = 1
+PENDING_FULL_AUDIT = "PENDING_FULL_AUDIT"
+REQUIRED_AUDIT_CHECKS = ("metadata", "disclosure", "frames", "visual", "ocr", "openclip", "audio")
+BATCH_TYPE = "aerialviews-curation-batch-v1"
+BATCH_MAX_AGE_S = 6 * 3600
+RUN_ID = re.compile(r"[a-f0-9]{32}")
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+def check_state(status: str, reason: str | None = None, *, attempted: bool = False) -> dict:
+    return {"status": status, "attempted": attempted, **({"reason": reason} if reason else {})}
+
+
+def checks_complete(checks: dict[str, Any]) -> bool:
+    return all(isinstance(checks.get(name), dict) and checks[name].get("status") == "completed"
+               for name in REQUIRED_AUDIT_CHECKS)
+
+
+def clip_result_usable(result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    prob = result.get("mean_junk_prob")
+    scene = result.get("top_scene")
+    return (result.get("available") is True and isinstance(scene, str) and bool(scene.strip())
+            and type(prob) in (int, float) and math.isfinite(prob) and 0 <= prob <= 1
+            and type(result.get("flagged_non_scenic")) is bool)
+
+
+def full_audit_pass(row: Any) -> bool:
+    """A historical PASS_80 label alone is not evidence that the full audit ran."""
+    if not isinstance(row, dict):
+        return False
+    checks, ocr = row.get("audit_checks"), row.get("ocr_overlay")
+    prob = row.get("clip_junk_prob")
+    return (row.get("status") == "PASS_80" and type(row.get("audit_version")) is int
+            and row["audit_version"] == AUDIT_VERSION and row.get("audit_stage") == "full_visual"
+            and row.get("disclosure_state") == "clear" and row.get("flags") == []
+            and isinstance(checks, dict) and checks_complete(checks)
+            and isinstance(ocr, dict) and ocr.get("complete") is True and ocr.get("flagged") is False
+            and isinstance(row.get("clip_scene"), str) and bool(row["clip_scene"].strip())
+            and type(prob) in (int, float) and math.isfinite(prob) and 0 <= prob <= 1)
+
+
+def passing_audit_evidence(row: Any) -> dict | None:
+    """Return current, same-video proof, including from a clean refinement report."""
+    if full_audit_pass(row):
+        return row
+    if isinstance(row, dict) and row.get("status") == "CLEAN":
+        audit = row.get("audit_evidence")
+        if full_audit_pass(audit) and audit.get("videoId") and audit["videoId"] == row.get("videoId"):
+            return audit
+    return None
+
+
+def audit_evidence_snapshot(row: dict) -> dict:
+    """Copy measured proof, not preview paths or other local machine details."""
+    return {key: row[key] for key in ("videoId", "startMs", "endMs", "status", "flags", "audit_version", "audit_stage",
+                                      "audit_checks", "disclosure_state", "ocr_overlay", "clip_scene",
+                                      "clip_junk_prob", "bars", "audio", "frame_quality_metrics", "max_resolution")
+            if key in row}
+
+
+def audit_catalog_rows(path: Path, out: Path, batch_run: str | None = None) -> list:
+    data = json.loads(path.read_bytes())
+    if path.name != "daily_batch.json" and batch_run is None and isinstance(data, list):
+        return data  # Standalone/PC handoff catalogs are explicit and are audited from scratch.
+    if (path.name != "daily_batch.json" or path.is_symlink() or batch_run is None
+            or not RUN_ID.fullmatch(batch_run) or not isinstance(data, dict)
+            or data.get("type") != BATCH_TYPE or data.get("mode") != "live"
+            or data.get("status") != "ready" or data.get("run_id") != batch_run
+            or type(data.get("created_at")) is not int
+            or not 0 <= time.time() - data["created_at"] <= BATCH_MAX_AGE_S
+            or out.resolve() != (path.parent.resolve() / "runs" / batch_run)):
+        raise ValueError("Candidate batch is not the current, ready, fresh audit run")
+    candidates = data.get("candidates")
+    if not isinstance(candidates, list) or not candidates or data.get("candidate_count") != len(candidates):
+        raise ValueError("Invalid candidate batch contents")
+    ids = [item.get("videoId") if isinstance(item, dict) else None for item in candidates]
+    if any(not isinstance(vid, str) or not VIDEO_ID.fullmatch(vid) for vid in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Invalid or duplicate candidate ID")
+    return candidates
 
 
 def extraction_kind(error: object) -> str:
@@ -331,4 +422,4 @@ def retryable(row: dict[str, Any]) -> bool:
         if row.get("max_resolution") in (None, "0x0"):
             flags.discard("NOT_4K_LANDSCAPE")
         return flags == {"FRAME_DECODE_FAILED"}
-    return status != "PASS_80"
+    return not full_audit_pass(row)

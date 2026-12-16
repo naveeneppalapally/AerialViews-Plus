@@ -13,10 +13,12 @@ import gzip
 import hashlib
 import json
 import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
+from curation_policy import passing_audit_evidence
 from poi_formatter import format_poi_title, needs_poi_rewrite
 
 DEFAULT_ROOT = Path("app/src/main/assets/youtube_catalog")
@@ -27,19 +29,49 @@ def segment_id(video_id: str, start_ms: int, end_ms: int) -> str:
     return f"yt_{digest}"
 
 
-def _load_audit_lookup(audit_paths: list[Path]) -> dict[str, dict[str, Any]]:
-    lookup: dict[str, dict[str, Any]] = {}
+def _load_audit_lookup(audit_paths: list[Path]) -> dict[str, list[dict[str, Any]]]:
+    lookup: dict[str, list[dict[str, Any]]] = {}
     for p in audit_paths:
         if not p.exists():
             continue
         try:
             for row in json.loads(p.read_text(encoding="utf-8")):
                 vid = row.get("videoId")
-                if vid:
-                    lookup[vid] = row
+                proof = passing_audit_evidence(row)
+                if vid and proof:
+                    lookup.setdefault(vid, []).append(proof)
         except Exception:
             pass
     return lookup
+
+
+def _approved_prior_window(
+    previous: dict[str, list[dict[str, Any]]], vid: str, start: int, end: int,
+) -> dict[str, Any] | None:
+    """A shorter window inside a previously reviewed segment can inherit that proof."""
+    eligible = [row for row in previous.get(vid, []) if int(row["startMs"]) <= start and end <= int(row["endMs"])]
+    return next((row for row in eligible if row.get("checks", {}).get("audit_verified")),
+                eligible[0] if eligible else None)
+
+
+def _covered_audit(rows: dict[str, list[dict]], vid: str, start: int, end: int) -> dict | None:
+    for row in reversed(rows.get(vid, [])):
+        lower, upper = row.get("startMs"), row.get("endMs")
+        if type(lower) is int and type(upper) is int and 0 <= lower <= start < end <= upper:
+            return row
+    return None
+
+
+def _verify_new_approval_rows(
+    catalog_rows: list[dict[str, Any]], prior_segments: dict[str, dict[str, Any]],
+    prior_by_vid: dict[str, list[dict[str, Any]]], validated_audits: dict[str, list[dict[str, Any]]],
+) -> None:
+    for row in catalog_rows:
+        vid, start, end = row["videoId"], int(row["startMs"]), int(row["endMs"])
+        if (segment_id(vid, start, end) not in prior_segments
+                and _covered_audit(validated_audits, vid, start, end) is None
+                and _approved_prior_window(prior_by_vid, vid, start, end) is None):
+            raise ValueError(f"New or expanded segment for {vid} needs current full-audit evidence")
 
 
 def _parse_height(res: str | None) -> int:
@@ -54,6 +86,9 @@ def _parse_height(res: str | None) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Rebuild catalog generation & evidence assets.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--validate-only", action="store_true", help="Check candidate evidence without rewriting any assets")
+    parser.add_argument("--initialize-legacy-fixture", action="store_true",
+                        help="Seed an unaudited offline legacy test fixture below the system temporary directory")
     parser.add_argument(
         "--audit-results",
         type=Path,
@@ -91,6 +126,26 @@ def main() -> int:
             prior_segments = prior_ev.get("segments", {})
             revocations = prior_ev.get("revocations", [])
 
+    prior_by_vid: dict[str, list[dict[str, Any]]] = {}
+    for entry in prior_segments.values():
+        if entry.get("videoId"):
+            prior_by_vid.setdefault(entry["videoId"], []).append(entry)
+    if args.initialize_legacy_fixture:
+        resolved = root.resolve()
+        temp = Path(tempfile.gettempdir()).resolve()
+        checkout = Path(__file__).resolve().parent.parent
+        if (manifest_path.exists() or root == DEFAULT_ROOT or resolved == temp
+                or not resolved.is_relative_to(temp) or resolved.is_relative_to(checkout)):
+            parser.error("Legacy fixture initialization requires a new isolated temporary catalog, outside the checkout")
+    else:
+        try:
+            _verify_new_approval_rows(catalog_rows, prior_segments, prior_by_vid, audit_by_vid)
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.validate_only:
+        print(f"Validated evidence for {len(catalog_rows)} catalog entries; no files changed.")
+        return 0
+
     if not args.keep_raw_titles:
         titles_changed = 0
         for row in catalog_rows:
@@ -107,18 +162,6 @@ def main() -> int:
             catalog_bytes = formatted
             print(f"Auto-formatted {titles_changed} catalog POI title(s) in {catalog_path}")
 
-    prior_by_vid: dict[str, dict[str, Any]] = {}
-    for seg_entry in prior_segments.values():
-        p_vid = seg_entry.get("videoId")
-        if not p_vid:
-            continue
-        existing = prior_by_vid.get(p_vid)
-        if existing is None or (
-            seg_entry.get("checks", {}).get("audit_verified")
-            and not existing.get("checks", {}).get("audit_verified")
-        ):
-            prior_by_vid[p_vid] = seg_entry
-
     new_segments: dict[str, dict[str, Any]] = {}
     for row in catalog_rows:
         vid = row["videoId"]
@@ -126,26 +169,27 @@ def main() -> int:
         end_ms = int(row["endMs"])
         sid = segment_id(vid, start_ms, end_ms)
         themes = [t.strip() for t in row["theme"].split(",") if t.strip()]
+        prior_window = _approved_prior_window(prior_by_vid, vid, start_ms, end_ms)
+        audit_row = _covered_audit(audit_by_vid, vid, start_ms, end_ms)
         if sid in prior_segments:
             entry = dict(prior_segments[sid])
             entry["themes"] = themes
             new_segments[sid] = entry
-        elif vid in prior_by_vid and vid not in audit_by_vid:
-            entry = json.loads(json.dumps(prior_by_vid[vid]))
+        elif prior_window is not None and audit_row is None:
+            entry = json.loads(json.dumps(prior_window))
             entry["startMs"] = start_ms
             entry["endMs"] = end_ms
             entry["themes"] = themes
             entry.setdefault("checks", {})["avg_shot_s"] = round((end_ms - start_ms) / 1000.0, 1)
             new_segments[sid] = entry
         else:
-            audit_row = audit_by_vid.get(vid)
             qm = (audit_row or {}).get("frame_quality_metrics") or {}
             bars = (audit_row or {}).get("bars") or {}
             audio = (audit_row or {}).get("audio") or {}
             ocr = (audit_row or {}).get("ocr_overlay") or {}
             measured_h = _parse_height((audit_row or {}).get("max_resolution"))
             motion_pairs = int(qm.get("motion_pairs", 0) or 0)
-            has_audit = bool(audit_row and audit_row.get("status") in ("PASS_80", "CLEAN"))
+            has_audit = audit_row is not None
             checks: dict[str, Any] = {
                 "audit_verified": has_audit,
                 "avg_shot_s": round((end_ms - start_ms) / 1000.0, 1),
