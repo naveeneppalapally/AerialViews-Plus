@@ -173,6 +173,14 @@ for path in [Path(sys.argv[2]), Path(sys.argv[3])]:
         self.extract.assert_called_once()
         self.assertEqual(self.read("registry.json")["channels"][CHANNEL]["fails"], 0)
 
+    def test_uncertain_availability_is_not_permanent_evidence(self):
+        for error in ("Video unavailable", "Possibly a private video", "Timeout: private video",
+                      "HTTP 403", "Sign in to confirm you’re not a bot", "Region restricted"):
+            self.assertTrue(policy.retryable({"status": "UNAVAILABLE", "error": error}), error)
+        for error in ("ERROR: [youtube] abc: Private video. Sign in if granted access.",
+                      "This video has been removed by the uploader."):
+            self.assertFalse(policy.retryable({"status": "UNAVAILABLE", "error": error}), error)
+
     def test_legacy_timeout_is_not_seen_forever_and_definitives_stay_seen(self):
         old = [{"videoId": VID, "status": "UNAVAILABLE", "error": "timeout"}]
         for filename in ("marathon_all.json", "audit_results.json"):

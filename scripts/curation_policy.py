@@ -271,8 +271,9 @@ def check_output(path: Path, *protected: Path) -> None:
     """Never write state in the immutable slot, scripts or approved catalog."""
     target = path.resolve()
     in_bundle = (ROOT / "bundle-manifest.json").is_file()
-    if (target.is_relative_to(SCRIPT_DIR) or target.is_relative_to(DEFAULT_CATALOG.parent)
-            or (in_bundle and target.is_relative_to(ROOT))
+    store = ROOT.parent.parent if ROOT.parent.name == "versions" else ROOT
+    if (path.is_symlink() or target.is_relative_to(SCRIPT_DIR) or target.is_relative_to(DEFAULT_CATALOG.parent)
+            or (in_bundle and target.is_relative_to(store))
             or any(item.resolve().is_relative_to(target) for item in protected)):
         raise ValueError(f"Use a separate private output path outside the bundle and inputs: {path}")
 
@@ -307,9 +308,12 @@ def extraction_kind(error: object) -> str:
     message = str(error).casefold()
     if re.search(r"\b(?:403|429)\b|too many requests|rate[ _-]?limit|not a bot|bot challenge", message):
         return "RATE_LIMITED"
-    if "private video" in message or "this video is private" in message:
+    if isinstance(error, (TimeoutError, ConnectionError)) or re.search(r"timed?\s*out|network error", message):
+        return "TEMPORARY"
+    # Match actual extractor messages, not speculation such as "possibly a private video".
+    if re.search(r"(?:^|[.:]\s*)(?:private video|this video is private)(?:[.!]|$)", message):
         return "VIDEO_PRIVATE"
-    if "video has been removed by the uploader" in message or "video has been deleted" in message:
+    if re.search(r"(?:^|[.:]\s*)(?:this )?video has been (?:removed by the uploader|deleted)(?:[.!]|$)", message):
         return "VIDEO_DELETED"
     return "TEMPORARY"
 
