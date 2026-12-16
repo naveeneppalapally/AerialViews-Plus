@@ -23,6 +23,8 @@ from typing import Any
 
 import yt_dlp
 
+from curation_policy import audit_evidence_snapshot, check_output, full_audit_pass, prepare_state_dir, rejected_video_ids, save_json
+
 DEFAULT_AUDIT_JSON = Path("curation_output/local_audit/audit_results.json")
 DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
@@ -230,8 +232,17 @@ def main() -> int:
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
-    selected = [row for row in catalog if row["videoId"] in CURATED_THEMES]
-    audit_by_id = {x["videoId"]: x for x in json.loads(args.audit.read_text(encoding="utf-8"))}
+    rows = json.loads(args.audit.read_bytes())
+    rejected = rejected_video_ids(rows)
+    audit_by_id = {x["videoId"]: x for x in rows if x["videoId"] not in rejected}
+    candidates = [row for row in catalog if row["videoId"] in CURATED_THEMES]
+    selected = [row for row in candidates if full_audit_pass(audit_by_id.get(row["videoId"]))]
+    unchecked = len(candidates) - len(selected)
+    if unchecked:
+        print(f"Skipping {unchecked} candidate(s) without current full-audit evidence.", file=sys.stderr)
+    prepare_state_dir(args.out)
+    for name in ("clean_catalog.json", "clean_report.json"):
+        check_output(args.out / name, args.catalog, args.audit)
 
     clean_catalog: list[dict[str, Any]] = []
     report: list[dict[str, Any]] = []
@@ -275,7 +286,9 @@ def main() -> int:
 
         rec = {
             **entry,
-            "channel": info.get("channel") or "",
+            "channel": info.get("channel") or prior.get("channel") or "",
+            "channel_id": info.get("channel_id") or prior.get("channel_id") or "",
+            "audit_evidence": audit_evidence_snapshot(prior),
             "duration_s": int(duration_s),
             "audio": audio_info,
             "speech": speech_info,
@@ -294,12 +307,11 @@ def main() -> int:
             flush=True,
         )
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "clean_catalog.json").write_text(json.dumps(clean_catalog, indent=2), encoding="utf-8")
-    (args.out / "clean_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    save_json(args.out / "clean_catalog.json", clean_catalog)
+    save_json(args.out / "clean_report.json", report)
     total_hours = sum((e["endMs"] - e["startMs"]) for e in clean_catalog) / 3_600_000.0
     print(f"\nDone: {len(clean_catalog)}/{len(selected)} clean entries ({total_hours:.2f} hours) -> {args.out / 'clean_catalog.json'}")
-    return 0
+    return 3 if unchecked else 0
 
 
 if __name__ == "__main__":

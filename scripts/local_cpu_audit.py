@@ -2,7 +2,8 @@
 """Low-CPU local audit for YouTube screensaver candidates (the 'first 80%' filter).
 
 Runs strictly sequentially at low CPU priority (`nice -n 15`, ffmpeg `-threads 1`)
-with zero ML models or paid APIs. Checks availability, channel, true 4K landscape
+without paid APIs. The full audit requires successful local OpenCLIP and OCR checks.
+Checks availability, channel, true 4K landscape
 streams, duration, letterboxing/black bars, persistent corner/subtitle watermarks,
 and basic audio levels, then saves a compact preview contact sheet for fast human review.
 """
@@ -13,6 +14,7 @@ import argparse
 import concurrent.futures
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -25,15 +27,27 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-import yt_dlp
-from PIL import Image, ImageDraw, ImageOps
+try:
+    import numpy as np
+except (ImportError, OSError):
+    np = None
+try:
+    import yt_dlp
+except (ImportError, OSError):
+    yt_dlp = None
+try:
+    from PIL import Image, ImageDraw, ImageOps
+except (ImportError, OSError):
+    Image = ImageDraw = ImageOps = None
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
-from intro_detector import detect_intro_bounds
+if Image is not None:
+    from intro_detector import detect_intro_bounds
+else:
+    detect_intro_bounds = None
 try:
     from clip_helper import is_clip_available, score_frames_clip
 except Exception:
@@ -43,10 +57,14 @@ except Exception:
     def score_frames_clip(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         return {"available": False}
 
-DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
+from curation_policy import (
+    AUDIT_VERSION, DEFAULT_BLOCKED_CHANNELS, DEFAULT_BLOCKED_JSON, DEFAULT_CATALOG, DEFAULT_REGISTRY_JSON,
+    PENDING_FULL_AUDIT, REQUIRED_AUDIT_CHECKS, audit_catalog_rows, check_output, check_state,
+    checks_complete, clip_result_usable, extraction_kind, full_audit_pass, is_channel_blocked,
+    load_shared_blocked_channels, match_ai_keywords, ocr_result_complete, prepare_state_dir, retryable, save_json,
+)
+
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
-DEFAULT_BLOCKED_JSON = SCRIPT_DIR / "channels" / "blocked_channels.json"
-DEFAULT_REGISTRY_JSON = SCRIPT_DIR / "channels" / "channel_registry.json"
 MIN_DURATION_S = 180
 CORNER_STATIC_EDGE_PCT_THRESHOLD = 1.00
 OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD = 0.62
@@ -66,246 +84,10 @@ _OCR_WATERMARK_RE = re.compile(
     r"(?:subscribe|youtube|instagram|tiktok|facebook|shutterstock|getty|\d{1,2}:\d{2}|^@[A-Za-z0-9_]{3,}|\.(?:com|org|net|tv)$)",
     re.IGNORECASE,
 )
-_NEGATED_AI_RE = re.compile(
-    r"\b(?:no|not|never|zero|without|free\s+of|non|real,?\s*no)[-\s]+(?:an?\s+)?(?:ai|synthetic)\b[^.!?\n]*",
-    re.IGNORECASE,
-)
-_AI_PHRASE_RE = re.compile(
-    r"(?:"
-    r"\bai[\s-]*(?:generated|created|made|film|films|video|videos|art|artwork|animation|animated|"
-    r"cinema|cinematic|landscape|landscapes|nature|scenery|world|worlds|visuals|shorts|"
-    r"dreams?|envisioned|imagined)\b"
-    r"|\b(?:made|created|generated)\s+(?:with|by|using)\s+ai\b"
-    r"|\bgenerative\s+ai\b"
-    r"|\bsynthetic\s+(?:media|video|content)\b"
-    r"|\b(?:openai\s+sora|sora\s*(?:2|ai)|google\s+veo|veo\s*[23](?:\.\d)?|veo\s+ai|"
-    r"midjourney|kling(?:\s*ai)?|runway(?:\s*ml|\s*gen|ml|\s+ai)|"
-    r"pika(?:\s*labs|\s*art|\s*ai)|luma(?:\s*dream\s*machine|\s*ai|labs)|"
-    r"hailuo(?:\s*ai)?|minimax\s+ai|seedance|wan\s*2\.[12]|comfyui|stable\s*diffusion|gen-?3\s*alpha)\b"
-    r"|(?<!\w)#(?:ai|aivideo|aigenerated|aiart|aifilm|sora|veo2|veo3|midjourney|runwayml|klingai)(?![\w-])"
-    r")",
-    re.IGNORECASE,
-)
-_AI_CHANNEL_WORD_RE = re.compile(r"\bai\b", re.IGNORECASE)
-DEFAULT_BLOCKED_CHANNELS = {
-    "Relaxing Nature Music",
-    "Scenic Relaxation",
-    "Scenic World 4K",
-    "Nature Relaxation Films",
-    "Uscenes",
-    "Timestorm Films",
-    "8K VIDEOS HDR",
-    "Night Lights Films - Adrien Mauduit",
-    # Travel/family/car/gaming/gear vloggers & dashcam channels filtered out during review
-    "Alex & Tina - Family Travel",
-    "Through My Lens",
-    "Trout and Coffee",
-    "SoulDrives",
-    "Pecos Hank",
-    "Traveling Faze",
-    "Drew Simms",
-    "Kyle Kotajarvi",
-    "Lvfree Adventures",
-    "Mark Sojourns",
-    "Matt WhoisMatt Johnson",
-    "Travelspot",
-    "The Pocket Cam Traveller",
-    "devinsupertramp",
-    "Richard Viard",
-    "Cloud Ninja",
-    "Amazing Planet",
-    "Jonna Jinton",
-    "Season Ascent",
-    'Neil "NeilFPV" Camara',
-    "CanCraze",
-    "Raj's World Discovery",
-    "Planet Drive",
-    "4K Relaxation Channel",
-    "Dmitry Pisanko",
-    "Kalyan 4k",
-    "Bobby Campbell",
-    "Dronewerks",
-    "Stuart's TRAVEL VIDEOS",
-    "Drone Travels",
-    "Eric Bartolo",
-    "Storm Chaser Stephen Jones",
-    "Up, into space!",
-    "More Than Just Parks",
-    "Across America",
-    # Text-overlay / watermark / off-topic channels rejected in marathon visual review
-    "4k Films by Adnan",
-    "Topa Travel",
-    "4k Nature by Elekima",
-    "Henthorne Explores",
-    "Astoria Christmas",
-    "Mohammad Arafat",
-    "Josh Lehew",
-    "Apalapse",
-    # Channels flagged for YouTube AI/synthetic content disclosures ('How this was made')
-    "Discover Earth 4K",
-    "Explore Nature Today",
-    "Global Piano Journeys 4K",
-    "Nature's Moments",
-    "Ocean Chill Deep",
-    "VELORA VISION",
-    "Vibe and Vision",
-    "VisionEarth 8K",
-    "WILD NATURE - Nature animal documentary",
-    "Wander Thread",
-    "WildVerse",
-    # Burned-in location captions, watermarks, aquarium loops, and dark night/doc channels
-    "Neo Scenic Films",
-    "Peaceful Soul",
-    "AquaLush 4K",
-    "OceanRelax.",
-    "AquaLife 4K",
-    "4k Ocean Unknown",
-    "Ocean Joy 4K",
-    "Reef Fish 4K",
-    "Ocean 4k - Relaxation Film",
-    "DreamLoop",
-    "Cat Trumpet",
-    "Spotted Serenity",
-    "Tom Park",
-    "8K Clarity",
-    "earthflow",
-    "Skyspy",
-    "Earth natural BD",
-    "Beneath the Blue",
-    "Unseen Planet DC",
-    "Arctic Audio",
-    # Wave 1 rejected channels (burned-in text, travel vlogs, AI slop, news, dashcams, dark stills)
-    "PrimoMedia - Chris Biela",
-    "Travel Channel - OneSmallPlanet",
-    "Go Places with Tati & Brennan",
-    "GetawayGirl",
-    "ORDO News",
-    "Lost Earth Visuals",
-    "LuxDalet",
-    "soothing relaxation by SGH",
-    "skyshowtv",
-    "Deep Sky Dude",
-    "Manny Bharathi",
-    "Pure Nature Relaxing",
-    "TL",
-    "Beautiful World 4K Film Music",
-    # Wave 2 rejected channels (watermarks, flooded streets, documentaries, city/road bloat, dark ends)
-    "21Aerials",
-    "Dreamy Destinations and Billion Events",
-    "space and science",
-    "603 Travels",
-    "Love Dream & Drone",
-    "Nature inspires",
-    "Zomboni",
-    "ENDLESS 4K",
-    # Wave 3 rejected channels (oversaturation, hikers/people, road/hiking vlogs)
-    "SCENIC SERENADE 4K",
-    "Aleksander Matusiak",
-    "Timefly Films",
-    "ChinaRoad",
-    "Mountain Ride Vibes",
-    "The Art of Hiking",
-    # Wave 4 rejected channels (AI slop, overlays, kayak/dashcam POV, watermark)
-    "Collective Vibe",
-    "World Of Photography",
-    "Project Stardust",
-    "MindfulMeditations365",
-    "Ray Cleveland",
-    "Scenic 4K 8K",
-    "JeffHK",
-    "Luxury Richland Travel",
-    "Ian Lauer Astro",
-    "Voyage To Void",
-    # Wave 7-9 rejected channels (CGI space/firefly loops, corner watermarks, logo overlays)
-    "John Finney",
-    "Soul Serenity Lifestyle",
-    "Rev [R] Unofficial",
-    "Ayrton Borges",
-    "Robert Arnold",
-    "Sky Hike Adventures",
-}
-
-
-def load_shared_blocked_channels(
-    extra: set[str] | list[str] | None = None,
-    blocked_json: Path = DEFAULT_BLOCKED_JSON,
-    registry_json: Path = DEFAULT_REGISTRY_JSON,
-) -> set[str]:
-    """Merge hardcoded, blocked_channels.json, and channel_registry.json blocked sets."""
-    merged: set[str] = {c.strip() for c in DEFAULT_BLOCKED_CHANNELS if c and c.strip()}
-    if extra:
-        merged.update(c.strip() for c in extra if c and c.strip())
-    if blocked_json.exists():
-        try:
-            for row in json.loads(blocked_json.read_text(encoding="utf-8")):
-                if row.get("channel_id"):
-                    merged.add(str(row["channel_id"]).strip())
-                if row.get("channel"):
-                    merged.add(str(row["channel"]).strip())
-        except Exception:
-            pass
-    if registry_json.exists():
-        try:
-            reg = json.loads(registry_json.read_text(encoding="utf-8"))
-            for ch in (reg.get("channels") or {}).values():
-                if ch.get("blocked"):
-                    if ch.get("channel_id"):
-                        merged.add(str(ch["channel_id"]).strip())
-                    if ch.get("channel"):
-                        merged.add(str(ch["channel"]).strip())
-        except Exception:
-            pass
-    return {x for x in merged if x}
-
-
-def is_channel_blocked(channel_id: str, channel_name: str, blocked_channels: set[str]) -> bool:
-    """Case-insensitive match against shared blocked channel IDs and names."""
-    blocked_lower = {b.strip().lower() for b in blocked_channels if b}
-    return bool(
-        (channel_id and (channel_id in blocked_channels or channel_id.strip().lower() in blocked_lower))
-        or (channel_name and channel_name.strip().lower() in blocked_lower)
-    )
 
 
 def _nice_cmd(cmd: list[str]) -> list[str]:
     return ["nice", "-n", "19", *cmd]
-
-
-def _strip_negated_ai(text: str) -> str:
-    return _NEGATED_AI_RE.sub(" ", text)
-
-
-def match_ai_keywords(
-    title: str = "",
-    channel: str = "",
-    description: str = "",
-    tags: list[str] | tuple[str, ...] | None = None,
-) -> list[str]:
-    """Return labeled AI keyword/tool hits across title, channel, tags, and description."""
-    hits: list[str] = []
-    seen: set[str] = set()
-
-    def _collect(label: str, raw: str, include_channel_ai: bool = False) -> None:
-        if not raw:
-            return
-        cleaned = _strip_negated_ai(raw)
-        for m in _AI_PHRASE_RE.finditer(cleaned):
-            entry = f"{label}:{m.group(0).strip().lower()}"
-            if entry not in seen:
-                seen.add(entry)
-                hits.append(entry)
-        if include_channel_ai and _AI_CHANNEL_WORD_RE.search(cleaned):
-            entry = f"{label}:ai"
-            if entry not in seen:
-                seen.add(entry)
-                hits.append(entry)
-
-    _collect("title", title)
-    _collect("channel", channel, include_channel_ai=True)
-    if tags:
-        _collect("tags", " ".join(str(t) for t in tags if t))
-    _collect("desc", description)
-    return hits
 
 
 def _extract_json_var(html: str, var_name: str, decoder: json.JSONDecoder) -> dict[str, Any]:
@@ -323,21 +105,16 @@ def _extract_json_var(html: str, var_name: str, decoder: json.JSONDecoder) -> di
         return {}
 
 
-def _find_how_this_was_made(node: Any) -> dict[str, Any] | None:
+def _disclosure_models(node: Any):
+    """Keep malformed notices too, so an unparseable disclosure cannot imply clearance."""
     if isinstance(node, dict):
-        vm = node.get("howThisWasMadeSectionViewModel")
-        if isinstance(vm, dict):
-            return vm
-        for val in node.values():
-            found = _find_how_this_was_made(val)
-            if found is not None:
-                return found
+        for key, value in node.items():
+            if key == "howThisWasMadeSectionViewModel":
+                yield value
+            yield from _disclosure_models(value)
     elif isinstance(node, list):
-        for item in node:
-            found = _find_how_this_was_made(item)
-            if found is not None:
-                return found
-    return None
+        for value in node:
+            yield from _disclosure_models(value)
 
 
 def _find_key_recursive(node: Any, key: str) -> Any:
@@ -362,10 +139,9 @@ def _is_ai_disclosure_vm(htwm: dict[str, Any] | None, extra_panel_json: str = ""
         if "youtube/answer/15447836" in extra_panel_json:
             return True, "YouTube altered or synthetic content disclosure (answer/15447836)"
         return False, ""
-    body = ((htwm.get("bodyText") or {}).get("content") or "").strip()
+    raw_body = _map(htwm.get("bodyText")).get("content")
+    body = raw_body.strip() if isinstance(raw_body, str) else ""
     body_low = body.lower()
-    if "audio tracks for some languages were automatically generated" in body_low:
-        return False, body
     if "youtube/answer/15447836" in json.dumps(htwm, ensure_ascii=False):
         return True, body or "YouTube altered or synthetic content disclosure (answer/15447836)"
     if any(tok in body_low for tok in ("altered", "synthetic", "fully generated")):
@@ -373,7 +149,89 @@ def _is_ai_disclosure_vm(htwm: dict[str, Any] | None, extra_panel_json: str = ""
     return False, body
 
 
-def _fetch_innertube_next(vid: str, timeout_s: float = 12.0) -> dict[str, Any] | None:
+def _map(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _renderer_text(value: Any) -> str:
+    data = _map(value)
+    if isinstance(data.get("simpleText"), str):
+        return data["simpleText"]
+    runs = data.get("runs")
+    return "".join(r["text"] for r in runs if isinstance(r, dict) and isinstance(r.get("text"), str)) if isinstance(runs, list) else ""
+
+
+def _unknown_disclosure(reason: str = "INCOMPLETE_METADATA") -> dict:
+    return {"ok": False, "disclosed": None, "disclosure_state": "unknown", "error": reason}
+
+
+def _rate_limited_watch(data: dict) -> bool:
+    status = _map(data.get("playabilityStatus"))
+    error = _map(data.get("error"))
+    return (error.get("code") in (403, 429) or error.get("status") == "RESOURCE_EXHAUSTED"
+            or extraction_kind(status.get("reason", "")) == "RATE_LIMITED"
+            or extraction_kind(error.get("message", "")) == "RATE_LIMITED")
+
+
+def _watch_disclosure(data: Any, vid: str, player: dict | None = None) -> dict:
+    """Only a video-bound watch result can establish that a disclosure was absent."""
+    body = _map(data)
+    if _rate_limited_watch(body) or _rate_limited_watch(player or {}):
+        return _unknown_disclosure("RATE_LIMITED")
+    endpoint = _map(_map(body.get("currentVideoEndpoint")).get("watchEndpoint"))
+    binding = endpoint.get("videoId")
+    vd = _map(_map(player).get("videoDetails"))
+    if player is not None:
+        if (vd.get("videoId") != vid or _map(player.get("playabilityStatus")).get("status") != "OK"
+                or (binding is not None and binding != vid)):
+            return _unknown_disclosure()
+    elif binding != vid:
+        return _unknown_disclosure()
+
+    watch = _map(_map(body.get("contents")).get("twoColumnWatchNextResults"))
+    results = _map(_map(watch.get("results")).get("results")).get("contents")
+    if not isinstance(results, list) or not results:
+        return _unknown_disclosure()
+    primary = _map(_find_key_recursive(results, "videoPrimaryInfoRenderer"))
+    secondary = _map(_find_key_recursive(results, "videoSecondaryInfoRenderer"))
+    # Do not infer "no disclosure" from consent pages, error shells, or recommendations.
+    title = _renderer_text(primary.get("title"))
+    owner = _map(_find_key_recursive(secondary, "videoOwnerRenderer"))
+    channel = _renderer_text(owner.get("title"))
+    if not title.strip() or not channel.strip() or not secondary:
+        return _unknown_disclosure()
+
+    panels = body.get("engagementPanels", [])
+    if not isinstance(panels, list) or any(not isinstance(panel, dict) for panel in panels):
+        return _unknown_disclosure()
+    notices = {"primary_results": results, "panels": panels}
+    models = list(_disclosure_models(notices))
+    vm = _map(models[0]) if models else {}
+    disclosed, disc_body = _is_ai_disclosure_vm(None, json.dumps(panels, ensure_ascii=False))
+    malformed = False
+    for model in models:
+        positive, body_text = _is_ai_disclosure_vm(_map(model))
+        if positive:
+            disclosed, disc_body, vm = True, body_text, model
+            break
+        malformed |= not body_text
+        if not disclosed:
+            disc_body = body_text
+    if malformed and not disclosed:
+        return _unknown_disclosure()
+    desc_obj = _map(_find_key_recursive(secondary, "attributedDescriptionBodyText"))
+    return {
+        "ok": True, "videoId": vid, "disclosed": disclosed,
+        "disclosure_state": "disclosed" if disclosed else "clear",
+        "disclosure_title": _map(_map(vm).get("sectionTitle")).get("content", ""),
+        "disclosure_body": disc_body, "title": title, "channel": channel,
+        "channel_id": vd.get("channelId") or "",
+        "description": vd.get("shortDescription") or desc_obj.get("content") or "",
+        "tags": vd.get("keywords") or [],
+    }
+
+
+def _fetch_innertube_next(vid: str, timeout_s: float = 12.0) -> dict[str, Any]:
     payload = json.dumps({
         "context": {
             "client": {
@@ -396,42 +254,18 @@ def _fetch_innertube_next(vid: str, timeout_s: float = 12.0) -> dict[str, Any] |
     )
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-    if not isinstance(data, dict):
-        return None
-    htwm = _find_how_this_was_made(data)
-    panels = data.get("engagementPanels")
-    panels_json = json.dumps(panels, ensure_ascii=False) if isinstance(panels, list) else ""
-    disclosed, disc_body = _is_ai_disclosure_vm(htwm, panels_json)
-    disc_title = ((htwm or {}).get("sectionTitle") or {}).get("content", "")
-    primary_info = _find_key_recursive(data, "videoPrimaryInfoRenderer") or {}
-    title_runs = ((primary_info.get("title") or {}).get("runs") or [])
-    title = "".join(r.get("text", "") for r in title_runs if isinstance(r, dict))
-    owner = _find_key_recursive(data, "videoOwnerRenderer") or {}
-    owner_runs = (((owner.get("title") or {}).get("runs")) or [])
-    channel = "".join(r.get("text", "") for r in owner_runs if isinstance(r, dict))
-    desc_obj = _find_key_recursive(data, "attributedDescriptionBodyText") or {}
-    description = desc_obj.get("content") or ""
-    return {
-        "ok": True,
-        "disclosed": disclosed,
-        "disclosure_title": disc_title,
-        "disclosure_body": disc_body,
-        "title": title,
-        "channel": channel,
-        "channel_id": "",
-        "description": description,
-        "tags": [],
-    }
+    return _watch_disclosure(data, vid)
 
 
 def _fetch_watch_ai_metadata(vid: str, timeout_s: float = 12.0) -> dict[str, Any]:
-    """Fetch YouTube AI disclosure ('How this was made') & metadata via Innertube /next + HTML fallback."""
+    """Use the HTML fallback for unknown metadata, never for a confirmed rate limit."""
     try:
         nxt = _fetch_innertube_next(vid, timeout_s=timeout_s)
-        if nxt is not None:
+        if nxt.get("ok") or nxt.get("error") == "RATE_LIMITED":
             return nxt
-    except Exception:
-        pass
+    except (ValueError, OSError, TypeError, AttributeError, RecursionError) as exc:
+        if extraction_kind(exc) == "RATE_LIMITED":
+            return _unknown_disclosure("RATE_LIMITED")
 
     url = f"https://www.youtube.com/watch?v={vid}&hl=en"
     req = urllib.request.Request(
@@ -447,33 +281,14 @@ def _fetch_watch_ai_metadata(vid: str, timeout_s: float = 12.0) -> dict[str, Any
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-    except Exception as exc:
-        return {"ok": False, "disclosed": None, "error": str(exc).splitlines()[0][:160]}
+            html = resp.read().decode("utf-8", errors="replace")
+    except (ValueError, OSError) as exc:
+        return _unknown_disclosure(extraction_kind(exc))
 
     dec = json.JSONDecoder()
     player = _extract_json_var(html, "ytInitialPlayerResponse", dec)
     initial_data = _extract_json_var(html, "ytInitialData", dec)
-    if not player and not initial_data:
-        return {"ok": False, "disclosed": None, "error": "missing ytInitialData/PlayerResponse"}
-
-    vd = player.get("videoDetails") or {}
-    htwm = _find_how_this_was_made(initial_data)
-    panels = initial_data.get("engagementPanels") if isinstance(initial_data, dict) else None
-    panels_json = json.dumps(panels, ensure_ascii=False) if isinstance(panels, list) else ""
-    disclosed, disc_body = _is_ai_disclosure_vm(htwm, panels_json)
-    disc_title = ((htwm or {}).get("sectionTitle") or {}).get("content", "")
-    return {
-        "ok": True,
-        "disclosed": disclosed,
-        "disclosure_title": disc_title,
-        "disclosure_body": disc_body,
-        "title": vd.get("title") or "",
-        "channel": vd.get("author") or "",
-        "channel_id": vd.get("channelId") or "",
-        "description": vd.get("shortDescription") or "",
-        "tags": vd.get("keywords") or [],
-    }
+    return _watch_disclosure(initial_data, vid, player)
 
 
 def _pick_stream_url(formats: list[dict[str, Any]], target_height: int = 720) -> str | None:
@@ -682,13 +497,36 @@ def _find_eng_tessdata_dir() -> Path | None:
     return None
 
 
+def _valid_ocr_rows(lines: list[str]) -> bool:
+    # Tesseract emits a page record even when no words were recognized.
+    if not lines:
+        return False
+    for index, line in enumerate(lines):
+        cols = line.split("\t")
+        if len(cols) != 12:
+            return False
+        try:
+            level, page, *geometry = map(int, cols[:10])
+            confidence = float(cols[10])
+        except ValueError:
+            return False
+        if (level not in range(1, 6) or (level == 1) != (index == 0) or page != 1
+                or min(geometry) < 0 or not -1 <= confidence <= 100
+                or (level == 1 and min(geometry[-2:]) == 0)):
+            return False
+    return True
+
+
 def _run_ocr_overlay_check(frames: list[Image.Image]) -> dict[str, Any]:
     """Run polarity-separated English Tesseract TSV passes over bottom and top caption zones."""
     tess_bin = shutil.which("tesseract")
     tess_dir = _find_eng_tessdata_dir()
     if not tess_bin or not tess_dir or not frames:
-        return {"available": False, "flagged": False, "hits": []}
+        reason = "ocr_executable_missing" if not tess_bin else "ocr_language_missing" if not tess_dir else "no_frames"
+        return {"available": False, "complete": False, "flagged": False, "hits": [], "reason": reason}
 
+    passes = 0
+    failure = None
     strip_w, strip_h, gap = 960, 112, 24
     word_frames: dict[str, set[int]] = {}
     multi_word_strips: list[str] = []
@@ -721,21 +559,30 @@ def _run_ocr_overlay_check(frames: list[Image.Image]) -> dict[str, Any]:
                 tess_env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
                 res = subprocess.run(cmd, capture_output=True, text=True, env=tess_env, timeout=45)
             except subprocess.TimeoutExpired:
-                return {"available": True, "flagged": False, "hits": [], "timeout": True}
-
+                failure = "timeout"
+                break
+            except (OSError, UnicodeError):
+                failure = "ocr_process_failed"
+                break
+            lines = res.stdout.splitlines()
+            if res.returncode or not lines or lines[0].split("\t") != [
+                "level", "page_num", "block_num", "par_num", "line_num", "word_num",
+                "left", "top", "width", "height", "conf", "text",
+            ]:
+                failure = "ocr_process_failed" if res.returncode else "invalid_ocr_output"
+                break
+            if not _valid_ocr_rows(lines[1:]):
+                failure = "invalid_ocr_output"
+                break
+            passes += 1
             per_strip_words: dict[int, list[str]] = {}
-            for line in res.stdout.splitlines()[1:]:
+            for line in lines[1:]:
                 cols = line.split("\t")
-                if len(cols) < 12:
-                    continue
-                try:
-                    conf = float(cols[10])
-                    top_px = int(cols[7])
-                    height_px = int(cols[9])
-                except ValueError:
-                    continue
+                conf = float(cols[10])
+                top_px = int(cols[7])
+                height_px = int(cols[9])
                 txt = cols[11].strip().strip(".,!?;:\"()[]")
-                if conf < OCR_CONFIDENCE_THRESHOLD or not _OCR_WORD_RE.match(txt):
+                if not math.isfinite(conf) or conf < OCR_CONFIDENCE_THRESHOLD or not _OCR_WORD_RE.match(txt):
                     continue
                 if txt.upper() in ("III", "OOO", "LLL", "WWW"):
                     continue
@@ -754,7 +601,8 @@ def _run_ocr_overlay_check(frames: list[Image.Image]) -> dict[str, Any]:
     repeated_words = sorted(w for w, fset in word_frames.items() if len(fset) >= 2)
     flagged = bool(multi_word_strips or repeated_words or watermark_hits)
     hits = (multi_word_strips + watermark_hits + repeated_words)[:6]
-    return {"available": True, "flagged": flagged, "hits": hits}
+    return {"available": True, "complete": passes == 2, "passes": passes, "flagged": flagged, "hits": hits,
+            **({"reason": failure, "timeout": failure == "timeout"} if failure else {})}
 
 
 def _compute_frame_quality_metrics(
@@ -848,7 +696,7 @@ def _detect_spoken_narration(info: dict[str, Any], duration_s: float) -> dict[st
 def _probe_audio(audio_url: str | None, duration_s: float) -> dict[str, Any]:
     """Sample a 12-second slice of audio to measure mean/max volume without decoding full file."""
     if not audio_url:
-        return {"has_audio": False, "mean_db": None, "max_db": None}
+        return {"has_audio": False, "mean_db": None, "max_db": None, "probe_complete": True}
     ts = max(10.0, min(float(duration_s) * 0.35, max(10.0, float(duration_s) - 15.0)))
     cmd = _nice_cmd([
         "ffmpeg", "-threads", "1", "-y", "-ss", f"{ts:.1f}", "-t", "12",
@@ -857,7 +705,9 @@ def _probe_audio(audio_url: str | None, duration_s: float) -> dict[str, Any]:
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired:
-        return {"has_audio": True, "mean_db": None, "max_db": None}
+        return {"has_audio": True, "mean_db": None, "max_db": None, "probe_complete": False, "reason": "timeout"}
+    except (OSError, UnicodeError):
+        return {"has_audio": True, "mean_db": None, "max_db": None, "probe_complete": False, "reason": "audio_process_failed"}
     mean_db, max_db = None, None
     for line in res.stderr.splitlines():
         if "mean_volume:" in line:
@@ -870,7 +720,10 @@ def _probe_audio(audio_url: str | None, duration_s: float) -> dict[str, Any]:
                 max_db = float(line.split("max_volume:")[1].split("dB")[0].strip())
             except ValueError:
                 pass
-    return {"has_audio": True, "mean_db": mean_db, "max_db": max_db}
+    complete = res.returncode == 0 and mean_db is not None and max_db is not None and all(
+        math.isfinite(value) for value in (mean_db, max_db))
+    return {"has_audio": True, "mean_db": mean_db if complete else None, "max_db": max_db if complete else None,
+            "probe_complete": complete, **({"reason": "audio_process_failed"} if not complete else {})}
 
 
 def _save_preview(
@@ -928,22 +781,57 @@ def _ydl_audit_opts() -> dict[str, Any]:
     return opts
 
 
+def _audit_environment_missing() -> list[str]:
+    return [requirement for requirement, found in (
+        ("numpy", np is not None), ("pillow", Image is not None), ("yt-dlp", yt_dlp is not None),
+        ("ffmpeg", shutil.which("ffmpeg") is not None),
+    ) if not found]
+
+
+def _metadata_only_result(item: dict[str, Any], missing: list[str]) -> dict:
+    return {
+        "videoId": item["videoId"], "title": item.get("title", ""), "theme": item.get("theme", ""),
+        "status": PENDING_FULL_AUDIT, "flags": [], "elapsed_s": 0,
+        "audit_version": AUDIT_VERSION, "audit_stage": "metadata",
+        "audit_next": "full_audit", "missing_audit_requirements": missing,
+        "audit_checks": {name: check_state("skipped", "audit_environment_unavailable")
+                         for name in REQUIRED_AUDIT_CHECKS},
+        "disclosure_state": "unknown",
+    }
+
+
 def _extract_video_bundle(item: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     vid = item["videoId"]
+    checks = {name: check_state("skipped", "not_reached") for name in REQUIRED_AUDIT_CHECKS}
+    step = "metadata"
     try:
         with yt_dlp.YoutubeDL(_ydl_audit_opts()) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+        if not info or not info.get("formats") or not info.get("duration"):
+            raise ValueError("Incomplete extraction")
+        if info.get("id") != vid:
+            raise ValueError("Extraction did not identify the requested video")
+        checks[step] = check_state("completed", attempted=True)
+        step = "disclosure"
+        watch_meta = _fetch_watch_ai_metadata(vid)
+        if not watch_meta.get("ok"):
+            raise ValueError(watch_meta.get("error") or "Missing disclosure check")
     except Exception as exc:
+        reason = extraction_kind(exc)
+        checks[step] = check_state("failed", reason, attempted=True)
         return None, {
             "videoId": vid,
             "title": item.get("title", ""),
             "theme": item.get("theme", ""),
             "status": "UNAVAILABLE",
             "flags": ["EXTRACT_FAILED"],
-            "error": str(exc).splitlines()[0][:180],
+            "reason": reason,
+            "audit_version": AUDIT_VERSION,
+            "audit_stage": "metadata",
+            "audit_checks": checks,
+            "disclosure_state": "unknown",
             "elapsed_s": 0.0,
         }
-    watch_meta = _fetch_watch_ai_metadata(vid)
     return {"info": info, "watch_meta": watch_meta}, {}
 
 
@@ -1007,6 +895,15 @@ def _evaluate_extracted_bundle(
     flags: list[str] = []
     info = bundle["info"]
     watch_meta = bundle["watch_meta"]
+    checks = {name: check_state("skipped", "not_reached") for name in (*REQUIRED_AUDIT_CHECKS, "intro", "speech")}
+    checks["metadata"] = check_state("completed", attempted=True)
+    disclosure_state = watch_meta.get("disclosure_state")
+    if watch_meta.get("ok") is not True or watch_meta.get("videoId") != vid:
+        disclosure_state = "unknown"
+    if disclosure_state not in ("clear", "disclosed"):
+        disclosure_state = "unknown"
+    checks["disclosure"] = (check_state("failed", "incomplete_disclosure", attempted=True) if disclosure_state == "unknown"
+                            else check_state("completed", attempted=True))
 
     channel = info.get("channel") or ""
     channel_id = info.get("channel_id") or ""
@@ -1027,7 +924,7 @@ def _evaluate_extracted_bundle(
     title_low = (title or "").lower()
     if any(term in title_low for term in ("halloween", "scary", "spooky", "haunted", "horror sounds")):
         flags.append("OFF_TOPIC_HOLIDAY")
-    if watch_meta.get("disclosed"):
+    if disclosure_state == "disclosed":
         flags.append("AI_DISCLOSED")
     ai_hits = match_ai_keywords(
         title=title or watch_meta.get("title", ""),
@@ -1060,6 +957,7 @@ def _evaluate_extracted_bundle(
     corner_edges: list[Image.Image] = []
 
     if len(frames_with_ts) >= 3:
+        checks["frames"] = check_state("completed", attempted=True)
         raw_imgs = [img for _, img in frames_with_ts]
         bars = _check_black_bars(raw_imgs)
         if bars.get("has_bars"):
@@ -1067,6 +965,9 @@ def _evaluate_extracted_bundle(
         tile_scores, corner_scores, caption_scores, full_edge_map, corner_edges = _compute_fullframe_watermark_grid(raw_imgs)
         quality_metrics = _compute_frame_quality_metrics(raw_imgs, pair_diffs)
         ocr_info = _run_ocr_overlay_check(raw_imgs)
+        ocr_status = ("completed" if ocr_result_complete(ocr_info) else
+                      "failed" if ocr_info.get("available") else "unavailable")
+        checks["ocr"] = check_state(ocr_status, ocr_info.get("reason"), attempted=True)
         bad_tiles = [k for k, v in tile_scores.items() if v >= CORNER_STATIC_EDGE_PCT_THRESHOLD]
         if bad_tiles:
             flags.append(f"STATIC_OVERLAY({','.join(bad_tiles[:3])})")
@@ -1127,19 +1028,44 @@ def _evaluate_extracted_bundle(
             and quality_metrics.get("max_pair_diff", 99.0) < 2.2
         ):
             flags.append(f"FREEZE_OR_STILL({quality_metrics['mean_pair_diff']:.2f})")
-        if use_clip and is_clip_available():
-            with _CLIP_LOCK:
-                clip_info = score_frames_clip(raw_imgs)
-            if clip_info.get("flagged_non_scenic"):
-                flags.append(f"CLIP_NON_SCENIC({clip_info.get('top_junk_category')})")
+        checks["visual"] = check_state("completed", attempted=True)
+        if not use_clip:
+            checks["openclip"] = check_state("skipped", "disabled")
+        elif not is_clip_available():
+            checks["openclip"] = check_state("unavailable", "openclip_dependencies_missing", attempted=True)
+        else:
+            try:
+                with _CLIP_LOCK:
+                    candidate_score = score_frames_clip(raw_imgs)
+            except Exception:
+                checks["openclip"] = check_state("failed", "openclip_inference_failed", attempted=True)
+            else:
+                if clip_result_usable(candidate_score):
+                    clip_info = candidate_score
+                    checks["openclip"] = check_state("completed", attempted=True)
+                    if clip_info["flagged_non_scenic"]:
+                        flags.append(f"CLIP_NON_SCENIC({clip_info.get('top_junk_category')})")
+                else:
+                    checks["openclip"] = check_state("unavailable", "openclip_model_or_result_unavailable", attempted=True)
     else:
         flags.append("FRAME_DECODE_FAILED")
+        checks["frames"] = check_state("failed", "not_enough_frames", attempted=bool(stream_url))
 
-    audio_info = _probe_audio(_pick_audio_url(formats), duration_s) if check_audio else {}
+    audio_url = _pick_audio_url(formats) if check_audio else None
+    audio_info = _probe_audio(audio_url, duration_s) if check_audio else {}
     if check_audio:
+        if audio_url is None and any(f.get("acodec") not in (None, "none") for f in formats):
+            audio_info.update(has_audio=True, probe_complete=False, reason="no_usable_audio_stream")
+        checks["audio"] = (check_state("completed", attempted=bool(audio_url)) if audio_info.get("probe_complete")
+                           else check_state("failed", audio_info.get("reason"), attempted=bool(audio_url)))
         speech_info = _detect_spoken_narration(info, duration_s)
+        checks["speech"] = (check_state("completed", attempted=True) if speech_info.get("checked")
+                            else check_state("unavailable", "no_confirmed_captions", attempted=True))
         if speech_info.get("is_speech"):
             flags.append(f"SPOKEN_NARRATION({speech_info.get('wpm', 0)}wpm)")
+    if not check_audio:
+        checks["audio"] = check_state("skipped", "disabled")
+        checks["speech"] = check_state("skipped", "disabled")
     if speech_info.get("is_speech"):
         audio_info["audio_class"] = "SPEECH"
     elif audio_info.get("mean_db") is not None and audio_info["mean_db"] < -65.0:
@@ -1149,11 +1075,26 @@ def _evaluate_extracted_bundle(
     else:
         audio_info["audio_class"] = "HAS_AUDIO"
 
-    status = "PASS_80" if not flags else "FAIL_80"
+    full = checks_complete(checks)
+    if any(flag != "FRAME_DECODE_FAILED" for flag in flags):
+        status = "FAIL_80"
+    elif flags:
+        status = "UNAVAILABLE"
+    else:
+        status = "PASS_80" if full else PENDING_FULL_AUDIT
+    # A missing model, executable, language data, or intentionally disabled check
+    # needs a compatible full-audit host, not another automatic network retry here.
+    needs_full_host = (
+        checks["openclip"]["status"] != "completed"
+        or (checks["ocr"]["status"] != "completed" and checks["ocr"].get("reason") != "timeout")
+        or checks["audio"]["status"] == "skipped"
+    )
     start_ms = int(item.get("startMs") or 15_000)
     end_ms = int(item.get("endMs") or 0)
     intro_meta: dict[str, Any] = {}
-    if status == "PASS_80" and detect_intros and start_ms <= 60_000:
+    if not detect_intros:
+        checks["intro"] = check_state("skipped", "disabled")
+    elif status == "PASS_80" and start_ms <= 60_000:
         start_ms, end_ms, intro_meta = detect_intro_bounds(
             video_id=vid,
             duration_s=duration_s,
@@ -1162,6 +1103,9 @@ def _evaluate_extracted_bundle(
             orig_start_ms=0,
             orig_end_ms=end_ms,
         )
+        checks["intro"] = check_state("completed", attempted=True)
+    elif status == "PASS_80":
+        checks["intro"] = check_state("skipped", "existing_trim")
     header = f"{vid} | {status} | {channel[:22]} | {max_w}x{max_h} | flags={','.join(flags) or 'none'}"
     save_preview = bool(frames_with_ts) and (
         keep_previews == "all" or (keep_previews == "pass" and status == "PASS_80")
@@ -1196,6 +1140,11 @@ def _evaluate_extracted_bundle(
         "clip_junk_prob": clip_info.get("mean_junk_prob"),
         "status": status,
         "flags": flags,
+        "audit_version": AUDIT_VERSION,
+        "audit_stage": "full_visual" if full else "partial_visual" if frames_with_ts else "metadata",
+        "audit_checks": checks,
+        "disclosure_state": disclosure_state,
+        **({"audit_next": "full_audit" if needs_full_host else "retry"} if status == PENDING_FULL_AUDIT else {}),
         "preview_image": str(previews_dir / f"{vid}.jpg") if save_preview else None,
         "elapsed_s": round(time.time() - start_clock, 1),
     }
@@ -1210,6 +1159,9 @@ def audit_video(
     use_clip: bool = True,
     detect_intros: bool = True,
 ) -> dict[str, Any]:
+    missing = _audit_environment_missing()
+    if missing:
+        return _metadata_only_result(item, missing)
     t0 = time.time()
     bundle, err = _extract_video_bundle(item)
     if bundle is None:
@@ -1322,8 +1274,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Low-CPU local audit for curated YouTube catalogs.")
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG, help="Input catalog JSON array")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output directory for JSON + previews")
+    parser.add_argument("--batch-run", help=argparse.SUPPRESS)
     parser.add_argument("--limit", type=int, default=0, help="Max new videos to process in this run (0 = all)")
     parser.add_argument("--skip-audio", action="store_true", help="Skip audio volumedetect probe")
+    parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY_JSON, help="Additional private registry")
     parser.add_argument("--block-channel", action="append", default=[], help="Channel name or ID to reject")
     parser.add_argument(
         "--keep-previews",
@@ -1341,7 +1295,7 @@ def main() -> int:
         "--max-consec-errors",
         type=int,
         default=3,
-        help="Stop cleanly with exit code 2 after N consecutive EXTRACT_FAILED errors (0 = disable)",
+        help="Stop with exit 3 on N consecutive temporary errors (0 disables). Rate limits always stop with exit 2.",
     )
     parser.add_argument(
         "--ai-scan",
@@ -1363,7 +1317,7 @@ def main() -> int:
     parser.add_argument(
         "--no-clip",
         action="store_true",
-        help="Disable optional OpenCLIP non-scenic frame filter",
+        help="Screen without OpenCLIP; this cannot produce a full-audit pass",
     )
     parser.add_argument(
         "--no-intro-detect",
@@ -1372,7 +1326,15 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    try:
+        catalog = audit_catalog_rows(args.catalog, args.out, args.batch_run)
+    except (OSError, ValueError) as exc:
+        print(f"Audit input rejected: {exc}", file=sys.stderr)
+        return 1
+    blocked = load_shared_blocked_channels(args.block_channel, registry_json=args.registry)
+    prepare_state_dir(args.out)
+    for name in ("audit_results.json", "ai_scan_results.json", "previews"):
+        check_output(args.out / name, args.catalog, args.registry)
     # Source previews and audio probes are shared by all windows of a video.
     sources = {}
     for row in catalog:
@@ -1387,14 +1349,13 @@ def main() -> int:
             results_path.unlink()
         if previews_dir.exists():
             shutil.rmtree(previews_dir, ignore_errors=True)
-    args.out.mkdir(parents=True, exist_ok=True)
 
     existing: dict[str, dict[str, Any]] = {}
     if results_path.exists():
         for row in json.loads(results_path.read_text(encoding="utf-8")):
-            existing[row["videoId"]] = row
+            if not retryable(row):
+                existing[row["videoId"]] = row
 
-    blocked = load_shared_blocked_channels(args.block_channel)
     pending = [(idx, item) for idx, item in enumerate(catalog, 1) if item["videoId"] not in existing]
     if args.limit:
         pending = pending[: args.limit]
@@ -1406,9 +1367,11 @@ def main() -> int:
 
     def _record_result(idx: int, vid: str, res: dict[str, Any]) -> None:
         with write_lock:
+            if args.batch_run is not None:
+                res["audit_run_id"] = args.batch_run
             existing[vid] = res
             ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
-            results_path.write_text(json.dumps(ordered, indent=2), encoding="utf-8")
+            save_json(results_path, ordered)
             print(
                 f"[{idx}/{len(catalog)}] {vid} -> {res['status']} "
                 f"({res.get('max_resolution', '?')}, {res.get('channel', '?')}) "
@@ -1430,6 +1393,13 @@ def main() -> int:
         )
         _record_result(idx, item["videoId"], res)
 
+    missing = _audit_environment_missing() if pending else []
+    if missing:
+        print("Full audit requires: " + ", ".join(missing), file=sys.stderr)
+        for idx, item in pending:
+            _record_result(idx, item["videoId"], _metadata_only_result(item, missing))
+        return 3
+
     futures: list[concurrent.futures.Future[None]] = []
     # Keep yt-dlp strictly 1 sequential request at a time while overlapping local FFmpeg/OCR/CLIP.
     with concurrent.futures.ThreadPoolExecutor(max_workers=cpu_workers) as pool:
@@ -1440,10 +1410,13 @@ def main() -> int:
             if bundle is None:
                 err["elapsed_s"] = round(time.time() - t0, 1)
                 _record_result(idx, vid, err)
-                consec_errors += 1
-                if args.max_consec_errors and consec_errors >= args.max_consec_errors:
-                    print(f"Stopping early after {consec_errors} consecutive extraction failures.", flush=True)
+                if err.get("reason") == "RATE_LIMITED":
+                    print("RATE_LIMITED: stopping extraction.", flush=True)
                     aborted_rate_limit = True
+                    break
+                consec_errors = consec_errors + 1 if retryable(err) else 0
+                if args.max_consec_errors and consec_errors >= args.max_consec_errors:
+                    print(f"Stopping early after {consec_errors} consecutive temporary failures.", flush=True)
                     break
             else:
                 consec_errors = 0
@@ -1459,11 +1432,15 @@ def main() -> int:
             fut.result()
 
     ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
-    passed = sum(1 for r in ordered if r["status"] == "PASS_80")
+    passed = sum(full_audit_pass(r) for r in ordered)
     failed = sum(1 for r in ordered if r["status"] == "FAIL_80")
     unavail = sum(1 for r in ordered if r["status"] == "UNAVAILABLE")
-    print(f"\nSummary: total={len(ordered)} PASS_80={passed} FAIL_80={failed} UNAVAILABLE={unavail}")
-    return 2 if aborted_rate_limit else 0
+    incomplete = sum(r["status"] == PENDING_FULL_AUDIT for r in ordered)
+    print(f"\nSummary: total={len(ordered)} PASS_80={passed} FAIL_80={failed} "
+          f"UNAVAILABLE={unavail} PENDING_FULL_AUDIT={incomplete}")
+    if aborted_rate_limit:
+        return 2
+    return 3 if len(ordered) < len(catalog) or any(retryable(row) for row in ordered) else 0
 
 
 if __name__ == "__main__":

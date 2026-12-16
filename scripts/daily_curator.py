@@ -9,45 +9,35 @@ each channel's pool (`good` <-> `mixed` <-> `bad`) directly from real audit resu
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, contextmanager
+import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 import urllib.parse
-from collections import Counter
+import uuid
 from pathlib import Path
 from typing import Any
 
-from poi_formatter import format_poi_title
-
-import yt_dlp
+try:
+    import yt_dlp
+except ImportError:
+    yt_dlp = None
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-try:
-    from local_cpu_audit import (
-        DEFAULT_BLOCKED_CHANNELS,
-        is_channel_blocked,
-        load_shared_blocked_channels,
-        match_ai_keywords,
-    )
-except Exception:
-    DEFAULT_BLOCKED_CHANNELS = set()
+from poi_formatter import format_poi_title
+from curation_policy import (
+    BATCH_TYPE, DEFAULT_BLOCKED_CHANNELS, DEFAULT_CATALOG, DEFAULT_REGISTRY_JSON,
+    PENDING_FULL_AUDIT, RUN_ID, VIDEO_ID, check_output, extraction_kind,
+    full_audit_pass, is_channel_blocked, load_registry, load_shared_blocked_channels,
+    match_ai_keywords, prepare_state_dir, rejected_video_ids, retryable, save_json,
+)
 
-    def load_shared_blocked_channels(*_args: Any, **_kwargs: Any) -> set[str]:
-        return set(DEFAULT_BLOCKED_CHANNELS)
-
-    def is_channel_blocked(cid: str = "", cname: str = "", blocked: set[str] | None = None) -> bool:
-        bset = {x.lower() for x in (blocked or DEFAULT_BLOCKED_CHANNELS)}
-        return (cid and cid.lower() in bset) or (cname and cname.strip().lower() in bset)
-
-    def match_ai_keywords(*_args: Any, **_kwargs: Any) -> list[str]:
-        return []
-
-DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
-DEFAULT_REGISTRY = SCRIPT_DIR / "channels" / "channel_registry.json"
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
 MIN_DURATION_S = 180
 MAX_SEARCH_DURATION_S = 18_000  # Avoid 6-12h static sleep/rain black-screen loops during search
@@ -428,9 +418,8 @@ def _load_json(path: Path, default: Any) -> Any:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
-def _save_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+class DiscoveryError(Exception):
+    """Stop this round instead of converting a failed request to an empty search."""
 
 
 def _extract_flat(url: str, playlistend: int) -> list[dict[str, Any]]:
@@ -440,13 +429,19 @@ def _extract_flat(url: str, playlistend: int) -> list[dict[str, Any]]:
         "extract_flat": True,
         "playlistend": playlistend,
         "cachedir": False,
-        "ignoreerrors": True,
+        "ignoreerrors": False,
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-    if not info:
-        return []
-    return [e for e in (info.get("entries") or []) if isinstance(e, dict)]
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if not info:
+                raise ValueError("No discovery response")
+            return [e for e in (info.get("entries") or []) if isinstance(e, dict)]
+    except Exception as exc:
+        kind = extraction_kind(exc)
+        if kind in {"VIDEO_PRIVATE", "VIDEO_DELETED"}:
+            return []
+        raise DiscoveryError(kind) from exc
 
 
 def _youtube_search_4k(query: str, per_query: int = 28, sp: str = YT_SP_4K_4TO20M) -> list[dict[str, Any]]:
@@ -471,9 +466,10 @@ def _eligible_entry(
     require_duration: bool = False,
     min_duration_s: float = MIN_DURATION_S,
     max_duration_s: float | None = None,
+    shared_blocked: set[str] | None = None,
 ) -> bool:
     vid = entry.get("id")
-    if not vid or len(vid) != 11 or vid in seen_vids:
+    if not vid or not re.fullmatch(r"[a-zA-Z0-9_-]{11}", vid) or vid in seen_vids:
         return False
     if entry.get("live_status") in ("is_live", "is_upcoming"):
         return False
@@ -498,8 +494,12 @@ def _eligible_entry(
             pet_tv_budget[0] -= 1
         else:
             return False
-    channel_name = cname or entry.get("channel") or entry.get("uploader") or ""
-    return not match_ai_keywords(title=title, channel=channel_name)
+    channel_name = entry.get("channel") or entry.get("uploader") or cname
+    return not (
+        _is_blocked_channel(entry.get("channel_id") or "", channel_name, shared_blocked=shared_blocked)
+        or match_ai_keywords(title=title, channel=channel_name)
+        or (cname != channel_name and match_ai_keywords(channel=cname))
+    )
 
 
 def _to_candidate(entry: dict[str, Any], theme: str, source: str, cid: str = "", cname: str = "") -> dict[str, Any]:
@@ -609,7 +609,7 @@ def _collect_from_pool(
                 pet_tv_budget=pet_tv_budget,
                 require_duration=min_duration_s > MIN_DURATION_S,
                 min_duration_s=min_duration_s,
-                max_duration_s=MAX_SEARCH_DURATION_S,
+                max_duration_s=MAX_SEARCH_DURATION_S, shared_blocked=shared_blocked,
             ):
                 continue
             ent_title = ent.get("title") or ""
@@ -707,7 +707,7 @@ def _collect_new_channels(
                     hit, seen_vids, pet_tv_budget=pet_tv_budget,
                     require_duration=True,
                     min_duration_s=min_duration_s,
-                    max_duration_s=MAX_SEARCH_DURATION_S,
+                    max_duration_s=MAX_SEARCH_DURATION_S, shared_blocked=shared_blocked,
                 ):
                     continue
                 hit_title = (hit.get("title") or "").strip()
@@ -741,8 +741,11 @@ def _collect_new_channels(
                             info = ydl.extract_info(f"https://www.youtube.com/watch?v={hit['id']}", download=False)
                             cid = (info or {}).get("channel_id")
                             cname = (info or {}).get("channel") or cname
-                    except Exception:
-                        continue
+                    except Exception as exc:
+                        kind = extraction_kind(exc)
+                        if kind in {"VIDEO_PRIVATE", "VIDEO_DELETED"}:
+                            continue
+                        raise DiscoveryError(kind) from exc
                 if not cid or cid in bad_cids or (cname and cname.lower() in bad_names) or _is_blocked_channel(cid, cname, shared_blocked=shared_blocked) or match_ai_keywords(channel=cname):
                     continue
 
@@ -764,7 +767,7 @@ def _collect_new_channels(
                             ent, seen_vids, cname, pet_tv_budget=pet_tv_budget,
                             require_duration=True,
                             min_duration_s=min_duration_s,
-                            max_duration_s=MAX_SEARCH_DURATION_S,
+                            max_duration_s=MAX_SEARCH_DURATION_S, shared_blocked=shared_blocked,
                         ):
                             continue
                         ent_title = (ent.get("title") or "").strip()
@@ -799,9 +802,11 @@ def update_registry_from_audit(
     """Update per-channel scores from real audit outcomes and shift pools dynamically."""
     channels = reg.setdefault("channels", {})
     shifts: list[str] = []
+    known = _all_audited_ids(reg)
     for row in audit_rows:
         status = row.get("status")
-        if status not in ("PASS_80", "FAIL_80"):
+        vid = row["videoId"]
+        if status not in ("PASS_80", "FAIL_80") or retryable(row) or vid in known:
             continue
         cid = row.get("channel_id")
         cname = (row.get("channel") or "").strip()
@@ -820,13 +825,8 @@ def update_registry_from_audit(
             "fails": 0,
         })
         old_pool = "NEW" if was_new else ent.get("pool", "mixed")
-        vid = row["videoId"]
-        if status == "PASS_80":
-            if vid not in ent["pass_vids"] and vid not in ent["fail_vids"]:
-                ent["pass_vids"].append(vid)
-        else:
-            if vid not in ent["fail_vids"] and vid not in ent["pass_vids"]:
-                ent["fail_vids"].append(vid)
+        ent["pass_vids" if status == "PASS_80" else "fail_vids"].append(vid)
+        known.add(vid)
         ent["passes"] = len(ent["pass_vids"])
         ent["fails"] = len(ent["fail_vids"])
         row_flags = row.get("flags") or []
@@ -855,11 +855,57 @@ def _all_audited_ids(reg: dict[str, Any]) -> set[str]:
     return vids
 
 
+DAY = 86_400
+MAX_PENDING = 128
+MAX_RETRIES_PER_RUN = 3
+
+
+def _defer(pending: dict, item: dict, now: int) -> None:
+    vid = item["videoId"]
+    attempts = min(4, pending.get(vid, {}).get("attempts", 0) + 1)
+    delay_days = (1, 2, 4, 7)[attempts - 1]
+    pending[vid] = {"candidate": item, "attempts": attempts, "retry_after": now + delay_days * DAY}
+
+
+def _fresh_candidates(
+    args: argparse.Namespace, capacity: int, reg: dict[str, Any], seen_vids: set[str],
+    weakest: list[str], pet_tv_budget: list[int], shared_blocked: set[str],
+) -> list[dict[str, Any]]:
+    existing_quota = min(capacity, args.existing_quota)
+    weak_targets = weakest[:3]
+    good_target = max(1, (existing_quota * 4) // 5) if existing_quota else 0
+    mixed_target = existing_quota - good_target
+    batch: list[dict[str, Any]] = []
+    # Backfill a short mixed pool from good channels before expanding search.
+    for pool, target in (("good", good_target), ("mixed", mixed_target), ("good", existing_quota)):
+        quota = min(target, existing_quota - len(batch))
+        if not quota:
+            continue
+        batch.extend(_collect_from_pool(
+            reg, pool, quota, seen_vids,
+            per_channel_fetch=args.per_channel_fetch,
+            max_per_channel=args.max_per_channel,
+            zero_fail_max_per_channel=args.zero_fail_max_per_channel,
+            min_duration_s=args.min_duration_s,
+            target_themes=weak_targets,
+            strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
+            shared_blocked=shared_blocked,
+        ))
+    search_quota = capacity - len(batch)
+    batch.extend(_collect_new_channels(
+        reg, weakest, search_quota, seen_vids,
+        min_duration_s=args.min_duration_s,
+        search_sp_mode=args.search_sp,
+        pet_tv_budget=pet_tv_budget, shared_blocked=shared_blocked,
+    ))
+    return batch
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run balanced daily or multi-hour marathon curation.")
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
-    parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--registry", type=Path, help="Private writable registry (default: OUT/registry.json)")
+    parser.add_argument("--out", type=Path, help="Private persistent state directory outside the bundle")
     parser.add_argument("--existing-quota", type=int, default=5, help="Existing good/mixed pool slots per round (default 5)")
     parser.add_argument("--new-quota", type=int, default=10, help="Weak-theme 4K search slots per round (default 10)")
     parser.add_argument("--focus-theme", action="append", default=[], help="Optional explicit theme priority (e.g. WEATHER,DRONE)")
@@ -871,14 +917,216 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=1, help="Max rounds to run (0 = unlimited until --hours)")
     parser.add_argument("--hours", type=float, default=0.0, help="Time budget in hours for marathon mode (0 = 1 round)")
     parser.add_argument("--delay", type=float, default=0.5, help="Cool-down seconds between videos in audit")
-    parser.add_argument("--preserve-previews", action="store_true", help="Keep passing previews across rounds (marathon mode)")
-    parser.add_argument("--plan-only", action="store_true", help="Build batch without running local_cpu_audit.py")
+    parser.add_argument("--preserve-previews", action="store_true", help="Compatibility flag; previews now stay with their run")
+    parser.add_argument("--plan-only", action="store_true", help="Write daily_plan.json without changing the live batch or audit state")
+    parser.add_argument("--retry-full-audits", action="store_true",
+                        help="Explicitly include candidates held for a compatible full-audit environment")
     args = parser.parse_args()
 
-    shared_blocked = load_shared_blocked_channels()
-    catalog_rows = _load_json(args.catalog, [])
-    reg = _load_json(args.registry, {"query_cursors": {}, "channel_cursor": {"good": 0, "mixed": 0}, "channels": {}})
-    seen_vids = {r["videoId"] for r in catalog_rows if r.get("videoId")} | _all_audited_ids(reg)
+    if min(args.existing_quota, args.new_quota) < 0:
+        parser.error("Quotas must be nonnegative")
+    if args.out is None and (SCRIPT_DIR.parent / "bundle-manifest.json").is_file():
+        parser.error("Provide --out outside the installed bundle")
+    args.out = args.out or DEFAULT_OUT_DIR
+    args.registry = args.registry or args.out / "registry.json"
+    try:
+        prepare_state_dir(args.out)
+        path = args.out / ("daily_plan.json" if args.plan_only else "daily_batch.json")
+        check_output(path, args.catalog, args.registry)
+        lock_dirs = {args.out.resolve()}
+        if not args.plan_only:
+            check_output(args.registry, args.catalog)
+            prepare_state_dir(args.registry.parent)
+            lock_dirs.add(args.registry.parent.resolve())
+        with ExitStack() as stack:
+            locks = tuple(stack.enter_context(_state_lock(p)) for p in sorted(lock_dirs))
+            batch = _new_batch(path, args.plan_only)
+            try:
+                return _run(args, path, batch, locks)
+            except (OSError, ValueError):
+                latest = _load_json(path, batch)
+                # Publish failure as non-runnable, retaining the outstanding journal.
+                _publish_batch(path, latest, "failed")
+                raise
+    except (ValueError, OSError) as exc:
+        print(f"Curation stopped: {exc}", file=sys.stderr)
+        return 1
+
+
+@contextmanager
+def _state_lock(path: Path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f"Curation state is already in use: {path}") from exc
+        yield fd
+    finally:
+        # Close rather than explicitly unlock; the audit child retains the open
+        # file description if the parent dies while the subprocess is writing.
+        os.close(fd)
+
+
+def _publish_batch(path: Path, batch: dict, status: str, candidates: list | None = None) -> dict:
+    items = batch.get("candidates", []) if candidates is None else candidates
+    value = {**batch, "status": status, "candidate_count": len(items), "candidates": items}
+    save_json(path, value)
+    return value
+
+
+def _new_batch(path: Path, plan_only: bool) -> dict:
+    # Invalidate readiness before policy/network calls, even if this run dies.
+    return _publish_batch(path, {
+        "type": BATCH_TYPE, "run_id": uuid.uuid4().hex, "created_at": int(time.time()),
+        "mode": "plan" if plan_only else "live",
+    }, "preparing")
+
+
+def _valid_id(vid: Any) -> bool:
+    return isinstance(vid, str) and VIDEO_ID.fullmatch(vid) is not None
+
+
+def _load_retry_state(path: Path) -> dict:
+    state = _load_json(path, {"pending": {}, "blocked_until": 0})
+    if (not isinstance(state, dict) or not isinstance(state.get("pending"), dict)
+            or len(state["pending"]) > MAX_PENDING or type(state.get("blocked_until")) is not int):
+        raise ValueError("Invalid curation retry queue")
+    for vid, retry in state["pending"].items():
+        if (not _valid_id(vid) or not isinstance(retry, dict)
+                or type(retry.get("retry_after")) is not int or type(retry.get("attempts")) is not int
+                or not 1 <= retry["attempts"] <= 4 or type(retry.get("full_audit", False)) is not bool
+                or not isinstance(retry.get("candidate"), dict) or retry["candidate"].get("videoId") != vid):
+            raise ValueError("Invalid curation retry entry")
+    journal = state.get("outstanding")
+    if journal is not None:
+        if (not isinstance(journal, dict) or not isinstance(journal.get("run_id"), str)
+                or not RUN_ID.fullmatch(journal["run_id"]) or type(journal.get("created_at")) is not int
+                or not isinstance(journal.get("candidates"), list) or not journal["candidates"]):
+            raise ValueError("Invalid outstanding audit run")
+        ids = [item.get("videoId") if isinstance(item, dict) else None for item in journal["candidates"]]
+        if (any(not _valid_id(vid) for vid in ids) or len(set(ids)) != len(ids)
+                or len(set(ids) | state["pending"].keys()) > MAX_PENDING):
+            raise ValueError("Invalid outstanding audit candidates")
+    return state
+
+
+def _audit_run_dir(args: argparse.Namespace, run_id: str) -> Path:
+    parent = args.out / "runs"
+    check_output(parent, args.catalog, args.registry)
+    directory = parent / run_id
+    check_output(directory, args.catalog, args.registry)
+    return directory
+
+
+def _handoff_rows(pending: dict) -> list[dict]:
+    return [v["candidate"] for v in pending.values() if v.get("full_audit")]
+
+
+def _eligible_winners(rows: list[dict], results: dict, blocked: set[str]) -> dict:
+    rejected = rejected_video_ids(rows + list(results.values()))
+    return {
+        row["videoId"]: row for row in rows
+        if full_audit_pass(row) and row["videoId"] not in rejected
+        and not is_channel_blocked(row.get("channel_id"), row.get("channel"), blocked)
+        and not match_ai_keywords(title=row.get("title"), channel=row.get("channel"),
+                                  description=row.get("description"), tags=row.get("tags"))
+    }
+
+
+def _reconcile(
+    args: argparse.Namespace, state: dict, reg: dict, all_results: dict, all_winners: dict,
+    shared_blocked: set[str], approved: set[str], rc: int | None,
+) -> tuple[bool, bool]:
+    """Apply only this batch's durable results; keep the journal until outputs are written."""
+    journal = state["outstanding"]
+    run_id = journal["run_id"]
+    results_path = _audit_run_dir(args, run_id) / "audit_results.json"
+    check_output(results_path, args.catalog, args.registry)
+    batch = journal["candidates"]
+    ids = {item["videoId"] for item in batch}
+    rows = _load_json(results_path, [])
+    if not isinstance(rows, list):
+        raise ValueError("Invalid run-scoped audit results")
+    by_id: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("audit_run_id") != run_id or row.get("videoId") not in ids:
+            continue
+        vid = row["videoId"]
+        if vid in by_id:
+            raise ValueError("Duplicate result in this audit run")
+        by_id[vid] = row
+
+    pending = state["pending"]
+    now = int(time.time())
+    incomplete, limited = rc not in (None, 0), rc == 2
+    results = []
+    for item in batch:
+        vid = item["videoId"]
+        row = by_id.get(vid)
+        if row:
+            limited |= row.get("reason") == "RATE_LIMITED"
+        # Rules can become stricter while an interrupted batch waits for recovery.
+        if ((row is None or retryable(row) or full_audit_pass(row))
+                and (vid in approved or _is_blocked_channel(item.get("channel_id"), item.get("channel"),
+                                                            shared_blocked=shared_blocked)
+                     or match_ai_keywords(title=item.get("title"), channel=item.get("channel")))):
+            pending.pop(vid, None)
+            if row:
+                all_results[vid] = row
+            all_winners.pop(vid, None)
+            continue
+        if row is None or retryable(row):
+            incomplete = True
+            previous = pending.get(vid, {})
+            if row and row.get("status") == PENDING_FULL_AUDIT and row.get("audit_next") != "retry":
+                pending[vid] = {"candidate": item, "attempts": previous.get("attempts", 1),
+                                "retry_after": now, "full_audit": True}
+            else:
+                _defer(pending, item, now)
+        else:
+            pending.pop(vid, None)
+        if row:
+            results.append(row)
+
+    if limited:
+        state["blocked_until"] = max(state["blocked_until"], now + DAY)
+    shifts = update_registry_from_audit(reg, results, shared_blocked=shared_blocked)
+    for row in results:
+        vid = row["videoId"]
+        all_results[vid] = row
+        if full_audit_pass(row):
+            winner = row
+            if row.get("title") and not row.get("poi_title"):
+                winner = dict(row, poi_title=format_poi_title(row["title"]))
+            all_winners[vid] = winner
+        else:
+            all_winners.pop(vid, None)
+    # A crash between any of these writes replays the same immutable run results.
+    # Scoring and AI penalties are idempotent by video ID, and queue state is last.
+    save_json(args.registry, reg)
+    # A rejection in this very batch can block a previously winning channel.
+    current_blocks = load_shared_blocked_channels(registry_json=args.registry)
+    eligible = _eligible_winners(list(all_winners.values()), all_results, current_blocks)
+    all_winners.clear()
+    all_winners.update(eligible)
+    save_json(args.out / "marathon_all.json", list(all_results.values()))
+    save_json(args.out / "marathon_winners.json", list(all_winners.values()))
+    save_json(args.out / "pending_full_audit.json", _handoff_rows(pending))
+    state.pop("outstanding")
+    save_json(args.out / "curation_retry.json", state)
+    print(f"[{run_id[:8]}] Pool shifts ({len(shifts)}):", shifts or ["none"], flush=True)
+    print(f"[{run_id[:8]}] Full passes this round={sum(full_audit_pass(r) for r in results)} "
+          f"| Total verified winners={len(all_winners)}", flush=True)
+    return incomplete, limited
+
+
+def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int, ...]) -> int:
+    registry_input = args.registry if args.registry.exists() else DEFAULT_REGISTRY_JSON
+    shared_blocked = load_shared_blocked_channels(registry_json=registry_input)
+    reg = load_registry(registry_input)
+    catalog_rows = json.loads(args.catalog.read_bytes())
+    approved = {r["videoId"] for r in catalog_rows if r.get("videoId")}
 
     marathon_mode = args.hours > 0 or args.rounds != 1
     max_rounds = args.rounds if args.rounds > 0 else 10_000
@@ -886,144 +1134,143 @@ def main() -> int:
         max_rounds = 10_000
     deadline = time.time() + (args.hours * 3600.0) if args.hours > 0 else None
 
-    args.out.mkdir(parents=True, exist_ok=True)
+    for name in ("daily_batch.json", "daily_plan.json", "audit_results.json", "marathon_winners.json",
+                 "marathon_all.json", "curation_retry.json", "vision_rejected.json", "pending_full_audit.json"):
+        check_output(args.out / name, args.catalog, args.registry)
     winners_path = args.out / "marathon_winners.json"
     all_results_path = args.out / "marathon_all.json"
-    all_winners: dict[str, dict[str, Any]] = {
-        row["videoId"]: row for row in _load_json(winners_path, []) if row.get("videoId")
+    prior_winners = [row for row in _load_json(winners_path, []) if row.get("videoId")]
+    all_results = {row["videoId"]: row for row in _load_json(all_results_path, []) if row.get("videoId")}
+    for row in prior_winners:
+        all_results.setdefault(row["videoId"], row)
+    all_winners = _eligible_winners(prior_winners, all_results, shared_blocked)
+    retry_path = args.out / "curation_retry.json"
+    state = _load_retry_state(retry_path)
+    pending = state["pending"]
+
+    if not args.plan_only and state.get("outstanding"):
+        print(f"Recovering interrupted audit {state['outstanding']['run_id'][:8]}.", flush=True)
+        _reconcile(args, state, reg, all_results, all_winners, shared_blocked, approved, None)
+        registry_input = args.registry
+        shared_blocked = load_shared_blocked_channels(registry_json=registry_input)
+    elif not args.plan_only and len(prior_winners) != len(all_winners):
+        # Historical analysis can keep legacy records; do not expose them as passing candidates.
+        save_json(all_results_path, list(all_results.values()))
+        save_json(winners_path, list(all_winners.values()))
+
+    seen_vids = approved | _all_audited_ids(reg) | set(all_winners) | {
+        vid for vid, row in all_results.items() if not retryable(row)
+    } | {
+        row["videoId"] for row in _load_json(args.out / "vision_rejected.json", []) if row.get("videoId")
+    } | {
+        row["videoId"] for row in _load_json(args.out / "audit_results.json", [])
+        if row.get("videoId") and not retryable(row)
     }
-    all_results: dict[str, dict[str, Any]] = {
-        row["videoId"]: row for row in _load_json(all_results_path, []) if row.get("videoId")
-    }
-    seen_vids |= (
-        set(all_winners.keys())
-        | set(all_results.keys())
-        | {r["videoId"] for r in _load_json(args.out / "vision_rejected.json", []) if r.get("videoId")}
-        | {r["videoId"] for r in _load_json(args.out / "audit_results.json", []) if r.get("videoId")}
-    )
-    consec_rate_limits = 0
+    initial_count = len(pending)
+    for vid, retry in list(pending.items()):
+        item = retry["candidate"]
+        if (vid in seen_vids
+                or _is_blocked_channel(item.get("channel_id"), item.get("channel"), shared_blocked=shared_blocked)
+                or match_ai_keywords(title=item.get("title"), channel=item.get("channel"))):
+            del pending[vid]
+    if not args.plan_only and len(pending) != initial_count:
+        save_json(args.out / "pending_full_audit.json", _handoff_rows(pending))
+        save_json(retry_path, state)
+    seen_vids.update(pending)
+    if state["blocked_until"] > time.time() and args.existing_quota + args.new_quota:
+        _publish_batch(path, batch_ref, "rate_limited")
+        print(f"RATE_LIMITED: no requests before {state['blocked_until']} UTC epoch seconds.")
+        return 2
+    retry_budget = MAX_RETRIES_PER_RUN
 
     for round_idx in range(1, max_rounds + 1):
         if deadline and time.time() >= deadline:
             print(f"Reached {args.hours}h time budget cleanly after {round_idx - 1} round(s).", flush=True)
+            if round_idx == 1:
+                _publish_batch(path, batch_ref, "empty")
             break
-
-        if args.focus_theme:
-            focus_clean = [t for t in args.focus_theme if t in THEME_QUERY_BANK]
-            weakest = focus_clean if focus_clean else _ranked_weakest_themes(catalog_rows, list(all_winners.values()))
-        else:
-            weakest = _ranked_weakest_themes(catalog_rows, list(all_winners.values()))
+        if round_idx > 1:
+            batch_ref = _new_batch(path, args.plan_only)
+        focus_clean = [t for t in args.focus_theme if t in THEME_QUERY_BANK]
+        weakest = focus_clean or _ranked_weakest_themes(catalog_rows, list(all_winners.values()))
         weak_targets = weakest[:3]
-        good_target = max(1, (args.existing_quota * 4) // 5) if args.existing_quota else 0
-        mixed_target = max(0, args.existing_quota - good_target)
-
         pet_tv_seen = sum(
             1 for w in all_winners.values() if any(t in (w.get("title") or "").lower() for t in PET_TV_TERMS)
         )
         pet_tv_budget = [max(0, 1 - pet_tv_seen)]
-        batch: list[dict[str, Any]] = []
-        batch.extend(_collect_from_pool(
-            reg, "good", good_target, seen_vids,
-            per_channel_fetch=args.per_channel_fetch,
-            max_per_channel=args.max_per_channel,
-            zero_fail_max_per_channel=args.zero_fail_max_per_channel,
-            min_duration_s=args.min_duration_s,
-            target_themes=weak_targets,
-            strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
-            shared_blocked=shared_blocked,
-        ))
-        batch.extend(_collect_from_pool(
-            reg, "mixed", mixed_target, seen_vids,
-            per_channel_fetch=args.per_channel_fetch,
-            max_per_channel=args.max_per_channel,
-            zero_fail_max_per_channel=args.zero_fail_max_per_channel,
-            min_duration_s=args.min_duration_s,
-            target_themes=weak_targets,
-            strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
-            shared_blocked=shared_blocked,
-        ))
-        if len(batch) < args.existing_quota:
-            batch.extend(_collect_from_pool(
-                reg, "good", args.existing_quota - len(batch), seen_vids,
-                per_channel_fetch=args.per_channel_fetch,
-                max_per_channel=args.max_per_channel,
-                zero_fail_max_per_channel=args.zero_fail_max_per_channel,
-                min_duration_s=args.min_duration_s,
-                target_themes=weak_targets,
-                strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
-                shared_blocked=shared_blocked,
-            ))
-        search_quota = args.new_quota + max(0, args.existing_quota - len(batch))
-        batch.extend(_collect_new_channels(
-            reg, weakest, search_quota, seen_vids,
-            min_duration_s=args.min_duration_s,
-            search_sp_mode=args.search_sp,
-            pet_tv_budget=pet_tv_budget, shared_blocked=shared_blocked,
-        ))
-
-        batch_path = args.out / "daily_batch.json"
-        _save_json(batch_path, batch)
-        _save_json(args.registry, reg)
-        print(
-            f"[round {round_idx}] Prepared 2:1 batch: {len(batch)} videos (weakest={weakest[:3]}) -> {batch_path}",
-            flush=True,
-        )
+        quota = args.existing_quota + args.new_quota
+        batch = []
+        for retry in sorted(pending.values(), key=lambda row: row["retry_after"]):
+            if len(batch) >= min(quota, retry_budget) or retry["retry_after"] > time.time():
+                break
+            if retry.get("full_audit") and not args.retry_full_audits:
+                continue
+            candidate = retry["candidate"]
+            if args.focus_theme and candidate.get("theme") not in weak_targets:
+                continue
+            if args.min_duration_s > MIN_DURATION_S and candidate.get("duration_s", 0) < args.min_duration_s:
+                continue
+            if any(t in candidate.get("title", "").lower() for t in PET_TV_TERMS):
+                if not pet_tv_budget[0]:
+                    continue
+                pet_tv_budget[0] -= 1
+            batch.append(candidate)
+        retry_budget -= len(batch)
+        capacity = min(quota - len(batch), MAX_PENDING - len(pending))
+        if capacity:
+            if yt_dlp is None:
+                raise ValueError("Install yt-dlp to discover new candidates")
+            try:
+                batch.extend(_fresh_candidates(args, capacity, reg, seen_vids, weakest, pet_tv_budget, shared_blocked))
+            except DiscoveryError as exc:
+                limited = str(exc) == "RATE_LIMITED"
+                _publish_batch(path, batch_ref, "rate_limited" if limited else "failed")
+                if limited and not args.plan_only:
+                    state["blocked_until"] = int(time.time()) + DAY
+                    save_json(retry_path, state)
+                print(f"Discovery incomplete: {exc}", file=sys.stderr)
+                return 2 if limited else 3
 
         if args.plan_only or not batch:
+            _publish_batch(path, batch_ref, "planned" if batch else "empty", batch)
+            if args.plan_only:
+                return 0
             break
 
-        audit_script = SCRIPT_DIR / "local_cpu_audit.py"
+        run_id = batch_ref["run_id"]
+        run_dir = _audit_run_dir(args, run_id)
+        prepare_state_dir(run_dir.parent)
+        run_dir.mkdir(mode=0o700)  # Fresh, unique output; never reuse old results or previews.
+        state["outstanding"] = _publish_batch(run_dir / "batch.json", batch_ref, "ready", batch)
+        save_json(retry_path, state)  # Durable before readiness or launching any work.
+        _publish_batch(path, state["outstanding"], "ready")
+        print(f"[{run_id[:8]}] Prepared {len(batch)} candidates (weakest={weak_targets}).", flush=True)
         cmd = [
-            sys.executable,
-            str(audit_script),
-            "--catalog", str(batch_path),
-            "--out", str(args.out),
-            "--keep-previews", "pass",
-            "--delay", str(args.delay),
+            sys.executable, str(SCRIPT_DIR / "local_cpu_audit.py"), "--catalog", str(path), "--batch-run", run_id,
+            "--registry", str(registry_input), "--out", str(run_dir), "--keep-previews", "pass", "--delay", str(args.delay),
         ]
-        if not args.preserve_previews:
-            cmd.append("--fresh")
-        rc = subprocess.call(cmd)
-        if rc not in (0, 2):
-            print(f"[round {round_idx}] local_cpu_audit.py crashed with exit code {rc}; aborting marathon.", flush=True)
-            return rc
+        rc = 1
+        try:
+            rc = subprocess.call(cmd, pass_fds=locks)
+        except OSError as exc:
+            print(f"Could not start audit ({type(exc).__name__}); preserving unfinished candidates.", file=sys.stderr)
+        _publish_batch(path, state["outstanding"], "reconciling")
+        incomplete, limited = _reconcile(args, state, reg, all_results, all_winners, shared_blocked, approved, rc)
+        registry_input = args.registry
+        shared_blocked = load_shared_blocked_channels(registry_json=registry_input)
+        seen_vids.update(_all_audited_ids(reg))
+        end_status = "rate_limited" if limited else "incomplete" if incomplete else "completed"
+        _publish_batch(path, batch_ref, end_status, batch)
+        if limited or incomplete:
+            print(f"{end_status.upper()}: {len(pending)} pending; {len(_handoff_rows(pending))} need a full-audit host.")
+            return 2 if limited else 3 if rc in (0, 2, 3) else 1
+        if not marathon_mode:
+            break
+        time.sleep(max(2.0, args.delay))
 
-        audit_rows = _load_json(args.out / "audit_results.json", [])
-        round_vids = {x["videoId"] for x in batch}
-        round_results = [r for r in audit_rows if r.get("videoId") in round_vids]
-        shifts = update_registry_from_audit(reg, round_results, shared_blocked=shared_blocked)
-        _save_json(args.registry, reg)
-
-        passed_now = [r for r in round_results if r.get("status") == "PASS_80"]
-        for r in round_results:
-            all_results[r["videoId"]] = r
-        for r in passed_now:
-            if r.get("title") and not r.get("poi_title"):
-                r = dict(r)
-                r["poi_title"] = format_poi_title(r["title"])
-            all_winners[r["videoId"]] = r
-        _save_json(all_results_path, list(all_results.values()))
-        _save_json(winners_path, list(all_winners.values()))
-
-        print(f"[round {round_idx}] Pool shifts ({len(shifts)}):", shifts or ["none"], flush=True)
-        print(f"[round {round_idx}] Passed this round={len(passed_now)} | Total marathon winners={len(all_winners)}", flush=True)
-        for r in passed_now:
-            start_s = int(r.get("startMs", 15_000)) // 1000
-            print(f"  + {r['videoId']} | {r.get('channel')} | start={start_s}s | {r.get('theme')} | {r.get('title')}", flush=True)
-
-        if rc == 2:
-            consec_rate_limits += 1
-            if consec_rate_limits >= 2:
-                print("Stopping marathon cleanly after repeated YouTube extraction blocks.", flush=True)
-                break
-            print("Rate-limit circuit breaker triggered; cooling down 10 minutes before retry...", flush=True)
-            time.sleep(600)
-        else:
-            consec_rate_limits = 0
-            if not marathon_mode:
-                break
-            time.sleep(max(2.0, args.delay))
-
+    if pending or state.get("outstanding"):
+        print(f"INCOMPLETE: {len(pending)} pending; {len(_handoff_rows(pending))} need a full-audit host.")
+        return 3
     return 0
 
 

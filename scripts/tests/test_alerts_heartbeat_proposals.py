@@ -57,7 +57,8 @@ class AlertsHeartbeatProposalsTests(unittest.TestCase):
         )
         import subprocess
 
-        cmd = [sys.executable, str(self.REPO_ROOT / "scripts" / "publish_catalog.py"), "--root", str(cat_dir), "--keep-raw-titles"]
+        cmd = [sys.executable, str(self.REPO_ROOT / "scripts" / "publish_catalog.py"), "--root", str(cat_dir), "--keep-raw-titles",
+               "--initialize-legacy-fixture"]
         subprocess.run(cmd, cwd=str(self.REPO_ROOT), capture_output=True, text=True, check=True)
         return cat_dir
 

@@ -1,0 +1,4 @@
+# Exact Linux CI fixture versions (pip wheels). Not a Termux installer.
+numpy==2.5.5
+pillow==13.0.0
+yt-dlp==2026.12.12

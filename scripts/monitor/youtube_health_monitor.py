@@ -152,6 +152,14 @@ def default_harness_runner(
         )
         if installed_bin.exists():
             cmd = [str(installed_bin), "--batch-file", str(in_path), "--output", str(out_path), *extra_flags]
+        elif harness_binary is None and (repo_root / "runtime" / "yt-health-harness" / "lib").is_dir():
+            # Packaged JVM distribution: no Linux shell launcher or Gradle on Termux.
+            library_dir = repo_root / "runtime" / "yt-health-harness" / "lib"
+            cmd = [
+                "java", "-cp", str(library_dir.resolve() / "*"),
+                "com.neilturner.aerialviews.monitor.HealthHarnessMainKt",
+                "--batch-file", str(in_path), "--output", str(out_path), *extra_flags,
+            ]
         else:
             gradlew = repo_root / "gradlew"
             args_str = " ".join(["--batch-file", str(in_path), "--output", str(out_path), *extra_flags])

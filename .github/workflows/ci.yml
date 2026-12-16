@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - codex/termux-update-bundle # signed-channel rehearsal only
   pull_request:
     branches:
       - main
@@ -23,8 +24,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      termux_publication_enabled: ${{ steps.termux_gate.outputs.enabled }}
 
     steps:
+      # Actions expression equality ignores case. Emit a constant only for
+      # an exact, explicit opt-in, before granting any signing/write access.
+      - name: Check Termux publication opt-in
+        id: termux_gate
+        env:
+          TERMUX_PUBLICATION_ENABLED: ${{ vars.TERMUX_PUBLICATION_ENABLED }}
+        run: |
+          if [ "${TERMUX_PUBLICATION_ENABLED:-}" = true ]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -62,3 +76,206 @@ jobs:
           python3 -m unittest discover -s scripts/tests -v
           python3 scripts/validate_catalog.py --check-git-progression \
             --ci-event "$GITHUB_EVENT_NAME" --base-ref "$BASE_SHA"
+
+  # This local reusable workflow tests the very same commit and run as CI.
+  termux_bundle:
+    name: Prepare verified Termux ZIP
+    needs: ci
+    if: >-
+      needs.ci.result == 'success' &&
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.workflow_ref == format('naveeneppalapally/AerialViews-Plus/.github/workflows/ci.yml@{0}', github.ref) &&
+      github.event_name == 'push' && github.event.after == github.sha && !github.event.forced &&
+      github.actor_id == '42688274' && github.actor == 'naveeneppalapally' &&
+      github.triggering_actor == 'naveeneppalapally' &&
+      ((github.ref == 'refs/heads/main' && github.ref_protected) ||
+       github.ref == 'refs/heads/codex/termux-update-bundle')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/termux-update-bundle.yml
+
+  sign_termux_manifest:
+    name: Sign only the tested Termux index
+    needs: [ci, termux_bundle]
+    if: >-
+      needs.ci.result == 'success' && needs.termux_bundle.result == 'success' &&
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.workflow_ref == format('naveeneppalapally/AerialViews-Plus/.github/workflows/ci.yml@{0}', github.ref) &&
+      github.event_name == 'push' && github.event.after == github.sha && !github.event.forced &&
+      github.actor_id == '42688274' && github.actor == 'naveeneppalapally' &&
+      github.triggering_actor == 'naveeneppalapally' &&
+      ((github.ref == 'refs/heads/main' && github.ref_protected && needs.ci.outputs.termux_publication_enabled == 'true') ||
+       github.ref == 'refs/heads/codex/termux-update-bundle')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+
+    # Same trusted checkout, isolated runner, no candidate ZIP or executable artifact.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /scripts/termux_bundle_proof.py
+          sparse-checkout-cone-mode: false
+
+      - name: Bind the tested inner ZIP to this exact workflow run and source
+        env:
+          ZIP_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+          ZIP_SIZE: ${{ needs.termux_bundle.outputs.zip_size }}
+        run: |
+          mkdir "$RUNNER_TEMP/signed-index"
+          python3 -IB scripts/termux_bundle_proof.py --write "$RUNNER_TEMP/signed-index/latest.json" \
+            --source "$GITHUB_SHA" --sha256 "$ZIP_SHA" --size "$ZIP_SIZE"
+
+      - name: Attest the manifest with GitHub OIDC and Sigstore
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/signed-index/latest.json
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Retain the public index and detached proof
+        env:
+          SIGNATURE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          test -s "$SIGNATURE"
+          cp "$SIGNATURE" "$RUNNER_TEMP/signed-index/latest.sigstore.json"
+
+      - name: Upload the index and its proof only
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: termux-signed-index-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed-index
+          if-no-files-found: error
+          retention-days: 7
+
+  rehearse_termux:
+    name: Rehearse signed channel locally (no publication)
+    needs: [ci, termux_bundle, sign_termux_manifest]
+    if: >-
+      needs.ci.result == 'success' && needs.termux_bundle.result == 'success' &&
+      needs.sign_termux_manifest.result == 'success' &&
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.workflow_ref == format('naveeneppalapally/AerialViews-Plus/.github/workflows/ci.yml@{0}', github.ref) &&
+      github.event_name == 'push' && github.event.after == github.sha && !github.event.forced &&
+      github.actor_id == '42688274' && github.actor == 'naveeneppalapally' &&
+      github.triggering_actor == 'naveeneppalapally' &&
+      github.ref == 'refs/heads/codex/termux-update-bundle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require two distinct artifacts from this CI run
+        env:
+          ZIP_ARTIFACT_ID: ${{ needs.termux_bundle.outputs.artifact_id }}
+          SIGNED_INDEX_ARTIFACT_ID: ${{ needs.sign_termux_manifest.outputs.artifact_id }}
+          ZIP_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+        run: |
+          [[ "$ZIP_ARTIFACT_ID" =~ ^[0-9]+$ && "$SIGNED_INDEX_ARTIFACT_ID" =~ ^[0-9]+$ &&
+             "$ZIP_ARTIFACT_ID" != "$SIGNED_INDEX_ARTIFACT_ID" && "$ZIP_SHA" =~ ^[0-9a-f]{64}$ ]]
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.termux_bundle.outputs.artifact_id }}
+          path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign_termux_manifest.outputs.artifact_id }}
+          path: ${{ runner.temp }}/signed-index
+          digest-mismatch: error
+
+      - name: Verify detached proof and rehearse in a temporary bare Git repository
+        env:
+          ZIP_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+        run: |
+          # No external network or credential is needed to validate a detached proof.
+          sudo --non-interactive unshare --net -- setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups -- \
+            env -u GH_TOKEN -u GITHUB_TOKEN PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" ZIP_SHA="$ZIP_SHA" \
+            python3 -IB scripts/tests/check_termux_rehearsal_proof.py "$RUNNER_TEMP/signed-index" "$GITHUB_SHA"
+          python3 -IB scripts/publish_termux_bundle.py \
+            --archive "$RUNNER_TEMP/incoming/termux-update-bundle.zip" \
+            --index "$RUNNER_TEMP/signed-index/latest.json" \
+            --proof "$RUNNER_TEMP/signed-index/latest.sigstore.json" \
+            --source "$GITHUB_SHA" --sha256 "$ZIP_SHA"
+
+  publish_termux:
+    name: Publish only the verified signed Termux bundle
+    needs: [ci, termux_bundle, sign_termux_manifest]
+    if: >-
+      needs.ci.outputs.termux_publication_enabled == 'true' &&
+      vars.TERMUX_PUBLICATION_ENABLED == 'true' &&
+      needs.ci.result == 'success' && needs.termux_bundle.result == 'success' &&
+      needs.sign_termux_manifest.result == 'success' &&
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.workflow_ref == format('naveeneppalapally/AerialViews-Plus/.github/workflows/ci.yml@{0}', github.ref) &&
+      github.event_name == 'push' && github.event.after == github.sha && !github.event.forced &&
+      github.actor_id == '42688274' && github.actor == 'naveeneppalapally' &&
+      github.triggering_actor == 'naveeneppalapally' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require two distinct artifacts from this CI run
+        env:
+          ZIP_ARTIFACT_ID: ${{ needs.termux_bundle.outputs.artifact_id }}
+          SIGNED_INDEX_ARTIFACT_ID: ${{ needs.sign_termux_manifest.outputs.artifact_id }}
+          ZIP_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+        run: |
+          [[ "$ZIP_ARTIFACT_ID" =~ ^[0-9]+$ && "$SIGNED_INDEX_ARTIFACT_ID" =~ ^[0-9]+$ &&
+             "$ZIP_ARTIFACT_ID" != "$SIGNED_INDEX_ARTIFACT_ID" && "$ZIP_SHA" =~ ^[0-9a-f]{64}$ ]]
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.termux_bundle.outputs.artifact_id }}
+          path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign_termux_manifest.outputs.artifact_id }}
+          path: ${{ runner.temp }}/signed-index
+          digest-mismatch: error
+
+      - name: Verify detached proof and atomically advance only termux-bundles
+        env:
+          ZIP_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+          TERMUX_PUBLICATION_ENABLED: ${{ vars.TERMUX_PUBLICATION_ENABLED }}
+          CHANNEL_TOKEN: ${{ github.token }}
+        run: |
+          python3 -IB scripts/publish_termux_bundle.py --publish \
+            --archive "$RUNNER_TEMP/incoming/termux-update-bundle.zip" \
+            --index "$RUNNER_TEMP/signed-index/latest.json" \
+            --proof "$RUNNER_TEMP/signed-index/latest.sigstore.json" \
+            --source "$GITHUB_SHA" --sha256 "$ZIP_SHA"
