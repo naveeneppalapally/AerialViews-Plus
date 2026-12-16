@@ -383,7 +383,8 @@ for path in [Path(sys.argv[2]), Path(sys.argv[3])]:
         pointer = self.out / "daily_batch.json"
         run = "c" * 32
         out = self.out / "runs" / run
-        out.mkdir(parents=True)
+        policy.prepare_state_dir(out.parent)
+        policy.prepare_state_dir(out)
         snapshot = out / "batch.json"
         batch = {"type": policy.BATCH_TYPE, "mode": "live", "status": "ready", "created_at": NOW,
                  "run_id": run, "candidate_count": 1, "candidates": [{"videoId": VID}]}
