@@ -24,8 +24,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      termux_publication_enabled: ${{ steps.termux_gate.outputs.enabled }}
 
     steps:
+      # Actions expression equality ignores case. Emit a constant only for
+      # an exact, explicit opt-in, before granting any signing/write access.
+      - name: Check Termux publication opt-in
+        id: termux_gate
+        env:
+          TERMUX_PUBLICATION_ENABLED: ${{ vars.TERMUX_PUBLICATION_ENABLED }}
+        run: |
+          if [ "${TERMUX_PUBLICATION_ENABLED:-}" = true ]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -93,7 +106,7 @@ jobs:
       github.event_name == 'push' && github.event.after == github.sha && !github.event.forced &&
       github.actor_id == '42688274' && github.actor == 'naveeneppalapally' &&
       github.triggering_actor == 'naveeneppalapally' &&
-      ((github.ref == 'refs/heads/main' && github.ref_protected) ||
+      ((github.ref == 'refs/heads/main' && github.ref_protected && needs.ci.outputs.termux_publication_enabled == 'true') ||
        github.ref == 'refs/heads/codex/termux-update-bundle')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -211,6 +224,8 @@ jobs:
     name: Publish only the verified signed Termux bundle
     needs: [ci, termux_bundle, sign_termux_manifest]
     if: >-
+      needs.ci.outputs.termux_publication_enabled == 'true' &&
+      vars.TERMUX_PUBLICATION_ENABLED == 'true' &&
       needs.ci.result == 'success' && needs.termux_bundle.result == 'success' &&
       needs.sign_termux_manifest.result == 'success' &&
       github.repository == 'naveeneppalapally/AerialViews-Plus' &&
@@ -256,6 +271,7 @@ jobs:
       - name: Verify detached proof and atomically advance only termux-bundles
         env:
           ZIP_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+          TERMUX_PUBLICATION_ENABLED: ${{ vars.TERMUX_PUBLICATION_ENABLED }}
           CHANNEL_TOKEN: ${{ github.token }}
         run: |
           python3 -IB scripts/publish_termux_bundle.py --publish \

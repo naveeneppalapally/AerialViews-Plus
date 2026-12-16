@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +15,8 @@ import termux_bundle_proof as proof
 
 REPO = Path(__file__).resolve().parents[2]
 git = channel.git
+OPT_IN = "TERMUX_PUBLICATION_ENABLED"
+SWITCHES = (None, "", "false", "1", "yes", "treu", "True", "TRUE", " true", "true ", "true")
 
 
 class TermuxChannelTest(unittest.TestCase):
@@ -138,10 +141,69 @@ class TermuxChannelTest(unittest.TestCase):
             channel.publish(self.remote, *first)
         self.assertEqual(self.tip(), first[0])
 
+    def test_publication_gate_requires_explicit_opt_in_in_production_only(self):
+        # Execute the actual read-only check used by CI, not a copy of the switch.
+        ci = (REPO / proof.WORKFLOW).read_text()
+        gate = ci.split("id: termux_gate", 1)
+        self.assertEqual(len(gate), 2, "Missing read-only CI opt-in check")
+        step = gate[1].split("\n      - ", 1)[0]
+        self.assertIn("TERMUX_PUBLICATION_ENABLED: ${{ vars.TERMUX_PUBLICATION_ENABLED }}", step)
+        command = textwrap.dedent(step.split("run: |\n", 1)[1])
+        self.assertIn("termux_publication_enabled: ${{ steps.termux_gate.outputs.enabled }}", gate[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, value in enumerate(SWITCHES):
+                env = {"GITHUB_OUTPUT": str(Path(tmp) / str(i))}
+                if value is not None:
+                    env[OPT_IN] = value
+                with self.subTest(value=value):
+                    output = Path(env["GITHUB_OUTPUT"])
+                    output.touch()
+                    channel.subprocess.run(["bash", "-eu", "-c", command], check=True, cwd=tmp, env=env)
+                    self.assertEqual(output.read_text(), "enabled=true\n" if value == "true" else "")
+
+        gate = "needs.ci.outputs.termux_publication_enabled == 'true'"
+        sign = ci.split("\n  sign_termux_manifest:", 1)[1].split("runs-on:", 1)[0]
+        self.assertIn(f"(github.ref == 'refs/heads/main' && github.ref_protected && {gate}) ||", sign)
+        self.assertIn("github.ref == 'refs/heads/codex/termux-update-bundle'", sign)
+        write_job = ci.split("\n  publish_termux:", 1)[1]
+        condition = write_job.split("if: >-", 1)[1].split("runs-on:", 1)[0].strip()
+        self.assertTrue(condition.startswith(gate + " &&"))
+        self.assertNotIn("||", condition)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", condition)
+        self.assertIn("TERMUX_PUBLICATION_ENABLED: ${{ vars.TERMUX_PUBLICATION_ENABLED }}", write_job)
+
+    def test_otherwise_eligible_main_publication_requires_exact_switch(self):
+        source, sha, archive, *_ = self.select(0)
+        raw = proof.manifest(source, sha, archive.stat().st_size, (1, 1, 1), proof.PRODUCTION)
+        signed = (source, sha, archive, raw, proof.digest(raw).encode(), proof.PRODUCTION, "fixture")
+        local_push = channel.push
+
+        def push_local_only(remote, commit, token):
+            self.assertEqual((remote, token), (self.remote, "fixture"))
+            local_push(self.remote, commit, None)
+
+        # All Git I/O stays local, including the positive control.
+        with patch.object(channel, "REMOTE", self.remote), patch.object(channel, "push", push_local_only):
+            for value in SWITCHES:
+                with self.subTest(value=value), patch.dict(os.environ):
+                    if value is None:
+                        os.environ.pop(OPT_IN, None)
+                    else:
+                        os.environ[OPT_IN] = value
+                    if value == "true":
+                        channel.publish(self.remote, *signed)
+                        self.assertIsNotNone(self.tip())
+                    else:
+                        with self.assertRaisesRegex(ValueError, OPT_IN):
+                            channel.publish(self.remote, *signed)
+                        self.assertIsNone(self.tip())
+
     def test_history_cap_keeps_last_good_version(self):
+        self.assertEqual(channel.MAX_PUBLICATIONS, 32)
         channel.publish(self.remote, *self.select(0))
         before = self.tip()
-        with patch.object(channel, "MAX_PUBLICATIONS", 1), self.assertRaisesRegex(ValueError, "limit"):
+        with patch.object(channel, "MAX_PUBLICATIONS", 1), self.assertRaisesRegex(
+                ValueError, "limit.*TERMUX_PUBLICATION_ENABLED.*rollover"):
             channel.publish(self.remote, *self.select(1))
         self.assertEqual(self.tip(), before)
 

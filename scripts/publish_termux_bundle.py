@@ -144,6 +144,8 @@ def publish(
     policy: proof.Policy, token: str | None = None,
 ) -> str:
     if token is not None:
+        if os.environ.get("TERMUX_PUBLICATION_ENABLED") != "true":
+            raise ValueError("Public channel disabled: expected TERMUX_PUBLICATION_ENABLED=true")
         if not token or remote != REMOTE or policy != proof.PRODUCTION:
             raise ValueError("Invalid public channel destination or policy")
     elif not Path(remote).is_absolute() or policy != proof.REHEARSAL:
@@ -166,7 +168,11 @@ def publish(
         if old_info | {"source_commit": source} == info:
             return "No payload changes; retained the previous tested version"
         if int(git("rev-list", "--count", parent)) >= MAX_PUBLICATIONS:
-            raise ValueError("Channel history limit reached; owner review required")
+            raise ValueError(
+                f"Channel history limit ({MAX_PUBLICATIONS}) reached; keep the channel intact, "
+                "disable TERMUX_PUBLICATION_ENABLED and follow the owner rollover plan in "
+                "docs/TERMUX_UPDATE_BUNDLE.md"
+            )
     files |= {index["path"]: hash_object(data), index["proof_path"]: hash_object(sig)}
     commit = make_commit(parent, source, raw, files)
     if refs(remote) != initial:

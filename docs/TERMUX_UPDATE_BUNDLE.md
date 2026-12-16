@@ -8,7 +8,35 @@ a different channel label and source ref that production rejects. Running
 **Build Termux Update Bundle** manually builds and tests an expiring Actions
 artifact; a manual run neither signs an index nor publishes a bundle.
 
-A public update requires an owner-initiated, non-forced push to protected
+**Production is off by default.** An owner merge alone is not consent to
+publish. Normal PR tests, the review-branch rehearsal, and manual build-only
+runs do not require publication to be enabled. Eligible `main` pushes can
+still build a temporary ZIP with publication off, but cannot sign a
+production index or advance the public branch.
+
+Before enabling:
+
+1. Protect `main` and review the tested commit, particularly workflow changes.
+   Set up rules targeting **exactly** `termux-bundles` before the first write.
+   Block deletion and force pushes, restrict creation and updates to the
+   intended publisher, and prevent unrelated workflows or collaborators from
+   writing to it. The publisher needs to create an orphan branch once, then
+   push directly by fast-forward only. Do not seed it from `main`. Check that
+   rules permit that flow without a blanket bypass. A shared Actions token
+   is not a per-workflow identity: review other write grants and leave this
+   switch off if the required protections cannot be enforced.
+2. Only after owner approval, in **Settings → Secrets and variables → Actions
+   → Variables**, set the **repository variable** `TERMUX_PUBLICATION_ENABLED`
+   to exactly `true` (lowercase, no spaces). Missing, empty, other spellings
+   and other values do not opt in. The read-only CI job tests the literal
+   value; the production publisher also checks it independently.
+3. The switch applies to subsequent eligible pushes, not a one-time release.
+   Setting it does not trigger a run. To pause, set it to `false` or remove
+   it. Cancel queued or in-progress publication runs and check the channel
+   tip separately; changing a variable is not a recall of an existing run.
+   Do not rerun an older workflow that predates this gate.
+
+A public update also requires an owner-initiated, non-forced push to protected
 `main` in this repository. **CI / Format, Catalog & Unit Tests** must pass.
 A separate builder checks the exact same source, packages the monitor and
 curation resources, and verifies it offline. A clean signing job receives
@@ -54,10 +82,30 @@ Each eligible push is tested. If only the source SHA changes and the payload
 files and metadata are unchanged, the previous signed index stays valid.
 The detached proof is independent of the seven-day workflow artifact. The
 public tree keeps the newest and preceding ZIP/proof pairs for cached clients.
-Older blobs remain in Git history. Publication stops at 32 distinct versions
-(at most 512 MiB of ZIP payloads plus proofs) pending owner review of storage
-and rollover. Protect `termux-bundles` against deletion, force pushes and
-unauthorized writes before relying on the channel; do not rewrite it to prune.
+Older blobs remain in Git history.
+
+### Owner rollover plan at the 32-publication limit
+
+The limit is 32 channel commits (at most 512 MiB of ZIPs plus proofs).
+A retry or unchanged payload does not consume another slot. The next changed
+payload fails before any push; the existing tip and downloads stay intact.
+There is **no automatic rollover**.
+
+1. Disable publication, check for in-flight runs, and independently verify
+   and record the last channel commit, source, index hash, signed run number,
+   ZIP and proof. Retain the old branch read-only. Never force-push, delete,
+   rewrite, or reinitialize it.
+2. If continuing, require a separate owner-reviewed migration. Pin a *new*
+   protected branch and signed channel identity in the producer and the
+   independently installed bootstrap. Require continuity from the recorded
+   source, the same workflow identity, and a strictly higher signed run
+   number. Keep existing phone receipts, high-water marks and rollback data;
+   never reset them to make a migration pass.
+3. Rehearse offline with the last old release and the proposed first new
+   release, including interrupted migration, stale replay and rollback.
+   Only after approval and a successful rehearsal may the owner enable the
+   new channel and verify its first release. Keep old clients on the last
+   verified release until each trusted bootstrap is deliberately upgraded.
 
 ### Trust setup before any unattended installation
 
@@ -121,15 +169,28 @@ offline activation writes `last_applied` together with both receipts in
 and that applied marker. Re-polling the same release will not undo the
 rollback; a newer signed release can proceed. Keep both JSON files together.
 
-The reader holds at most three installed slots in a dedicated store, requires
-space for the full unpacking limit, ZIP and 32 MiB reserve, and cleans only
+If the current signed installation is missing or damaged and a normal poll
+reports `repair_required`, the owner can explicitly retry with
+`python3 -IB scripts/fetch_termux_bundle.py --root "$root" --repair-current`.
+Repair is only for the identical signed applied version: the active receipt,
+applied marker and signed high-water mark must agree. It cannot undo a manual
+rollback or install a new release. A damaged directory is retained under
+`versions/.damaged-<sha256>` for owner review, not automatically discarded.
+Unknown data or an occupied quarantine may require `storage_review`.
+
+The reader holds at most three installed slots plus one retained damaged
+directory. A second quarantine requires owner review. It requires space
+for the full unpacking limit, ZIP and 32 MiB reserve, and cleans only
 managed scratch and complete revalidated slots not referenced by either
 receipt or the incoming index. Never store live state, outputs, or registries
 in `versions/` or `.termux-update-work/`. A future job consuming these slots
 must coordinate with the same lock for the entire time it uses one.
 
-The command emits JSON. Exit 0 reports `activated`, `already_current`, or
-`rollback_held`. Exit 1 reports a reason: e.g. `channel_unavailable` (index
+The command emits JSON. Exit 0 reports `activated`, `already_current`,
+`rollback_held` or `repaired`, plus `rollback_available`. Exit 1 reports a
+reason. For example, `repair_not_current` refuses repair against a different
+or unapplied run; `rollback_invalid` signals damage to a manually rolled-back
+version. Other failures include `channel_unavailable` (index
 404), `missing_file`, `rate_limited`, `timeout`, `stale_release`, `invalid_proof`,
 `low_storage`, `bootstrap_required` or `storage_review`. Do not loop on
 failures, downgrade verification, or discard a good installation. A missing
@@ -187,8 +248,16 @@ python3 -B scripts/daily_curator.py --out "$state" --plan-only --existing-quota 
 - Use the same private `--out` **outside** the install store across updates
   and rollbacks. An installed bundle requires it; a source checkout retains
   the default `curation_output/local_audit`. Serialize runs against that state.
-- `--plan-only` writes only `daily_batch.json`. Nonzero quotas can access
-  YouTube. Plans never save registry changes, retry state or catalog edits.
+- `--plan-only` writes a versioned `daily_batch.json` with run ID, creation time,
+  status and candidates, not a bare array. A plan is not a live audit batch.
+  Nonzero quotas can access YouTube. Plans never save registry changes,
+  retry state or catalog edits. Use a separate plan directory when retaining
+  a live batch.
+- Only consume the matching ready batch and run-scoped audit results; a
+  previous pass for the same video ID is not evidence of a new evaluation.
+  A `PENDING_FULL_AUDIT` result is not a winner. Keep data awaiting full
+  evaluation in private `OUT/pending_full_audit.json` for explicit review
+  on a capable machine. This does not set up any automatic transfer.
 - On the first real audit, the read-only registry seeds `OUT/registry.json`
   if absent. An existing private `--registry PATH` is still supported. Keep it
   and `--out` together across versions; **do not recopy the seed** on upgrade.
@@ -245,8 +314,11 @@ harness integrity and the matching catalog generation. It retains the approved
 ZIP and read-only extracted tree in `versions/<sha256>/`. Only then is
 `active.json` atomically replaced with both `current` and `previous` receipts;
 the command prints the selected directory. Retrying the same version preserves
-the previous receipt. Rollback rechecks the saved ZIP and installed files and
-reruns the offline probe. A failed candidate does not change the pointer.
+the previous receipt. Before switching, the updater revalidates the outgoing
+installation; if it is invalid, it retains the last verified previous version
+when available. If no valid rollback target exists, the updater says so. Rollback
+rechecks the saved ZIP and installed files and reruns the offline probe.
+A failed candidate does not change the pointer.
 The manual tool does not prune installed versions. Neither tool protects
 against another process running as the same owner rewriting the private store.
 
@@ -273,11 +345,12 @@ Monitoring requires Termux Python 3.10+ and OpenJDK 21+ (plus `yt-dlp` only for
 the optional secondary diagnostic). No change to existing cron, monitor state,
 or phone setup is part of this producer. Candidate discovery uses `yt-dlp` and
 live YouTube; check whether the platform and yt-dlp build also need a JavaScript
-runtime. The daily local CPU audit uses NumPy, Pillow, and ffmpeg, with optional
-Tesseract and language data for OCR. The exact Linux test versions are recorded
-in `scripts/requirements-curation-ci.lock`; do not assume those Linux wheels
-are installable on Android. Optional CLIP checks need PyTorch and OpenCLIP plus
-model weights, and the separate Method 3 path can use local chapter and CLIP
-cache files. Those optional inputs and native/platform-specific dependencies are
-not bundled or validated on Termux. This bundle does not enable curation to run
+runtime. A full daily visual audit needs NumPy, Pillow, ffmpeg, working
+Tesseract with English language data for OCR, and OpenCLIP with PyTorch
+and the model weights. Missing checks cannot count as a full pass. The
+Linux fixture dependencies in `scripts/requirements-curation-ci.lock` are
+not the complete audit environment; do not assume the wheels are installable
+on Android. The separate Method 3 path can use local chapter and CLIP cache
+files. These inputs and native dependencies are not bundled or validated
+on Termux. This bundle does not enable curation to run
 on the phone automatically or approve any catalog change.
