@@ -248,11 +248,10 @@ python3 -B scripts/daily_curator.py --out "$state" --plan-only --existing-quota 
 - Use the same private `--out` **outside** the install store across updates
   and rollbacks. An installed bundle requires it; a source checkout retains
   the default `curation_output/local_audit`. Serialize runs against that state.
-- `--plan-only` writes a versioned `daily_batch.json` with run ID, creation time,
-  status and candidates, not a bare array. A plan is not a live audit batch.
-  Nonzero quotas can access YouTube. Plans never save registry changes,
-  retry state or catalog edits. Use a separate plan directory when retaining
-  a live batch.
+- `--plan-only` writes `daily_plan.json`, not the live `daily_batch.json`
+  readiness reference. Plans carry a run ID, creation time, status and
+  candidates. Nonzero quotas can access YouTube. Plans never save registry
+  changes, retry state or catalog edits.
 - Only consume the matching ready batch and run-scoped audit results; a
   previous pass for the same video ID is not evidence of a new evaluation.
   A `PENDING_FULL_AUDIT` result is not a winner. Keep data awaiting full

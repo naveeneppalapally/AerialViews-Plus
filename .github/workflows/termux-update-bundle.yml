@@ -103,7 +103,8 @@ jobs:
               cp scripts/channels/channel_registry.json "$state/curation/registry.json"
               "$python" scripts/daily_curator.py --existing-quota 0 --new-quota 0 --plan-only \
                 --registry "$state/curation/registry.json" --out "$state/curation"
-              test -s "$state/curation/daily_batch.json"
+              test -s "$state/curation/daily_plan.json"
+              test ! -e "$state/curation/daily_batch.json"
               echo "Offline checks passed from the unpacked artifact."
             ' bash "$fixture_py" "$state" "$GITHUB_WORKSPACE" "$archive" "$GITHUB_SHA" "$digest"
           echo "$digest  $archive" | sha256sum --check -
