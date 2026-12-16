@@ -62,3 +62,61 @@ jobs:
           python3 -m unittest discover -s scripts/tests -v
           python3 scripts/validate_catalog.py --check-git-progression \
             --ci-event "$GITHUB_EVENT_NAME" --base-ref "$BASE_SHA"
+
+  # Local reusable workflow = the very same commit and run as the passing CI job.
+  termux_bundle:
+    name: Prepare Termux update
+    needs: ci
+    if: >-
+      needs.ci.result == 'success' &&
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event.after == github.sha && !github.event.forced &&
+      github.actor == 'naveeneppalapally' && github.triggering_actor == 'naveeneppalapally'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/termux-update-bundle.yml
+
+  publish_termux:
+    name: Publish verified Termux bundle only
+    needs: [ci, termux_bundle]
+    if: >-
+      needs.ci.result == 'success' && needs.termux_bundle.result == 'success' &&
+      github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/ci.yml@refs/heads/main' &&
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event.after == github.sha && !github.event.forced &&
+      github.actor == 'naveeneppalapally' && github.triggering_actor == 'naveeneppalapally'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a single artifact ID and an independently recorded inner digest
+        env:
+          ARTIFACT_ID: ${{ needs.termux_bundle.outputs.artifact_id }}
+          EXPECTED_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ && "$EXPECTED_SHA" =~ ^[a-f0-9]{64}$ ]]
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.termux_bundle.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/incoming
+
+      - name: Verify pinned bytes and atomically advance only termux-bundles
+        env:
+          EXPECTED_SHA: ${{ needs.termux_bundle.outputs.zip_sha256 }}
+          CHANNEL_TOKEN: ${{ github.token }}
+        run: |
+          python3 -IB scripts/publish_termux_bundle.py --publish \
+            --archive "$RUNNER_TEMP/incoming/termux-update-bundle.zip" \
+            --source "$GITHUB_SHA" --sha256 "$EXPECTED_SHA"

@@ -176,7 +176,7 @@ def read_payload(archive_path: Path | BinaryIO, source: str) -> tuple[dict, dict
     return info, files
 
 
-def verify(archive_path: Path, source: str, destination: Path | None = None) -> dict:
+def verify(archive_path: Path | BinaryIO, source: str, destination: Path | None = None) -> dict:
     info, files = read_payload(archive_path, source)
     for name, data in files.items():
         if name != MANIFEST and not jar_path(name) and data != committed_file(source, name):

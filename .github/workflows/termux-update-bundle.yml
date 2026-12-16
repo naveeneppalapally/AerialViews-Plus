@@ -1,6 +1,12 @@
 name: Build Termux Update Bundle
 
 on:
+  workflow_call:
+    outputs:
+      artifact_id:
+        value: ${{ jobs.bundle.outputs.artifact_id }}
+      zip_sha256:
+        value: ${{ jobs.bundle.outputs.zip_sha256 }}
   workflow_dispatch:
   push:
     branches: [codex/termux-update-bundle]
@@ -19,6 +25,9 @@ jobs:
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/termux-update-bundle')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      zip_sha256: ${{ steps.smoke.outputs.zip_sha256 }}
     permissions:
       contents: read
 
@@ -57,6 +66,7 @@ jobs:
             --archive "$RUNNER_TEMP/termux-update-bundle.zip" --extract-to "$RUNNER_TEMP/termux-smoke"
 
       - name: Smoke-test the unpacked bundle without internet or live state
+        id: smoke
         run: |
           fixture_py="$RUNNER_TEMP/termux-fixture-venv/bin/python"
           state="$RUNNER_TEMP/termux-smoke-state"
@@ -87,6 +97,7 @@ jobs:
               for cmd in daily_curator discover_candidates local_cpu_audit refine_clean_catalog method3_hybrid_curate; do
                 "$python" "scripts/$cmd.py" --help >/dev/null
               done
+              "$python" -c "import sys; sys.path.insert(0, \"scripts\"); import daily_curator as c, local_cpu_audit as a; assert c.match_ai_keywords is a.match_ai_keywords and c.is_channel_blocked is a.is_channel_blocked"
               mkdir "$state/curation"
               cp scripts/channels/channel_registry.json "$state/curation/registry.json"
               "$python" scripts/daily_curator.py --existing-quota 0 --new-quota 0 --plan-only \
@@ -94,9 +105,12 @@ jobs:
               test -s "$state/curation/daily_batch.json"
               echo "Offline checks passed from the unpacked artifact."
             ' bash "$fixture_py" "$state" "$GITHUB_WORKSPACE" "$archive" "$GITHUB_SHA" "$digest"
-          sha256sum "$RUNNER_TEMP/termux-update-bundle.zip" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$digest  $archive" | sha256sum --check -
+          echo "zip_sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "$digest  termux-update-bundle.zip" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload only the verified bundle
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: termux-update-bundle-${{ github.sha }}-${{ github.run_attempt }}
@@ -104,3 +118,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  rehearse:
+    name: Rehearse public channel locally (no publication)
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a single artifact ID and an independently recorded inner digest
+        env:
+          ARTIFACT_ID: ${{ needs.bundle.outputs.artifact_id }}
+          EXPECTED_SHA: ${{ needs.bundle.outputs.zip_sha256 }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ && "$EXPECTED_SHA" =~ ^[a-f0-9]{64}$ ]]
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.bundle.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/incoming
+
+      - name: Verify pinned bytes and rehearse the channel in a temporary bare Git repository
+        env:
+          EXPECTED_SHA: ${{ needs.bundle.outputs.zip_sha256 }}
+        run: |
+          python3 -IB scripts/publish_termux_bundle.py \
+            --archive "$RUNNER_TEMP/incoming/termux-update-bundle.zip" \
+            --source "$GITHUB_SHA" --sha256 "$EXPECTED_SHA"

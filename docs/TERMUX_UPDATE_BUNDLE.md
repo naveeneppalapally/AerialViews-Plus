@@ -1,12 +1,66 @@
-# Termux update bundle and isolated activation trial
+# Termux monitor and curation updates
 
-On the review branch, pushing runs **Build Termux Update Bundle**. Once the
-workflow is on the default branch, it can also be dispatched manually from
-`main`. It produces a GitHub Actions artifact, not a release asset or APK.
-The artifact expires after seven days. The workflow does not schedule or contact
-a phone, send alerts, open a proposal, modify the catalog, or deploy anything.
-Artifact download is through authenticated GitHub access; this producer does
-not add a phone delivery endpoint or put a GitHub token on the phone.
+## Public distribution and its limits
+
+A push to `codex/termux-update-bundle` or a manual **Build Termux Update Bundle**
+run is a **rehearsal only**. It builds a seven-day Actions artifact and a
+second, read-only job downloads the exact artifact ID, rechecks the pinned
+inner ZIP and tries publication twice against a disposable local bare Git
+repository. This never updates a public channel. The bootstrap and publisher
+are reviewed separately and are not installed from the archive.
+
+Only after these changes are reviewed and merged into protected `main` can the
+following channel be created. For an owner-initiated, non-forced push, the
+existing **CI / Format, Catalog & Unit Tests** job must pass. CI calls the
+read-only builder from that same commit, including its isolated activation
+and local publication rehearsal. A fresh job in that same CI run can then
+write only the verified bundle using a short-lived GitHub Actions credential.
+It never executes files from the artifact, uses no persistent checkout
+credential, and sends no token to the phone. Forks, PR runs, manual dispatch,
+collaborator/bot pushes and non-owner reruns do not publish. The actor gate
+assumes the owner reviews changes before merging; GitHub branch protection
+by itself does not imply a human approval.
+
+The intended public endpoint (not live until the first successful publication) is:
+
+```text
+https://raw.githubusercontent.com/naveeneppalapally/AerialViews-Plus/termux-bundles/latest.json
+```
+
+The ASCII JSON index is at most 1 KiB and has exactly five fields:
+
+- `schema_version`: integer 1
+- `source_commit`: exact tested main Git SHA (40 lowercase hex digits)
+- `sha256`: inner ZIP digest (64 lowercase hex digits)
+- `size_bytes`: positive integer, at most 16 MiB
+- `path`: exactly `bundles/<sha256>.zip`, relative to that fixed HTTPS directory
+
+The publisher compares the artifact against a digest recorded **before**
+smoke testing, the exact checkout, allowed paths, per-file hashes and catalog.
+It checks that source is still the main tip, refuses regressions and different
+bytes for the same commit, and rechecks main and the channel just before a
+single non-forced push. The content-only branch begins with an orphan commit.
+Each update fast-forwards that branch with the ZIP and index in one tree.
+If a channel push races another, Git rejects a divergent update. Main and the
+channel are separate refs, not one cross-branch transaction.
+
+Each eligible push is tested. When only the source SHA changes and all payload
+files and metadata are unchanged, the prior tested index stays in place.
+The current tree keeps the newest and preceding ZIP for clients with a cached
+index; a client missing one should refresh the index and otherwise keep its
+working copy. Older blobs remain in Git history. Publication stops at 32
+distinct versions (at most 512 MiB of ZIP payloads) pending owner review of
+storage/rollover. Do not force-push to prune history. Protect `termux-bundles`
+against deletion, force pushes and unauthorized writes before relying on it.
+
+**This is distribution, not automatic trust or activation.** Anyone can read
+the index and ZIP without signing in. A checksum from the same public branch
+detects corruption, not malicious replacement or replay. Before unattended
+activation a separate trusted consumer still needs an independent binding to
+the reviewed commit and digest (or a verified signature/attestation), rollback
+protection and a last-known-good fallback. For now use the independently
+approved inner SHA-256 and commit described below. No phone job, live catalog,
+GitHub Release, signing key or APK publication is changed here.
 
 ## What the ZIP contains
 
@@ -33,8 +87,12 @@ independently verifies and unpacks the ZIP before uploading it. It runs the
 monitor using the unpacked JARs against the bundled catalog in simulation, with
 no network interface available beyond an isolated namespace. It also runs
 offline curation fixture tests against the unpacked scripts and verifies the
-curator command-line imports and a zero-network planning run on a copied channel registry. This does not test live YouTube or your particular
-Termux installation.
+curator command-line imports, shared filters and a zero-network planning run
+on a copied channel registry. This does not test live YouTube or your particular
+Termux installation. The daily curator needs a writable `--registry` copy and
+`--out` directory outside the installed slot, even for `--plan-only`. An
+import failure can disable shared blocklist/AI filtering, so a working `--help`
+command alone does not establish readiness for live curation.
 
 ## Isolated local activation test (not an automatic updater)
 
@@ -44,7 +102,9 @@ Keep the reviewed `scripts/activate_termux_bundle.py`,
 outside the version store. It uses Python 3.10+ on Unix and Java 21+, with no
 Git, network download, package installation, token, scheduler or live monitor
 state required. Use a dedicated directory under private storage, not shared
-Android storage, and a trusted system Python, Java and PATH.
+Android storage, and a trusted system Python, Java and PATH. The preinstalled
+verifier has a fixed allowlist: a new helper or format can require a separately
+reviewed bootstrap update, even if the matching new verifier passed CI.
 
 Only approve the exact 40-character commit and 64-character SHA-256 for the
 **inner** `termux-update-bundle.zip` from a trusted, reviewed producer run.
@@ -78,9 +138,8 @@ There is no automatic garbage collection or protection against another process
 running as the same owner that can rewrite this private store.
 
 This trial does **not** change any existing scheduled job or deliver updates to
-the phone. Actions downloads require authenticated access and expire; unattended
-delivery still needs an approved source and a trusted way to bind a commit to
-its ZIP digest. Do not put a GitHub token in the bundle or use an arbitrary URL.
+the phone. Unlike the public channel, Actions artifact downloads require authenticated
+access and expire. Do not put a GitHub token in the bundle or use an arbitrary URL.
 
 ## Manual verification against a Git checkout
 
