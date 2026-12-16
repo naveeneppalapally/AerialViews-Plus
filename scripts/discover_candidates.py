@@ -25,7 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from curation_policy import (
     DEFAULT_BLOCKED_JSON, DEFAULT_CATALOG, DEFAULT_REGISTRY_JSON, check_output,
     is_channel_blocked, load_shared_blocked_channels, match_ai_keywords,
-    passing_audit_evidence, prepare_state_dir, retryable, save_json,
+    passing_audit_evidence, prepare_state_dir, rejected_video_ids, retryable, save_json,
 )
 from daily_curator import (
     MAX_SEARCH_DURATION_S, NON_VIDEO_TERMS, THEME_QUERY_BANK, YT_SP_4K_4TO20M,
@@ -292,7 +292,11 @@ def _run(args: argparse.Namespace) -> int:
     trusted_names = {r["channel"].strip().lower() for r in trusted_rows if r.get("channel")}
     if args.promote_from:
         promoted = 0
-        for row in _load_json(args.promote_from, []):
+        rows = _load_json(args.promote_from, [])
+        rejected = rejected_video_ids(rows)
+        for row in rows:
+            if row.get("videoId") in rejected:
+                continue
             cid = row.get("channel_id")
             if not passing_audit_evidence(row) or not cid or cid in trusted_cids:
                 continue

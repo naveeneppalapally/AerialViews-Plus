@@ -23,7 +23,7 @@ from typing import Any
 
 import yt_dlp
 
-from curation_policy import audit_evidence_snapshot, check_output, full_audit_pass, prepare_state_dir, save_json
+from curation_policy import audit_evidence_snapshot, check_output, full_audit_pass, prepare_state_dir, rejected_video_ids, save_json
 
 DEFAULT_AUDIT_JSON = Path("curation_output/local_audit/audit_results.json")
 DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
@@ -232,7 +232,9 @@ def main() -> int:
     args = parser.parse_args()
 
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
-    audit_by_id = {x["videoId"]: x for x in json.loads(args.audit.read_text(encoding="utf-8"))}
+    rows = json.loads(args.audit.read_bytes())
+    rejected = rejected_video_ids(rows)
+    audit_by_id = {x["videoId"]: x for x in rows if x["videoId"] not in rejected}
     candidates = [row for row in catalog if row["videoId"] in CURATED_THEMES]
     selected = [row for row in candidates if full_audit_pass(audit_by_id.get(row["videoId"]))]
     unchecked = len(candidates) - len(selected)

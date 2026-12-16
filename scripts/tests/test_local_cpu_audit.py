@@ -76,6 +76,19 @@ def watch_html(data, *, vid=VID):
 
 
 class DisclosureTest(unittest.TestCase):
+    def test_disclosures_are_order_independent_and_malformed_is_unknown(self):
+        def panel(body):
+            return {"howThisWasMadeSectionViewModel": {"bodyText": {"content": body}}}
+        dub = panel("Audio tracks for some languages were automatically generated.")
+        ai = panel("This footage was altered or synthetic.")
+        broken = {"howThisWasMadeSectionViewModel": None}
+        for panels, expected in (([dub, ai], "disclosed"), ([ai, dub], "disclosed"),
+                                 ([broken, ai], "disclosed"), ([dub, broken], "unknown"),
+                                 ([broken], "unknown"), ([dub], "clear")):
+            with self.subTest(panels=panels):
+                result = lca._watch_disclosure(watch_context(panels=panels), VID)
+                self.assertEqual(result["disclosure_state"], expected)
+
     def test_video_bound_clear_response_does_not_require_disclosure_panel(self):
         data = watch_context()
         with patch.object(lca.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(data).encode())) as fetch:
@@ -246,11 +259,19 @@ class OCRProcessTest(unittest.TestCase):
     def test_nonzero_and_malformed_tesseract_process_are_not_complete(self):
         frames = [Image.new("RGB", (32, 16), (10, 20, 30))]
         header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
-        clean = subprocess.CompletedProcess([], 0, header, "")
+        page = "1\t1\t0\t0\t0\t0\t0\t0\t960\t272\t-1\t\n"
+        clean = subprocess.CompletedProcess([], 0, header + page, "")
         malformed = subprocess.CompletedProcess([], 0, "unexpected format", "")
         failed = subprocess.CompletedProcess([], 1, header, "")
-        for second, complete in ((clean, True), (malformed, False), (failed, False)):
-            with self.subTest(complete=complete), patch.object(lca.shutil, "which", return_value="fixture-tesseract"),                     patch.object(lca, "_find_eng_tessdata_dir", return_value=Path("/fixture")),                     patch.object(lca.subprocess, "run", side_effect=[clean, second]):
+        no_page = subprocess.CompletedProcess([], 0, header, "")
+        bad_row = subprocess.CompletedProcess([], 0, header + page + "\t".join(["bad"] * 12), "")
+        nan = subprocess.CompletedProcess([], 0, header + page + "5\t1\t1\t1\t1\t1\t0\t0\t12\t12\tnan\tword", "")
+        for second in (clean, malformed, failed, no_page, bad_row, nan):
+            complete = second is clean
+            with (self.subTest(output=second.stdout),
+                  patch.object(lca.shutil, "which", return_value="fixture-tesseract"),
+                  patch.object(lca, "_find_eng_tessdata_dir", return_value=Path("/fixture")),
+                  patch.object(lca.subprocess, "run", side_effect=[clean, second])):
                 row = lca._run_ocr_overlay_check(frames)
                 self.assertIs(row["complete"], complete)
                 self.assertFalse(row["flagged"])

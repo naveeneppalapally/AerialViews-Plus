@@ -275,6 +275,15 @@ python3 -B scripts/daily_curator.py --out "$state" --plan-only --existing-quota 
   can be rediscovered. Explicit private/deleted outcomes only skip discovery;
   they never remove approved videos.
 
+### Conflicting candidate reviews
+
+A definitive rejection for a video blocks new approvals from the same set of
+audit files, even if another file contains a pass. File order does not prove
+which review is newer. Review the conflict and use a reconciled evidence file
+with `--audit-results` after rechecking the video. Existing approved segments
+retain their evidence. A live curation run also filters previous winners
+against current channel blocks and AI keywords while retaining audit history.
+
 ## Isolated local activation test (not an automatic updater)
 
 This is a **separate trusted bootstrap**, not code to launch from the ZIP.

@@ -144,6 +144,22 @@ class PoiFormatterTest(unittest.TestCase):
             self.assertEqual("local_cpu_audit+motion_1s+ocr_eng+ffmpeg_trim", seg["review_method"])
 
 
+    def test_conflicting_audits_do_not_approve_new_segments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good = _verified_audit()
+            bad = dict(good, status="FAIL_80", disclosure_state="disclosed", flags=["AI_DISCLOSED"])
+            (root / "catalog.json").write_text(json.dumps([dict(good, theme="FOREST", title="Forest")]))
+            for groups in ([[good, bad]], [[bad], [good]], [[good], [bad]]):
+                args = [sys.executable, str(SCRIPTS_DIR / "publish_catalog.py"), "--root", tmp, "--validate-only"]
+                for i, group in enumerate(groups):
+                    path = root / f"audit-{i}.json"
+                    path.write_text(json.dumps(group))
+                    args.extend(["--audit-results", str(path)])
+                result = subprocess.run(args, capture_output=True, text=True)
+                self.assertIn("needs current full-audit evidence", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+
     def test_new_approval_requires_full_audit_for_the_actual_interval_and_dry_run_does_not_write(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "catalog"

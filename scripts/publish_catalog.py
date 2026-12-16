@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from curation_policy import passing_audit_evidence
+from curation_policy import passing_audit_evidence, rejected_video_ids
 from poi_formatter import format_poi_title, needs_poi_rewrite
 
 DEFAULT_ROOT = Path("app/src/main/assets/youtube_catalog")
@@ -31,17 +31,19 @@ def segment_id(video_id: str, start_ms: int, end_ms: int) -> str:
 
 def _load_audit_lookup(audit_paths: list[Path]) -> dict[str, list[dict[str, Any]]]:
     lookup: dict[str, list[dict[str, Any]]] = {}
-    for p in audit_paths:
-        if not p.exists():
+    rows = []
+    for path in audit_paths:
+        if not path.exists():
             continue
-        try:
-            for row in json.loads(p.read_text(encoding="utf-8")):
-                vid = row.get("videoId")
-                proof = passing_audit_evidence(row)
-                if vid and proof:
-                    lookup.setdefault(vid, []).append(proof)
-        except Exception:
-            pass
+        data = json.loads(path.read_bytes())
+        if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+            raise ValueError(f"Invalid audit evidence: {path}")
+        rows.extend(data)
+    rejected = rejected_video_ids(rows)
+    for row in rows:
+        vid = row.get("videoId")
+        if vid and vid not in rejected and (proof := passing_audit_evidence(row)):
+            lookup.setdefault(vid, []).append(proof)
     return lookup
 
 

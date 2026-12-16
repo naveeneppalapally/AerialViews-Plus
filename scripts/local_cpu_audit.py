@@ -105,21 +105,16 @@ def _extract_json_var(html: str, var_name: str, decoder: json.JSONDecoder) -> di
         return {}
 
 
-def _find_how_this_was_made(node: Any) -> dict[str, Any] | None:
+def _disclosure_models(node: Any):
+    """Keep malformed notices too, so an unparseable disclosure cannot imply clearance."""
     if isinstance(node, dict):
-        vm = node.get("howThisWasMadeSectionViewModel")
-        if isinstance(vm, dict):
-            return vm
-        for val in node.values():
-            found = _find_how_this_was_made(val)
-            if found is not None:
-                return found
+        for key, value in node.items():
+            if key == "howThisWasMadeSectionViewModel":
+                yield value
+            yield from _disclosure_models(value)
     elif isinstance(node, list):
-        for item in node:
-            found = _find_how_this_was_made(item)
-            if found is not None:
-                return found
-    return None
+        for value in node:
+            yield from _disclosure_models(value)
 
 
 def _find_key_recursive(node: Any, key: str) -> Any:
@@ -147,8 +142,6 @@ def _is_ai_disclosure_vm(htwm: dict[str, Any] | None, extra_panel_json: str = ""
     raw_body = _map(htwm.get("bodyText")).get("content")
     body = raw_body.strip() if isinstance(raw_body, str) else ""
     body_low = body.lower()
-    if "audio tracks for some languages were automatically generated" in body_low:
-        return False, body
     if "youtube/answer/15447836" in json.dumps(htwm, ensure_ascii=False):
         return True, body or "YouTube altered or synthetic content disclosure (answer/15447836)"
     if any(tok in body_low for tok in ("altered", "synthetic", "fully generated")):
@@ -211,9 +204,20 @@ def _watch_disclosure(data: Any, vid: str, player: dict | None = None) -> dict:
     panels = body.get("engagementPanels", [])
     if not isinstance(panels, list) or any(not isinstance(panel, dict) for panel in panels):
         return _unknown_disclosure()
-    vm = _find_how_this_was_made({"primary_results": results, "panels": panels})
-    disclosed, disc_body = _is_ai_disclosure_vm(vm, json.dumps(panels, ensure_ascii=False))
-    if vm is not None and not disclosed and not disc_body:
+    notices = {"primary_results": results, "panels": panels}
+    models = list(_disclosure_models(notices))
+    vm = _map(models[0]) if models else {}
+    disclosed, disc_body = _is_ai_disclosure_vm(None, json.dumps(panels, ensure_ascii=False))
+    malformed = False
+    for model in models:
+        positive, body_text = _is_ai_disclosure_vm(_map(model))
+        if positive:
+            disclosed, disc_body, vm = True, body_text, model
+            break
+        malformed |= not body_text
+        if not disclosed:
+            disc_body = body_text
+    if malformed and not disclosed:
         return _unknown_disclosure()
     desc_obj = _map(_find_key_recursive(secondary, "attributedDescriptionBodyText"))
     return {
@@ -493,6 +497,26 @@ def _find_eng_tessdata_dir() -> Path | None:
     return None
 
 
+def _valid_ocr_rows(lines: list[str]) -> bool:
+    # Tesseract emits a page record even when no words were recognized.
+    if not lines:
+        return False
+    for index, line in enumerate(lines):
+        cols = line.split("\t")
+        if len(cols) != 12:
+            return False
+        try:
+            level, page, *geometry = map(int, cols[:10])
+            confidence = float(cols[10])
+        except ValueError:
+            return False
+        if (level not in range(1, 6) or (level == 1) != (index == 0) or page != 1
+                or min(geometry) < 0 or not -1 <= confidence <= 100
+                or (level == 1 and min(geometry[-2:]) == 0)):
+            return False
+    return True
+
+
 def _run_ocr_overlay_check(frames: list[Image.Image]) -> dict[str, Any]:
     """Run polarity-separated English Tesseract TSV passes over bottom and top caption zones."""
     tess_bin = shutil.which("tesseract")
@@ -547,21 +571,16 @@ def _run_ocr_overlay_check(frames: list[Image.Image]) -> dict[str, Any]:
             ]:
                 failure = "ocr_process_failed" if res.returncode else "invalid_ocr_output"
                 break
-            if any(len(line.split("\t")) < 12 for line in lines[1:] if line.strip()):
+            if not _valid_ocr_rows(lines[1:]):
                 failure = "invalid_ocr_output"
                 break
             passes += 1
             per_strip_words: dict[int, list[str]] = {}
             for line in lines[1:]:
                 cols = line.split("\t")
-                if len(cols) < 12:
-                    continue
-                try:
-                    conf = float(cols[10])
-                    top_px = int(cols[7])
-                    height_px = int(cols[9])
-                except ValueError:
-                    continue
+                conf = float(cols[10])
+                top_px = int(cols[7])
+                height_px = int(cols[9])
                 txt = cols[11].strip().strip(".,!?;:\"()[]")
                 if not math.isfinite(conf) or conf < OCR_CONFIDENCE_THRESHOLD or not _OCR_WORD_RE.match(txt):
                     continue

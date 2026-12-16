@@ -362,6 +362,14 @@ def full_audit_pass(row: Any) -> bool:
             and type(prob) in (int, float) and math.isfinite(prob) and 0 <= prob <= 1)
 
 
+def rejected_video_ids(rows: list[dict]) -> set[str]:
+    """Unordered audit files cannot establish that a pass supersedes a rejection."""
+    return {row["videoId"] for row in rows if row.get("videoId") and (
+        row.get("status") == "DROP" or row.get("disclosure_state") == "disclosed"
+        or (row.get("status") == "FAIL_80" and not retryable(row))
+    )}
+
+
 def passing_audit_evidence(row: Any) -> dict | None:
     """Return current, same-video proof, including from a clean refinement report."""
     if full_audit_pass(row):

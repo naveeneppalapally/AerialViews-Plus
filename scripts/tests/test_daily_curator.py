@@ -82,6 +82,20 @@ class DailyCuratorTest(unittest.TestCase):
     def read(self, name):
         return json.loads((self.out / name).read_bytes())
 
+    def test_recheck_winners_after_channel_and_keyword_policy_changes(self):
+        reg = self.read("registry.json")
+        reg["channels"][CHANNEL]["blocked"] = True
+        self.registry.write_text(json.dumps(reg))
+        blocked = verified_result()
+        keyword = dict(verified_result("bBcdEf01234"), channel_id="other", channel="Hills", title="AI-generated mountains")
+        eligible = dict(verified_result("cBcdEf01234"), channel_id="other", channel="Hills")
+        winners = self.out / "marathon_winners.json"
+        winners.write_text(json.dumps([blocked, keyword, eligible]))
+        self.assertEqual(self.curate("--existing-quota", "0"), 0)
+        self.assertEqual(self.read("marathon_winners.json"), [eligible])
+        self.assertIn(blocked, self.read("marathon_all.json"))
+        self.assertIn(keyword, self.read("marathon_all.json"))
+
     def test_policy_without_numpy_pillow_or_site_packages(self):
         # No image dependencies, no import cache and a dummy yt_dlp with no network ability.
         script = """
@@ -445,6 +459,19 @@ for path in [Path(sys.argv[2]), Path(sys.argv[3])]:
         self.evaluate.return_value = verified_result()
         self.assertEqual(self.curate("--retry-full-audits", now=NOW + daily.DAY), 0)
         self.assertEqual(self.read("pending_full_audit.json"), [])
+
+    def test_conflicting_reviews_cannot_promote_a_channel(self):
+        path = self.out / "reviewed.json"
+        trusted = self.out / "trusted.json"
+        trusted.write_text("[]")
+        passing = verified_result()
+        rejected = dict(passing, status="FAIL_80", flags=["AI_DISCLOSED"])
+        path.write_text(json.dumps([passing, rejected]))
+        argv = ["discover_candidates.py", "--trusted", str(trusted), "--promote-from", str(path),
+                "--out", str(self.out / "candidates.json"), "--learn-only"]
+        with patch.object(sys, "argv", argv):
+            self.assertEqual(discover.main(), 0)
+        self.assertEqual(self.read("trusted.json"), [])
 
     def test_legacy_and_incomplete_passes_cannot_promote_but_current_proof_can(self):
         audit_path = self.out / "reviewed.json"

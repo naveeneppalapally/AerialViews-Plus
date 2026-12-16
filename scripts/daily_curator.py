@@ -35,7 +35,7 @@ from curation_policy import (
     BATCH_TYPE, DEFAULT_BLOCKED_CHANNELS, DEFAULT_CATALOG, DEFAULT_REGISTRY_JSON,
     PENDING_FULL_AUDIT, RUN_ID, VIDEO_ID, check_output, extraction_kind,
     full_audit_pass, is_channel_blocked, load_registry, load_shared_blocked_channels,
-    match_ai_keywords, prepare_state_dir, retryable, save_json,
+    match_ai_keywords, prepare_state_dir, rejected_video_ids, retryable, save_json,
 )
 
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
@@ -1023,6 +1023,17 @@ def _handoff_rows(pending: dict) -> list[dict]:
     return [v["candidate"] for v in pending.values() if v.get("full_audit")]
 
 
+def _eligible_winners(rows: list[dict], results: dict, blocked: set[str]) -> dict:
+    rejected = rejected_video_ids(rows + list(results.values()))
+    return {
+        row["videoId"]: row for row in rows
+        if full_audit_pass(row) and row["videoId"] not in rejected
+        and not is_channel_blocked(row.get("channel_id"), row.get("channel"), blocked)
+        and not match_ai_keywords(title=row.get("title"), channel=row.get("channel"),
+                                  description=row.get("description"), tags=row.get("tags"))
+    }
+
+
 def _reconcile(
     args: argparse.Namespace, state: dict, reg: dict, all_results: dict, all_winners: dict,
     shared_blocked: set[str], approved: set[str], rc: int | None,
@@ -1094,6 +1105,11 @@ def _reconcile(
     # A crash between any of these writes replays the same immutable run results.
     # Scoring and AI penalties are idempotent by video ID, and queue state is last.
     save_json(args.registry, reg)
+    # A rejection in this very batch can block a previously winning channel.
+    current_blocks = load_shared_blocked_channels(registry_json=args.registry)
+    eligible = _eligible_winners(list(all_winners.values()), all_results, current_blocks)
+    all_winners.clear()
+    all_winners.update(eligible)
     save_json(args.out / "marathon_all.json", list(all_results.values()))
     save_json(args.out / "marathon_winners.json", list(all_winners.values()))
     save_json(args.out / "pending_full_audit.json", _handoff_rows(pending))
@@ -1124,8 +1140,10 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
     winners_path = args.out / "marathon_winners.json"
     all_results_path = args.out / "marathon_all.json"
     prior_winners = [row for row in _load_json(winners_path, []) if row.get("videoId")]
-    all_winners = {row["videoId"]: row for row in prior_winners if full_audit_pass(row)}
     all_results = {row["videoId"]: row for row in _load_json(all_results_path, []) if row.get("videoId")}
+    for row in prior_winners:
+        all_results.setdefault(row["videoId"], row)
+    all_winners = _eligible_winners(prior_winners, all_results, shared_blocked)
     retry_path = args.out / "curation_retry.json"
     state = _load_retry_state(retry_path)
     pending = state["pending"]
@@ -1137,8 +1155,6 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
         shared_blocked = load_shared_blocked_channels(registry_json=registry_input)
     elif not args.plan_only and len(prior_winners) != len(all_winners):
         # Historical analysis can keep legacy records; do not expose them as passing candidates.
-        for row in prior_winners:
-            all_results.setdefault(row["videoId"], row)
         save_json(all_results_path, list(all_results.values()))
         save_json(winners_path, list(all_winners.values()))
 
