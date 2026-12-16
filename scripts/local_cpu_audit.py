@@ -43,10 +43,13 @@ except Exception:
     def score_frames_clip(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         return {"available": False}
 
-DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
+from curation_policy import (
+    DEFAULT_BLOCKED_CHANNELS, DEFAULT_BLOCKED_JSON, DEFAULT_CATALOG, DEFAULT_REGISTRY_JSON,
+    check_output, extraction_kind, is_channel_blocked, load_shared_blocked_channels,
+    match_ai_keywords, prepare_state_dir, retryable, save_json,
+)
+
 DEFAULT_OUT_DIR = Path("curation_output/local_audit")
-DEFAULT_BLOCKED_JSON = SCRIPT_DIR / "channels" / "blocked_channels.json"
-DEFAULT_REGISTRY_JSON = SCRIPT_DIR / "channels" / "channel_registry.json"
 MIN_DURATION_S = 180
 CORNER_STATIC_EDGE_PCT_THRESHOLD = 1.00
 OUTER_CORNER_STATIC_EDGE_PCT_THRESHOLD = 0.62
@@ -66,246 +69,10 @@ _OCR_WATERMARK_RE = re.compile(
     r"(?:subscribe|youtube|instagram|tiktok|facebook|shutterstock|getty|\d{1,2}:\d{2}|^@[A-Za-z0-9_]{3,}|\.(?:com|org|net|tv)$)",
     re.IGNORECASE,
 )
-_NEGATED_AI_RE = re.compile(
-    r"\b(?:no|not|never|zero|without|free\s+of|non|real,?\s*no)[-\s]+(?:an?\s+)?(?:ai|synthetic)\b[^.!?\n]*",
-    re.IGNORECASE,
-)
-_AI_PHRASE_RE = re.compile(
-    r"(?:"
-    r"\bai[\s-]*(?:generated|created|made|film|films|video|videos|art|artwork|animation|animated|"
-    r"cinema|cinematic|landscape|landscapes|nature|scenery|world|worlds|visuals|shorts|"
-    r"dreams?|envisioned|imagined)\b"
-    r"|\b(?:made|created|generated)\s+(?:with|by|using)\s+ai\b"
-    r"|\bgenerative\s+ai\b"
-    r"|\bsynthetic\s+(?:media|video|content)\b"
-    r"|\b(?:openai\s+sora|sora\s*(?:2|ai)|google\s+veo|veo\s*[23](?:\.\d)?|veo\s+ai|"
-    r"midjourney|kling(?:\s*ai)?|runway(?:\s*ml|\s*gen|ml|\s+ai)|"
-    r"pika(?:\s*labs|\s*art|\s*ai)|luma(?:\s*dream\s*machine|\s*ai|labs)|"
-    r"hailuo(?:\s*ai)?|minimax\s+ai|seedance|wan\s*2\.[12]|comfyui|stable\s*diffusion|gen-?3\s*alpha)\b"
-    r"|(?<!\w)#(?:ai|aivideo|aigenerated|aiart|aifilm|sora|veo2|veo3|midjourney|runwayml|klingai)(?![\w-])"
-    r")",
-    re.IGNORECASE,
-)
-_AI_CHANNEL_WORD_RE = re.compile(r"\bai\b", re.IGNORECASE)
-DEFAULT_BLOCKED_CHANNELS = {
-    "Relaxing Nature Music",
-    "Scenic Relaxation",
-    "Scenic World 4K",
-    "Nature Relaxation Films",
-    "Uscenes",
-    "Timestorm Films",
-    "8K VIDEOS HDR",
-    "Night Lights Films - Adrien Mauduit",
-    # Travel/family/car/gaming/gear vloggers & dashcam channels filtered out during review
-    "Alex & Tina - Family Travel",
-    "Through My Lens",
-    "Trout and Coffee",
-    "SoulDrives",
-    "Pecos Hank",
-    "Traveling Faze",
-    "Drew Simms",
-    "Kyle Kotajarvi",
-    "Lvfree Adventures",
-    "Mark Sojourns",
-    "Matt WhoisMatt Johnson",
-    "Travelspot",
-    "The Pocket Cam Traveller",
-    "devinsupertramp",
-    "Richard Viard",
-    "Cloud Ninja",
-    "Amazing Planet",
-    "Jonna Jinton",
-    "Season Ascent",
-    'Neil "NeilFPV" Camara',
-    "CanCraze",
-    "Raj's World Discovery",
-    "Planet Drive",
-    "4K Relaxation Channel",
-    "Dmitry Pisanko",
-    "Kalyan 4k",
-    "Bobby Campbell",
-    "Dronewerks",
-    "Stuart's TRAVEL VIDEOS",
-    "Drone Travels",
-    "Eric Bartolo",
-    "Storm Chaser Stephen Jones",
-    "Up, into space!",
-    "More Than Just Parks",
-    "Across America",
-    # Text-overlay / watermark / off-topic channels rejected in marathon visual review
-    "4k Films by Adnan",
-    "Topa Travel",
-    "4k Nature by Elekima",
-    "Henthorne Explores",
-    "Astoria Christmas",
-    "Mohammad Arafat",
-    "Josh Lehew",
-    "Apalapse",
-    # Channels flagged for YouTube AI/synthetic content disclosures ('How this was made')
-    "Discover Earth 4K",
-    "Explore Nature Today",
-    "Global Piano Journeys 4K",
-    "Nature's Moments",
-    "Ocean Chill Deep",
-    "VELORA VISION",
-    "Vibe and Vision",
-    "VisionEarth 8K",
-    "WILD NATURE - Nature animal documentary",
-    "Wander Thread",
-    "WildVerse",
-    # Burned-in location captions, watermarks, aquarium loops, and dark night/doc channels
-    "Neo Scenic Films",
-    "Peaceful Soul",
-    "AquaLush 4K",
-    "OceanRelax.",
-    "AquaLife 4K",
-    "4k Ocean Unknown",
-    "Ocean Joy 4K",
-    "Reef Fish 4K",
-    "Ocean 4k - Relaxation Film",
-    "DreamLoop",
-    "Cat Trumpet",
-    "Spotted Serenity",
-    "Tom Park",
-    "8K Clarity",
-    "earthflow",
-    "Skyspy",
-    "Earth natural BD",
-    "Beneath the Blue",
-    "Unseen Planet DC",
-    "Arctic Audio",
-    # Wave 1 rejected channels (burned-in text, travel vlogs, AI slop, news, dashcams, dark stills)
-    "PrimoMedia - Chris Biela",
-    "Travel Channel - OneSmallPlanet",
-    "Go Places with Tati & Brennan",
-    "GetawayGirl",
-    "ORDO News",
-    "Lost Earth Visuals",
-    "LuxDalet",
-    "soothing relaxation by SGH",
-    "skyshowtv",
-    "Deep Sky Dude",
-    "Manny Bharathi",
-    "Pure Nature Relaxing",
-    "TL",
-    "Beautiful World 4K Film Music",
-    # Wave 2 rejected channels (watermarks, flooded streets, documentaries, city/road bloat, dark ends)
-    "21Aerials",
-    "Dreamy Destinations and Billion Events",
-    "space and science",
-    "603 Travels",
-    "Love Dream & Drone",
-    "Nature inspires",
-    "Zomboni",
-    "ENDLESS 4K",
-    # Wave 3 rejected channels (oversaturation, hikers/people, road/hiking vlogs)
-    "SCENIC SERENADE 4K",
-    "Aleksander Matusiak",
-    "Timefly Films",
-    "ChinaRoad",
-    "Mountain Ride Vibes",
-    "The Art of Hiking",
-    # Wave 4 rejected channels (AI slop, overlays, kayak/dashcam POV, watermark)
-    "Collective Vibe",
-    "World Of Photography",
-    "Project Stardust",
-    "MindfulMeditations365",
-    "Ray Cleveland",
-    "Scenic 4K 8K",
-    "JeffHK",
-    "Luxury Richland Travel",
-    "Ian Lauer Astro",
-    "Voyage To Void",
-    # Wave 7-9 rejected channels (CGI space/firefly loops, corner watermarks, logo overlays)
-    "John Finney",
-    "Soul Serenity Lifestyle",
-    "Rev [R] Unofficial",
-    "Ayrton Borges",
-    "Robert Arnold",
-    "Sky Hike Adventures",
-}
-
-
-def load_shared_blocked_channels(
-    extra: set[str] | list[str] | None = None,
-    blocked_json: Path = DEFAULT_BLOCKED_JSON,
-    registry_json: Path = DEFAULT_REGISTRY_JSON,
-) -> set[str]:
-    """Merge hardcoded, blocked_channels.json, and channel_registry.json blocked sets."""
-    merged: set[str] = {c.strip() for c in DEFAULT_BLOCKED_CHANNELS if c and c.strip()}
-    if extra:
-        merged.update(c.strip() for c in extra if c and c.strip())
-    if blocked_json.exists():
-        try:
-            for row in json.loads(blocked_json.read_text(encoding="utf-8")):
-                if row.get("channel_id"):
-                    merged.add(str(row["channel_id"]).strip())
-                if row.get("channel"):
-                    merged.add(str(row["channel"]).strip())
-        except Exception:
-            pass
-    if registry_json.exists():
-        try:
-            reg = json.loads(registry_json.read_text(encoding="utf-8"))
-            for ch in (reg.get("channels") or {}).values():
-                if ch.get("blocked"):
-                    if ch.get("channel_id"):
-                        merged.add(str(ch["channel_id"]).strip())
-                    if ch.get("channel"):
-                        merged.add(str(ch["channel"]).strip())
-        except Exception:
-            pass
-    return {x for x in merged if x}
-
-
-def is_channel_blocked(channel_id: str, channel_name: str, blocked_channels: set[str]) -> bool:
-    """Case-insensitive match against shared blocked channel IDs and names."""
-    blocked_lower = {b.strip().lower() for b in blocked_channels if b}
-    return bool(
-        (channel_id and (channel_id in blocked_channels or channel_id.strip().lower() in blocked_lower))
-        or (channel_name and channel_name.strip().lower() in blocked_lower)
-    )
 
 
 def _nice_cmd(cmd: list[str]) -> list[str]:
     return ["nice", "-n", "19", *cmd]
-
-
-def _strip_negated_ai(text: str) -> str:
-    return _NEGATED_AI_RE.sub(" ", text)
-
-
-def match_ai_keywords(
-    title: str = "",
-    channel: str = "",
-    description: str = "",
-    tags: list[str] | tuple[str, ...] | None = None,
-) -> list[str]:
-    """Return labeled AI keyword/tool hits across title, channel, tags, and description."""
-    hits: list[str] = []
-    seen: set[str] = set()
-
-    def _collect(label: str, raw: str, include_channel_ai: bool = False) -> None:
-        if not raw:
-            return
-        cleaned = _strip_negated_ai(raw)
-        for m in _AI_PHRASE_RE.finditer(cleaned):
-            entry = f"{label}:{m.group(0).strip().lower()}"
-            if entry not in seen:
-                seen.add(entry)
-                hits.append(entry)
-        if include_channel_ai and _AI_CHANNEL_WORD_RE.search(cleaned):
-            entry = f"{label}:ai"
-            if entry not in seen:
-                seen.add(entry)
-                hits.append(entry)
-
-    _collect("title", title)
-    _collect("channel", channel, include_channel_ai=True)
-    if tags:
-        _collect("tags", " ".join(str(t) for t in tags if t))
-    _collect("desc", description)
-    return hits
 
 
 def _extract_json_var(html: str, var_name: str, decoder: json.JSONDecoder) -> dict[str, Any]:
@@ -430,8 +197,9 @@ def _fetch_watch_ai_metadata(vid: str, timeout_s: float = 12.0) -> dict[str, Any
         nxt = _fetch_innertube_next(vid, timeout_s=timeout_s)
         if nxt is not None:
             return nxt
-    except Exception:
-        pass
+    except Exception as exc:
+        if extraction_kind(exc) == "RATE_LIMITED":
+            return {"ok": False, "disclosed": None, "error": "rate limited"}
 
     url = f"https://www.youtube.com/watch?v={vid}&hl=en"
     req = urllib.request.Request(
@@ -449,7 +217,7 @@ def _fetch_watch_ai_metadata(vid: str, timeout_s: float = 12.0) -> dict[str, Any
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
     except Exception as exc:
-        return {"ok": False, "disclosed": None, "error": str(exc).splitlines()[0][:160]}
+        return {"ok": False, "disclosed": None, "error": extraction_kind(exc)}
 
     dec = json.JSONDecoder()
     player = _extract_json_var(html, "ytInitialPlayerResponse", dec)
@@ -933,6 +701,11 @@ def _extract_video_bundle(item: dict[str, Any]) -> tuple[dict[str, Any] | None, 
     try:
         with yt_dlp.YoutubeDL(_ydl_audit_opts()) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+        if not info or not info.get("formats") or not info.get("duration"):
+            raise ValueError("Incomplete extraction")
+        watch_meta = _fetch_watch_ai_metadata(vid)
+        if not watch_meta.get("ok"):
+            raise ValueError(watch_meta.get("error") or "Missing disclosure check")
     except Exception as exc:
         return None, {
             "videoId": vid,
@@ -940,10 +713,9 @@ def _extract_video_bundle(item: dict[str, Any]) -> tuple[dict[str, Any] | None, 
             "theme": item.get("theme", ""),
             "status": "UNAVAILABLE",
             "flags": ["EXTRACT_FAILED"],
-            "error": str(exc).splitlines()[0][:180],
+            "reason": extraction_kind(exc),
             "elapsed_s": 0.0,
         }
-    watch_meta = _fetch_watch_ai_metadata(vid)
     return {"info": info, "watch_meta": watch_meta}, {}
 
 
@@ -1150,6 +922,8 @@ def _evaluate_extracted_bundle(
         audio_info["audio_class"] = "HAS_AUDIO"
 
     status = "PASS_80" if not flags else "FAIL_80"
+    if flags == ["FRAME_DECODE_FAILED"]:
+        status = "UNAVAILABLE"
     start_ms = int(item.get("startMs") or 15_000)
     end_ms = int(item.get("endMs") or 0)
     intro_meta: dict[str, Any] = {}
@@ -1324,6 +1098,7 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output directory for JSON + previews")
     parser.add_argument("--limit", type=int, default=0, help="Max new videos to process in this run (0 = all)")
     parser.add_argument("--skip-audio", action="store_true", help="Skip audio volumedetect probe")
+    parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY_JSON, help="Additional private registry")
     parser.add_argument("--block-channel", action="append", default=[], help="Channel name or ID to reject")
     parser.add_argument(
         "--keep-previews",
@@ -1341,7 +1116,7 @@ def main() -> int:
         "--max-consec-errors",
         type=int,
         default=3,
-        help="Stop cleanly with exit code 2 after N consecutive EXTRACT_FAILED errors (0 = disable)",
+        help="Stop with exit 3 on N consecutive temporary errors (0 disables). Rate limits always stop with exit 2.",
     )
     parser.add_argument(
         "--ai-scan",
@@ -1372,7 +1147,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    blocked = load_shared_blocked_channels(args.block_channel, registry_json=args.registry)
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    prepare_state_dir(args.out)
+    for name in ("audit_results.json", "ai_scan_results.json", "previews"):
+        check_output(args.out / name, args.catalog, args.registry)
     # Source previews and audio probes are shared by all windows of a video.
     sources = {}
     for row in catalog:
@@ -1387,14 +1166,13 @@ def main() -> int:
             results_path.unlink()
         if previews_dir.exists():
             shutil.rmtree(previews_dir, ignore_errors=True)
-    args.out.mkdir(parents=True, exist_ok=True)
 
     existing: dict[str, dict[str, Any]] = {}
     if results_path.exists():
         for row in json.loads(results_path.read_text(encoding="utf-8")):
-            existing[row["videoId"]] = row
+            if not retryable(row):
+                existing[row["videoId"]] = row
 
-    blocked = load_shared_blocked_channels(args.block_channel)
     pending = [(idx, item) for idx, item in enumerate(catalog, 1) if item["videoId"] not in existing]
     if args.limit:
         pending = pending[: args.limit]
@@ -1408,7 +1186,7 @@ def main() -> int:
         with write_lock:
             existing[vid] = res
             ordered = [existing[x["videoId"]] for x in catalog if x["videoId"] in existing]
-            results_path.write_text(json.dumps(ordered, indent=2), encoding="utf-8")
+            save_json(results_path, ordered)
             print(
                 f"[{idx}/{len(catalog)}] {vid} -> {res['status']} "
                 f"({res.get('max_resolution', '?')}, {res.get('channel', '?')}) "
@@ -1440,10 +1218,13 @@ def main() -> int:
             if bundle is None:
                 err["elapsed_s"] = round(time.time() - t0, 1)
                 _record_result(idx, vid, err)
-                consec_errors += 1
-                if args.max_consec_errors and consec_errors >= args.max_consec_errors:
-                    print(f"Stopping early after {consec_errors} consecutive extraction failures.", flush=True)
+                if err.get("reason") == "RATE_LIMITED":
+                    print("RATE_LIMITED: stopping extraction.", flush=True)
                     aborted_rate_limit = True
+                    break
+                consec_errors = consec_errors + 1 if retryable(err) else 0
+                if args.max_consec_errors and consec_errors >= args.max_consec_errors:
+                    print(f"Stopping early after {consec_errors} consecutive temporary failures.", flush=True)
                     break
             else:
                 consec_errors = 0
@@ -1463,7 +1244,9 @@ def main() -> int:
     failed = sum(1 for r in ordered if r["status"] == "FAIL_80")
     unavail = sum(1 for r in ordered if r["status"] == "UNAVAILABLE")
     print(f"\nSummary: total={len(ordered)} PASS_80={passed} FAIL_80={failed} UNAVAILABLE={unavail}")
-    return 2 if aborted_rate_limit else 0
+    if aborted_rate_limit:
+        return 2
+    return 3 if any(retryable(row) for row in ordered) else 0
 
 
 if __name__ == "__main__":

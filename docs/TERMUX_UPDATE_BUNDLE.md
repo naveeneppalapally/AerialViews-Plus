@@ -162,11 +162,50 @@ monitor using the unpacked JARs against the bundled catalog in simulation, with
 no network interface available beyond an isolated namespace. It also runs
 offline curation fixture tests against the unpacked scripts and verifies the
 curator command-line imports, shared filters and a zero-network planning run
-on a copied channel registry. This does not test live YouTube or your particular
-Termux installation. The daily curator needs a writable `--registry` copy and
-`--out` directory outside the installed slot, even for `--plan-only`. An
-import failure can disable shared blocklist/AI filtering, so a working `--help`
-command alone does not establish readiness for live curation.
+on a copied channel registry. Offline fixtures simulate a timeout, next-day
+recovery, rate limiting, and a read-only slot switch and rollback. They do not
+test live YouTube or the packages installed on a particular phone.
+
+## Daily curation: private state and retries
+
+`scripts/curation_policy.py` contains the shared channel and AI rules. Planning
+and discovery need Python and yt-dlp, not NumPy or Pillow. The CPU audit still
+needs its image and media dependencies. A missing or malformed shipped blocklist
+or registry stops curation rather than silently disabling filters. The helper
+changes the exact ZIP allowlist: a pre-change verifier **rejects** these ZIPs.
+Use the matching independently reviewed bootstrap and a separate trial store;
+do not mix old and new allowlists or reset a working installation.
+
+From a verified slot, an offline planning check is:
+
+```sh
+state="$HOME/av-curation-state"
+mkdir -m 700 -p "$state"
+python3 -B scripts/daily_curator.py --out "$state" --plan-only --existing-quota 0 --new-quota 0
+```
+
+- Use the same private `--out` **outside** the install store across updates
+  and rollbacks. An installed bundle requires it; a source checkout retains
+  the default `curation_output/local_audit`. Serialize runs against that state.
+- `--plan-only` writes only `daily_batch.json`. Nonzero quotas can access
+  YouTube. Plans never save registry changes, retry state or catalog edits.
+- On the first real audit, the read-only registry seeds `OUT/registry.json`
+  if absent. An existing private `--registry PATH` is still supported. Keep it
+  and `--out` together across versions; **do not recopy the seed** on upgrade.
+  Current shipped blocks always apply in addition to private ones. Discovery
+  learning/promotion requires explicit writable copies via `--blocked` or
+  `--trusted`, never the packaged policy. Nothing here edits the approved catalog.
+- With valid arguments, exit **0** means complete (or a plan), **2** means
+  rate-limited/blocked, **3** means incomplete, and **1** indicates a setup
+  or processing failure. Do not loop on failures. A rate limit stops the daily
+  run immediately and saves a 24-hour cooldown. `OUT/curation_retry.json`
+  holds at most 128 pending candidates; at most three due retries per run count
+  against the normal batch budget. Retry after 1, 2, 4, then 7 days (capped),
+  including interrupted batches. A full queue pauses fresh discovery rather
+  than losing candidates. Ambiguous failures do not penalize a channel or
+  permanently mark a video as reviewed. Legacy temporary extraction failures
+  can be rediscovered. Explicit private/deleted outcomes only skip discovery;
+  they never remove approved videos.
 
 ## Isolated local activation test (not an automatic updater)
 

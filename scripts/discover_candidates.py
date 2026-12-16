@@ -19,43 +19,21 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-import yt_dlp
-
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-try:
-    from local_cpu_audit import is_channel_blocked, load_shared_blocked_channels, match_ai_keywords
-    from daily_curator import (
-        MAX_SEARCH_DURATION_S,
-        NON_VIDEO_TERMS,
-        THEME_QUERY_BANK,
-        YT_SP_4K_4TO20M,
-        YT_SP_4K_GT20M,
-        infer_theme_from_title,
-    )
-except Exception:
-    NON_VIDEO_TERMS = ()
-    THEME_QUERY_BANK = {}
-    MAX_SEARCH_DURATION_S = 18_000
-    YT_SP_4K_4TO20M = "EgYQARgDcAE%3D"
-    YT_SP_4K_GT20M = "EgYQARgCcAE%3D"
+from curation_policy import (
+    DEFAULT_BLOCKED_JSON, DEFAULT_CATALOG, DEFAULT_REGISTRY_JSON, check_output,
+    is_channel_blocked, load_shared_blocked_channels, match_ai_keywords,
+    prepare_state_dir, retryable, save_json,
+)
+from daily_curator import (
+    MAX_SEARCH_DURATION_S, NON_VIDEO_TERMS, THEME_QUERY_BANK, YT_SP_4K_4TO20M,
+    YT_SP_4K_GT20M, DiscoveryError, _extract_flat, infer_theme_from_title,
+)
 
-    def load_shared_blocked_channels(*_args: Any, **_kwargs: Any) -> set[str]:
-        return set()
-
-    def is_channel_blocked(*_args: Any, **_kwargs: Any) -> bool:
-        return False
-
-    def match_ai_keywords(*_args: Any, **_kwargs: Any) -> list[str]:
-        return []
-
-    def infer_theme_from_title(title: str, fallback: str = "NATURE,DRONE") -> str:
-        return fallback
-
-DEFAULT_CATALOG = Path("app/src/main/assets/youtube_catalog/catalog.json")
 DEFAULT_TRUSTED = SCRIPT_DIR / "channels" / "trusted_channels.json"
-DEFAULT_BLOCKED = SCRIPT_DIR / "channels" / "blocked_channels.json"
+DEFAULT_BLOCKED = DEFAULT_BLOCKED_JSON
 DEFAULT_OUT = Path("curation_output/local_audit/candidates.json")
 MIN_DURATION_S = 180
 
@@ -220,22 +198,6 @@ def _is_pet_tv_title(title: str) -> bool:
     return any(term in tlow for term in PET_TV_TERMS)
 
 
-def _extract_flat(url: str, playlistend: int) -> list[dict[str, Any]]:
-    opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "extract_flat": True,
-        "playlistend": playlistend,
-        "cachedir": False,
-        "ignoreerrors": True,
-    }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-    if not info:
-        return []
-    return [e for e in (info.get("entries") or []) if isinstance(e, dict)]
-
-
 def _candidate_row(entry: dict[str, Any], theme: str, source: str, fallback_cid: str = "", fallback_name: str = "") -> dict[str, Any]:
     dur_s = int(entry.get("duration") or 0)
     end_ms = min(max(dur_s * 1000 - 15_000, 195_000), 1_800_000) if dur_s >= MIN_DURATION_S else 315_000
@@ -259,7 +221,7 @@ def learn_disapproved_channels(audit_path: Path, blocked_path: Path, trusted_cid
     blocked_cids, blocked_names = _blocked_sets(blocked_rows)
     added = 0
     for row in audit_rows:
-        if row.get("status") != "FAIL_80":
+        if row.get("status") != "FAIL_80" or retryable(row):
             continue
         cid = row.get("channel_id")
         cname = row.get("channel")
@@ -279,7 +241,7 @@ def learn_disapproved_channels(audit_path: Path, blocked_path: Path, trusted_cid
                 blocked_names.add(cname.strip().lower())
             added += 1
     if added:
-        blocked_path.write_text(json.dumps(blocked_rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        save_json(blocked_path, blocked_rows)
     return added
 
 
@@ -290,6 +252,7 @@ def main() -> int:
     parser.add_argument("--trusted", type=Path, default=DEFAULT_TRUSTED)
     parser.add_argument("--blocked", type=Path, default=DEFAULT_BLOCKED)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--registry", type=Path, help="Read additional blocks from a private registry")
     parser.add_argument("--per-channel", type=int, default=8, help="Recent uploads to inspect per trusted channel")
     parser.add_argument("--max-channels", type=int, default=0, help="Limit trusted channels scanned (0 = all)")
     parser.add_argument("--per-query", type=int, default=10, help="Search results to inspect per theme query")
@@ -301,7 +264,30 @@ def main() -> int:
     parser.add_argument("--learn-only", action="store_true", help="Only update channel lists without scanning")
     args = parser.parse_args()
 
-    trusted_rows: list[dict[str, Any]] = _load_json(args.trusted, [])
+    try:
+        return _run(args)
+    except DiscoveryError as exc:
+        print(f"Discovery incomplete: {exc}", file=sys.stderr)
+        return 2 if str(exc) == "RATE_LIMITED" else 3
+    except (ValueError, OSError) as exc:
+        print(f"Discovery stopped: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run(args: argparse.Namespace) -> int:
+    private = args.out.parent / "registry.json"
+    registry = args.registry or (private if private.exists() else DEFAULT_REGISTRY_JSON)
+    shared = load_shared_blocked_channels(blocked_json=args.blocked, registry_json=registry)
+    if args.promote_from:
+        check_output(args.trusted, args.catalog, args.blocked, args.promote_from, registry)
+        prepare_state_dir(args.trusted.parent)
+    if args.learn_from_audit:
+        check_output(args.blocked, args.catalog, args.trusted, args.learn_from_audit, registry)
+        prepare_state_dir(args.blocked.parent)
+    if not args.learn_only:
+        check_output(args.out, args.catalog, args.trusted, args.blocked, registry)
+        prepare_state_dir(args.out.parent)
+    trusted_rows: list[dict[str, Any]] = json.loads(args.trusted.read_bytes())
     trusted_cids = {r["channel_id"] for r in trusted_rows if r.get("channel_id")}
     trusted_names = {r["channel"].strip().lower() for r in trusted_rows if r.get("channel")}
     if args.promote_from:
@@ -310,6 +296,9 @@ def main() -> int:
             cid = row.get("channel_id")
             status = row.get("status")
             if status not in (None, "PASS_80", "CLEAN") or not cid or cid in trusted_cids:
+                continue
+            if (is_channel_blocked(cid, row.get("channel"), shared)
+                    or match_ai_keywords(title=row.get("title"), channel=row.get("channel"))):
                 continue
             trusted_rows.append({
                 "channel_id": cid,
@@ -321,7 +310,7 @@ def main() -> int:
             trusted_cids.add(cid)
             promoted += 1
         if promoted:
-            args.trusted.write_text(json.dumps(trusted_rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            save_json(args.trusted, trusted_rows)
         print(f"Promoted {promoted} verified channel(s) -> {args.trusted}", flush=True)
     if args.learn_from_audit:
         newly_blocked = learn_disapproved_channels(args.learn_from_audit, args.blocked, trusted_cids)
@@ -329,15 +318,13 @@ def main() -> int:
     if args.learn_only:
         return 0
 
-    catalog_rows: list[dict[str, Any]] = _load_json(args.catalog, [])
+    catalog_rows: list[dict[str, Any]] = json.loads(args.catalog.read_bytes())
     known_vids = {r["videoId"] for r in catalog_rows if r.get("videoId")}
     blocked_rows: list[dict[str, Any]] = _load_json(args.blocked, [])
     blocked_cids, blocked_names = _blocked_sets(blocked_rows)
-    for item in load_shared_blocked_channels(blocked_json=args.blocked):
-        if item.startswith("UC") and len(item) >= 20:
-            blocked_cids.add(item)
-        else:
-            blocked_names.add(item.lower())
+    for item in shared:
+        blocked_cids.add(item)
+        blocked_names.add(item.lower())
 
     candidates: list[dict[str, Any]] = []
     seen_vids: set[str] = set()
@@ -358,6 +345,8 @@ def main() -> int:
         for idx, ch in enumerate(channels_to_scan, 1):
             cid = ch["channel_id"]
             cname = ch.get("channel", cid)
+            if _is_blocked(cid, cname, blocked_cids, blocked_names) or match_ai_keywords(channel=cname):
+                continue
             url = f"https://www.youtube.com/channel/{cid}/videos"
             entries = _extract_flat(url, args.per_channel)
             added_here = 0
@@ -412,8 +401,7 @@ def main() -> int:
             print(f"[search {idx}/{len(queries)}] {theme}: checked={len(entries)} kept={added_here}", flush=True)
             time.sleep(0.3)
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(candidates, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    save_json(args.out, candidates)
     print(f"\nFound {len(candidates)} candidate(s) -> {args.out} (skipped={skip_counts})")
     return 0
 

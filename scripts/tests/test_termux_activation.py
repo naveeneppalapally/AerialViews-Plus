@@ -14,6 +14,7 @@ import activate_termux_bundle as updater
 import build_termux_bundle as producer
 
 REPO = Path(__file__).resolve().parents[2]
+run_cli = subprocess.run  # Save the real CLI boundary before mocking the JVM probe.
 A, B = "a" * 40, "b" * 40
 
 
@@ -99,6 +100,34 @@ class TermuxActivationTest(unittest.TestCase):
         self.assertEqual(self.first, updater.activate(self.root))
         self.assertEqual(json.loads(self.pointer.read_bytes())["current"]["source"], A)
         self.assertEqual(self.run.call_count, 2)
+
+    def test_read_only_slots_share_external_curation_state_through_rollback(self):
+        state = self.root.parent / "curation"
+        state.mkdir(mode=0o700)
+        registry = state / "registry.json"
+        registry.write_text('{"channels": {}, "query_cursors": {"SPACE": 27}}')
+        retries = state / "curation_retry.json"
+        retries.write_text('{"pending": {}, "blocked_until": 0}')
+        original = {path: (path.read_bytes(), path.stat().st_ino) for path in (registry, retries)}
+
+        def plan(slot):
+            run_cli([sys.executable, "-B", slot / "scripts/daily_curator.py",
+                     "--existing-quota", "0", "--new-quota", "0", "--plan-only",
+                     "--out", state, "--registry", registry], cwd=state, check=True)
+            self.assertEqual(json.loads((state / "daily_batch.json").read_bytes()), [])
+            for path, before in original.items():
+                self.assertEqual((path.read_bytes(), path.stat().st_ino), before)
+
+        plan(self.first)
+        plan(self.install(B))
+        plan(updater.activate(self.root))
+
+    def test_old_bootstrap_rejects_unrecognized_policy_helper(self):
+        with patch.object(producer, "SOURCES", producer.SOURCES - {"scripts/curation_policy.py"}):
+            with self.assertRaisesRegex(ValueError, "Disallowed bundle member"):
+                self.install(B)
+        self.assert_unchanged()
+        self.run.assert_not_called()
 
     def test_missing_wrong_digest_or_wrong_commit(self):
         path, sha = self.archives[B]

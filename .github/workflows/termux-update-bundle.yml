@@ -76,7 +76,7 @@ jobs:
           # Trusted producer output: pin the inner ZIP before crossing into the activation check.
           digest="$(sha256sum "$archive" | cut -d" " -f1)"
           mkdir "$unpacked/scripts/tests"
-          cp scripts/tests/{test_intro_detector,test_local_cpu_audit,test_poi_formatter}.py "$unpacked/scripts/tests/"
+          cp scripts/tests/{test_daily_curator,test_intro_detector,test_local_cpu_audit,test_poi_formatter}.py "$unpacked/scripts/tests/"
           cp scripts/tests/ExtractorRuntimeCheck.java "$unpacked/"
           cd "$unpacked"
           sudo --non-interactive unshare --net -- setpriv \
@@ -99,7 +99,7 @@ jobs:
                 "$python" "scripts/$cmd.py" --help >/dev/null
               done
               "$python" -c "import sys; sys.path.insert(0, \"scripts\"); import daily_curator as c, local_cpu_audit as a; assert c.match_ai_keywords is a.match_ai_keywords and c.is_channel_blocked is a.is_channel_blocked"
-              mkdir "$state/curation"
+              mkdir -m 700 "$state/curation"
               cp scripts/channels/channel_registry.json "$state/curation/registry.json"
               "$python" scripts/daily_curator.py --existing-quota 0 --new-quota 0 --plan-only \
                 --registry "$state/curation/registry.json" --out "$state/curation"
