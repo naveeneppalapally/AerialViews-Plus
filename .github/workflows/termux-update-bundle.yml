@@ -9,7 +9,7 @@ on:
         value: ${{ jobs.bundle.outputs.zip_sha256 }}
   workflow_dispatch:
   push:
-    branches: [codex/termux-update-bundle]
+    branches: [codex/termux-update-bundle, codex/termux-artifact-proof]
 
 permissions: {}
 
@@ -22,11 +22,13 @@ jobs:
     name: Build and verify monitor and curation bundle
     if: >-
       github.repository == 'naveeneppalapally/AerialViews-Plus' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/termux-update-bundle')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/termux-update-bundle' ||
+       github.ref == 'refs/heads/codex/termux-artifact-proof')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      proof_id: ${{ steps.proof.outputs.artifact-id }}
       zip_sha256: ${{ steps.smoke.outputs.zip_sha256 }}
     permissions:
       contents: read
@@ -119,6 +121,28 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+      # Isolated experiment, never a production trust anchor or public-channel update.
+      - name: Upload the very same ZIP without adding an outer archive
+        if: github.ref == 'refs/heads/codex/termux-artifact-proof'
+        id: proof
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/termux-update-bundle.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Require the raw artifact digest to equal the tested inner SHA-256
+        if: github.ref == 'refs/heads/codex/termux-artifact-proof'
+        env:
+          EXPECTED_SHA: ${{ steps.smoke.outputs.zip_sha256 }}
+          PROOF_SHA: ${{ steps.proof.outputs.artifact-digest }}
+          PROOF_ID: ${{ steps.proof.outputs.artifact-id }}
+        run: |
+          [[ "$PROOF_ID" =~ ^[0-9]+$ && "$PROOF_SHA" =~ ^[a-f0-9]{64}$ ]]
+          test "$EXPECTED_SHA" = "$PROOF_SHA"
+          echo "Verified raw artifact $PROOF_ID: $PROOF_SHA" >> "$GITHUB_STEP_SUMMARY"
+
   rehearse:
     name: Rehearse public channel locally (no publication)
     needs: bundle
@@ -146,6 +170,21 @@ jobs:
           artifact-ids: ${{ needs.bundle.outputs.artifact_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/incoming
+
+      - name: Download the raw single-file proof by ID without unpacking it
+        if: github.ref == 'refs/heads/codex/termux-artifact-proof'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bundle.outputs.proof_id }}
+          path: ${{ runner.temp }}/proof
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Compare raw download against the verified inner payload
+        if: github.ref == 'refs/heads/codex/termux-artifact-proof'
+        run: |
+          cmp "$RUNNER_TEMP/incoming/termux-update-bundle.zip" "$RUNNER_TEMP/proof/termux-update-bundle.zip"
+          echo "The raw artifact and the verified inner ZIP are byte-identical."
 
       - name: Verify pinned bytes and rehearse the channel in a temporary bare Git repository
         env:
