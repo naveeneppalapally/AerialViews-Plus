@@ -114,7 +114,10 @@ class TermuxActivationTest(unittest.TestCase):
             run_cli([sys.executable, "-B", slot / "scripts/daily_curator.py",
                      "--existing-quota", "0", "--new-quota", "0", "--plan-only",
                      "--out", state, "--registry", registry], cwd=state, check=True)
-            self.assertEqual(json.loads((state / "daily_batch.json").read_bytes()), [])
+            result = json.loads((state / "daily_plan.json").read_bytes())
+            self.assertEqual(result["status"], "empty")
+            self.assertEqual(result["candidates"], [])
+            self.assertFalse((state / "daily_batch.json").exists())
             for path, before in original.items():
                 self.assertEqual((path.read_bytes(), path.stat().st_ino), before)
 
