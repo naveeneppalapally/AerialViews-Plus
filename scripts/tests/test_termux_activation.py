@@ -15,7 +15,7 @@ import build_termux_bundle as producer
 
 REPO = Path(__file__).resolve().parents[2]
 run_cli = subprocess.run  # Save the real CLI boundary before mocking the JVM probe.
-A, B = "a" * 40, "b" * 40
+A, B, C = "a" * 40, "b" * 40, "c" * 40
 
 
 class TermuxActivationTest(unittest.TestCase):
@@ -29,7 +29,7 @@ class TermuxActivationTest(unittest.TestCase):
         for name in ("yt-health-harness.jar", "youtube-core.jar"):
             (lib / name).write_bytes(b"fixture")
         cls.archives = {}
-        for source in (A, B):
+        for source in (A, B, C):
             path = fixtures / f"{source}.zip"
             with patch.object(producer, "git", return_value=source.encode()), patch.object(
                 producer, "committed_file", side_effect=lambda _, p: (REPO / p).read_bytes()
@@ -208,6 +208,69 @@ class TermuxActivationTest(unittest.TestCase):
             self.install(B)
         self.run.assert_not_called()
         self.assert_unchanged()
+
+    def damage(self, slot):
+        path = slot / "scripts/daily_curator.py"
+        path.chmod(0o600)
+        path.write_bytes(b"damaged")
+        path.chmod(0o400)
+        return path
+
+    def test_damaged_active_preserves_known_good_through_update_and_rollback(self):
+        second = self.install(B)
+        damaged = self.damage(second)
+        third = self.install(C)
+        self.assertEqual(json.loads(self.pointer.read_bytes())["previous"]["source"], A)
+        self.assertEqual(updater.activate(self.root), self.first)
+        self.assertEqual(updater.activate(self.root), third)
+        self.assertEqual(updater.activate(self.root), self.first)
+        self.assertEqual(damaged.read_bytes(), b"damaged")
+        for call in self.run.call_args_list:
+            self.assertNotEqual(call.kwargs["cwd"], second)
+
+    def test_missing_active_preserves_previous_even_after_interruption(self):
+        second = self.install(B)
+        second.rename(second.with_name("owner-kept"))
+        state = self.pointer.read_bytes()
+        with patch.object(os, "replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.install(C)
+        self.assertEqual(self.pointer.read_bytes(), state)
+        self.install(C)
+        self.assertEqual(updater.activate(self.root), self.first)
+
+    def test_bad_previous_is_not_retained_instead_of_valid_current(self):
+        second = self.install(B)
+        self.damage(self.first)
+        self.install(C)
+        self.assertEqual(updater.activate(self.root), second)
+
+    def test_both_bad_warn_and_never_offer_unusable_rollback(self):
+        second = self.install(B)
+        self.damage(self.first)
+        self.damage(second)
+        with patch.object(sys, "stderr") as err:
+            self.install(C)
+        self.assertTrue(any("No verified rollback" in str(call) for call in err.write.call_args_list))
+        self.assertIsNone(json.loads(self.pointer.read_bytes())["previous"])
+        with self.assertRaisesRegex(ValueError, "No previous"):
+            updater.activate(self.root)
+        self.assertEqual(self.run.call_count, 2)
+
+    def test_corrupt_active_rollback_does_not_hold_bad_reverse_target(self):
+        second = self.install(B)
+        self.damage(second)
+        self.assertEqual(updater.activate(self.root), self.first)
+        self.assertIsNone(json.loads(self.pointer.read_bytes())["previous"])
+        with self.assertRaisesRegex(ValueError, "No previous"):
+            updater.activate(self.root)
+
+    def test_revalidation_io_failure_does_not_forget_recovery(self):
+        self.install(B)
+        state = self.pointer.read_bytes()
+        with patch.object(updater, "installed", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.install(C)
+        self.assertEqual(self.pointer.read_bytes(), state)
+        self.assertEqual(updater.activate(self.root), self.first)
 
     def test_rollback_rejects_missing_or_modified_previous_install(self):
         with self.assertRaisesRegex(ValueError, "No previous"):

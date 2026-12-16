@@ -143,16 +143,19 @@ class ConsumerTest(unittest.TestCase):
         self.calls.clear()
         return doc
 
-    def run_cli(self, status, *, minimum=None):
+    def run_cli(self, status, *, minimum=None, repair=False):
         args = ["fetch_termux_bundle.py", "--root", str(self.root)]
         if minimum is not None:
             args.extend(["--minimum-run", str(minimum)])
+        if repair:
+            args.append("--repair-current")
         output = io.StringIO()
         with patch.object(sys, "argv", args), contextlib.redirect_stdout(output):
             code = fetch.main()
         self.assertEqual(json.loads(output.getvalue())["status"], status)
-        self.assertEqual(code, 0 if status in ("activated", "already_current", "rollback_held") else 1)
+        self.assertEqual(code, 0 if status in ("activated", "already_current", "rollback_held", "repaired") else 1)
         self.assertEqual(list(self.work.iterdir()), [])
+        return json.loads(output.getvalue())
 
     def test_floor_required_and_never_lowered_or_recreated_on_state_loss(self):
         self.release(1)
@@ -301,6 +304,145 @@ class ConsumerTest(unittest.TestCase):
         self.assertEqual({p.name for p in self.slots.iterdir()},
                          {proof.digest(self.zips[i]) for i in (2, 3, 4)})
         self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[3]))
+
+    def damaged_current(self):
+        self.release(1)
+        self.run_cli("activated", minimum=1)
+        doc = self.release(2)
+        self.run_cli("activated")
+        current = self.slots / doc["sha256"]
+        file = current / "scripts/daily_curator.py"
+        file.chmod(0o600)
+        file.write_bytes(b"broken")
+        file.chmod(0o400)
+        self.calls.clear()
+        return current
+
+    def test_damaged_install_needs_explicit_identical_signed_repair(self):
+        current = self.damaged_current()
+        before = self.active.read_bytes(), self.channel.read_bytes()
+        state = self.root / "private-state"
+        state.write_bytes(b"leave untouched")
+        self.run_cli("repair_required")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.probe.call_count, 2)
+        result = self.run_cli("repaired", repair=True)
+        self.assertTrue(result["rollback_available"])
+        self.assertEqual(self.probe.call_count, 3)
+        self.assertEqual((self.active.read_bytes(), self.channel.read_bytes()), before)
+        saved = self.slots / (".damaged-" + current.name)
+        self.assertEqual((saved / "scripts/daily_curator.py").read_bytes(), b"broken")
+        self.assertEqual(state.read_bytes(), b"leave untouched")
+        self.run_cli("already_current", repair=True)
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[1]))
+        self.run_cli("rollback_held", repair=True)
+        self.run_cli("rollback_held")
+        for number in (3, 4):
+            self.release(number)
+            self.run_cli("activated")
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[3]))
+        self.assertTrue(saved.exists())
+
+    def test_cleanup_after_bad_outgoing_version_never_prunes_selected_fallback(self):
+        broken = self.damaged_current()
+        self.release(3)
+        self.assertTrue(self.run_cli("activated")["rollback_available"])
+        before = self.active.read_bytes()
+        self.release(4)
+        self.run_cli("storage_review")  # No safe slot to retire automatically.
+        self.assertEqual(self.active.read_bytes(), before)
+        self.assertEqual((broken / "scripts/daily_curator.py").read_bytes(), b"broken")
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[1]))
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[3]))
+        broken.rename(self.slots / (".damaged-" + broken.name))
+        self.run_cli("activated")
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[3]))
+
+    def test_poll_reports_loss_of_previous_and_cannot_bootstrap_by_repair(self):
+        self.release(1)
+        self.run_cli("repair_not_current", minimum=1, repair=True)
+        self.assertFalse(self.channel.exists())
+        self.assertFalse(self.run_cli("activated", minimum=1)["rollback_available"])
+        self.release(2)
+        self.assertTrue(self.run_cli("activated")["rollback_available"])
+        saved = self.slots / proof.digest(self.zips[1]) / "bundle.zip"
+        saved.chmod(0o600)
+        saved.write_bytes(b"damaged")
+        saved.chmod(0o400)
+        self.assertFalse(self.run_cli("already_current")["rollback_available"])
+        self.assertEqual(self.probe.call_count, 2)
+
+    def test_repair_never_accepts_stale_conflicting_or_new_release(self):
+        self.damaged_current()
+        old = self.active.read_bytes()
+        for i, number, expected in ((1, 1, "stale_release"), (3, 2, "conflicting_release"),
+                                    (3, 3, "repair_not_current"), (2, 2, "stale_release")):
+            self.release(i, number=number)
+            self.run_cli(expected, repair=True)
+            self.assertEqual(len(self.calls), 2)
+        self.assertEqual(json.loads(self.channel.read_bytes())["run_number"], 3)
+        self.assertEqual(self.active.read_bytes(), old)
+        self.assertEqual(self.probe.call_count, 2)
+        self.release(3)
+        self.run_cli("activated")
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[1]))
+
+    def test_repair_failures_keep_last_good_and_original_data(self):
+        current = self.damaged_current()
+        before = self.active.read_bytes()
+        with patch.object(fetch.shutil, "disk_usage", return_value=MagicMock(free=1)):
+            self.run_cli("low_storage", repair=True)
+        doc = self.release(2)
+        self.files[doc["path"]] = self.zips[2][:-1]
+        self.run_cli("size_or_digest_mismatch", repair=True)
+        self.release(2)
+        self.probe.side_effect = subprocess.TimeoutExpired("probe", 1)
+        self.run_cli("probe_failed", repair=True)
+        self.probe.side_effect = None
+        self.assertEqual(self.active.read_bytes(), before)
+        self.assertEqual((current / "scripts/daily_curator.py").read_bytes(), b"broken")
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[1]))
+        self.run_cli("rollback_held", repair=True)
+
+    def test_interrupted_repair_resumes_without_touching_quarantine(self):
+        current = self.damaged_current()
+        before = self.active.read_bytes()
+        original = Path.rename
+
+        def interrupt(path, dest):
+            if dest == current:
+                raise KeyboardInterrupt
+            return original(path, dest)
+
+        with patch.object(Path, "rename", interrupt), self.assertRaises(KeyboardInterrupt):
+            fetch.update(self.root, repair_current=True)
+        self.assertFalse(current.exists())
+        self.assertEqual(self.active.read_bytes(), before)
+        self.run_cli("repair_required")
+        self.run_cli("repaired", repair=True)
+        self.run_cli("already_current")
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[1]))
+
+    def test_existing_quarantine_and_unknown_content_are_not_overwritten(self):
+        current = self.damaged_current()
+        saved = self.slots / (".damaged-" + current.name)
+        saved.mkdir()
+        (saved / "note").write_text("preserve")
+        self.run_cli("storage_review", repair=True)
+        self.assertEqual((saved / "note").read_text(), "preserve")
+        self.assertEqual((current / "scripts/daily_curator.py").read_bytes(), b"broken")
+        self.assertEqual(activation.activate(self.root).name, proof.digest(self.zips[1]))
+
+    def test_bad_manual_rollback_is_not_silently_undone(self):
+        self.release(1)
+        self.run_cli("activated", minimum=1)
+        self.release(2)
+        self.run_cli("activated")
+        previous = activation.activate(self.root)
+        previous.rename(self.slots / "owner-kept")
+        before = self.active.read_bytes()
+        self.run_cli("rollback_invalid", repair=True)
+        self.assertEqual(self.active.read_bytes(), before)
 
     def test_unknown_files_in_retired_slot_prevent_deletion(self):
         for i in range(1, 4):

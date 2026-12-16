@@ -172,24 +172,43 @@ def write_atomic(stage: Path, pointer: Path, data: dict) -> None:
 
 def installed(slot: Path, target: dict) -> None:
     """Revalidate a retained slot without executing anything from it."""
-    if slot.is_symlink() or slot.name != target["sha256"]:
-        raise ValueError("Unexpected version directory")
-    raw = approved_bytes(slot / "bundle.zip", target["sha256"])
+    archive = slot / "bundle.zip"
+    if (slot.name != target["sha256"] or not stat.S_ISDIR(slot.lstat().st_mode)
+            or not stat.S_ISREG(archive.lstat().st_mode)):
+        raise ValueError("Unexpected or missing version directory or ZIP")
+    raw = approved_bytes(archive, target["sha256"])
     _, files = read_payload(io.BytesIO(raw), target["source"])
     check_tree(slot, files | {"bundle.zip": raw}, installed=True)
 
 
+def verified(root: Path, record: dict | None) -> bool:
+    """Verify the whole installation, not just its receipt or saved ZIP."""
+    if not record:
+        return False
+    try:
+        installed(root / "versions" / record["sha256"], record)
+    except (FileNotFoundError, NotADirectoryError, ValueError, zipfile.BadZipFile):
+        return False
+    # An unrelated I/O error (e.g. disk full validating the catalog) is NOT
+    # evidence of corruption. Abort, retaining both recovery receipts.
+    return True
+
+
 def activate_locked(root: Path, stage: Path, archive: Path | bytes | None = None, *,
-                    source: str = "", sha256: str = "", applied: dict | None = None) -> Path:
+                    source: str = "", sha256: str = "", applied: dict | None = None,
+                    repair_current: bool = False) -> Path:
     """Caller holds locked(root); no archive means rollback to a local receipt."""
     pointer = root / "active.json"
     current, previous, last_applied = read_state(pointer)
     target = receipt(source, sha256) if archive is not None else previous
     if target is None:
         raise ValueError("No previous approved version")
+    if repair_current and (not isinstance(archive, bytes) or target != current
+                           or applied is None or applied != last_applied):
+        raise ValueError("Repair requires the exact signed current version")
     slot = root / "versions" / target["sha256"]
-    if slot.is_symlink():
-        raise ValueError("Refusing a symlinked version")
+    if slot.is_symlink() or (slot.exists() and not slot.is_dir()):
+        raise ValueError("Refusing a symlinked or non-directory version")
     if isinstance(archive, bytes):
         raw = archive
         if len(raw) > MAX_TOTAL_BYTES + 2 * 1024 * 1024 or digest(raw) != target["sha256"]:
@@ -198,7 +217,7 @@ def activate_locked(root: Path, stage: Path, archive: Path | bytes | None = None
         raw = approved_bytes(archive if archive is not None else slot / "bundle.zip", target["sha256"])
     info, files = read_payload(io.BytesIO(raw), target["source"])
     files["bundle.zip"] = raw  # Retain exact input for revalidation on rollback.
-    if slot.exists():
+    if slot.exists() and not repair_current:
         check_tree(slot, files, installed=True)
         if target == current and (applied is None or applied == last_applied):
             return slot  # Do not discard rollback history on a retry.
@@ -208,15 +227,36 @@ def activate_locked(root: Path, stage: Path, archive: Path | bytes | None = None
     materialize(files, candidate)
     probe(candidate, stage / "probe-state", info["catalog"]["generation"])
     check_tree(candidate, files)
-    if not slot.exists():
+    if repair_current or not slot.exists():
         for path in candidate.rglob("*"):
             path.chmod(0o500 if path.is_dir() else 0o400)
         pending = slot.with_name(stage.name)
         candidate.rename(pending)
         pending.chmod(0o500)
+        if repair_current and slot.exists():
+            # Never delete an unknown or damaged tree. Only move the failed
+            # active slot after probing its exact replacement. A crash between
+            # these two same-parent renames leaves an explicitly retryable
+            # missing slot, without touching the rollback target or marker.
+            damaged = slot.with_name(".damaged-" + slot.name)
+            if damaged.exists() or damaged.is_symlink() or verified(root, current):
+                raise ValueError("Refusing to replace a valid slot or prior quarantine")
+            slot.rename(damaged)
         pending.rename(slot)  # Never expose a writable version by its final name.
+        fd = os.open(slot.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     check_tree(slot, files, installed=True)
-    state = {"current": target, "previous": previous if target == current else current}
+    # A receipt alone does not make the outgoing version a good fallback.
+    # Prefer the current slot, then the retained previous one. Never use the
+    # new target as its own recovery version (including manual rollback).
+    fallback = next((item for item in (current, previous)
+                     if item != target and verified(root, item)), None)
+    if current is not None and fallback is None:
+        print("No verified rollback version available", file=sys.stderr)
+    state = {"current": target, "previous": fallback}
     # The release marker changes atomically with the active pointer. A manual
     # rollback or install must never waive the already-applied generation.
     if applied is not None or last_applied is not None:

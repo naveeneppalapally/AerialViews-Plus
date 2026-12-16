@@ -130,7 +130,8 @@ def signed_index() -> tuple[dict, dict]:
     return index, {"run_number": index["run_number"], "index_sha256": proof.digest(raw)}
 
 
-def make_room(root: Path, stage: Path, index: dict, current: dict | None, previous: dict | None) -> None:
+def make_room(root: Path, stage: Path, index: dict, current: dict | None, previous: dict | None,
+              *, repair_current: bool = False) -> None:
     """Only retire complete, revalidated slots, never unknown or referenced data."""
     versions = root / "versions"
     keep = {item["sha256"] for item in (current, previous, index) if item}
@@ -149,15 +150,25 @@ def make_room(root: Path, stage: Path, index: dict, current: dict | None, previo
         retired = slot.with_name(stage.name)
         slot.rename(retired)
         activation.clear_stage(retired)
-    if len({p.name for p in versions.iterdir()} | {index["sha256"]}) > MAX_SLOTS:
+    # Permit one retained quarantine in addition to the installed slots.
+    # Never overwrite or auto-prune it, even if interrupted mid-repair.
+    quarantined = {p.name for p in versions.iterdir()
+                   if re.fullmatch(r"\.damaged-[a-f0-9]{64}", p.name)
+                   and not p.is_symlink() and p.is_dir()}
+    slots = {p.name for p in versions.iterdir()} - quarantined
+    needs_quarantine = repair_current and index["sha256"] in slots
+    if (len(quarantined) + int(needs_quarantine) > 1
+            or len(slots | {index["sha256"]}) > MAX_SLOTS):
         raise UpdateError("storage_review")
     if shutil.disk_usage(root).free < activation.MAX_TOTAL_BYTES + index["size_bytes"] + RESERVE:
         raise UpdateError("low_storage")
 
 
-def update(root: Path, minimum: int | None = None) -> dict:
+def update(root: Path, minimum: int | None = None, *, repair_current: bool = False) -> dict:
     with activation.locked(root) as (root, stage):
         current, previous, applied = activation.read_state(root / "active.json")
+        if repair_current and (minimum is not None or applied is None):
+            raise UpdateError("repair_not_current")
         seen = watermark(root, stage, applied, minimum)
         index, marker = signed_index()
         number = marker["run_number"]
@@ -171,31 +182,43 @@ def update(root: Path, minimum: int | None = None) -> dict:
             activation.write_atomic(stage, root / "channel.json", marker)
         target = activation.receipt(index["source_commit"], index["sha256"])
         if marker == applied:
-            activation.installed(root / "versions" / current["sha256"], current)
-            status = "already_current" if target == current else "rollback_held"
-            return {"status": status, "run_number": number}
-        make_room(root, stage, index, current, previous)
+            if activation.verified(root, current):
+                status = "already_current" if target == current else "rollback_held"
+                return {"status": status, "run_number": number,
+                        "rollback_available": activation.verified(root, previous)}
+            if target != current:
+                raise UpdateError("rollback_invalid")  # Never undo a local hold.
+            if not repair_current:
+                raise UpdateError("repair_required")
+        elif repair_current:
+            raise UpdateError("repair_not_current")
+        make_room(root, stage, index, current, previous, repair_current=repair_current)
         raw = download(index["path"], index["size_bytes"])
         if len(raw) != index["size_bytes"] or proof.digest(raw) != index["sha256"]:
             raise UpdateError("size_or_digest_mismatch")
         try:
-            activation.activate_locked(root, stage, raw, **target, applied=marker)
+            activation.activate_locked(root, stage, raw, **target, applied=marker,
+                                       repair_current=repair_current)
         except FileNotFoundError as exc:
             raise UpdateError("bootstrap_required") from exc
         except subprocess.SubprocessError as exc:
             raise UpdateError("probe_failed") from exc
         except INVALID as exc:
             raise UpdateError("incompatible_or_invalid_bundle") from exc
-        return {"status": "activated", "run_number": number}
+        _, recovery, _ = activation.read_state(root / "active.json")
+        return {"status": "repaired" if repair_current else "activated", "run_number": number,
+                "rollback_available": recovery is not None}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--minimum-run", type=int, help="Independently trusted CI run number for initial setup")
+    parser.add_argument("--repair-current", action="store_true",
+                        help="Restore only the exact signed applied version after damage or loss")
     args = parser.parse_args()
     try:
-        result = update(args.root, args.minimum_run)
+        result = update(args.root, args.minimum_run, repair_current=args.repair_current)
     except UpdateError as exc:
         status = str(exc)
     except BlockingIOError:
