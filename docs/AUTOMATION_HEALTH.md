@@ -43,7 +43,10 @@ same run, hence the selected examples distinguish failed attempts from failed la
   are read from it. ZIP paths, duplicate members, compression, XML entities, declared counts and
   required/excluded executed classes are checked. TV smoke and soak require exact run, SHA,
   attempt-scoped job and artifact creation during that job's execution window. Fixed-name artifacts
-  are not usable when stale or ambiguous. An attempt number greater than one does not itself prove
+  are not usable when stale or ambiguous. While a replacement is queued, the checker verifies
+  the last completed smoke run's JUnit evidence before treating an earlier failure as resolved.
+  Each weekly soak has until Monday 09:30 IST, even if the previous run started late.
+  An attempt number greater than one does not itself prove
   a previous failure. Neither APKs nor Termux payloads are downloaded.
 - PR CI and TV smoke incidents are keyed by workflow plus an unambiguous same-repository PR number.
   Verify both repository IDs and the run's exact head association; a branch name alone is not identity.
@@ -67,6 +70,8 @@ same run, hence the selected examples distinguish failed attempts from failed la
   An old `updatedAt` means the counts have not changed, not that the observation is stale: freshness
   comes from the exact completed observation step in the latest eligible scheduled attempt. Changed
   cron/policies require explicit review; no timer, stats file or schedule was modified.
+- The checker uses log lines strictly inside a single failed step's time window. Cleanup failures,
+  ambiguous steps and lines on shared boundary seconds cannot establish a cause or justify a retry.
 - Retry judgement is advisory and read-only. A known dependency-repository 429, a clear dependency
   connection failure or recognizable runner/emulator startup failure can warrant **one manual retry**
   after a 15-minute wait or provider recovery, only on an eligible unprivileged path. Assertion,

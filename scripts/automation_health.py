@@ -92,7 +92,7 @@ CI = Spec("ci_main", "Main CI", "ci.yml", branch="main", timeout=60)
 PR = Spec("ci_pr", "Same-repository PR CI", "ci.yml", event="pull_request", timeout=60)
 TV_SMOKE = Spec("tv_smoke", "Android TV smoke", "tv-smoke.yml", timeout=55)
 TV_SOAK = Spec("tv_soak", "Android TV weekly soak", "tv-soak.yml", "schedule", "main", 75,
-               timedelta(days=8), "2026-12-20T04:00:00Z")
+               first_due="2026-12-20T04:00:00Z")
 STATS = Spec("apk_stats", "APK download statistics", "apk-downloads.yml", "schedule", "main", 45,
              timedelta(hours=12), "2026-12-13T18:15:00Z")
 TERMUX = Spec("termux", "Termux bundle preparation", "termux-update-bundle.yml", "workflow_dispatch", "main", 30)
@@ -224,6 +224,15 @@ def base_status(spec, run, now):
         if spec.first_due:
             return "PENDING", "First scheduled window has not elapsed; no run to verify yet."
         return "MANUAL", "No run in the observed event-driven or manual scope; no missing schedule declared."
+    if spec == TV_SOAK:
+        first = utc_time(spec.first_due)
+        week = timedelta(days=7)
+        slot = first + ((now - first) // week) * week
+        # During grace, the previous Sunday still counts. A delayed start
+        # never shifts the next deadline.
+        required = slot - week if now <= slot + timedelta(hours=24) else slot
+        if run.started < required:
+            return "STALE", "Sunday's scheduled soak is overdue after its 24-hour grace period."
     if spec.gap and now - run.started > spec.gap:
         return "STALE", "Expected scheduled execution is overdue; manual runs cannot substitute."
     if run.status != "completed":
@@ -375,8 +384,19 @@ class Checker:
         try:
             job = exactly_one(self.jobs(run), jobname)
             if job and positive_id(job.get("id")) and job.get("conclusion") in FAILURES:
+                steps = job.get("steps")
+                if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+                    return "unknown_failure"
+                failed = [s for s in steps if s.get("conclusion") in FAILURES]
+                name = failed[0].get("name") if len(failed) == 1 else None
+                if not isinstance(name, str) or not name or name.startswith("Post "):
+                    return "unknown_failure"
+                start = utc_time(failed[0].get("started_at"))
+                end = utc_time(failed[0].get("completed_at"))
+                if not (run.attempt_started or run.started) <= start < end <= run.updated:
+                    return "unknown_failure"
                 raw = self.api.download(f"{API_PATH}/actions/jobs/{job['id']}/logs", GET_LIMIT)
-                return failure_cause(raw)
+                return failure_cause(raw, window=(start, end))
         except (Unavailable, Missing, Invalid, KeyError, TypeError):
             self.incomplete = True
         return "unknown_failure"
@@ -506,7 +526,14 @@ class Checker:
                 # close an open incident nor resurrect one that was already resolved.
                 prior = next((r for r in scope[1:] if r.status == "completed"
                               and (r.result == "success" or r.result in CONFIRMED_FAILURES)), None)
-                if prior and prior.result in CONFIRMED_FAILURES:
+                if prior and prior.result == "success" and spec == TV_SMOKE and evidence:
+                    # A green workflow alone does not prove playback tests ran.
+                    settled = self.run_row(spec, base, [prior], jobname, evidence)
+                    if settled.status == "FAILED":
+                        row = replace(row, status="FAILED", link=prior.link, detail=settled.detail)
+                    elif settled.status == "UNKNOWN" and row.status == "PENDING":
+                        row = replace(row, status="UNKNOWN", link=prior.link, detail=settled.detail)
+                elif prior and prior.result in CONFIRMED_FAILURES:
                     row = replace(row, status="FAILED", link=prior.link, retry_advice=None,
                                   detail="A prior failure in this scope remains; the newer result has not verified recovery.")
             rows.append(row)
