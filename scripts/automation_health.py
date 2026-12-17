@@ -523,7 +523,7 @@ class Checker:
             self.incomplete = True
             return replace(latest, detail="GitHub evidence could not be completely verified; no recovery is inferred.")
 
-    def scoped_rows(self, spec, jobname, evidence=None):
+    def scoped_rows(self, spec, jobname, evidence=None, *, open_unlinked=()):
         try:
             state, runs = self.history(spec)
         except (Unavailable, KeyError, TypeError):
@@ -583,7 +583,11 @@ class Checker:
             # diagnostic rows for other unlinked outcomes, but do not alert on them.
             failures = [r for r in unlinked if r.event == "pull_request" and r.status == "completed"
                         and r.result in CONFIRMED_FAILURES]
-            candidates = dict.fromkeys([unlinked[0], *failures[:UNLINKED_SCAN_LIMIT]])
+            # Newer unrelated runs must not crowd out a successful retry of
+            # an open incident. Only inspect exact IDs in the bounded history.
+            retries = [r for r in unlinked if r.event == "pull_request" and r.status == "completed"
+                       and r.result == "success" and f"{spec.key}_unlinked_{r.id}" in open_unlinked]
+            candidates = dict.fromkeys([unlinked[0], *failures[:UNLINKED_SCAN_LIMIT], *retries])
             for run in candidates:
                 key = f"{spec.key}_unlinked_{run.id}"
                 track = run.event == "pull_request" and run.result in CONFIRMED_FAILURES
@@ -715,12 +719,13 @@ class Checker:
             pass  # Optional evidence; never grant issues:write or infer a failure.
         return base
 
-    def report(self):
+    def report(self, *, open_unlinked=()):
         rows = [
             self.row(CI, CI_JOB),
-            *self.scoped_rows(PR, CI_JOB),
+            *self.scoped_rows(PR, CI_JOB, open_unlinked=open_unlinked),
             self.catalog_row(),
-            *self.scoped_rows(TV_SMOKE, "tv-smoke", evidence=lambda run, job: self.tv(run, job, TV_SMOKE)),
+            *self.scoped_rows(TV_SMOKE, "tv-smoke", evidence=lambda run, job: self.tv(run, job, TV_SMOKE),
+                              open_unlinked=open_unlinked),
             self.row(TV_SOAK, "tv-soak", evidence=lambda run, job: self.tv(run, job, TV_SOAK)),
             self.row(STATS, STATS_JOB, evidence=self.apk_stats),
             self.termux(), self.renovate(), self.row(OPTIONAL, HEARTBEAT_JOB),
@@ -810,8 +815,8 @@ def main(argv=None):
         parser.error("--live is required for this entry point; run deterministic fixtures with unittest")
     from scripts.automation_health_state import Ledger
     audit = Checker(GitHub(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")))
-    report = audit.report()
     ledger = Ledger(opts.state_dir)
+    report = audit.report(open_unlinked=ledger.open_unlinked())
     plan = ledger.observe(report["rows"], now=audit.now, complete=not report["bounded_observation_incomplete"])
     update_report(report, plan)
     opts.output_dir.mkdir(parents=True, exist_ok=True)

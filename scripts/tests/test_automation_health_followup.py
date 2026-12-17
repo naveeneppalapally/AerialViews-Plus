@@ -9,7 +9,7 @@ from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from scripts.automation_health import CI, CI_JOB, PR, STATS, TERMUX, TERMUX_PROOF_STEP, TERMUX_STANDALONE_JOB, TV_SOAK
+from scripts.automation_health import CI, CI_JOB, PR, STATS, TERMUX, TERMUX_PROOF_STEP, TERMUX_STANDALONE_JOB, TV_SMOKE, TV_SOAK
 from scripts.automation_health_checkpoint import CheckpointError, FileCheckpoint
 from scripts.automation_health_daily import run
 from scripts.automation_health_delivery import FAILED, SENT
@@ -121,7 +121,7 @@ class ReviewRegressions(LocalState):
         report = complete_checker(now=LATER).report() | {"rows": [
             {"last_success_ist": None, "consecutive_failures": 0, "retry_advice": None} | r for r in (newer_ci, stale_stats)
         ]}
-        result, sender, ping, _ = self.daily(SimpleNamespace(now=LATER, report=lambda: report))
+        result, sender, ping, _ = self.daily(SimpleNamespace(now=LATER, report=lambda **kwargs: report))
         self.assertFalse(result["monitoring_complete"])
         self.assertIn("ci_main", self.payload()["open"])
         self.assertEqual(len([e for e in self.payload()["events"] if e["kind"] == "recovery"]), 0)
@@ -144,6 +144,80 @@ class ReviewRegressions(LocalState):
             self.daily(checker, sender=sender)
             self.assertEqual(sender.call_count, 1)
             self.assertEqual(len(self.payload()["open"]), 1)
+
+    def test_new_missed_soak_with_old_success_alerts_once_after_grace(self):
+        start = datetime(2026, 12, 24, 3, 36, tzinfo=timezone.utc)
+        previous = datetime(2026, 12, 20, 4, tzinfo=timezone.utc)
+        mail = Mock(return_value=SENT)
+        for day in range(7):
+            checker = operating_checker(start + day * DAY)
+            seed_soak(checker, previous, run_id=602)
+            outcome, _, _, _ = self.daily(checker, sender=mail)
+            self.assertEqual(outcome["heartbeat"], "sent")
+            self.assertEqual("tv_soak" in self.payload()["open"], day >= 5)
+            self.assertEqual(mail.call_count, int(day >= 5))
+        self.assertIn("Android TV Soak", mail.call_args.args[0].summary)
+        self.daily(operating_checker(start + 7 * DAY), sender=mail)
+        self.assertEqual(mail.call_count, 2)
+        self.assertTrue(mail.call_args.args[0].is_recovery)
+
+    def test_unlinked_recurrence_after_success_starts_new_generation(self):
+        mail = Mock(return_value=SENT)
+        for day, result in enumerate(("failure", "success", "failure", "failure", "success")):
+            checker = operating_checker(NOW + day * DAY)
+            unlinked_ci(checker, attempt=day + 1, result=result, started=NOW - timedelta(hours=1))
+            self.daily(checker, sender=mail)
+            self.assertEqual("ci_pr_unlinked_700" in self.payload()["open"], result == "failure")
+        messages = [call.args[0] for call in mail.call_args_list]
+        self.assertEqual([m.is_recovery for m in messages], [False, True, False, True])
+        self.assertEqual(len({m.dedup_key for m in messages}), 4)
+
+    def test_fresh_failure_after_quiet_bootstrap_recovery_is_not_backlog(self):
+        mail = Mock(return_value=SENT)
+        for day, result in enumerate(("failure", "success", "failure")):
+            checker = operating_checker(NOW + day * DAY)
+            unlinked_ci(checker, attempt=day + 1, result=result, started=NOW - 2 * DAY)
+            self.daily(checker, sender=mail)
+            self.assertEqual(mail.call_count, int(day == 2))
+        self.assertFalse(mail.call_args.args[0].is_recovery)
+
+    def test_exact_unlinked_success_behind_newer_unrelated_run(self):
+        first = operating_checker(NOW)
+        started = NOW - timedelta(hours=1)
+        unlinked_ci(first, started=started)
+        _, mail, _, _ = self.daily(first)
+        for day in (1, 2):
+            checker = operating_checker(NOW + day * DAY)
+            unlinked_ci(checker, started=started, attempt=2, result="success")
+            unlinked_ci(checker, run_id=701, result="success")
+            self.daily(checker, sender=mail)
+            self.assertNotIn("ci_pr_unlinked_700", self.payload()["open"])
+        self.assertEqual(mail.call_count, 2)
+        self.assertTrue(mail.call_args.args[0].is_recovery)
+        self.assertIn("/actions/runs/700", mail.call_args.args[0].summary)
+
+    def test_unlinked_tv_recovery_behind_newer_run_requires_valid_junit(self):
+        mail = Mock(return_value=SENT)
+        for day in range(3):
+            now = NOW + day * DAY
+            checker = operating_checker(now)
+            api = checker.api
+            api.specs[TV_SMOKE][0]["pull_requests"] = []
+            result = "success" if day else "failure"
+            prior = stamp(api_run(id=79, event="pull_request", result=result, attempt=day + 1),
+                          NOW - timedelta(hours=2))
+            prior["updated_at"] = iso_time(now - timedelta(minutes=10))
+            api.specs[TV_SMOKE].append(prior)
+            job = executed_job(prior, "tv-smoke", result=result)
+            api.jobs_by_run[(79, day + 1)] = [job]
+            if day == 2:
+                api.artifacts_by_run[79] = [result_artifact(prior, "tv-smoke", api.raw,
+                                                           created_at=job["completed_at"])]
+            self.daily(checker, sender=mail)
+            self.assertEqual("tv_smoke_unlinked_79" in self.payload()["open"], day < 2)
+        self.assertEqual(mail.call_count, 2)
+        self.assertTrue(mail.call_args.args[0].is_recovery)
+        self.assertIn("/actions/runs/79", mail.call_args.args[0].summary)
 
     def test_valid_old_restore_can_replay_and_exact_trusted_verifier_is_read_only(self):
         ledger = self.ledger("email")

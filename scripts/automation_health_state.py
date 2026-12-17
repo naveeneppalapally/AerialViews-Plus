@@ -117,6 +117,11 @@ class Ledger:
         finally:
             os.close(fd)
 
+    def open_unlinked(self):
+        """Select exact runs to recheck. observe() reloads and validates before writing."""
+        with monitor_state_lock(self.lock):
+            return frozenset(k for k in self._read()["open"] if "_unlinked_" in k)
+
     def _read(self):
         if self.checkpoint is not None:
             return self._validate(self.checkpoint.load())
@@ -356,13 +361,22 @@ class Ledger:
                 if (pr_scope(other) == scope and "_unlinked_" not in other and cursor is not None
                         and row["link"] == f"{WEB}/actions/runs/{evidence_order(cursor)[1]}"):
                     return True
-        for event in d["events"]:
+        for event in reversed(d["events"]):
             old = event["key"]
             if (event["kind"] != "open" or event["link"] != row["link"] or pr_scope(old) != scope
                     or "_unlinked_" not in old and "_unlinked_" not in key):
                 continue
-            if (complete and "_unlinked_" in old and "_unlinked_" not in key and key not in d["open"]
-                    and d["open"].get(old) == event["seq"]):
+            # A later attempt of the same run can fail again after verified
+            # recovery. Only an active generation owns the original receipt.
+            if d["open"].get(old) != event["seq"]:
+                previous = d["observed"].get(old)
+                current = row.get("evidence_order")
+                if previous and current and not event.get("aged_out"):
+                    before, after = evidence_order(previous), evidence_order(current)
+                    if after[:2] == before[:2] and after[2] > before[2]:
+                        return False
+                return True
+            if complete and "_unlinked_" in old and "_unlinked_" not in key and key not in d["open"]:
                 d["open"][key] = d["open"].pop(old)
                 for linked in d["events"]:
                     if (linked["key"], linked["seq"]) == (old, event["seq"]):
@@ -429,8 +443,19 @@ class Ledger:
                                     p["superseded"] = True
                     d["sequence"] += 1
                     d["open"][key] = d["sequence"]
-                    historical = (order is not None and self.checkpoint is not None
-                                  and evidence_order(order)[0] < utc_time(d["first_observed"]) - BOOTSTRAP_FRESHNESS)
+                    # A missed execution becomes actionable at its own deadline,
+                    # regardless of the age of the last successful run.
+                    occurred = evidence_order(order)[0] if order is not None else None
+                    if row.get("absent_slot"):
+                        occurred = utc_time(row["absent_slot"]) + MONITORED_SCHEDULES[key][1]
+                    # A run first seen in the initial backlog may have recovered
+                    # here and since failed again. Its creation date is unchanged.
+                    recurrence = pr_scope(key) and any(
+                        e["kind"] == "recovery" and e["link"] == row["link"] and pr_scope(e["key"]) == pr_scope(key)
+                        for e in d["events"]
+                    )
+                    historical = (not recurrence and occurred is not None and self.checkpoint is not None
+                                  and occurred < utc_time(d["first_observed"]) - BOOTSTRAP_FRESHNESS)
                     self._event(d, row, d["sequence"], "open", iso, () if historical else self.providers)
                 if complete and row["status"] in ("HEALTHY", "RECOVERED") and key in d["open"]:
                     number = d["open"].pop(key)

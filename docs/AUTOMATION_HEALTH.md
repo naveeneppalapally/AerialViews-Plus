@@ -54,7 +54,10 @@ same run, hence the selected examples distinguish failed attempts from failed la
   ID, not its branch or attempt number. The alert gives a verified run link and says the association
   is missing. If that same run later has a verified association, reuse its original generation and
   receipt rather than sending another alert. An unrelated PR success cannot clear it. The checker
-  examines up to eight confirmed unlinked failures per workflow per report; an unlinked finding can
+  examines up to eight confirmed unlinked failures per workflow per report. It also verifies
+  successful attempts for open run IDs in the bounded history, even behind newer runs. TV
+  recoveries require valid JUnit evidence. A later failure after a verified recovery starts a
+  new incident, while repeated failures during one incident share a receipt. An unlinked finding can
   leave active review after seven days without being labeled recovered. Older failures when the
   private checkpoint is first used are recorded without mailing the backlog. Main manual smoke is
   separate from PR smoke. A pending replacement or incomplete evidence cannot close an incident.
@@ -77,7 +80,9 @@ same run, hence the selected examples distinguish failed attempts from failed la
   comes from the exact completed observation step in the latest eligible scheduled attempt.
   A complete eligible history showing a missed scheduled slot after grace can open an incident
   even when it contains no current run ID. Stats and soak store the missed slot separately from
-  run/attempt ordering; only a fresh verified scheduled run can clear it. A disabled or manual-only
+  run/attempt ordering. The alert uses the missed slot’s deadline to determine its age, so an
+  old successful run cannot silence a newly missed check. Only a fresh verified scheduled run
+  can clear the incident. A disabled or manual-only
   workflow is not missing, and when re-enablement was observed, pre-resumption slots cannot open
   a new absence. Changed cron/policies require review; no schedule was modified.
 - The checker uses log lines strictly inside a single failed step's time window. Cleanup failures,

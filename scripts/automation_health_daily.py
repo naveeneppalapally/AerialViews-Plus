@@ -18,7 +18,7 @@ def run(checker, ledger, output_dir, *, providers=None, retry_delivery=False, he
         heartbeat_policy=None, weekly=False, clock=None):
     """Commit verified observation first, then bounded optional delivery and separate heartbeat."""
     clock = clock or (lambda: datetime.now(timezone.utc))
-    report = checker.report()
+    report = checker.report(open_unlinked=ledger.open_unlinked())
     # The ledger preflights every cursor before applying any recovery.
     plan = ledger.observe(report["rows"], now=checker.now, complete=not report["bounded_observation_incomplete"])
     update_report(report, plan)
@@ -98,7 +98,6 @@ def main(argv=None, *, env=None):
             raise ValueError("Expected read-only Actions token")
         # No ephemeral fallback, even if the state file is missing or credentials expire.
         ledger = Ledger(opts.scratch_dir, tuple(providers), checkpoint=checkpoint)
-        checkpoint.load()
         checker = Checker(GitHub(env["GH_TOKEN"]))
         weekly = switch(env, "AVP_HEALTH_WEEKLY_ENABLED") and checker.now.astimezone(IST).weekday() == 0
         outcome = run(checker, ledger, opts.output_dir, providers=providers, heartbeat=heartbeat,
