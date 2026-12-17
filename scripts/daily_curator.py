@@ -559,6 +559,7 @@ def _collect_from_pool(
     min_duration_s: float = MIN_DURATION_S,
     target_themes: list[str] | None = None,
     strict_target: bool = False,
+    channel_limit: int | None = None,
     pet_tv_budget: list[int] | None = None,
     shared_blocked: set[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -578,7 +579,10 @@ def _collect_from_pool(
 
     target_order = [t.split(",")[0].strip().upper() for t in (target_themes or [])]
     target_bases = set(target_order)
-    if target_order:
+    if channel_limit is not None:
+        # Rotate finite slices rather than repeatedly scanning the top ranked channels.
+        ordered = ordered[:channel_limit]
+    elif target_order:
         def _ch_priority(ch: dict[str, Any]) -> tuple[int, int]:
             ch_bases = {p.strip().upper() for p in str(ch.get("default_theme", "")).split(",")}
             best_rank = min((target_order.index(b) for b in (ch_bases & target_bases)), default=len(target_order))
@@ -597,6 +601,8 @@ def _collect_from_pool(
         ch_default = ch.get("default_theme", "NATURE,DRONE")
         already_audited = set(ch.get("pass_vids", [])) | set(ch.get("fail_vids", []))
         entries = _extract_flat(f"https://www.youtube.com/channel/{cid}/videos", per_channel_fetch)
+        if channel_limit is not None:
+            entries = entries[:per_channel_fetch]
         added_here = 0
         per_ch_limit = (
             max(max_per_channel, zero_fail_max_per_channel)
@@ -873,6 +879,18 @@ def _fresh_candidates(
 ) -> list[dict[str, Any]]:
     existing_quota = min(capacity, args.existing_quota)
     weak_targets = weakest[:3]
+    if args.phone_discovery:
+        # No implicit backfill from global search, even on empty channels.
+        for pool in ("good", "mixed"):
+            rows = _collect_from_pool(
+                reg, pool, existing_quota, seen_vids, per_channel_fetch=args.per_channel_fetch,
+                channel_limit=1, min_duration_s=args.min_duration_s, target_themes=weak_targets,
+                strict_target=bool(args.focus_theme), pet_tv_budget=pet_tv_budget,
+                shared_blocked=shared_blocked,
+            )
+            if rows:
+                return rows
+        return []
     good_target = max(1, (existing_quota * 4) // 5) if existing_quota else 0
     mixed_target = existing_quota - good_target
     batch: list[dict[str, Any]] = []
@@ -921,7 +939,16 @@ def main() -> int:
     parser.add_argument("--plan-only", action="store_true", help="Write daily_plan.json without changing the live batch or audit state")
     parser.add_argument("--retry-full-audits", action="store_true",
                         help="Explicitly include candidates held for a compatible full-audit environment")
+    parser.add_argument("--phone-discovery", action="store_true",
+                        help="One candidate, at most two channels; run metadata and disclosure only")
     args = parser.parse_args()
+    if args.phone_discovery:
+        if (args.rounds != 1 or args.hours != 0 or args.retry_full_audits or args.plan_only
+                or args.existing_quota <= 0 or args.per_channel_fetch <= 0 or args.out is None):
+            parser.error("Phone discovery needs --out, one live round and positive quotas; no full audits")
+        args.existing_quota, args.new_quota = 1, 0
+        args.per_channel_fetch = min(4, args.per_channel_fetch)
+        args.min_duration_s = max(MIN_DURATION_S, args.min_duration_s)
 
     if min(args.existing_quota, args.new_quota) < 0:
         parser.error("Quotas must be nonnegative")
@@ -931,6 +958,11 @@ def main() -> int:
     args.registry = args.registry or args.out / "registry.json"
     try:
         prepare_state_dir(args.out)
+        if args.phone_discovery:
+            info = args.out.lstat()
+            if (args.out.absolute() != args.out.resolve() or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or args.registry != args.out / "registry.json"):
+                raise ValueError("Phone discovery requires private state (0700) and its own registry")
         path = args.out / ("daily_plan.json" if args.plan_only else "daily_batch.json")
         check_output(path, args.catalog, args.registry)
         lock_dirs = {args.out.resolve()}
@@ -942,11 +974,16 @@ def main() -> int:
             locks = tuple(stack.enter_context(_state_lock(p)) for p in sorted(lock_dirs))
             batch = _new_batch(path, args.plan_only)
             try:
-                return _run(args, path, batch, locks)
+                rc = _run(args, path, batch, locks)
+                if args.phone_discovery:
+                    _phone_summary(args, path, rc)
+                return rc
             except (OSError, ValueError):
                 latest = _load_json(path, batch)
                 # Publish failure as non-runnable, retaining the outstanding journal.
                 _publish_batch(path, latest, "failed")
+                if args.phone_discovery:
+                    _phone_summary(args, path, 1)
                 raise
     except (ValueError, OSError) as exc:
         print(f"Curation stopped: {exc}", file=sys.stderr)
@@ -998,6 +1035,12 @@ def _load_retry_state(path: Path) -> dict:
                 or not 1 <= retry["attempts"] <= 4 or type(retry.get("full_audit", False)) is not bool
                 or not isinstance(retry.get("candidate"), dict) or retry["candidate"].get("videoId") != vid):
             raise ValueError("Invalid curation retry entry")
+        if "phone_run_id" in retry and (not retry.get("full_audit")
+                or not isinstance(retry["phone_run_id"], str) or not RUN_ID.fullmatch(retry["phone_run_id"])):
+            raise ValueError("Invalid phone screening identity")
+        if "export_id" in retry and ("phone_run_id" not in retry
+                or not isinstance(retry["export_id"], str) or not re.fullmatch("[a-f0-9]{64}", retry["export_id"])):
+            raise ValueError("Invalid pending handoff identity")
     journal = state.get("outstanding")
     if journal is not None:
         if (not isinstance(journal, dict) or not isinstance(journal.get("run_id"), str)
@@ -1009,6 +1052,22 @@ def _load_retry_state(path: Path) -> dict:
                 or len(set(ids) | state["pending"].keys()) > MAX_PENDING):
             raise ValueError("Invalid outstanding audit candidates")
     return state
+
+
+def _phone_summary(args: argparse.Namespace, path: Path, rc: int) -> None:
+    batch = _load_json(path, {})
+    pending = _load_retry_state(args.out / "curation_retry.json")["pending"]
+    ready = sum("phone_run_id" in p for p in pending.values())
+    status = {0: "empty", 1: "error", 2: "blocked"}.get(rc, "partial")
+    if rc == 3 and ready and ready == len(pending) and batch["status"] != "failed":
+        status = "queued"
+    target = args.out / "phone_discovery_summary.json"
+    check_output(target, args.catalog, args.registry)
+    save_json(target, {
+        "run_id": batch["run_id"], "status": status, "discovered": batch["candidate_count"],
+        "queued": len(pending), "full_audit_pending": ready,
+        "exported": sum("export_id" in p for p in pending.values()),
+    })
 
 
 def _audit_run_dir(args: argparse.Namespace, run_id: str) -> Path:
@@ -1064,6 +1123,9 @@ def _reconcile(
     for item in batch:
         vid = item["videoId"]
         row = by_id.get(vid)
+        phone = journal.get("phone_discovery") is True
+        if phone and row and (row.get("audit_stage") != "metadata" or row.get("status") == "PASS_80"):
+            raise ValueError("Phone discovery cannot perform full audits or declare winners")
         if row:
             limited |= row.get("reason") == "RATE_LIMITED"
         # Rules can become stricter while an interrupted batch waits for recovery.
@@ -1082,6 +1144,22 @@ def _reconcile(
             if row and row.get("status") == PENDING_FULL_AUDIT and row.get("audit_next") != "retry":
                 pending[vid] = {"candidate": item, "attempts": previous.get("attempts", 1),
                                 "retry_after": now, "full_audit": True}
+                if phone:
+                    if (row.get("disclosure_state") != "clear" or row.get("has_4k") is not True
+                            or row.get("flags") != [] or row.get("audit_next") != "full_audit"
+                            or type(row.get("duration_s")) is not int
+                            or not MIN_DURATION_S <= row["duration_s"] <= MAX_SEARCH_DURATION_S
+                            or row.get("channel_id") != item.get("channel_id")
+                            or not row.get("channel") or not row.get("title")):
+                        raise ValueError("Missing confirmed phone screening evidence")
+                    # Use the verified duration and channel, not guesses from flat discovery.
+                    verified = _to_candidate({
+                        "id": vid, "title": row["title"], "channel": row["channel"],
+                        "channel_id": row["channel_id"], "duration": row["duration_s"],
+                    }, item["theme"], item["source"])
+                    end = min(verified["endMs"], verified["duration_s"] * 1000)
+                    verified.update(startMs=min(15_000, end - MIN_DURATION_S * 1000), endMs=end)
+                    pending[vid].update(candidate=verified, phone_run_id=run_id)
             else:
                 _defer(pending, item, now)
         else:
@@ -1146,6 +1224,8 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
     all_winners = _eligible_winners(prior_winners, all_results, shared_blocked)
     retry_path = args.out / "curation_retry.json"
     state = _load_retry_state(retry_path)
+    if args.phone_discovery and not retry_path.exists():
+        save_json(retry_path, state)
     pending = state["pending"]
 
     if not args.plan_only and state.get("outstanding"):
@@ -1158,7 +1238,10 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
         save_json(all_results_path, list(all_results.values()))
         save_json(winners_path, list(all_winners.values()))
 
-    seen_vids = approved | _all_audited_ids(reg) | set(all_winners) | {
+    completed = state.get("phone_receipts", {})
+    if not isinstance(completed, dict) or not all(_valid_id(v) for v in completed):
+        raise ValueError("Invalid phone receipt ledger")
+    seen_vids = approved | _all_audited_ids(reg) | set(all_winners) | set(completed) | {
         vid for vid, row in all_results.items() if not retryable(row)
     } | {
         row["videoId"] for row in _load_json(args.out / "vision_rejected.json", []) if row.get("videoId")
@@ -1169,6 +1252,9 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
     initial_count = len(pending)
     for vid, retry in list(pending.items()):
         item = retry["candidate"]
+        # A PC request stays owned by the phone until its matching receipt arrives.
+        if "phone_run_id" in retry:
+            continue
         if (vid in seen_vids
                 or _is_blocked_channel(item.get("channel_id"), item.get("channel"), shared_blocked=shared_blocked)
                 or match_ai_keywords(title=item.get("title"), channel=item.get("channel"))):
@@ -1203,7 +1289,7 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
         for retry in sorted(pending.values(), key=lambda row: row["retry_after"]):
             if len(batch) >= min(quota, retry_budget) or retry["retry_after"] > time.time():
                 break
-            if retry.get("full_audit") and not args.retry_full_audits:
+            if "phone_run_id" in retry or (retry.get("full_audit") and not args.retry_full_audits):
                 continue
             candidate = retry["candidate"]
             if args.focus_theme and candidate.get("theme") not in weak_targets:
@@ -1231,6 +1317,8 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
                 print(f"Discovery incomplete: {exc}", file=sys.stderr)
                 return 2 if limited else 3
 
+        if args.phone_discovery and not batch and capacity:
+            save_json(args.registry, reg)  # Persist rotation even when both channels were empty.
         if args.plan_only or not batch:
             _publish_batch(path, batch_ref, "planned" if batch else "empty", batch)
             if args.plan_only:
@@ -1241,6 +1329,8 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
         run_dir = _audit_run_dir(args, run_id)
         prepare_state_dir(run_dir.parent)
         run_dir.mkdir(mode=0o700)  # Fresh, unique output; never reuse old results or previews.
+        if args.phone_discovery:
+            batch_ref["phone_discovery"] = True
         state["outstanding"] = _publish_batch(run_dir / "batch.json", batch_ref, "ready", batch)
         save_json(retry_path, state)  # Durable before readiness or launching any work.
         _publish_batch(path, state["outstanding"], "ready")
@@ -1249,6 +1339,9 @@ def _run(args: argparse.Namespace, path: Path, batch_ref: dict, locks: tuple[int
             sys.executable, str(SCRIPT_DIR / "local_cpu_audit.py"), "--catalog", str(path), "--batch-run", run_id,
             "--registry", str(registry_input), "--out", str(run_dir), "--keep-previews", "pass", "--delay", str(args.delay),
         ]
+        if args.phone_discovery:
+            cmd.insert(1, "-BE")
+            cmd.append("--metadata-only")
         rc = 1
         try:
             rc = subprocess.call(cmd, pass_fds=locks)
