@@ -1,0 +1,714 @@
+"""Phase 4 read-only Actions health report; no reruns, notifications, or heartbeat pings."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from zoneinfo import ZoneInfo
+
+from scripts.automation_health_evidence import (
+    API_PATH, ARTIFACT_LIMIT, GET_LIMIT, REPO, REPO_ID, GitHub, Invalid, Missing, Unavailable,
+    failure_cause, positive_id, stats_evidence, tv_evidence, utc_time,
+)
+
+WEB = f"https://github.com/{REPO}"
+IST = ZoneInfo("Asia/Kolkata")
+CI_JOB = "Format, Catalog & Unit Tests"
+CATALOG_STEP = "Run Python script unit tests & dynamic catalog guard"
+STATS_JOB = "Count APK Release Downloads"
+STATS_STEP = "Compute paginated APK-only download totals and skip unchanged counts"
+TERMUX_JOB = "Prepare verified Termux ZIP / Build and verify monitor and curation bundle"
+TERMUX_STANDALONE_JOB = "Build and verify monitor and curation bundle"
+TERMUX_PROOF_STEP = "Smoke-test the unpacked bundle without internet or live state"
+HEARTBEAT_JOB = "Verify external monitor heartbeat URL (optional)"
+FAILURES = frozenset(("failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"))
+INCIDENTS = frozenset(("FAILED", "STALE", "WARNING"))
+CONFIRMED_FAILURES = FAILURES - {"cancelled", "stale"}
+PR_SCOPE_LIMIT = 20
+CRON = {"apk-downloads.yml": "15 */6 * * *", "tv-soak.yml": "0 4 * * 0", "monitor-heartbeat.yml": "15 10 * * *"}
+
+DEFINITIONS = {
+    "ci.yml": 343953923,
+    "tv-smoke.yml": 349286075,
+    "tv-soak.yml": 452008563,
+    "apk-downloads.yml": 451092974,
+    "termux-update-bundle.yml": 456832311,
+    "monitor-heartbeat.yml": 452009310,
+    "build.yml": 244457776,
+    "promote-release.yml": 451092975,
+}
+
+
+@dataclass(frozen=True)
+class Run:
+    id: int
+    attempt: int
+    event: str
+    sha: str
+    branch: str
+    started: datetime
+    updated: datetime
+    status: str
+    result: str | None
+    pr: int | None = None
+    attempt_started: datetime | None = None
+
+    @property
+    def order(self):
+        # A late rerun of an old commit cannot supersede a newer workflow run.
+        return (self.started, self.id, self.attempt)
+
+    @property
+    def link(self):
+        return f"{WEB}/actions/runs/{self.id}"
+
+
+@dataclass(frozen=True)
+class Spec:
+    key: str
+    title: str
+    file: str
+    event: str | None = None
+    branch: str | None = None
+    timeout: int = 60  # minute warning, including runner queue time
+    gap: timedelta | None = None
+    first_due: str | None = None
+
+    @property
+    def url(self):
+        return f"{WEB}/actions/workflows/{self.file}"
+
+    @property
+    def api(self):
+        return f"{API_PATH}/actions/workflows/{DEFINITIONS[self.file]}"
+
+
+CI = Spec("ci_main", "Main CI", "ci.yml", branch="main", timeout=60)
+PR = Spec("ci_pr", "Same-repository PR CI", "ci.yml", event="pull_request", timeout=60)
+TV_SMOKE = Spec("tv_smoke", "Android TV smoke", "tv-smoke.yml", timeout=55)
+TV_SOAK = Spec("tv_soak", "Android TV weekly soak", "tv-soak.yml", "schedule", "main", 75,
+               timedelta(days=8), "2026-12-20T04:00:00Z")
+STATS = Spec("apk_stats", "APK download statistics", "apk-downloads.yml", "schedule", "main", 45,
+             timedelta(hours=12), "2026-12-13T18:15:00Z")
+TERMUX = Spec("termux", "Termux bundle preparation", "termux-update-bundle.yml", "workflow_dispatch", "main", 30)
+OPTIONAL = Spec("phone_heartbeat", "Optional phone heartbeat", "monitor-heartbeat.yml", "schedule", "main")
+BUILD = Spec("release_build", "Signed release candidate (owner only)", "build.yml", "workflow_dispatch", "main")
+PROMOTE = Spec("release_promote", "Release promotion (owner only)", "promote-release.yml", "workflow_dispatch", "main")
+
+
+@dataclass
+class Row:
+    key: str
+    title: str
+    status: str
+    detail: str
+    link: str
+    last_success_ist: str | None = None
+    consecutive_failures: int = 0
+    retry_advice: str | None = None
+    observed_ist: str | None = None
+    evidence_order: tuple[str, int, int] | None = None
+    track: bool = True
+    required_step_missing: bool = False
+
+
+def is_incident(row):
+    return row["status"] in INCIDENTS or row.get("required_step_missing", False)
+
+
+def scheduled_policy(file):
+    # Compare the exact reviewed cron in the trusted checkout. Unknown or changed YAML
+    # never turns a manual/disabled workflow into a false missed-schedule outage.
+    source = Path(__file__).resolve().parents[1] / ".github" / "workflows" / file
+    try:
+        if source.is_symlink() or source.stat().st_size > 64 * 1024:
+            return None
+        yaml = source.read_text(encoding="utf-8")
+    except (UnicodeError, OSError):
+        return None
+    start = re.search(r"(?m)^on:[ \t]*(?:#[^\n]*)?\n", yaml)
+    if not start:
+        return None
+    remainder = yaml[start.end():]
+    end = re.search(r"(?m)^\S", remainder)
+    triggers = remainder[:end.start()] if end else remainder
+    schedule = re.search(r"(?m)^  schedule:[ \t]*(?:#[^\n]*)?\n((?:    [^\n]*\n)*)", triggers)
+    if not schedule:
+        return False if "schedule" not in triggers and "workflow_dispatch:" in triggers else None
+    times = re.findall(r"(?m)^    - cron: ['\"]([^'\"]+)['\"][ \t]*$", schedule[1])
+    return True if times == [CRON[file]] else None
+
+
+def ist(dt):
+    return dt.astimezone(IST).strftime("%Y-%m-%d %H:%M IST")
+
+
+def verified_pr(data, branch, sha):
+    links = data.get("pull_requests")
+    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
+        return None
+    pr = links[0]
+    head, base = pr.get("head"), pr.get("base")
+    if (positive_id(pr.get("number")) and isinstance(head, dict) and isinstance(base, dict)
+            and all(isinstance(x.get("repo"), dict) and x["repo"].get("id") == REPO_ID for x in (head, base))
+            and head.get("ref") == branch and head.get("sha") == sha):
+        return pr["number"]
+    return None
+
+
+def from_api(data):
+    """Ignore foreign forks and never use user-supplied URLs."""
+    if not isinstance(data.get("head_repository"), dict) or data["head_repository"].get("id") != REPO_ID:
+        return None
+    run_id, attempt, sha, branch = (data.get(k) for k in ("id", "run_attempt", "head_sha", "head_branch"))
+    status, event, result = (data.get(k) for k in ("status", "event", "conclusion"))
+    if not (positive_id(run_id) and type(attempt) is int and 1 <= attempt <= 1000
+            and isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha)
+            and isinstance(branch, str) and 1 <= len(branch) <= 255
+            and isinstance(status, str) and re.fullmatch(r"[a-z_]{1,24}", status)
+            and isinstance(event, str) and re.fullmatch(r"[a-z_]{1,24}", event)
+            and (result is None or isinstance(result, str) and re.fullmatch(r"[a-z_]{1,32}", result))):
+        raise Unavailable("Unexpected workflow run metadata")
+    try:
+        started, updated = utc_time(data["created_at"]), utc_time(data["updated_at"])
+        attempt_started = utc_time(data["run_started_at"]) if data.get("run_started_at") else None
+        if attempt_started is not None and not started <= attempt_started <= updated:
+            raise Invalid("Invalid attempt timestamps")
+        pr = verified_pr(data, branch, sha) if event == "pull_request" else None
+        return Run(run_id, attempt, event, sha, branch, started, updated, status, result, pr, attempt_started)
+    except (Invalid, KeyError):
+        raise Unavailable("Unexpected run timestamps") from None
+
+
+def exactly_one(records, name):
+    matches = [x for x in records if isinstance(x, dict) and x.get("name") == name]
+    return matches[0] if len(matches) == 1 else None
+
+
+def job_steps(job, name):
+    steps = job.get("steps", [])
+    return [step for step in steps if isinstance(step, dict) and step.get("name") == name] if isinstance(steps, list) else []
+
+
+def succeeded_step(job, name):
+    matches = job_steps(job, name)
+    return matches[0] if len(matches) == 1 and matches[0].get("conclusion") == "success" else None
+
+
+def for_run(row, run):
+    return replace(row, link=run.link, evidence_order=(run.started.isoformat().replace("+00:00", "Z"), run.id, run.attempt))
+
+
+def settled_runs(runs):
+    return [r for r in runs if r.status == "completed"]
+
+
+def consecutive_failures(runs):
+    count = 0
+    for r in settled_runs(runs):
+        if r.result not in FAILURES:
+            break
+        count += 1
+    return count
+
+
+def base_status(spec, run, now):
+    if run is None:
+        if spec.first_due and now > utc_time(spec.first_due) + timedelta(hours=24 if spec.key == "tv_soak" else 6):
+            return "STALE", "No expected scheduled execution was observed."
+        if spec.first_due:
+            return "PENDING", "First scheduled window has not elapsed; no run to verify yet."
+        return "MANUAL", "No run in the observed event-driven or manual scope; no missing schedule declared."
+    if spec.gap and now - run.started > spec.gap:
+        return "STALE", "Expected scheduled execution is overdue; manual runs cannot substitute."
+    if run.status != "completed":
+        if now - run.started > timedelta(minutes=spec.timeout):
+            return "WARNING", "Job is queued or running beyond its observation limit."
+        return "PENDING", "Queued or running within its allowed time window."
+    if run.result in FAILURES:
+        return "FAILED", {
+            "failure": "Latest eligible workflow failed.", "timed_out": "Workflow timed out.",
+            "cancelled": "Latest observed run was cancelled without a newer run in this scope.",
+        }.get(run.result, "Latest eligible workflow did not complete successfully.")
+    if run.result in ("skipped", "neutral"):
+        return "FAILED", "A required run unexpectedly skipped or reported a neutral result."
+    if run.result != "success":
+        return "UNKNOWN", "Unexpected workflow conclusion; further verification needed."
+    return "HEALTHY", "Required workflow run succeeded."
+
+
+def retry_advice(spec, run, cause):
+    if spec.key not in {CI.key, PR.key, TV_SMOKE.key, TV_SOAK.key}:
+        return "No retry: this workflow is not on the report-only eligibility list."
+    if run.attempt != 1:
+        return "Retry allowance exhausted. Review the failed attempt; do not rerun automatically."
+    if cause not in {"dependency_rate_limit", "dependency_connection", "runner_startup"}:
+        return "Do not retry automatically: no narrowly classified infrastructure failure."
+    if spec.key == CI.key and run.event == "push":
+        return "Do not rerun this potentially publication-capable push. Use owner-reviewed manual CI if needed."
+    return "One manual retry is eligible after 15 minutes or after the provider recovers. Keep the original evidence."
+
+
+class Checker:
+    def __init__(self, api, now=None):
+        self.api = api
+        self.now = now or datetime.now(timezone.utc)
+        self.week = self.now - timedelta(days=7)
+        self.histories = {}
+        self.job_cache = {}
+        self.partial_histories = set()
+        self.incomplete = False
+
+    def history(self, spec):
+        if spec.key in self.histories:
+            return self.histories[spec.key]
+        data = self.api.json(spec.api)
+        if not isinstance(data, dict) or data.get("id") != DEFINITIONS[spec.file] or data.get("path") != f".github/workflows/{spec.file}":
+            raise Unavailable("Unexpected workflow identity")
+        state = data.get("state")
+        if state in ("disabled_manually", "disabled_inactivity", "disabled_fork"):
+            self.histories[spec.key] = (state, [])
+            return state, []
+        if state != "active":
+            raise Unavailable("Workflow active state could not be verified")
+        filters = "&".join(f"{k}={v}" for k, v in (("branch", spec.branch), ("event", spec.event)) if v)
+        endpoint = spec.api + "/runs" + ("?" + filters if filters else "")
+        try:
+            rows, complete = self.api.pages(endpoint, "workflow_runs", cap=3, count=40,
+                stop=lambda pg: bool(pg) and utc_time(pg[-1]["created_at"]) < self.week)
+        except (Invalid, KeyError):
+            raise Unavailable("Unexpected workflow history timestamps") from None
+        parsed = {}
+        for raw in rows:
+            r = from_api(raw)
+            if not r or spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
+                continue
+            if spec == CI and r.event not in ("push", "workflow_dispatch"):
+                continue
+            if r.updated > self.now + timedelta(minutes=10) or r.updated < r.started:
+                raise Unavailable("Unexpected future or inconsistent run timestamps")
+            if r.id in parsed:
+                complete = False  # Pagination moved during collection; don't claim a recovery.
+            parsed.setdefault(r.id, r)
+        runs = sorted(parsed.values(), key=lambda x: x.order, reverse=True)
+        if not complete:
+            self.incomplete = True
+            self.partial_histories.add(spec.key)
+            if not runs:
+                raise Unavailable("No matching runs found in the bounded observation")
+        self.histories[spec.key] = (state, runs)
+        return state, runs
+
+    def jobs(self, run):
+        key = run.id, run.attempt
+        if key not in self.job_cache:
+            rows, complete = self.api.pages(f"{API_PATH}/actions/runs/{run.id}/attempts/{run.attempt}/jobs", "jobs", cap=2)
+            if not complete:
+                raise Unavailable("Job evidence exceeded the bounded observation")
+            self.job_cache[key] = rows
+        return self.job_cache[key]
+
+    def artifact(self, run, name):
+        rows, complete = self.api.pages(f"{API_PATH}/actions/runs/{run.id}/artifacts", "artifacts", cap=2)
+        if not complete:
+            raise Unavailable("Artifact metadata exceeded the bounded observation")
+        matches = [a for a in rows if a.get("name") == name]
+        if not matches:
+            raise Missing("Expected result artifact is missing")
+        if len(matches) != 1:
+            raise Invalid("More than one artifact claims the same evidence name")
+        a = matches[0]
+        if a.get("expired") is True:
+            raise Unavailable("Historical artifact expired under its retention policy")
+        if a.get("expired") is not False or not positive_id(a.get("id")) or not positive_id(a.get("size_in_bytes")):
+            raise Invalid("Invalid artifact metadata")
+        owner = a.get("workflow_run")
+        if not isinstance(owner, dict) or owner.get("id") != run.id or owner.get("repository_id") != REPO_ID or owner.get("head_sha") != run.sha:
+            raise Invalid("Artifact is not tied to the expected run and commit")
+        return a
+
+    def tv(self, run, job, spec):
+        if (job.get("run_id"), job.get("run_attempt"), job.get("head_sha"), job.get("status")) != (
+                run.id, run.attempt, run.sha, "completed"):
+            raise Invalid("TV job identity is not tied to the expected run, commit and attempt")
+        start, end = utc_time(job.get("started_at")), utc_time(job.get("completed_at"))
+        if not (run.attempt_started or run.started) <= start < end <= run.updated:
+            raise Invalid("TV job timestamps do not match the current attempt window")
+        a = self.artifact(run, spec.key.replace("_", "-"))
+        if (a["workflow_run"].get("head_repository_id") != REPO_ID
+                or not start < utc_time(a.get("created_at")) <= end):
+            raise Invalid("TV artifact was not created during this attempt's verified job window")
+        if a["size_in_bytes"] > ARTIFACT_LIMIT:
+            raise Unavailable("TV artifact too large for safe inspection")
+        digest = a.get("digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+            raise Unavailable("Artifact has no verifiable checksum")
+        raw = self.api.download(f"{API_PATH}/actions/artifacts/{a['id']}/zip", ARTIFACT_LIMIT)
+        if len(raw) != a["size_in_bytes"] or hashlib.sha256(raw).hexdigest() != digest[7:]:
+            raise Invalid("TV artifact digest or size did not verify")
+        result = tv_evidence(raw, soak=spec == TV_SOAK)
+        if result.failures or result.skipped:
+            return "FAILED", f"JUnit evidence: {result.summary}. An eligible emulator check did not pass."
+        return "HEALTHY", f"Valid deterministic TV JUnit evidence: {result.summary}."
+
+    def apk_stats(self, run, job):
+        observed_step = succeeded_step(job, "Compute paginated APK-only download totals and skip unchanged counts")
+        uploaded = succeeded_step(job, "Commit stats only if apkDownloads or byRelease changed")
+        if not observed_step or not uploaded:
+            return "FAILED", "Stats observation or persistence step did not run successfully."
+        finished = utc_time(observed_step.get("completed_at"))
+        if not run.started <= finished <= self.now + timedelta(minutes=5):
+            raise Invalid("Stats observation timestamp does not match its run window")
+        if self.now - finished > (STATS.gap or timedelta()):
+            return "STALE", "The latest verified stats observation is too old."
+        total, changed = stats_evidence(self.api.json(f"{API_PATH}/contents/apk-downloads.json?ref=stats", missing=True), self.now)
+        return "HEALTHY", f"{total} downloads; observed {ist(finished)}; counts last changed {ist(changed)}."
+
+    def safe_cause(self, run, spec, jobname):
+        if run.attempt > 1 or spec.key not in {CI.key, PR.key, TV_SMOKE.key, TV_SOAK.key}:
+            return "unknown_failure"
+        try:
+            job = exactly_one(self.jobs(run), jobname)
+            if job and positive_id(job.get("id")) and job.get("conclusion") in FAILURES:
+                raw = self.api.download(f"{API_PATH}/actions/jobs/{job['id']}/logs", GET_LIMIT)
+                return failure_cause(raw)
+        except (Unavailable, Missing, Invalid, KeyError, TypeError):
+            self.incomplete = True
+        return "unknown_failure"
+
+    def prior_failure(self, spec, run):
+        if run.attempt < 2 or run.attempt_started is None:
+            return False
+        try:
+            raw = self.api.json(f"{API_PATH}/actions/runs/{run.id}/attempts/{run.attempt - 1}")
+            if (not isinstance(raw, dict) or raw.get("workflow_id") != DEFINITIONS[spec.file]
+                    or not isinstance(raw.get("repository"), dict) or raw["repository"].get("id") != REPO_ID):
+                return False
+            prior = from_api(raw)
+            return (prior is not None and (prior.id, prior.attempt, prior.sha, prior.event, prior.branch, prior.started)
+                    == (run.id, run.attempt - 1, run.sha, run.event, run.branch, run.started)
+                    and prior.status == "completed" and prior.result in CONFIRMED_FAILURES
+                    and prior.started <= prior.updated <= run.attempt_started)
+        except (Unavailable, Missing, Invalid, KeyError, TypeError):
+            return False
+
+    def row(self, spec, jobname=None, *, evidence=None, manual=False):
+        base = Row(spec.key, spec.title, "UNKNOWN", "", spec.url, track=spec not in (PR, TV_SMOKE))
+        try:
+            if spec.file in CRON and spec.event == "schedule":
+                cadence = scheduled_policy(spec.file)
+                if cadence is False:
+                    return replace(base, status="MANUAL", detail="No scheduled trigger in the trusted workflow checkout.")
+                if cadence is None:
+                    self.incomplete = True
+                    return replace(base, detail="Schedule differs from reviewed policy; review its expected window.")
+            state, runs = self.history(spec)
+            if state != "active":
+                return replace(base, status="DISABLED", detail="GitHub reports this workflow disabled; no outage inferred.")
+        except (Unavailable, KeyError, TypeError):
+            self.incomplete = True
+            return replace(base, detail="GitHub workflow history could not be verified.")
+        return self.run_row(spec, base, runs, jobname, evidence, manual)
+
+    def run_row(self, spec, base, runs, jobname, evidence, manual=False):
+        run = next(iter(runs), None)
+        latest = for_run(base, run) if run else base
+        success = next((x for x in runs if x.result == "success" and x.status == "completed"), None)
+        if spec.key not in self.partial_histories and not evidence:
+            latest.last_success_ist = ist(success.updated) if success else None
+        latest.consecutive_failures = consecutive_failures(runs)
+        if manual:
+            detail = "Owner-operated only. No run or idle period is an outage; artifacts and signing are not inspected."
+            if run:
+                detail += f" Latest observed outcome: {run.result if run.result in FAILURES | {'success', 'skipped'} else 'pending'}."
+            return replace(latest, status="MANUAL", detail=detail)
+        if spec == OPTIONAL:
+            if not run:
+                return replace(latest, status="MANUAL", detail="Optional check; no configured schedule evidence is claimed.")
+            if run.result == "skipped":
+                return replace(latest, status="DISABLED", detail="Latest optional scheduled check deliberately skipped.")
+            if self.now - run.started > timedelta(hours=36):
+                return replace(latest, status="MANUAL", detail="Optional schedule age exceeded; no outage inferred.")
+        status, detail = base_status(spec, run, self.now)
+        if status == "FAILED" and run:
+            cause = self.safe_cause(run, spec, jobname) if jobname else "unknown_failure"
+            if cause != "unknown_failure":
+                detail += f" Classified evidence: {cause.replace('_', ' ')}."
+            advice = retry_advice(spec, run, cause) if spec.key in {CI.key, PR.key, TV_SMOKE.key, TV_SOAK.key} else None
+            return replace(latest, status=status, detail=detail, retry_advice=advice)
+        if spec.key in self.partial_histories and status in ("HEALTHY", "STALE", "MANUAL"):
+            return replace(latest, detail="Workflow history is incomplete; no recovery or absence is inferred.")
+        try:
+            if status == "HEALTHY" and jobname:
+                job = exactly_one(self.jobs(run), jobname)
+                if not job or job.get("conclusion") != "success":
+                    status, detail = "FAILED", "Required job missing, skipped, or did not succeed."
+                elif evidence:
+                    status, detail = evidence(run, job)
+            if status == "HEALTHY" and run:
+                latest.last_success_ist = ist(run.updated)
+                if run.attempt > 1:
+                    if latest.track and self.prior_failure(spec, run):
+                        status = "RECOVERED"
+                        detail += f" Attempt {run.attempt} passed after a verified earlier failure."
+                    else:
+                        detail += f" Attempt {run.attempt} passed; the earlier outcome is not verified as a failure."
+            return replace(latest, status=status, detail=detail)
+        except (Missing, Invalid) as ex:
+            return replace(latest, status="FAILED", detail=str(ex))
+        except (Unavailable, KeyError, TypeError):
+            self.incomplete = True
+            return replace(latest, detail="GitHub evidence could not be completely verified; no recovery is inferred.")
+
+    def scoped_rows(self, spec, jobname, evidence=None):
+        try:
+            state, runs = self.history(spec)
+        except (Unavailable, KeyError, TypeError):
+            self.incomplete = True
+            return [Row(spec.key, spec.title, "UNKNOWN", "GitHub workflow history could not be verified.", spec.url, track=False)]
+        if state != "active" or not runs:
+            return [self.row(spec, jobname, evidence=evidence)]
+        groups = {}
+        unlinked = []
+        for run in runs:
+            if run.started < self.week:
+                continue
+            if run.event == "pull_request" and run.pr is not None:
+                key = f"ci_pr_{run.pr}" if spec == PR else f"tv_smoke_pr_{run.pr}"
+                title = f"{spec.title} · PR #{run.pr}"
+            elif spec == TV_SMOKE and run.event == "workflow_dispatch" and run.branch == "main":
+                key, title = "tv_smoke_main", f"{spec.title} · main manual"
+            else:
+                unlinked.append(run)
+                continue
+            groups.setdefault((key, title), []).append(run)
+
+        if len(groups) > PR_SCOPE_LIMIT:
+            self.partial_histories.add(spec.key)
+            self.incomplete = True
+        rows = []
+        for (key, title), scope in list(groups.items())[:PR_SCOPE_LIMIT]:
+            base = Row(key, title, "UNKNOWN", "", spec.url)
+            row = self.run_row(spec, base, scope, jobname, evidence)
+            # An unlinked newer run from the same ref can't prove a PR identity.
+            # It can, however, veto recovery until the newer evidence is verified.
+            if row.status in ("HEALTHY", "RECOVERED") and any(
+                r.event == "pull_request" and r.branch == scope[0].branch and r.order > scope[0].order for r in unlinked
+            ):
+                row = replace(row, status="UNKNOWN", detail="Newer PR run on this ref has no verified PR identity.")
+            if row.status in ("PENDING", "WARNING", "UNKNOWN"):
+                # Stop at a later success. Pending or incomplete evidence can neither
+                # close an open incident nor resurrect one that was already resolved.
+                prior = next((r for r in scope[1:] if r.status == "completed"
+                              and (r.result == "success" or r.result in CONFIRMED_FAILURES)), None)
+                if prior and prior.result in CONFIRMED_FAILURES:
+                    row = replace(row, status="FAILED", link=prior.link, retry_advice=None,
+                                  detail="A prior failure in this scope remains; the newer result has not verified recovery.")
+            rows.append(row)
+
+        if unlinked:
+            # Surface exact-run evidence, not a synthetic incident that a different PR could clear.
+            newest = unlinked[0]
+            recent_failure = next((r for r in unlinked if r.status == "completed" and r.result in CONFIRMED_FAILURES), None)
+            for run in dict.fromkeys(r for r in (newest, recent_failure) if r):
+                key = f"{spec.key}_unlinked_{run.id}"
+                base = Row(key, f"{spec.title} · unlinked run", "UNKNOWN", "", spec.url, track=False)
+                row = self.run_row(spec, base, [run], jobname, evidence)
+                rows.append(replace(row, detail=row.detail + " No verified PR or main-manual scope; no incident closed."))
+        return rows or [self.row(spec, jobname, evidence=evidence)]
+
+    def catalog_row(self):
+        base = Row("catalog", "Catalog compatibility evidence", "UNKNOWN", "", CI.url)
+        try:
+            state, runs = self.history(CI)
+            if state != "active" or not runs:
+                return replace(base, status="DISABLED" if state != "active" else "MISSING", detail="No main CI attempt provides catalog evidence.")
+            run = runs[0]
+            base = for_run(base, run)
+            matches = [job for job in self.jobs(run) if job.get("name") == CI_JOB]
+            if len(matches) > 1:
+                raise Unavailable("Ambiguous catalog job evidence")
+            steps = job_steps(matches[0], CATALOG_STEP) if matches else []
+            if len(steps) > 1:
+                raise Unavailable("Ambiguous catalog step evidence")
+            job_passed = bool(matches and matches[0].get("conclusion") == "success")
+            if not steps:
+                if job_passed:
+                    return replace(base, status="MISSING", required_step_missing=True,
+                                   detail="CI job passed without the required catalog validation step.")
+                return replace(base, status="MISSING" if run.status == "completed" else "PENDING",
+                               detail="Catalog validation step was not found for this attempt.")
+            outcome = steps[0].get("conclusion")
+            if outcome == "success":
+                completed = utc_time(steps[0].get("completed_at"))
+                if (CI.key in self.partial_histories or steps[0].get("status") != "completed"
+                        or not (run.attempt_started or run.started) <= completed <= run.updated):
+                    raise Unavailable("Unverified catalog evidence")
+                return replace(base, status="HEALTHY", detail="Required dynamic catalog validation step succeeded.",
+                               last_success_ist=ist(completed))
+            if outcome == "skipped":
+                return replace(base, status="SKIPPED", required_step_missing=job_passed,
+                               detail="CI job passed but skipped required catalog validation." if job_passed
+                               else "Catalog validation step was skipped.")
+            if outcome in FAILURES:
+                return replace(base, status="FAILED", detail="Combined extractor, Python tests and catalog step failed or did not finish. Catalog result unconfirmed.")
+            if not outcome and run.status != "completed":
+                return replace(base, status="PENDING", detail="Catalog validation step has not finished.")
+            raise Unavailable("Unverified catalog step result")
+        except (Unavailable, Missing, Invalid, TypeError, KeyError):
+            self.incomplete = True
+            return replace(base, detail="Catalog step evidence could not be verified.")
+
+    def termux(self):
+        base = Row(TERMUX.key, TERMUX.title, "MANUAL", "No verified preparation evidence yet; publication is not checked.", TERMUX.url)
+        try:
+            _, main = self.history(CI)
+            _, dispatches = self.history(TERMUX)
+            candidates = sorted([*dispatches, *(r for r in main if r.event == "push")],
+                                key=lambda run: run.order, reverse=True)
+            for run in candidates:
+                base = for_run(base, run)
+                dispatched = run.event == "workflow_dispatch"
+                jobname = TERMUX_STANDALONE_JOB if dispatched else TERMUX_JOB
+                try:
+                    jobs = self.jobs(run)
+                except (Unavailable, TypeError, KeyError):
+                    if dispatched and run.status == "completed" and run.result in FAILURES:
+                        self.incomplete = True
+                        return replace(base, status="FAILED", detail="Standalone preparation failed; job details are unavailable.")
+                    raise
+                names = {jobname} if dispatched else {jobname, "Prepare verified Termux ZIP"}
+                matches = [job for job in jobs if job.get("name") in names]
+                if len(matches) > 1:
+                    raise Unavailable("Ambiguous Termux preparation job")
+                job = matches[0] if matches else {}
+                conclusion = job.get("conclusion")
+                if conclusion == "skipped" or dispatched and run.result == "skipped":
+                    continue  # Inapplicable preparation, unlike skipped downstream publication.
+                if conclusion in FAILURES or (dispatched and run.status == "completed" and run.result in FAILURES):
+                    return replace(base, status="FAILED", detail="Latest applicable Termux preparation did not complete successfully.")
+                if run.status != "completed" and conclusion != "success":
+                    status, _ = base_status(TERMUX, run, self.now)
+                    return replace(base, status=status, detail="Newer Termux preparation is not complete; older success does not substitute.")
+                if job.get("name") != jobname or conclusion != "success":
+                    raise Unavailable("No conclusive preparation job evidence")
+                if self.partial_histories.intersection((CI.key, TERMUX.key)):
+                    raise Unavailable("Incomplete Termux preparation history")
+                status, detail = self._bundle_evidence(run, job)
+                return replace(base, status=status, detail=detail, last_success_ist=ist(run.updated) if status == "HEALTHY" else None)
+            if self.partial_histories.intersection((CI.key, TERMUX.key)):
+                raise Unavailable("Incomplete Termux preparation history")
+            return replace(base, link=TERMUX.url, evidence_order=None)
+        except (Missing, Invalid) as ex:
+            return replace(base, status="FAILED", detail=str(ex))
+        except (Unavailable, TypeError, KeyError):
+            self.incomplete = True
+            return replace(base, status="UNKNOWN", detail="Cannot verify current preparation. Skipped signed publication is not an outage.")
+
+    def _bundle_evidence(self, run, job):
+        if not succeeded_step(job, TERMUX_PROOF_STEP) or not succeeded_step(job, "Upload only the verified bundle"):
+            return "FAILED", "Bundle's offline verification or artifact upload step did not succeed."
+        a = self.artifact(run, f"termux-update-bundle-{run.sha}-{run.attempt}")
+        if not isinstance(a.get("digest"), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", a["digest"]):
+            raise Invalid("Bundle metadata lacks an exact-content digest")
+        return "HEALTHY", "Offline verification job and this attempt's bundle metadata verified. Publication and signing remain outside the checker."
+
+    def renovate(self):
+        base = Row("renovate", "Renovate dependency automation", "UNKNOWN",
+                   "Configuration exists; no recent hosted execution evidence visible. No outage inferred.", f"{WEB}/pulls")
+        try:
+            rows, _ = self.api.pages(f"{API_PATH}/issues?state=all&creator=renovate%5Bbot%5D&sort=created&direction=desc", cap=1, count=25)
+            owned = [utc_time(x["created_at"]) for x in rows
+                     if isinstance(x.get("user"), dict) and x["user"].get("login") == "renovate[bot]"
+                     and x["user"].get("type") == "Bot" and positive_id(x.get("number"))]
+            fresh = [created for created in owned if self.week <= created <= self.now]
+            if fresh:
+                return replace(base, status="OBSERVED",
+                               detail=f"New bot-authored item created {ist(max(fresh))}; hosted execution outcome is not available.")
+        except (Unavailable, Invalid, KeyError):
+            pass  # Optional evidence; never grant issues:write or infer a failure.
+        return base
+
+    def report(self):
+        rows = [
+            self.row(CI, CI_JOB),
+            *self.scoped_rows(PR, CI_JOB),
+            self.catalog_row(),
+            *self.scoped_rows(TV_SMOKE, "tv-smoke", evidence=lambda run, job: self.tv(run, job, TV_SMOKE)),
+            self.row(TV_SOAK, "tv-soak", evidence=lambda run, job: self.tv(run, job, TV_SOAK)),
+            self.row(STATS, STATS_JOB, evidence=self.apk_stats),
+            self.termux(), self.renovate(), self.row(OPTIONAL, HEARTBEAT_JOB),
+            self.row(BUILD, manual=True), self.row(PROMOTE, manual=True),
+        ]
+        history = {r.id: r for state, runs in self.histories.values() for r in runs if self.week <= r.started <= self.now}
+        metrics = {
+            "successful_latest_attempts": sum(r.result == "success" for r in history.values()),
+            "failed_latest_attempts": sum(r.result in FAILURES for r in history.values()),
+            "intentionally_or_otherwise_skipped": sum(r.result == "skipped" for r in history.values()),
+            "additional_attempts_seen": sum(r.attempt - 1 for r in history.values()),
+            "successful_latest_attempts_numbered_above_one": sum(r.result == "success" and r.attempt > 1 for r in history.values()),
+            "automatic_retries_by_this_checker": 0,
+        }
+        return {
+            "from_ist": ist(self.week), "to_ist": ist(self.now),
+            "metrics": metrics, "rows": [asdict(r) for r in rows],
+            "bounded_observation_incomplete": self.incomplete,
+            "future_checker_heartbeat_candidate": not self.incomplete,
+            "external_delivery_enabled": False,
+        }
+
+
+def markdown(report, plan):
+    lines = ["# AerialViews+ weekly automation health", "", f"{report['from_ist']} to {report['to_ist']}", "",
+             "| Check | Status | Evidence | Latest successful run (IST) | Consecutive failures |",
+             "|---|---|---|---|---|"]
+    for r in report["rows"]:
+        lines.append(f"| [{r['title']}]({r['link']}) | {r['status']} | {r['detail']} | {r['last_success_ist'] or '—'} | {r['consecutive_failures']} |")
+    lines += ["", "### Observed Actions runs (current attempt; bounded weekly slice)", ""]
+    lines += [f"- {k.replace('_', ' ')}: {v}" for k, v in report["metrics"].items()]
+    lines += ["", "### Owner actions", ""]
+    relevant = [r for r in report["rows"] if is_incident(r) or r["status"] in {"UNKNOWN", "MISSING"}]
+    lines += [f"- [{r['title']}]({r['link']}): {r['retry_advice'] or r['detail']}" for r in relevant] or ["- No confirmed issues in this slice."]
+    lines += ["", f"Local review ledger: {plan['open_incidents']} open, {plan['undelivered']} pending provider deliveries.",
+              "This is a read-only report. Reruns, notification delivery, recurring checks, and external heartbeat pings are off."]
+    if plan.get("legacy_unscoped_incidents"):
+        lines.append("Older aggregate PR or TV smoke incidents remain open for owner review; they have no verified scope.")
+    if report["bounded_observation_incomplete"]:
+        lines.append("Some evidence or history was unavailable; totals may be incomplete and no checker-success heartbeat is eligible.")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live", action="store_true", help="Use read-only GitHub API evidence (no dispatch/rerun).")
+    parser.add_argument("--state-dir", type=Path, required=True, help="Owner-controlled local incident state directory.")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Write sanitized JSON and Markdown here.")
+    opts = parser.parse_args(argv)
+    if not opts.live:
+        parser.error("--live is required for this entry point; run deterministic fixtures with unittest")
+    from scripts.automation_health_state import Ledger
+    audit = Checker(GitHub(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    report = audit.report()
+    ledger = Ledger(opts.state_dir)
+    plan = ledger.observe(report["rows"], now=audit.now)
+    for row in report["rows"]:
+        if row["key"] in plan["stale_evidence_scopes"]:
+            row["status"] = "UNKNOWN"
+            row["detail"] = "The ledger already recorded newer evidence in this scope; this older result was not applied."
+            row["retry_advice"] = None
+        elif row["key"] in plan["recovered_this_observation"]:
+            row["status"] = "RECOVERED"
+    report["metrics"]["tracked_recoveries_this_observation"] = len(plan["recovered_this_observation"])
+    opts.output_dir.mkdir(parents=True, exist_ok=True)
+    (opts.output_dir / "automation-health.json").write_text(json.dumps(report | {"local_review": plan}, indent=2) + "\n", encoding="utf-8")
+    (opts.output_dir / "automation-health.md").write_text(markdown(report, plan), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
