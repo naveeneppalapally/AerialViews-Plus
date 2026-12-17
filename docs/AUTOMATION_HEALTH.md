@@ -15,11 +15,11 @@ same run, hence the selected examples distinguish failed attempts from failed la
 
 | Automation | Trigger and expected cadence | Latest observed success / evidence | Last failure in the sampled history | Existing recovery and gap |
 |---|---|---|---|---|
-| [CI](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/ci.yml) and dynamic catalog validation | Push to main; configured PR bases; manual. Event-driven, not a timer. | [Main Dec 17 02:53](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49906670408), including catalog step; [PR Dec 17 12:35](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49996825008). | [Dec 12 16:20](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/48964754392), Python post-setup step, cause not verified. [Dec 17 02:36 run, first attempt](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49904742135/attempts/1) had a read-only-confirmed dependency-repository HTTP 429 in the Gradle stage and later passed on the same commit. | Newer same-ref runs supersede old runs; manual retry only. Inspect the required job/step, stage and run-attempt count. |
-| [TV Smoke](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/tv-smoke.yml) | Relevant PR paths or manual, no calendar expectation. | [Dec 17 02:42](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49904741934); accepted checksum and JUnit, then 93 executed and 0 skipped. This is evidence, not a configured count. | [Dec 13 00:29](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49012461790), deterministic suite step failed; no more specific conclusion inferred. | Existing verifier already guards discovery and representative suites. Independently check the retained XML when a run claims success; surface missing/corrupt/expired results. |
+| [CI](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/ci.yml) and dynamic catalog validation | Push to main; configured PR bases; manual. Event-driven, not a timer. | [Main Dec 17 02:53](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49906670408), including catalog step; [PR Dec 17 12:35](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49996825008). | [Dec 12 16:20](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/48964754392), Python post-setup step, cause not verified. [Dec 17 02:36 run, first attempt](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49904742135/attempts/1) had a read-only-confirmed dependency-repository HTTP 429 in the Gradle stage and later passed on the same commit. | PR recovery requires the same verified PR and complete evidence. Catalog status comes from its required step; manual retry advice only. |
+| [TV Smoke](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/tv-smoke.yml) | Relevant PR paths or manual, no calendar expectation. | [Dec 17 02:42](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49904741934); accepted checksum and JUnit, then 93 executed and 0 skipped. This is evidence, not a configured count. | [Dec 13 00:29](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49012461790), deterministic suite step failed; no more specific conclusion inferred. | Existing verifier already guards discovery and representative suites. Bind retained XML to the exact job attempt and surface stale, missing, corrupt, or expired evidence. |
 | [TV Playback Soak](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/tv-soak.yml) | Sunday 09:30 IST or manual; weekly window allows 24h scheduling grace. | No run observed. The workflow reached main Dec 13 after that Sunday's slot, so the first expected slot is Dec 20 09:30. | None observed. | Manual retry only; require actual soak JUnit and execution when available. It has a distinct artifact and required class. |
 | [APK download statistics](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/apk-downloads.yml) | Scheduled every six hours (15 minutes after the hour in UTC); release events, selected pushes or manual. Observation allowed up to twelve hours old. | [Dec 17 11:15](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49986177630), matching computation and persistence steps; valid stats contained 1,044 downloads. | None observed in returned failure samples. | Writer preserves history on fetch failure and skips commits for unchanged totals. Check the successful observation step for freshness, and check the stored file independently. |
-| [Termux preparation](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/termux-update-bundle.yml) | Reusable from eligible CI pushes and restricted manual build; no regular cadence. | [Main CI preparation Dec 17 02:53](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49906670408), offline step, attempt-specific checked metadata. | None observed in sampled build failures. | Signing, rehearsal and publication have different gates. A skipped publication is not an outage; validate preparation only. |
+| [Termux preparation](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/termux-update-bundle.yml) | Reusable from eligible CI pushes and restricted manual build; no regular cadence. | [Main CI preparation Dec 17 02:53](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49906670408), offline step, attempt-specific checked metadata. | None observed in sampled build failures. | Compare eligible main pushes and manual builds by creation time. Skipped publication is not an outage; validate preparation only. |
 | [Optional phone heartbeat](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/monitor-heartbeat.yml) | Daily 15:45 IST or manual, optional status URL gate. | Latest [scheduled Dec 17 01:26](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49890630107) deliberately skipped; not live evidence. | None observed. | No missing-expected alert inferred when optional configuration is unknown or disabled. This checker does not send a phone heartbeat or read a heartbeat URL. |
 | [Renovate](https://github.com/naveeneppalapally/AerialViews-Plus/blob/main/renovate.json) | Hosted bot configuration, weekly update window, Gradle managers, automerge off and at most three concurrent PRs. Not an Actions job. | Recent hosted bot activity, Dec 17 02:36 IST. | Hosted execution logs not visible through the repository API. | No PR creation does not establish failure. Report separately if hosted status cannot be verified. |
 | [Signed draft build](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/build.yml) | Owner-only main, manual. | [Dec 8 21:11](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/48095481003). | [Dec 3 21:14](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/47140573838), signer check step failed. | Owner-only review; no retry recommendation or artifact access. |
@@ -41,11 +41,23 @@ same run, hence the selected examples distinguish failed attempts from failed la
   Trusted API redirect hands off to bounded HTTPS artifact storage without forwarding the token. Only
   the matching TV run’s size- and digest-verified ZIP is opened, and only bounded JUnit XML members
   are read from it. ZIP paths, duplicate members, compression, XML entities, declared counts and
-  required/excluded executed classes are checked. Neither APKs nor Termux payloads are downloaded.
-- Pagination/store sizes and HTTP retries are bounded. If an API is denied/unavailable, counts or
-  evidence can remain unknown; this does not close an incident. An expired artifact is unavailable,
-  different from missing evidence in a current successful run. Trusted workflow cron must match its
-  review policy before schedule absence can trigger an alert.
+  required/excluded executed classes are checked. TV smoke and soak require exact run, SHA,
+  attempt-scoped job and artifact creation during that job's execution window. Fixed-name artifacts
+  are not usable when stale or ambiguous. An attempt number greater than one does not itself prove
+  a previous failure. Neither APKs nor Termux payloads are downloaded.
+- PR CI and TV smoke incidents are keyed by workflow plus an unambiguous same-repository PR number.
+  Verify both repository IDs and the run's exact head association; a branch name alone is not identity.
+  Unlinked historical runs may still show failed or passed evidence, without opening or closing a
+  PR-specific incident. Main manual smoke is a separate scope from PR smoke. A pending replacement,
+  failed fetch, or incomplete history cannot close a scoped incident. GitHub may drop closed PR
+  associations or expose a newer head SHA on older runs. The bounded weekly scan can review up to
+  20 verified scopes per workflow; if the cap is reached, it does not claim recovery.
+- Pagination/store sizes and HTTP retries are bounded. A confirmed failed run remains visible even
+  when its details are unavailable. An expired artifact is unavailable, distinct from a current
+  missing one. Trusted workflow cron must match its review policy before schedule absence is an
+  incident. Termux prep considers the newest applicable main push or manual preparation, not the
+  newest successful artifact. Catalog validation reports its own outcome even when CI fails elsewhere.
+  Renovate provides evidence of fresh bot creation only, not recent human updates or hosted health.
 - APK statistics require valid nonempty per-release rows with matching aggregate and exclusion flags.
   An old `updatedAt` means the counts have not changed, not that the observation is stale: freshness
   comes from the exact completed observation step in the latest eligible scheduled attempt. Changed
@@ -62,9 +74,11 @@ same run, hence the selected examples distinguish failed attempts from failed la
   stable incident generations, transitions and per-provider outcome under a cross-process lock.
   Duplicate observations do not re-open incidents. Failed delivery remains pending and only the
   failed provider can retry; recovery queues behind that provider's pending open. Unknown evidence
-  doesn't close incidents, and fresh failures after recovery get new IDs. The fake-provider test
-  hook uses the existing alert message type; no existing phone app/provider behavior was changed.
-  Ambiguous real provider acknowledgements would require idempotency or manual reconciliation.
+  doesn't close incidents, and fresh failures after recovery get new IDs. The ledger will not use
+  older run/attempt evidence to resolve recurrence; a queued recovery for a superseded generation
+  is not delivered. Existing unscoped PR/smoke incidents stay open for manual review. The fake-only
+  hook uses the existing alert message type; ambiguous real acknowledgements would require an
+  idempotent provider or manual reconciliation.
 
 ### Development dry run and actual example
 
@@ -76,13 +90,12 @@ python3 -B -m scripts.automation_health --live \
 python3 -m unittest discover -s scripts/tests -p test_automation_health.py -v
 ```
 
-The real 17 Dec sample read GitHub only: main/PR CI, catalog, smoke, download statistics and Termux
-preparation healthy; weekly soak pending first due; Renovate activity observed; optional heartbeat
-disabled; signing/promote manual. 56 successful and 15 failed latest attempts in the observed
-weekly slice, 3 additional attempts and 3 eventual successes on rerun; no claim about who reran
-them. Zero checker reruns or notifications; zero current open incidents in that initial dry run.
-The exact per-workflow links came from numeric IDs, not artifact-provided URLs. Both JSON and
-Markdown use live evidence and IST rather than fixed illustrative numbers.
+In the initial review follow-up dry run, main CI, verified PR CI, catalog, Termux preparation and
+download statistics passed their checks. TV smoke artifacts for two actual runs showed 93 executed,
+zero failures and zero skips each; two historical unlinked workflow failures remained visible and
+were not reported as recovered. The first weekly soak was not yet due. Fresh Renovate creation was
+observed, with no hosted execution status. The checker made no reruns or notifications.
+Both JSON and Markdown use live numeric evidence links and IST rather than illustrative totals.
 
 ## Activation decisions still with the owner
 

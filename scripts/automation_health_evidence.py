@@ -144,18 +144,35 @@ class GitHub:
     def pages(self, path, field=None, *, count=50, cap=3, stop=None):
         """Bounded pages. Never follow an untrusted Link URL."""
         rows = []
+        total = None
+        consistent = True
         for page in range(1, cap + 1):
             sep = "&" if "?" in path else "?"
-            data = self.json(f"{path}{sep}per_page={count}&page={page}")
+            try:
+                data = self.json(f"{path}{sep}per_page={count}&page={page}")
+            except Unavailable:
+                if rows:
+                    return rows, False
+                raise
             if field is not None:
                 rows_page = data.get(field) if isinstance(data, dict) else None
+                reported = data.get("total_count") if isinstance(data, dict) else None
+                if reported is not None:
+                    if type(reported) is not int or reported < 0:
+                        raise Unavailable("Unexpected GitHub page count")
+                    consistent &= total is None or total == reported
+                    total = reported
             else:
                 rows_page = data
             if not isinstance(rows_page, list) or len(rows_page) > count or not all(isinstance(x, dict) for x in rows_page):
                 raise Unavailable("Unexpected GitHub page shape")
             rows.extend(rows_page)
-            if len(rows_page) < count or (stop and stop(rows_page)):
+            if consistent and total == len(rows):
                 return rows, True
+            if len(rows_page) < count:
+                return rows, consistent and total is None
+            if stop and stop(rows_page):
+                return rows, consistent and (total is None or len(rows) <= total)
         return rows, False
 
     def download(self, path, limit):

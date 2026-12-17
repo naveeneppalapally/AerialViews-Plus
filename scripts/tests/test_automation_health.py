@@ -1,4 +1,5 @@
 """Fault injection for the read-only Automation Health report and fake-only ledger."""
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import base64
@@ -14,11 +15,12 @@ import urllib.error
 import zipfile
 
 from scripts.automation_health import (
-    CI, PR, BUILD, STATS, TV_SOAK, TV_SMOKE, TERMUX, Checker, Run, WEB,
+    CATALOG_STEP, CI, CI_JOB, DEFINITIONS, PR, BUILD, STATS, TV_SOAK, TV_SMOKE, TERMUX,
+    TERMUX_JOB, TERMUX_PROOF_STEP, TERMUX_STANDALONE_JOB, Checker, Run, WEB,
     base_status, consecutive_failures, retry_advice,
 )
 from scripts.automation_health_evidence import (
-    API_PATH, REPO_ID, GitHub, Invalid, Missing, Unavailable, failure_cause, stats_evidence, tv_evidence,
+    API_PATH, REPO_ID, SOAK, GitHub, Invalid, Missing, Unavailable, failure_cause, stats_evidence, tv_evidence,
 )
 from scripts.automation_health_state import Ledger
 from scripts.verify_connected_test_results import DEFAULT_REQUIRED_CLASSES
@@ -259,10 +261,9 @@ class HealthTests(unittest.TestCase):
     def test_actual_smoke_binding_and_missing_xml(self):
         r = api_run(event="pull_request")
         for raw, expected in ((archive(make_xml()), "HEALTHY"), (archive(None), "FAILED")):
-            a = {"name": "tv-smoke", "expired": False, "id": 555, "size_in_bytes": len(raw),
-                "workflow_run": {"id": r["id"], "repository_id": REPO_ID, "head_sha": SHA},
-                "digest": "sha256:"+hashlib.sha256(raw).hexdigest()}
-            mock = MockGitHub({TV_SMOKE:[r]},jobs=[{"name":"tv-smoke","conclusion":"success"}],artifacts=[a],raw=raw)
+            job = executed_job(r, "tv-smoke")
+            a = result_artifact(r, "tv-smoke", raw, created_at=job["completed_at"])
+            mock = MockGitHub({TV_SMOKE:[r]},jobs=[job],artifacts=[a],raw=raw)
             c=Checker(mock, NOW)
             self.assertEqual(c.row(TV_SMOKE, "tv-smoke", evidence=lambda run, job:c.tv(run,job,TV_SMOKE)).status, expected)
             self.assertEqual(mock.downloads, [API_PATH+"/actions/artifacts/555/zip"])
@@ -288,6 +289,398 @@ class HealthTests(unittest.TestCase):
         for blocked in ("pull_request_target","workflow_run:","schedule:","actions: write","contents: write"):
             self.assertNotIn(blocked,workflow)
         self.assertIn("persist-credentials: false",workflow)
+
+
+
+def pull_run(pr, *, id, result="success", age=1, status="completed", attempt=1, branch="shared"):
+    r = api_run(id=id, result=result, age=age, event="pull_request", branch=branch, attempt=attempt)
+    r["status"] = status
+    r["pull_requests"] = [{
+        "number": pr,
+        "head": {"ref": branch, "sha": SHA, "repo": {"id": REPO_ID}},
+        "base": {"ref": "main", "repo": {"id": REPO_ID}},
+    }]
+    return r
+
+
+def executed_job(run, name, *, result="success", steps=()):
+    start = datetime.fromisoformat(run["created_at"])
+    # Model a later attempt deliberately far enough from the previous upload to disambiguate.
+    start += timedelta(minutes=10 * (run["run_attempt"] - 1))
+    return dict(name=name, status="completed", conclusion=result, id=580,
+                run_id=run["id"], run_attempt=run["run_attempt"], head_sha=run["head_sha"],
+                started_at=time_text(start), completed_at=time_text(start + timedelta(minutes=2)), steps=list(steps))
+
+
+def result_artifact(run, name, raw, *, created_at=None):
+    return {"name":name, "id":555, "expired":False, "size_in_bytes":len(raw),
+            "created_at":created_at or run["created_at"], "digest":"sha256:"+hashlib.sha256(raw).hexdigest(),
+            "workflow_run":{"id":run["id"],"repository_id":REPO_ID,"head_repository_id":REPO_ID,
+                            "head_sha":run["head_sha"]}}
+
+
+class ScopedGitHub(MockGitHub):
+    """Individual run/attempt fixtures use exact API routes, not log or network side effects."""
+
+    def __init__(self, specs=(), *, jobs_by_run=None, artifacts_by_run=None, prior=None, incomplete=(), issues=(), raw=b""):
+        super().__init__(specs, raw=raw)
+        self.jobs_by_run = jobs_by_run or {}
+        self.artifacts_by_run = artifacts_by_run or {}
+        self.prior = prior or {}
+        self.partial = incomplete
+        self.issues = issues
+
+    def json(self, path, *, missing=False):
+        if "/attempts/" in path:
+            _, run_id, _, attempt = path.rsplit("/", 4)[-4:]
+            value = self.prior.get((int(run_id), int(attempt)))
+            if value is None:
+                raise Unavailable("No verified prior attempt")
+            return value
+        return super().json(path, missing=missing)
+
+    def pages(self, path, field=None, **kwargs):
+        if field == "workflow_runs":
+            s = next(s for s in self.specs if path.startswith(s.api + "/runs"))
+            return self.specs[s], s not in self.partial
+        if field == "jobs":
+            parts = path.split("/")
+            key = int(parts[-4]), int(parts[-2])
+            value = self.jobs_by_run.get(key, [])
+            if isinstance(value, Exception):
+                raise value
+            return value, key not in self.partial
+        if field == "artifacts":
+            run_id = int(path.split("/")[-2])
+            return self.artifacts_by_run.get(run_id, []), ("artifacts", run_id) not in self.partial
+        if "/issues?" in path:
+            return self.issues, True
+        return super().pages(path, field, **kwargs)
+
+
+class IndependentReviewRegressions(unittest.TestCase):
+    def test_pr_pending_replacement_and_unrelated_success_cannot_recover_failure(self):
+        a = pull_run(101, id=591, result="failure", age=4)
+        pending = pull_run(101, id=592, result=None, age=2, status="queued")
+        b = pull_run(102, id=593, age=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            before = Checker(ScopedGitHub({PR:[a]}), NOW)
+            self.assertEqual(ledger.observe(before.report()["rows"], now=NOW)["open_incidents"], 1)
+            fake = ScopedGitHub({PR:[b,pending,a]},
+                                jobs_by_run={(593,1):[executed_job(b, "Format, Catalog & Unit Tests")]})
+            after = Checker(fake, NOW)
+            plan = ledger.observe(after.report()["rows"], now=NOW)
+            self.assertEqual(plan["recovered_this_observation"], [])
+            self.assertEqual(plan["open_incidents"], 1)
+
+    def test_overlapping_pr_failures_recover_only_their_own_keys(self):
+        a = pull_run(101, id=571, result="failure", age=4)
+        b = pull_run(102, id=572, result="failure", age=3)
+        a2 = pull_run(101, id=573, age=2)
+        b2 = pull_run(102, id=574, age=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            def observe(runs):
+                fake = ScopedGitHub({PR:runs}, jobs_by_run={
+                    (x["id"],1):[executed_job(x, "Format, Catalog & Unit Tests")] for x in (a2,b2)})
+                return ledger.observe(Checker(fake,NOW).report()["rows"],now=NOW)
+            self.assertEqual(observe([b,a])["open_incidents"], 2)
+            partial = observe([a2,b,a])
+            self.assertEqual(partial["recovered_this_observation"], ["ci_pr_101"])
+            self.assertEqual(partial["open_incidents"], 1)
+            self.assertEqual(observe([b2,a2,b,a])["recovered_this_observation"], ["ci_pr_102"])
+
+    def test_tv_pr_failure_does_not_recover_on_unrelated_good_smoke(self):
+        a = pull_run(101, id=581, result="failure", age=4)
+        b = pull_run(102, id=582, age=1)
+        raw = archive(make_xml())
+        job = executed_job(b, "tv-smoke")
+        artifact = result_artifact(b,"tv-smoke",raw,created_at=job["completed_at"])
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            before = Checker(ScopedGitHub({TV_SMOKE:[a]}), NOW)
+            self.assertEqual(ledger.observe(before.report()["rows"], now=NOW)["open_incidents"], 1)
+            after = Checker(ScopedGitHub({TV_SMOKE:[b,a]},jobs_by_run={(582,1):[job]},
+                                          artifacts_by_run={582:[artifact]}, raw=raw), NOW)
+            self.assertEqual(ledger.observe(after.report()["rows"], now=NOW)["recovered_this_observation"], [])
+
+    def test_older_manual_termux_success_cannot_hide_new_main_preparation_failure(self):
+        main = api_run(id=601, result="failure")
+        manual = api_run(id=602,event="workflow_dispatch",age=3)
+        manual_job = executed_job(manual, "Build and verify monitor and curation bundle", steps=[
+            dict(name=x,conclusion="success") for x in ("Smoke-test the unpacked bundle without internet or live state",
+                                                       "Upload only the verified bundle")])
+        main_job = executed_job(main,"Prepare verified Termux ZIP / Build and verify monitor and curation bundle",
+                                result="failure")
+        artifact = result_artifact(manual,f"termux-update-bundle-{SHA}-1",b"bundle")
+        fake = ScopedGitHub({CI:[main],TERMUX:[manual]},jobs_by_run={(601,1):[main_job],(602,1):[manual_job]},
+                            artifacts_by_run={602:[artifact]})
+        row = Checker(fake,NOW).termux()
+        self.assertEqual((row.status,row.link),("FAILED",WEB+"/actions/runs/601"))
+
+    def test_catalog_pass_independent_of_failed_termux_job(self):
+        main = api_run(id=621,result="failure")
+        ci_job = executed_job(main,"Format, Catalog & Unit Tests", steps=[
+            {"name":CATALOG_STEP,"status":"completed","conclusion":"success","completed_at":main["updated_at"]}])
+        termux_job = executed_job(main,"Prepare verified Termux ZIP / Build and verify monitor and curation bundle",
+                                  result="failure")
+        fake = ScopedGitHub({CI:[main],TERMUX:[]},jobs_by_run={(621,1):[ci_job,termux_job]})
+        rows = {r["key"]:r["status"] for r in Checker(fake,NOW).report()["rows"]}
+        self.assertEqual((rows["ci_main"],rows["catalog"],rows["termux"]),("FAILED","HEALTHY","FAILED"))
+
+    def test_earlier_attempt_tv_artifact_rejected_without_archive_download(self):
+        for spec, jobname, xml in ((TV_SMOKE,"tv-smoke",make_xml()),
+                                   (TV_SOAK,"tv-soak",make_xml(["com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest"]))):
+            with self.subTest(workflow=spec.key):
+                r = api_run(event="schedule" if spec == TV_SOAK else "workflow_dispatch",attempt=2)
+                job = executed_job(r,jobname)
+                r["run_started_at"], r["updated_at"] = job["started_at"], job["completed_at"]
+                raw = archive(xml)
+                stale = result_artifact(r,jobname,raw,created_at=r["created_at"])
+                fake = ScopedGitHub({spec:[r]},jobs_by_run={(12345,2):[job]},
+                                    artifacts_by_run={12345:[stale]},raw=raw)
+                c = Checker(fake,NOW)
+                row = c.row(spec,jobname,evidence=lambda run, job:c.tv(run,job,spec))
+                self.assertEqual(row.status,"FAILED")
+                self.assertEqual(fake.downloads,[])
+
+    def test_second_attempt_success_alone_does_not_prove_original_failure(self):
+        r = api_run(attempt=2)
+        job = executed_job(r, "Format, Catalog & Unit Tests")
+        r["run_started_at"], r["updated_at"] = job["started_at"], job["completed_at"]
+        fake = ScopedGitHub({CI:[r]},jobs_by_run={(12345,2):[job]})
+        self.assertEqual(Checker(fake,NOW).row(CI,"Format, Catalog & Unit Tests").status,"HEALTHY")
+
+    def test_job_cache_is_per_attempt(self):
+        c = Checker(ScopedGitHub(jobs_by_run={(12345,1):[{"conclusion":"failure"}],
+                                               (12345,2):[{"conclusion":"success"}]}),NOW)
+        self.assertEqual(c.jobs(as_run(attempt=1))[0]["conclusion"],"failure")
+        self.assertEqual(c.jobs(as_run(attempt=2))[0]["conclusion"],"success")
+
+    def test_confirmed_failure_retained_when_job_api_is_unavailable(self):
+        r = api_run(result="failure")
+        fake = ScopedGitHub({CI:[r]},jobs_by_run={(12345,1):Unavailable("job API down")})
+        c = Checker(fake,NOW)
+        row = c.row(CI,"Format, Catalog & Unit Tests")
+        self.assertEqual(row.status,"FAILED")
+        self.assertIn("Do not retry",row.retry_advice)
+        self.assertTrue(c.incomplete)
+
+    def test_incomplete_history_cannot_close_incident(self):
+        job_name = "Format, Catalog & Unit Tests"
+        r = api_run(id=640)
+        fake = ScopedGitHub({CI:[r]},jobs_by_run={(640,1):[executed_job(r,job_name)]},incomplete=(CI,))
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            failed = api_run(id=639,result="failure",age=2)
+            before = Checker(ScopedGitHub({CI:[failed]}),NOW).row(CI,job_name)
+            self.assertEqual(ledger.observe([asdict(before)],now=NOW)["open_incidents"],1)
+            after = Checker(fake,NOW)
+            self.assertEqual(ledger.observe([asdict(after.row(CI,job_name))],now=NOW)["recovered_this_observation"],[])
+            self.assertTrue(after.incomplete)
+
+    def test_stale_success_receipt_cannot_resolve_new_generation(self):
+        def observation(status, run_id, age, attempt=1):
+            return alert(status) | {"evidence_order": [time_text(NOW-timedelta(hours=age)),run_id,attempt]}
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            ledger.observe([observation("FAILED",650,4)],now=NOW)
+            self.assertEqual(ledger.observe([observation("HEALTHY",651,3)],now=NOW)["open_incidents"],0)
+            ledger.observe([observation("FAILED",652,2)],now=NOW)
+            late = ledger.observe([observation("HEALTHY",651,3,attempt=3)],now=NOW+timedelta(minutes=1))
+            self.assertEqual(late["open_incidents"],1)
+            self.assertEqual(late["recovered_this_observation"],[])
+            self.assertEqual(late["stale_evidence_scopes"],["ci_main"])
+
+    def test_delayed_queued_recovery_not_delivered_after_recurrence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            ledger.observe([alert("FAILED")],now=NOW)
+            ledger.observe([alert("HEALTHY")],now=NOW+timedelta(minutes=1))
+            ledger.observe([alert("FAILED")],now=NOW+timedelta(minutes=2))
+            seen = []
+            plan = ledger.drain_fake_providers({"local_review":lambda msg:seen.append(msg.is_recovery) or True})
+            self.assertEqual(plan["open_incidents"],1)
+            self.assertEqual(seen,[False,False])
+
+    def test_renovate_old_pr_human_update_is_not_fresh_bot_evidence(self):
+        old = {"number":11,"user":{"login":"renovate[bot]","type":"Bot"},"created_at":OLD,
+               "updated_at":time_text(NOW),"pull_request":{}}
+        row = Checker(ScopedGitHub(issues=[old]),NOW).renovate()
+        self.assertEqual(row.status,"UNKNOWN")
+
+
+
+class AdditionalReviewBoundaries(unittest.TestCase):
+    def test_pr_cancel_missing_identity_and_partial_job_pages_do_not_close(self):
+        initial = pull_run(101, id=701, result="failure", age=3)
+        confirmed = pull_run(101, id=702, age=1)
+        cases = (
+            ("cancel", confirmed | {"conclusion":"cancelled"}, {}, ()),
+            ("missing", confirmed | {"pull_requests":[]}, {}, ()),
+            ("foreign head", confirmed | {"head_repository":{"id":321}}, {}, ()),
+            ("mismatched association", confirmed | {"pull_requests":pull_run(101,id=702)["pull_requests"] +
+                                                                        pull_run(102,id=702)["pull_requests"]}, {}, ()),
+            ("unavailable job", confirmed, {(702,1):Unavailable("rate limit")}, ()),
+            ("partial jobs", confirmed, {(702,1):[executed_job(confirmed,CI_JOB)]}, ((702,1),)),
+            ("partial PR pagination", confirmed, {(702,1):[executed_job(confirmed,CI_JOB)]}, (PR,)),
+        )
+        for label, replacement, jobs, partial in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                ledger = Ledger(Path(tmp))
+                fake = ScopedGitHub({PR:[initial]})
+                self.assertEqual(ledger.observe(Checker(fake,NOW).report()["rows"],now=NOW)["open_incidents"],1)
+                fake = ScopedGitHub({PR:[replacement,initial]},jobs_by_run=jobs,incomplete=partial)
+                plan = ledger.observe(Checker(fake,NOW).report()["rows"],now=NOW)
+                self.assertEqual(plan["recovered_this_observation"],[])
+                self.assertEqual(plan["open_incidents"],1)
+
+    def test_stale_head_sha_in_pr_association_is_not_a_recovery(self):
+        fail = pull_run(110,id=705,result="failure",age=3)
+        candidate = pull_run(110,id=706)
+        candidate["pull_requests"][0]["head"]["sha"] = "b"*40
+        fake = ScopedGitHub({PR:[candidate,fail]},jobs_by_run={(706,1):[executed_job(candidate,CI_JOB)]})
+        c = Checker(fake,NOW)
+        self.assertEqual([(r.key,r.status) for r in c.scoped_rows(PR,CI_JOB)],
+                         [("ci_pr_110","FAILED"),("ci_pr_unlinked_706","HEALTHY")])
+        self.assertFalse(c.scoped_rows(PR,CI_JOB)[-1].track)
+
+    def test_smoke_same_pr_recovers_only_with_current_valid_evidence(self):
+        a = pull_run(101,id=731,result="failure",age=4)
+        b = pull_run(102,id=732,result="failure",age=3)
+        good = pull_run(101,id=733)
+        raw = archive(make_xml())
+        job = executed_job(good,"tv-smoke")
+        artifact = result_artifact(good,"tv-smoke",raw,created_at=job["completed_at"])
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            initial = Checker(ScopedGitHub({TV_SMOKE:[b,a]}),NOW)
+            self.assertEqual(ledger.observe(initial.report()["rows"],now=NOW)["open_incidents"],2)
+            after = Checker(ScopedGitHub({TV_SMOKE:[good,b,a]},jobs_by_run={(733,1):[job]},
+                                         artifacts_by_run={733:[artifact]},raw=raw),NOW)
+            plan = ledger.observe(after.report()["rows"],now=NOW)
+            self.assertEqual(plan["recovered_this_observation"],["tv_smoke_pr_101"])
+            self.assertEqual(plan["open_incidents"],1)
+
+    def test_current_tv_artifact_and_exact_earlier_failure_verify_recovery(self):
+        for spec, name, xml in ((TV_SMOKE,"tv-smoke",make_xml()),(TV_SOAK,"tv-soak",make_xml([SOAK]))):
+            for prior_outcome, expected in (("failure","RECOVERED"),("success","HEALTHY"),("cancelled","HEALTHY")):
+                with self.subTest(workflow=spec.key,prior=prior_outcome):
+                    r = api_run(event="schedule" if spec == TV_SOAK else "workflow_dispatch",attempt=2)
+                    job = executed_job(r,name)
+                    r["run_started_at"], r["updated_at"] = job["started_at"], job["completed_at"]
+                    prior = r | {"run_attempt":1,"repository":{"id":REPO_ID},"workflow_id":DEFINITIONS[spec.file],
+                                 "conclusion":prior_outcome,"run_started_at":r["created_at"],"updated_at":r["created_at"]}
+                    raw = archive(xml)
+                    artifact = result_artifact(r,name,raw,created_at=job["completed_at"])
+                    fake = ScopedGitHub({spec:[r]},prior={(12345,1):prior},jobs_by_run={(12345,2):[job]},
+                                        artifacts_by_run={12345:[artifact]}, raw=raw)
+                    c = Checker(fake,NOW)
+                    if spec == TV_SMOKE:
+                        row = c.scoped_rows(spec,name,evidence=lambda run, job:c.tv(run,job,spec))[0]
+                    else:
+                        row = c.row(spec,name,evidence=lambda run, job:c.tv(run,job,spec))
+                    self.assertEqual(row.status,expected)
+                    self.assertEqual(fake.downloads,[f"{API_PATH}/actions/artifacts/555/zip"])
+
+    def test_tv_bad_attempt_window_missing_time_duplicate_and_incomplete_artifacts(self):
+        r = api_run(event="workflow_dispatch",attempt=2)
+        raw = archive(make_xml())
+        job = executed_job(r,"tv-smoke")
+        r["run_started_at"], r["updated_at"] = job["started_at"], job["completed_at"]
+        a = result_artifact(r,"tv-smoke",raw,created_at=job["completed_at"])
+        variants = (
+            ("wrong job attempt",job | {"run_attempt":1},[a],(),"FAILED"),
+            ("exact start ambiguous",job,[a | {"created_at":job["started_at"]}],(),"FAILED"),
+            ("post-job",job,[a | {"created_at":time_text(NOW)}],(),"FAILED"),
+            ("missing creation",job,[a | {"created_at":None}],(),"FAILED"),
+            ("duplicate name",job,[a,a | {"id":556}],(),"FAILED"),
+            ("artifact page incomplete",job,[a],(("artifacts",12345),),"UNKNOWN"),
+            ("expired artifact",job,[a | {"expired":True}],(),"UNKNOWN"),
+        )
+        for label, candidate, artifacts, partial, expected in variants:
+            with self.subTest(label=label):
+                fake = ScopedGitHub({TV_SMOKE:[r]},jobs_by_run={(12345,2):[candidate]},
+                                    artifacts_by_run={12345:artifacts},incomplete=partial,raw=raw)
+                c = Checker(fake,NOW)
+                row = c.row(TV_SMOKE,"tv-smoke",evidence=lambda run, job:c.tv(run,job,TV_SMOKE))
+                self.assertEqual(row.status,expected)
+                self.assertEqual(fake.downloads,[])
+
+    def test_catalog_outcomes_distinguish_fail_skip_missing_and_unavailable(self):
+        r = api_run(id=737)
+        base = {"name":CATALOG_STEP,"status":"completed","completed_at":r["updated_at"]}
+        variants = (
+            ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"success"}])],"HEALTHY"),
+            ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"failure"}])],"FAILED"),
+            ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"skipped"}])],"SKIPPED"),
+            ([executed_job(r,CI_JOB)],"MISSING"),
+            ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"success","completed_at":None}])],"UNKNOWN"),
+            (Unavailable("cannot retrieve jobs"),"UNKNOWN"),
+        )
+        for jobs, expected in variants:
+            with self.subTest(expected=expected):
+                c = Checker(ScopedGitHub({CI:[r]},jobs_by_run={(737,1):jobs}),NOW)
+                self.assertEqual(c.catalog_row().status,expected)
+
+    def test_termux_uses_chronological_preparation_and_never_falls_back_past_pending_or_expired(self):
+        raw = b"artifact"
+        def run(source, i, age):
+            return api_run(id=i,age=age,event="push" if source == CI else "workflow_dispatch")
+        def job(run, name, outcome="success"):
+            return executed_job(run,name,result=outcome,steps=[
+                {"name":step,"conclusion":"success"} for step in (TERMUX_PROOF_STEP,"Upload only the verified bundle")])
+        for newest, label, latest_outcome, expected in (
+            (CI,"newer main pass","success","HEALTHY"),
+            (TERMUX,"newer manual pass","success","HEALTHY"),
+            (TERMUX,"newer manual failure","failure","FAILED"),
+            (CI,"newer main skip","skipped","FAILED"),
+            (CI,"newer main pending","queued","PENDING"),
+            (TERMUX,"newer manual expired","expired","UNKNOWN"),
+        ):
+            with self.subTest(label=label):
+                older = TERMUX if newest == CI else CI
+                primary = run(newest,751,.25 if latest_outcome=="queued" else 1)
+                secondary = run(older,750,3)
+                def name(source):
+                    return TERMUX_JOB if source == CI else TERMUX_STANDALONE_JOB
+                jobs = {}
+                primary_job = job(primary,name(newest),"failure" if latest_outcome == "failure" else "success")
+                older_outcome = "success" if latest_outcome in ("failure","queued","expired") else "failure"
+                jobs[(750,1)] = [job(secondary,name(older),older_outcome)]
+                if latest_outcome == "queued":
+                    primary.update(status="queued",conclusion=None)
+                elif latest_outcome == "skipped":
+                    jobs[(751,1)] = [{"name":"Prepare verified Termux ZIP","conclusion":"skipped"}]
+                else:
+                    jobs[(751,1)] = [primary_job,{"name":"Publish only the verified signed Termux bundle","conclusion":"skipped"}]
+                artifact = result_artifact(primary,f"termux-update-bundle-{SHA}-1",raw) | {"expired":latest_outcome=="expired"}
+                second_artifact = result_artifact(secondary,f"termux-update-bundle-{SHA}-1",raw)
+                fake = ScopedGitHub({newest:[primary],older:[secondary]},jobs_by_run=jobs,
+                                    artifacts_by_run={751:[artifact],750:[second_artifact]})
+                row = Checker(fake,NOW).termux()
+                self.assertEqual(row.status,expected)
+                self.assertTrue(row.link.endswith("/750" if latest_outcome=="skipped" else "/751"))
+                self.assertFalse(fake.downloads)
+
+    def test_short_or_interrupted_pagination_cannot_claim_completeness(self):
+        path = f"{API_PATH}/actions/runs"
+        for count, delayed in ((2,False),(1,True)):
+            with self.subTest(delayed=delayed):
+                api = GitHub()
+                def result(p):
+                    if p.endswith("page=2"):
+                        raise Unavailable("Second page unavailable")
+                    return {"total_count":2,"workflow_runs":[{"id":1}]}
+                api.json = result
+                self.assertEqual(api.pages(path,"workflow_runs",count=count),([{"id":1}],False))
+
+    def test_new_bot_authored_item_is_activity_not_successful_hosted_run(self):
+        value = {"number":12,"user":{"login":"renovate[bot]","type":"Bot"},"created_at":time_text(NOW)}
+        row = Checker(ScopedGitHub(issues=[value]),NOW).renovate()
+        self.assertEqual(row.status,"OBSERVED")
+        self.assertIn("execution outcome is not available",row.detail)
 
 
 def alert(status):
@@ -349,6 +742,19 @@ Ledger(Path(sys.argv[1])).drain_fake_providers({'local_review':sink})
             for p in procs:
                 self.assertEqual(p.wait(timeout=8),0)
             self.assertEqual(len(target.read_text().splitlines()),1)
+
+    def test_legacy_unscoped_incident_is_preserved_not_closed_by_new_pr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Ledger(Path(tmp))
+            older = {"version":1,"last":time_text(NOW),"namespace":"a"*16,"sequence":1,
+                     "open":{"ci_pr":1},"events":[{"key":"ci_pr","seq":1,"kind":"open","utc":time_text(NOW),
+                     "detail":"Legacy failed PR.","link":WEB+"/actions/runs/80",
+                     "providers":{"local_review":{"sent":True,"failed":0}}}]}
+            ledger.state.write_text(json.dumps(older))
+            summary = ledger.observe([alert("HEALTHY") | {"key":"ci_pr"},
+                                      alert("HEALTHY") | {"key":"ci_pr_101"}],now=NOW)
+            self.assertEqual(summary["legacy_unscoped_incidents"],1)
+            self.assertEqual(summary["recovered_this_observation"],[])
 
     def test_stale_run_cannot_close_new_incident_and_corrupt_state_retained(self):
         with tempfile.TemporaryDirectory() as tmp:
