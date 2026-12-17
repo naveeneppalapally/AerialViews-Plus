@@ -114,6 +114,11 @@ class Row:
     observed_ist: str | None = None
     evidence_order: tuple[str, int, int] | None = None
     track: bool = True
+    required_step_missing: bool = False
+
+
+def is_incident(row):
+    return row["status"] in INCIDENTS or row.get("required_step_missing", False)
 
 
 def scheduled_policy(file):
@@ -497,9 +502,12 @@ class Checker:
             ):
                 row = replace(row, status="UNKNOWN", detail="Newer PR run on this ref has no verified PR identity.")
             if row.status in ("PENDING", "WARNING", "UNKNOWN"):
-                failed = next((r for r in scope[1:] if r.status == "completed" and r.result in CONFIRMED_FAILURES), None)
-                if failed:
-                    row = replace(row, status="FAILED", link=failed.link, retry_advice=None,
+                # Stop at a later success. Pending or incomplete evidence can neither
+                # close an open incident nor resurrect one that was already resolved.
+                prior = next((r for r in scope[1:] if r.status == "completed"
+                              and (r.result == "success" or r.result in CONFIRMED_FAILURES)), None)
+                if prior and prior.result in CONFIRMED_FAILURES:
+                    row = replace(row, status="FAILED", link=prior.link, retry_advice=None,
                                   detail="A prior failure in this scope remains; the newer result has not verified recovery.")
             rows.append(row)
 
@@ -528,7 +536,11 @@ class Checker:
             steps = job_steps(matches[0], CATALOG_STEP) if matches else []
             if len(steps) > 1:
                 raise Unavailable("Ambiguous catalog step evidence")
+            job_passed = bool(matches and matches[0].get("conclusion") == "success")
             if not steps:
+                if job_passed:
+                    return replace(base, status="MISSING", required_step_missing=True,
+                                   detail="CI job passed without the required catalog validation step.")
                 return replace(base, status="MISSING" if run.status == "completed" else "PENDING",
                                detail="Catalog validation step was not found for this attempt.")
             outcome = steps[0].get("conclusion")
@@ -540,9 +552,11 @@ class Checker:
                 return replace(base, status="HEALTHY", detail="Required dynamic catalog validation step succeeded.",
                                last_success_ist=ist(completed))
             if outcome == "skipped":
-                return replace(base, status="SKIPPED", detail="Catalog validation step was skipped.")
+                return replace(base, status="SKIPPED", required_step_missing=job_passed,
+                               detail="CI job passed but skipped required catalog validation." if job_passed
+                               else "Catalog validation step was skipped.")
             if outcome in FAILURES:
-                return replace(base, status="FAILED", detail="Catalog validation step failed or did not finish.")
+                return replace(base, status="FAILED", detail="Combined extractor, Python tests and catalog step failed or did not finish. Catalog result unconfirmed.")
             if not outcome and run.status != "completed":
                 return replace(base, status="PENDING", detail="Catalog validation step has not finished.")
             raise Unavailable("Unverified catalog step result")
@@ -658,7 +672,7 @@ def markdown(report, plan):
     lines += ["", "### Observed Actions runs (current attempt; bounded weekly slice)", ""]
     lines += [f"- {k.replace('_', ' ')}: {v}" for k, v in report["metrics"].items()]
     lines += ["", "### Owner actions", ""]
-    relevant = [r for r in report["rows"] if r["status"] in INCIDENTS | {"UNKNOWN", "MISSING"}]
+    relevant = [r for r in report["rows"] if is_incident(r) or r["status"] in {"UNKNOWN", "MISSING"}]
     lines += [f"- [{r['title']}]({r['link']}): {r['retry_advice'] or r['detail']}" for r in relevant] or ["- No confirmed issues in this slice."]
     lines += ["", f"Local review ledger: {plan['open_incidents']} open, {plan['undelivered']} pending provider deliveries.",
               "This is a read-only report. Reruns, notification delivery, recurring checks, and external heartbeat pings are off."]

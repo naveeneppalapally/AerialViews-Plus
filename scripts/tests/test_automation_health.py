@@ -17,7 +17,7 @@ import zipfile
 from scripts.automation_health import (
     CATALOG_STEP, CI, CI_JOB, DEFINITIONS, PR, BUILD, STATS, TV_SOAK, TV_SMOKE, TERMUX,
     TERMUX_JOB, TERMUX_PROOF_STEP, TERMUX_STANDALONE_JOB, Checker, Run, WEB,
-    base_status, consecutive_failures, retry_advice,
+    base_status, consecutive_failures, markdown, retry_advice,
 )
 from scripts.automation_health_evidence import (
     API_PATH, REPO_ID, SOAK, GitHub, Invalid, Missing, Unavailable, failure_cause, stats_evidence, tv_evidence,
@@ -359,6 +359,56 @@ class ScopedGitHub(MockGitHub):
 
 
 class IndependentReviewRegressions(unittest.TestCase):
+    def test_pending_after_verified_recovery_does_not_reopen_old_failure(self):
+        failed = pull_run(101, id=801, result="failure", age=4)
+        good = pull_run(101, id=802, age=2)
+        queued = pull_run(101, id=803, age=0.25, status="queued", result=None)
+        raw = archive(make_xml())
+        for spec, name in ((PR, CI_JOB), (TV_SMOKE, "tv-smoke")):
+            with self.subTest(workflow=spec.key), tempfile.TemporaryDirectory() as tmp:
+                ledger = Ledger(tmp)
+                job = executed_job(good, name)
+                artifact = result_artifact(good, name, raw, created_at=job["completed_at"])
+                for runs, expected in (([failed], "FAILED"), ([good, failed], "HEALTHY"),
+                                       ([queued, good, failed], "PENDING")):
+                    api = ScopedGitHub({spec: runs}, jobs_by_run={(802, 1): [job]},
+                                       artifacts_by_run={802: [artifact]}, raw=raw)
+                    row = next(r for r in Checker(api, NOW).report()["rows"] if r["key"].endswith("_101"))
+                    plan = ledger.observe([row], now=NOW)
+                    self.assertEqual(row["status"], expected)
+                    self.assertEqual(plan["open_incidents"], int(expected == "FAILED"))
+                self.assertEqual(plan["superseded_recovery_deliveries"], 0)
+                self.assertTrue(row["link"].endswith("/803"))
+
+    def test_required_catalog_gap_tracks_once_and_recovers(self):
+        for missing in (True, False):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                ledger = Ledger(tmp)
+                for i, outcome in enumerate(("skipped", "skipped", "success")):
+                    run = api_run(id=810+i, age=4-i)
+                    steps = [] if missing and i < 2 else [
+                        dict(name=CATALOG_STEP, status="completed", conclusion=outcome, completed_at=run["updated_at"])]
+                    job = executed_job(run, CI_JOB, steps=steps)
+                    api = ScopedGitHub({CI: [run]}, jobs_by_run={(run["id"], 1): [job]})
+                    report = Checker(api, NOW).report()
+                    report["rows"] = [r for r in report["rows"] if r["key"] == "catalog"]
+                    plan = ledger.observe(report["rows"], now=NOW)
+                    if i < 2:
+                        self.assertIn("Catalog compatibility evidence", markdown(report, plan).split("### Owner actions")[1])
+                        self.assertEqual(plan["open_incidents"], 1)
+                        self.assertEqual(plan["undelivered"], 1)
+                    else:
+                        self.assertEqual(plan["recovered_this_observation"], ["catalog"])
+
+    def test_failed_ci_job_does_not_raise_second_incident_for_unreached_catalog(self):
+        run = api_run(result="failure")
+        for steps in ([], [dict(name=CATALOG_STEP, status="completed", conclusion="skipped")]):
+            with self.subTest(steps=steps), tempfile.TemporaryDirectory() as tmp:
+                job = executed_job(run, CI_JOB, result="failure", steps=steps)
+                api = ScopedGitHub({CI: [run]}, jobs_by_run={(run["id"], 1): [job]})
+                row = Checker(api, NOW).catalog_row()
+                self.assertEqual(Ledger(tmp).observe([asdict(row)], now=NOW)["open_incidents"], 0)
+
     def test_pr_pending_replacement_and_unrelated_success_cannot_recover_failure(self):
         a = pull_run(101, id=591, result="failure", age=4)
         pending = pull_run(101, id=592, result=None, age=2, status="queued")

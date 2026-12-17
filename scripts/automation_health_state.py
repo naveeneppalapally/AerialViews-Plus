@@ -10,7 +10,7 @@ import secrets
 import stat
 import tempfile
 
-from scripts.automation_health import INCIDENTS, WEB
+from scripts.automation_health import WEB, is_incident
 from scripts.automation_health_evidence import positive_id, utc_time
 from scripts.monitor.alerts import AlertMessage
 from scripts.monitor.catalog_queue import monitor_state_lock
@@ -203,7 +203,7 @@ class Ledger:
                     if row["status"] in ("HEALTHY", "RECOVERED"):
                         stale.append(key)
                     continue
-                if row["status"] in INCIDENTS and key not in d["open"]:
+                if is_incident(row) and key not in d["open"]:
                     # Never drain a delayed recovery for an older generation after recurrence.
                     for event in d["events"]:
                         if event["key"] == key and event["kind"] == "recovery":

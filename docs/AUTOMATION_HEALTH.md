@@ -49,14 +49,19 @@ same run, hence the selected examples distinguish failed attempts from failed la
   Verify both repository IDs and the run's exact head association; a branch name alone is not identity.
   Unlinked historical runs may still show failed or passed evidence, without opening or closing a
   PR-specific incident. Main manual smoke is a separate scope from PR smoke. A pending replacement,
-  failed fetch, or incomplete history cannot close a scoped incident. GitHub may drop closed PR
+  failed fetch, or incomplete history cannot close a scoped incident. A pending run after a
+  successful run does not reopen an older failure. GitHub may drop closed PR
   associations or expose a newer head SHA on older runs. The bounded weekly scan can review up to
   20 verified scopes per workflow; if the cap is reached, it does not claim recovery.
 - Pagination/store sizes and HTTP retries are bounded. A confirmed failed run remains visible even
   when its details are unavailable. An expired artifact is unavailable, distinct from a current
   missing one. Trusted workflow cron must match its review policy before schedule absence is an
   incident. Termux prep considers the newest applicable main push or manual preparation, not the
-  newest successful artifact. Catalog validation reports its own outcome even when CI fails elsewhere.
+  newest successful artifact. The catalog check tracks the combined extractor, Python tests and
+  catalog validation step independently of downstream jobs. If the CI job passes with that step
+  missing or skipped, the report flags it for owner review and opens an incident. An earlier job
+  failure that prevents validation does not open a second incident for the absent step. A failed
+  combined step alone cannot identify which command failed.
   Renovate provides evidence of fresh bot creation only, not recent human updates or hosted health.
 - APK statistics require valid nonempty per-release rows with matching aggregate and exclusion flags.
   An old `updatedAt` means the counts have not changed, not that the observation is stale: freshness
