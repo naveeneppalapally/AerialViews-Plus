@@ -1,8 +1,8 @@
-# AerialViews+ automation health (Phase 4, report-only)
+# AerialViews+ automation health
 
-This is separate from the spare Vivo, draft PR #15, and release operations. Nothing in this change
-enables a timer, rerun, external heartbeat, issue, publication, or notification. Report findings are
-not an instruction to rerun a privileged workflow.
+This is separate from the spare Vivo, draft PR #15, and release operations. Phase 4 provides the
+read-only GitHub checks. Phase 5 prepares scheduled use and private alerting without activating
+either. No cron, real delivery, rerun, release, or external storage is enabled by this change.
 
 ## Audit baseline
 
@@ -27,8 +27,8 @@ same run, hence the selected examples distinguish failed attempts from failed la
 
 ## What is ready now
 
-- `Automation Health Report (manual)` checks the pinned repository and owner, dispatches from trusted
-  main only, and does not use `workflow_run`, `pull_request_target`, schedules or external recipients.
+- The manual job in `Automation Health Report` checks the pinned repository and owner, dispatches
+  from trusted main only, and does not use `workflow_run`, `pull_request_target`, schedules or external recipients.
   It is intentionally not dispatchable from this draft. Existing PR CI exercises the checker’s tests.
 - Permissions on only the report job: `actions: read` for runs, attempts, jobs and narrowly selected
   TV artifacts, and `contents: read` for checkout and the public stats file. GitHub job token is
@@ -80,15 +80,10 @@ same run, hence the selected examples distinguish failed attempts from failed la
   only a separately reviewed unprivileged manual CI run; never advise rerunning protected jobs.
   No automatic retry, API write or scheduled retry was implemented. Seeing attempt 2 is not evidence
   that a retry was automatic.
-- Local report and incident state use a private Linux directory. The JSON ledger atomically saves
-  stable incident generations, transitions and per-provider outcome under a cross-process lock.
-  Duplicate observations do not re-open incidents. Failed delivery remains pending and only the
-  failed provider can retry; recovery queues behind that provider's pending open. Unknown evidence
-  doesn't close incidents, and fresh failures after recovery get new IDs. The ledger will not use
-  older run/attempt evidence to resolve recurrence; a queued recovery for a superseded generation
-  is not delivered. Existing unscoped PR/smoke incidents stay open for manual review. The fake-only
-  hook uses the existing alert message type; ambiguous real acknowledgements would require an
-  idempotent provider or manual reconciliation.
+- The ledger saves per-scope incident generations, stale-evidence cursors and provider outcomes
+  under a cross-process lock. Unknown evidence does not close incidents. A fresh failure after
+  recovery gets a new ID. Older run/attempt evidence cannot clear a newer incident; an old
+  recovery is discarded for delivery after recurrence. Legacy unscoped issues are preserved.
 
 ### Development dry run and actual example
 
@@ -107,34 +102,164 @@ were not reported as recovered. The first weekly soak was not yet due. Fresh Ren
 observed, with no hosted execution status. The checker made no reruns or notifications.
 Both JSON and Markdown use live numeric evidence links and IST rather than illustrative totals.
 
-## Activation decisions still with the owner
+## Phase 5 execution flow
 
-1. Review code and draft CI. A manual report can be dispatched on trusted main only after review
-   and merge by the owner. Do not add a schedule for the initial deployment.
-2. The draft workflow’s private temp state is **disposable** and not uploaded. Durable incident
-   deduplication already works with a dedicated owner-controlled local state directory across
-   fresh processes/runners when the same trusted checkpoint is carried to them. For unattended
-   runners first choose a durable private volume/checkpoint with a verified writer; don’t use
-   cache as the only copy and don’t load arbitrary artifacts from another run or allow a token to
-   update main. Retain the owner’s trusted state outside short-lived report artifacts.
-3. Approve a provider/recipient separately, then rehearse fake delivery failures and recovery.
-   No runtime switch exposes real delivery in this PR. Require per-provider deduplication or
-   explicit ambiguous-result reconciliation before enabling live alerts.
-4. Independent checker availability is a future, **separate** Healthchecks.io check, not the
-   existing phone check. Choose the agreed interval (e.g. daily with 6h grace to allow delayed
-   GitHub schedules), hold the private ping URL in a dedicated owner-managed secret, and send a
-   success ping only **after** a complete report with meaningful evidence is durably recorded.
-   The report currently records eligibility only and never contacts a heartbeat service. Unknown
-   required GitHub evidence means no success ping; confirmed underlying automation failure is a
-   separate incident, not evidence the checker silently stopped. In an isolated check, intentionally
-   miss one deadline after approved integration, confirm one alert, run a healthy test and confirm
-   one recovery. No diagnosis from an unconfigured endpoint or one unverified ping.
-5. Confirm budget before activation. This public repository's proposed report uses one standard
-   Linux runner (max 6 minutes per manual use, typically bounded REST/ZIP reads), a small 7-day
-   sanitized report artifact, and zero recurring minutes by default. Standard public GitHub
-   runner usage is [free under current GitHub guidance](https://docs.github.com/en/actions/concepts/billing-and-usage);
-   artifact storage is distinct and should stay small. Check [Healthchecks.io plans](https://healthchecks.io/pricing/)
-   if approval is later requested; no account or paid service was added.
+The workflow still has only the owner-initiated manual trigger. It reads GitHub evidence and writes
+a sanitized report using disposable runner state. It cannot read the scheduled job's credentials
+or send email or a ping. The Phase 5 job cannot run until a reviewed change adds the cron **and**
+the owner sets the opt-in. It uses the same checker and never dispatches or retries Actions jobs.
+It does not monitor itself, the phone, or live YouTube; the existing optional phone heartbeat
+row observes public Actions results, not the actual phone's endpoint.
 
-References: [GitHub Actions workflow-run API](https://docs.github.com/en/rest/actions/workflow-runs)
-and [artifact API + redirect authorization](https://docs.github.com/en/rest/actions/artifacts).
+An enabled, trusted-main scheduled run:
+
+1. Verifies the existing private checkpoint, then reads Actions evidence. Manual and scheduled
+   jobs share one concurrency group. One standard Linux runner has a six-minute job cap. Evidence
+   collection has a 125-request cap, 165-second budget, eight-second request timeout, bounded
+   pages and ZIPs, and a bounded set of PR scopes.
+2. Saves the observation to the private checkpoint. Complete observations can open and close
+   incidents. If API evidence is incomplete, only definite incidents are retained, not recoveries.
+   A partial/failed observation, stale data or pre-delivery persistence failure prevents email.
+   An unhealthy workflow, missing TV artifact or invalid proof can be a verified incident.
+3. Writes a sanitized Actions summary. Optional Monday Markdown uses the same job and shows
+   observed runs, successes, failures, cancellations, skips, new/resolved/open incidents,
+   repeated failures, TV JUnit results, catalog and Termux health, and coverage limits. The weekly
+   artifact contains public evidence and aggregate figures, not the ledger file or receipts.
+   Weekly email is not wired.
+4. If email is separately enabled, saves a reservation before one SMTP submission. A batch has
+   up to eight transitions and there is at most one batch per provider per 18 hours. New incidents
+   and recoveries use dynamic evidence; unchanged incidents and routine successes send nothing.
+   A timeout after submission or a crash after reservation is uncertain and is never automatically
+   resent. Only definite failed deliveries can be retried, with a separate opt-in and at most
+   three attempts. A recovery is not sent for an unseen failure or a superseded incident. Enabling
+   a provider does not backfill incidents recorded while that provider was off.
+5. If heartbeat is separately enabled, claims the current daily slot and sends one empty success
+   POST after the complete report and relevant private state are saved. HTTP 200 alone does not
+   confirm a Healthchecks.io receipt. A report can find an unhealthy automation and still verify
+   that the checker ran correctly. Email provider failure is shown separately and does not
+   suppress a heartbeat when complete evidence and delivery status were durably saved. No
+   success ping follows incomplete evidence, stale execution, a failed checkpoint or report
+   write, or a process crash. The external provider detects missed runs. There is no catch-up
+   ping or same-slot retry.
+
+### Private checkpoint and budget
+
+| Option | Decision |
+|---|---|
+| Actions runner disk, artifact or cache | Runner disk vanishes; public artifacts cannot hold private state; cache is evictable and not a durable source of truth. |
+| Owner-managed private filesystem | Useful for local tests and maintenance. A persistent runner or always-on PC would add maintenance. |
+| Object store/database | Viable if GitHub storage is unsuitable, but adds an account and infrastructure. None provisioned. |
+| Dedicated private GitHub repository | Recommended: one checkpoint, durable across hosts, no new server or account. The narrowly scoped state token cannot write to public main. |
+
+The initialized checkpoint is `incidents.json` on `main` of a separate private repository owned by
+`naveeneppalapally`. Before **each** state operation the adapter verifies exact repository name,
+numeric ID, private visibility and branch, and contacts only the fixed GitHub API host with no
+redirects or proxy. A write compares the previous Git blob SHA, increments the checkpoint revision
+and validates the response for the exact new blob. A SHA-256 checksum detects corruption; the
+namespace and timestamps prevent accidental replacement/stale writes. Someone who controls the
+private repo can still tamper with it. Do not make it public, allow another writer, or force-push.
+Unavailable, corrupt, conflicting, oversized or unexpectedly missing state stops the check. It
+does not fall back to runner disk or a new ledger. Only sanitized public workflow evidence and
+delivery flags are stored, never raw artifacts, SMTP replies, recipients, credentials or ping URLs.
+
+The live checkpoint compacts settled closed history after 30 days, or older than seven days
+under pressure. Unresolved incidents and outstanding deliveries are retained. Overflow (64
+open incidents, 300 transition records, 960 KiB checkpoint) requires owner review; the last
+valid state is left intact. Private Git history remains as backup and can grow independently.
+If needed, stop the timer, copy the most recent verified checkpoint byte-for-byte to another
+owner-controlled private repo, update its ID and token, and keep any old mirror privately.
+No code prunes Git history or resets unresolved incidents.
+
+Expect roughly 1–3 runner minutes per daily run (planning estimate, not a production measurement),
+about 30–90 minutes in a 30-day month, maximum 186 minutes in a 31-day month at the job cap.
+Before activation: **zero recurring runs/minutes**. [Standard public Actions runners are free](https://docs.github.com/en/actions/concepts/billing-and-usage).
+The private state repo runs no jobs. Optional short-lived artifacts count against the account's
+artifact allowance. Expected $0/month with an existing compatible SMTP account and the
+[Healthchecks.io Hobbyist plan](https://healthchecks.io/pricing/); provider costs depend on
+the owner's account. No accounts, secrets, services or state repo were created for this draft.
+
+### Owner activation checklist (after independent review; not done here)
+
+- [ ] Review the draft and CI before deciding whether to merge. Try the manual report in trusted
+  main first; it does not exercise private storage or notifications.
+- [ ] Create a dedicated **private** GitHub repo with default branch `main`, no workflows, no other
+  writers, no public links. Using a trusted checkout on your private machine, initialize once:
+  ```sh
+  umask 077
+  python3 -B -m scripts.automation_health_checkpoint --initialize-local /path/to/private/bootstrap
+  ```
+  Commit just the generated `incidents.json` to that private repo. Note the namespace and your
+  private repo's numeric ID. Create an expiring fine-grained PAT scoped only to the private state
+  repo with Contents read/write (and Metadata read). It does not need public source repo write
+  access, Actions write, workflow, release, or signing permissions.
+- [ ] Add a dedicated `automation-health` Actions environment on the public source repo, limited
+  to protected `main`. Add the state secrets below there, not in code or general CI secrets.
+  Delivery credentials are step-scoped to this job and unavailable to the manual/PR workflows.
+  A required human approval per scheduled job prevents unattended use; confirm the environment
+  is limited to trusted main before relying on it.
+- [ ] In a separate owner-approved activation change, add the following under existing `on:`,
+  retaining `workflow_dispatch:`, then set repository opt-in `AVP_HEALTH_SCHEDULE_ENABLED=true`:
+  ```yaml
+    schedule:
+      - cron: '30 3 * * *'
+  ```
+  First check a scheduled checkpoint with email, delivery retries and heartbeat still disabled.
+  Target is **09:00 IST / 03:30 UTC**, not guaranteed. [GitHub can delay or drop scheduled runs](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows).
+  If a job misses the grace window it can still report incidents, but it does not green-ping.
+- [ ] Only if separately approved, configure SMTP for exactly one approved sender and one
+  approved recipient (authenticated STARTTLS, port 587). Do not enable delivery retries without
+  approval; this is separate from workflow retry, which is never implemented. Verify reception
+  in an approved controlled test, or after a genuine incident occurs.
+- [ ] Optionally configure a separate checker check at [Healthchecks.io](https://healthchecks.io/docs/configuring_checks/):
+  select **Cron** `30 3 * * *` in UTC (daily), grace six hours or another reviewed value. Store
+  the private `https://hc-ping.com/<uuid>` success URL, without suffix, query or slug. Match
+  interval/grace settings below to the service. With explicit approval verify one missed-run
+  alert and recovery using a separate non-production check before relying on the production check.
+- [ ] Optional: enable the Monday Markdown. No separate scheduled workflow or weekly email.
+
+| Setting | Location | Purpose |
+|---|---|---|
+| `AVP_HEALTH_STATE_REPO`, `AVP_HEALTH_STATE_REPO_ID`, `AVP_HEALTH_STATE_NAMESPACE`, `AVP_HEALTH_STATE_TOKEN` | Environment secrets | Required even when all delivery is off. |
+| `AVP_HEALTH_SCHEDULE_ENABLED` | Repository variable | Exact lowercase `true` and reviewed cron; otherwise off. |
+| `AVP_HEALTH_EMAIL_ENABLED`, `AVP_HEALTH_EMAIL_RETRY_ENABLED` | Repository variables | Optional, separately off by default. |
+| `AVP_HEALTH_SMTP_HOST`, `AVP_HEALTH_SMTP_FROM`, `AVP_HEALTH_SMTP_TO`, `AVP_HEALTH_SMTP_USER`, `AVP_HEALTH_SMTP_PASSWORD` | Environment secrets | Only for approved SMTP. |
+| `AVP_HEALTH_HEARTBEAT_ENABLED`, `AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES`, `AVP_HEALTH_HEARTBEAT_GRACE_MINUTES` | Repository variables | Off by default. Daily interval=1440 and grace=360 minutes by default; set the external service schedule independently. |
+| `AVP_HEALTH_HEARTBEAT_URL` | Environment secret | Optional approved separate check URL; keep UUID private. |
+| `AVP_HEALTH_WEEKLY_ENABLED` | Repository variable | Optional Monday Markdown, off by default. |
+
+### Emergency stop, recovery and troubleshooting
+
+- **Stop:** set `AVP_HEALTH_SCHEDULE_ENABLED=false` or unset it and cancel any active Health
+  Report job. Remove the cron in a reviewed change to stop triggers entirely. Turn off email,
+  retries and heartbeat individually as needed. For planned downtime, after approval pause
+  the separate external check so it does not alert; leave the Vivo and its reminder alone.
+- **Back up/recover:** privately save the most recent `incidents.json` and record the private
+  commit ID and namespace. If corrupt/missing, stop, look up the newest known-good private
+  version, and restore that copy with a normal commit. Do not use the initializer or force-push.
+  Preserve the namespace and every unresolved incident. If a restore can rewind delivery
+  receipts, leave email/heartbeat disabled until reconciled; old snapshots alone cannot prove
+  an email was not delivered. A conflict or uncertain write is not automatically replayed.
+- **Uncertain email:** with the writer stopped, use a private copy of the current checkpoint.
+  Inspect `payload.state.events` for the sequence/kind with `providers.email.claimed` and
+  check the provider receipt privately. For example:
+  ```sh
+  python3 -B -m scripts.automation_health_checkpoint --reconcile-local /path/to/private/copy \
+    --namespace YOUR_NAMESPACE --sequence 12 --event open --decision accepted
+  ```
+  Use `accepted` only if submission was confirmed; use `abandon` to suppress an unconfirmed
+  delivery. This sends nothing. Verify the remote checkpoint still matches the original before
+  committing your reconciled copy. The actual incident is preserved whichever choice you make.
+- **Incomplete job:** check the public summary and verified run links; privately verify state
+  repo identity/visibility, token expiry, checkpoint integrity, SMTP credentials and heartbeat
+  setup. API caps and expired/unlinked artifacts can preclude complete evidence. Do not paste
+  secret URLs, SMTP replies, full logs or checkpoint contents into public issues/artifacts.
+  SMTP rejection or heartbeat provider downtime is not authorization to weaken safeguards.
+- **Rollback:** disable first and preserve the latest private checkpoint. Revert the activation
+  to remove cron, or revert Phase 5 via a reviewed change to return to Phase 4's manual report.
+  The previous checker cannot interpret the private envelope. Do not repoint it to the live
+  checkpoint or replace the private checkpoint with disposable state.
+
+References: [GitHub workflow runs](https://docs.github.com/en/rest/actions/workflow-runs),
+[artifact API](https://docs.github.com/en/rest/actions/artifacts),
+[private Contents API and prior file SHA](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents),
+and [Healthchecks.io acknowledgment semantics](https://healthchecks.io/docs/http_api/).
