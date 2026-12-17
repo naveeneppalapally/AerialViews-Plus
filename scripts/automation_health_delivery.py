@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from email.headerregistry import Address
 from email.message import EmailMessage
 import hashlib
@@ -27,18 +27,27 @@ class HeartbeatPolicy:
     grace_minutes: int = 360
 
     def __post_init__(self):
-        if not 60 <= self.interval_minutes <= 10_080 or not 15 <= self.grace_minutes <= 720:
-            raise ValueError("Invalid monitor heartbeat interval or grace period")
+        if self.interval_minutes != 1440 or not 15 <= self.grace_minutes <= 720:
+            raise ValueError("Monitor heartbeat requires a daily schedule and a valid grace period")
+
+    @staticmethod
+    def _daily_slot(now):
+        return now.astimezone(timezone.utc).replace(hour=3, minute=30, second=0, microsecond=0)
 
     def slot(self, now):
-        """The latest 03:30 UTC slot, accepted during its grace window, not shifted by delay."""
-        now = now.astimezone(timezone.utc)
-        slot = now.replace(hour=3, minute=30, second=0, microsecond=0)
-        return slot if slot <= now <= slot + timedelta(minutes=self.grace_minutes) else None
+        """The 03:30 UTC slot, eligible until (not including) its deadline."""
+        slot = self._daily_slot(now)
+        return slot if slot <= now < slot + timedelta(minutes=self.grace_minutes) else None
 
     def overdue(self, last_ping, now):
-        """Offline model of a periodic heartbeat. The independent service owns the actual alert."""
-        return now - utc_time(last_ping) > timedelta(minutes=self.interval_minutes + self.grace_minutes)
+        """Offline model for the configured Cron check, not a rolling interval or live alert."""
+        if last_ping is None:
+            return False  # Healthchecks is "New" until a first success arms it.
+        last = utc_time(last_ping)
+        expected = self._daily_slot(last)
+        if expected <= last:
+            expected += timedelta(days=1)
+        return now >= expected + timedelta(minutes=self.grace_minutes)
 
 
 def smtp_address(value):

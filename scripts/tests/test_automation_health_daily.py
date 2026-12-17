@@ -19,7 +19,7 @@ from scripts.automation_health_checkpoint import (
 )
 from scripts.automation_health_daily import main, permitted, run
 from scripts.automation_health_delivery import FAILED, SENT, UNKNOWN, HealthchecksProvider, HeartbeatPolicy, SMTPProvider
-from scripts.automation_health_evidence import API, API_PATH, REPO, REPO_ID, GitHub, Unavailable
+from scripts.automation_health_evidence import API, API_PATH, REPO, REPO_ID, GitHub, Unavailable, utc_time
 from scripts.automation_health_state import Ledger, iso_time
 from scripts.monitor.alerts import AlertMessage
 from scripts.tests.test_automation_health import (
@@ -372,12 +372,13 @@ def complete_checker(*, now=NOW, result="success", malformed=False, partial=Fals
 
 class ScheduledTests(LocalState):
     def audit(self, *, now=NOW, result="success", malformed=False, partial=False,
-              store=None, heartbeat=None, providers=None, finish=None):
+              store=None, heartbeat=None, providers=None, finish=None, clock=None, outage=False):
         ledger = self.ledger(*tuple(providers or ()), store=store, suffix=f"runner-{now.day}")
         out = self.root / f"output-{now.day}"
-        return run(complete_checker(now=now, result=result, malformed=malformed, partial=partial),
-                   ledger, out, heartbeat=heartbeat, providers=providers, weekly=True,
-                   clock=lambda: finish or now + timedelta(minutes=1)), out
+        checker = complete_checker(now=now, result=result, malformed=malformed, partial=partial)
+        checker.api.failure = outage  # Fail reads at the API fixture boundary, not the checker verdict.
+        return run(checker, ledger, out, heartbeat=heartbeat, providers=providers, weekly=True,
+                   clock=clock or (lambda: finish or now + timedelta(minutes=1))), out
 
     def test_verified_healthy_and_unhealthy_checks_can_both_ping(self):
         pulse = Mock(return_value=True)
@@ -433,17 +434,86 @@ class ScheduledTests(LocalState):
         self.assertEqual(replay["heartbeat"], "withheld")
         self.assertEqual(pulse.call_count, 1)
 
-    def test_missing_execution_and_grace_use_fixed_schedule(self):
-        policy = HeartbeatPolicy(interval_minutes=1440, grace_minutes=180)
-        last = "2026-12-20T03:30:00Z"
-        self.assertFalse(policy.overdue(last, NOW + timedelta(days=1, hours=2)))
-        self.assertTrue(policy.overdue(last, NOW + timedelta(days=1, hours=3)))
-        self.assertIsNotNone(policy.slot(NOW + timedelta(hours=2)))
-        self.assertIsNone(policy.slot(NOW + timedelta(hours=3)))
-        pulse = Mock()
-        plan, _ = self.audit(now=NOW + timedelta(hours=7), heartbeat=pulse)
-        self.assertEqual(plan["heartbeat"], "withheld")
+    def test_armed_cron_check_misses_one_fixed_slot_and_recovers_without_duplicate_post(self):
+        api = PrivateAPI()
+        pings = []
+
+        def post(req, timeout):
+            state, _ = decode(api.raw, NAMESPACE)
+            self.assertTrue(state["last_complete"])
+            self.assertGreaterEqual(utc_time(state["last"]), utc_time(state["heartbeat_slot"]))
+            self.assertTrue((self.root / f"output-{utc_time(state['last']).day}" / "automation-health.md").is_file())
+            self.assertEqual((req.method, req.data, req.full_url, timeout), ("POST", b"", PING, 8))
+            pings.append(state["last"])
+            return Response(b"OK")
+
+        pulse = HealthchecksProvider(PING, opener=post)
+        policy = HeartbeatPolicy()
+        first = NOW + timedelta(hours=4)
+        second_deadline = LATER.replace(hour=9, minute=30)  # 15:00 IST
+        self.assertFalse(policy.overdue(None, second_deadline))  # a new check is not armed
+        good, _ = self.audit(now=first, store=api.store(), heartbeat=pulse)
+        self.assertEqual(good["heartbeat"], "sent")
+        duplicate, _ = self.audit(now=first + timedelta(minutes=1), store=api.store(), heartbeat=pulse)
+        self.assertEqual(duplicate["heartbeat"], "withheld")
+        self.assertEqual(pings, [iso_time(first)])
+
+        api_outage, _ = self.audit(now=LATER, outage=True, store=api.store(), heartbeat=pulse)
+        self.assertFalse(api_outage["monitoring_complete"])
+        self.assertEqual(api_outage["heartbeat"], "withheld")
+        self.assertFalse(policy.overdue(pings[-1], second_deadline - timedelta(seconds=1)))
+        self.assertTrue(policy.overdue(pings[-1], second_deadline))
+        late, _ = self.audit(now=second_deadline, store=api.store(), heartbeat=pulse)
+        self.assertEqual(late["heartbeat"], "withheld")
+        self.assertEqual(pings, [iso_time(first)])
+
+        next_day = LATER + timedelta(days=1)
+        recovered, _ = self.audit(now=next_day, result="failure", store=api.store(), heartbeat=pulse)
+        self.assertEqual(recovered["heartbeat"], "sent")  # workflow unhealthy, checker observed it
+        self.assertFalse(policy.overdue(pings[-1], next_day + timedelta(minutes=1)))
+        self.assertEqual(pings, [iso_time(first), iso_time(next_day)])
+
+    def test_checkpoint_claim_crossing_the_deadline_does_not_post(self):
+        deadline = NOW.replace(hour=9, minute=30)  # 15:00 IST
+        just_before = deadline - timedelta(seconds=2)
+        clocks = iter((just_before, deadline))
+        api, pulse = PrivateAPI(), Mock()
+        result, _ = self.audit(now=just_before - timedelta(seconds=1), store=api.store(), heartbeat=pulse,
+                               clock=lambda: next(clocks))
+        self.assertTrue(result["monitoring_complete"])
+        self.assertEqual(result["heartbeat"], "withheld")
+        self.assertIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])  # consumed, not retried
         pulse.assert_not_called()
+
+    def test_corrupt_checkpoint_or_lost_claim_acknowledgement_never_posts(self):
+        broken, pulse = PrivateAPI(), Mock(return_value=True)
+        broken.raw = b"not a checkpoint"
+        with self.assertRaises(CheckpointError):
+            self.audit(store=broken.store(), heartbeat=pulse)
+        self.assertEqual(broken.raw, b"not a checkpoint")
+        self.assertNotIn("PUT", [request.method for request in broken.calls])
+
+        api = PrivateAPI()
+        store = api.store()
+        save = store.save
+
+        def lose_ack_of_claim(data):
+            api.drop_ack = bool(data.get("heartbeat_slot"))
+            try:
+                save(data)
+            finally:
+                api.drop_ack = False
+
+        with patch.object(store, "save", side_effect=lose_ack_of_claim):
+            with self.assertRaises(CheckpointError):
+                self.audit(store=store, heartbeat=pulse)
+        self.assertIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])  # host accepted, runner not sure
+        duplicate, _ = self.audit(now=NOW + timedelta(minutes=2), store=api.store(), heartbeat=pulse)
+        self.assertEqual(duplicate["heartbeat"], "withheld")
+        pulse.assert_not_called()
+        recovered, _ = self.audit(now=LATER, store=api.store(), heartbeat=pulse)
+        self.assertEqual(recovered["heartbeat"], "sent")
+        pulse.assert_called_once()
 
     def trusted(self):
         return {"GITHUB_REPOSITORY": REPO, "GITHUB_REPOSITORY_ID": str(REPO_ID),
@@ -535,6 +605,9 @@ class ScheduledTests(LocalState):
         self.assertIn("github.ref == 'refs/heads/main'", daily)
         self.assertNotIn("pull_request", workflow)
         self.assertNotIn("secrets.", before)
+        self.assertIn("AVP_HEALTH_HEARTBEAT_URL: ${{ secrets.AVP_HEALTH_HEARTBEAT_URL }}", daily)
+        self.assertNotIn("MONITOR_HEARTBEAT_STATUS_URL", daily)
+        self.assertNotIn("AVP_HEALTH_HEARTBEAT_URL", (workflows / "monitor-heartbeat.yml").read_text())
         self.assertIn("github.event_name == 'schedule'", daily)
         self.assertIn("github.ref_protected", daily)
         self.assertNotIn(" write", daily)

@@ -40,12 +40,17 @@ def run(checker, ledger, output_dir, *, providers=None, retry_delivery=False, he
                                             or delivery["failed_deliveries_pending"])
     if heartbeat is not None:
         policy = heartbeat_policy or HeartbeatPolicy()
-        finished = clock()
-        slot = policy.slot(finished)
-        # Late Jobs still report evidence; they don't mask an overdue/missed slot.
-        if (slot is not None and slot == policy.slot(checker.now)
-                and timedelta() <= finished - checker.now <= timedelta(minutes=6)
-                and ledger.claim_heartbeat(slot, now=checker.now)):
+        slot = policy.slot(checker.now)
+
+        def within_window():
+            finished = clock()
+            return (policy.slot(finished) == slot
+                    and timedelta() <= finished - checker.now <= timedelta(minutes=6))
+
+        # A durable claim takes time. Recheck before sending so it cannot turn
+        # an expired slot green, and don't retry even if the claim was consumed.
+        if (slot is not None and within_window() and ledger.claim_heartbeat(slot, now=checker.now)
+                and within_window()):
             try:
                 result["heartbeat"] = "sent" if heartbeat() is True else "unavailable"
             except Exception:

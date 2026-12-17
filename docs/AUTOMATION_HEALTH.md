@@ -224,11 +224,8 @@ the owner's account.
   approved recipient (authenticated STARTTLS, port 587). Do not enable delivery retries without
   approval; this is separate from workflow retry, which is never implemented. Verify reception
   in an approved controlled test, or after a genuine incident occurs.
-- [ ] Optionally configure a separate checker check at [Healthchecks.io](https://healthchecks.io/docs/configuring_checks/):
-  select **Cron** `30 3 * * *` in UTC (daily), grace six hours or another reviewed value. Store
-  the private `https://hc-ping.com/<uuid>` success URL, without suffix, query or slug. Match
-  interval/grace settings below to the service. With explicit approval verify one missed-run
-  alert and recovery using a separate non-production check before relying on the production check.
+- [ ] Leave the independent heartbeat off until the checkpoint-only scheduled run has been
+  verified. After separate owner approval, follow [the heartbeat runbook](#independent-heartbeat-owner-runbook).
 - [ ] Optional: enable the Monday Markdown. No separate scheduled workflow or weekly email.
 
 | Setting | Location | Purpose |
@@ -237,9 +234,80 @@ the owner's account.
 | `AVP_HEALTH_SCHEDULE_ENABLED` | Repository variable | Exact lowercase `true` and reviewed cron; otherwise off. |
 | `AVP_HEALTH_EMAIL_ENABLED`, `AVP_HEALTH_EMAIL_RETRY_ENABLED` | Repository variables | Optional, separately off by default. |
 | `AVP_HEALTH_SMTP_HOST`, `AVP_HEALTH_SMTP_FROM`, `AVP_HEALTH_SMTP_TO`, `AVP_HEALTH_SMTP_USER`, `AVP_HEALTH_SMTP_PASSWORD` | Environment secrets | Only for approved SMTP. |
-| `AVP_HEALTH_HEARTBEAT_ENABLED`, `AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES`, `AVP_HEALTH_HEARTBEAT_GRACE_MINUTES` | Repository variables | Off by default. Daily interval=1440 and grace=360 minutes by default; set the external service schedule independently. |
+| `AVP_HEALTH_HEARTBEAT_ENABLED`, `AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES`, `AVP_HEALTH_HEARTBEAT_GRACE_MINUTES` | Repository variables | Delivery off by default. Keep interval at 1440 and grace at 360 minutes (both are defaults); also configure the external check's own fixed Cron schedule. |
 | `AVP_HEALTH_HEARTBEAT_URL` | Environment secret | Optional approved separate check URL; keep UUID private. |
 | `AVP_HEALTH_WEEKLY_ENABLED` | Repository variable | Optional Monday Markdown, off by default. |
+
+### Independent heartbeat owner runbook
+
+This check answers **“Did the GitHub monitor finish and save trustworthy observations?”**, not
+“Are all workflows healthy?” The Vivo uses a different check and secret; do not point the two
+systems at the same check. Leave this heartbeat, production check notifications and any live
+rehearsal off until separately approved. No GitHub or Gmail activation steps are needed to test
+the disposable Healthchecks check.
+
+1. **Rehearse on a separate check first, only after approval.** In the
+   [Healthchecks.io Hobbyist plan](https://healthchecks.io/pricing/) ($0, 20 checks, 100 retained
+   events per check), create a clearly named `AVP GitHub heartbeat TEST` check. Under **Change
+   Schedule**, choose **Cron**, `*/5 * * *`, **UTC**, **1 minute** grace. Under **Filtering Rules**
+   choose **Only POST**, leave request-body content filtering off (the POST is empty), and set
+   **Pinging a Paused Check** to ignore pings and stay paused. If email is approved, use
+   [Integrations](https://healthchecks.io/docs/configuring_notifications/) to add only the owner's
+   approved address and confirm only that method is **ON** for the test check. This is
+   Healthchecks.io's own delivery; do not change GitHub's SMTP settings.
+2. On the **test** check only, click **Ping Now!** and confirm one success in **Events** and **Up**
+   in **Current Status**. Send nothing through the next scheduled five-minute mark and its grace.
+   Confirm **Down** and one missed-run notification. Click **Ping Now!** once more for that check
+   only, verify **Up** and the recovery notification privately, then **Pause** the test check.
+   Do not use `/fail` to simulate absence or the production UUID to simulate a healthy run.
+3. **Prepare production only after review and approval.** When Codex has separately verified the
+   existing checkpoint-only run, create a different check named `AerialViews+ GitHub Automation`.
+   Use **Change Schedule → Cron**, `30 3 * * *`, **UTC**, **6 hours**. Repeat the **Only POST**,
+   no body filtering, and manual-resume options above. Attach only the approved notification
+   method. [Cron uses wall-clock time](https://healthchecks.io/docs/): target
+   **09:00 IST / 03:30 UTC**, late until **15:00 IST / 09:30 UTC**, then eligible for a missed-run
+   alert. A delayed ping today cannot shift tomorrow's deadline. Do not use a rolling 24-hour
+   **Simple** schedule.
+4. From that check's **How To Ping → uuid**, copy only the base HTTPS ping URL
+   (`https://hc-ping.com/<uuid>`, no suffix, query or slug). In the source repository navigate to
+   **Settings → Environments → automation-health → Environment secrets → Add secret**; name it
+   `AVP_HEALTH_HEARTBEAT_URL`. Verify the environment only allows protected `main` before saving.
+   Do not put the URL in a repository variable, issue, report, screenshot or shell history.
+   No Healthchecks management API key is needed. Only when ready to activate, under
+   **Settings → Secrets and variables → Actions → Variables** set
+   `AVP_HEALTH_HEARTBEAT_ENABLED=true`; leave interval at `1440` and grace at `360`
+   (either leave defaults unset or set those exact numbers). Leave the existing schedule,
+   state secrets, and all SMTP settings unchanged.
+5. **Supervise the first scheduled receipt.** Do not click **Ping Now!** on production. Check the
+   next **Automation Health Report → Scheduled health and durable incident checkpoint** result and
+   its summary, privately verify the new checkpoint, and look for exactly one successful **POST**
+   in the production check's **Events**. Confirm status **Up** and that tomorrow's expected time
+   remains **03:30 UTC**. A new or just-resumed check is unarmed until its first genuine success.
+   If no ping has arrived by **15:00 IST** on that first day there may be no alert; investigate
+   directly. **Up** is not proof that SMTP sent or that every observed workflow passed.
+6. **Stop only this heartbeat:** in the production check choose **Pause**, set
+   `AVP_HEALTH_HEARTBEAT_ENABLED=false` (or remove that variable), and verify **Paused**. If
+   necessary cancel the active scheduled run; leave the daily schedule and GitHub email settings
+   alone. With manual-resume selected, an in-flight POST cannot re-arm the paused check. For a
+   suspected URL exposure leave the old check paused and coordinate a separately approved new
+   UUID; do not change unrelated secrets. Before restarting, privately check the checkpoint and
+   the service's events, use **Resume** and re-enable the variable only after approval, then
+   supervise the next scheduled receipt again. Do not replay a missed slot.
+
+The sender claims a slot once in private state before POSTing. A crash or timeout can leave a
+claim without a received ping; the same slot is never retried, even after a runner restart. The
+service will alert if the armed check has gone quiet and it can reach the recipient. Its own
+outage, mail filtering or an unarmed check can prevent notification. The service's event history
+is the delivery receipt; a bare HTTP response is not proof that a paused or misconfigured check
+is **Up**. The heartbeat adds at most one empty HTTPS request and one checkpoint write per daily
+run, with no added runner or job. With the existing standard public runner and the free plan
+expected new operating cost is $0/month.
+
+Offline regression from a trusted checkout (no accounts, notifications or provider requests):
+
+```sh
+python3 -B -m unittest discover -s scripts/tests -p 'test_automation_health*.py' -v
+```
 
 ### Emergency stop, recovery and troubleshooting
 
