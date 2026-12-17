@@ -2,7 +2,8 @@ name: Automation Health Report
 
 on:
   workflow_dispatch:
-  # No cron until a separate owner-approved activation change. See docs/AUTOMATION_HEALTH.md.
+  schedule:
+    - cron: '30 3 * * *' # 09:00 IST
 
 permissions: {}
 

@@ -280,7 +280,7 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(Checker(mock,NOW).termux().status, "HEALTHY")
         self.assertFalse(mock.downloads)
 
-    def test_report_workflow_never_monitors_itself_or_activates(self):
+    def test_report_workflow_excludes_self_and_write_permissions(self):
         checker = Checker(MockGitHub(failure=True),NOW)
         result=checker.report()
         self.assertFalse(result["future_checker_heartbeat_candidate"])
@@ -288,7 +288,7 @@ class HealthTests(unittest.TestCase):
         self.assertNotIn("checker",{x["key"] for x in result["rows"]})
         workflow = (Path(__file__).resolve().parents[2]/".github/workflows/automation-health-report.yml").read_text()
         self.assertIn("workflow_dispatch:",workflow)
-        for blocked in ("pull_request_target","workflow_run:","schedule:","actions: write","contents: write"):
+        for blocked in ("pull_request_target","workflow_run:","actions: write","contents: write"):
             self.assertNotIn(blocked,workflow)
         self.assertIn("persist-credentials: false",workflow)
 

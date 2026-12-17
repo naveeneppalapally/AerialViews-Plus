@@ -1,4 +1,4 @@
-"""Opt-in hosted orchestration. GitHub schedule stays absent until the owner activates it."""
+"""Opt-in hosted orchestration. Only the approved daily slot on protected main may update private state."""
 from __future__ import annotations
 
 import argparse

@@ -1,8 +1,9 @@
 # AerialViews+ automation health
 
-This is separate from the spare Vivo, draft PR #15, and release operations. Phase 4 provides the
-read-only GitHub checks. Phase 5 prepares scheduled use and private alerting without activating
-either. No cron, real delivery, rerun, release, or external storage is enabled by this change.
+GitHub schedules one check daily at 09:00 IST (03:30 UTC). The scheduled job requires
+`AVP_HEALTH_SCHEDULE_ENABLED=true` and writes incident history to private storage.
+Email, delivery retries, the external heartbeat and Monday summaries have separate switches
+that default to off. The schedule does not start phone monitoring or release operations.
 
 ## Audit baseline
 
@@ -119,11 +120,10 @@ Both JSON and Markdown use live numeric evidence links and IST rather than illus
 
 ## Phase 5 execution flow
 
-The workflow still has only the owner-initiated manual trigger. It reads GitHub evidence and writes
-a sanitized report using disposable runner state. It cannot read the scheduled job's credentials
-or send email or a ping. The Phase 5 job cannot run until a reviewed change adds the cron **and**
-the owner sets the opt-in. It uses the same checker and never dispatches or retries Actions jobs.
-It does not monitor itself, the phone, or live YouTube; the existing optional phone heartbeat
+The owner can run the manual report using disposable runner state. It cannot read the scheduled
+job's credentials or send email or a ping. The daily job uses the same checker with a persistent
+checkpoint. Neither job dispatches or retries other Actions jobs.
+The checker excludes itself, the phone and live YouTube. The existing optional phone heartbeat
 row observes public Actions results, not the actual phone's endpoint.
 
 An enabled, trusted-main scheduled run:
@@ -190,15 +190,15 @@ No code prunes Git history or resets unresolved incidents.
 
 Expect roughly 1–3 runner minutes per daily run (planning estimate, not a production measurement),
 about 30–90 minutes in a 30-day month, maximum 186 minutes in a 31-day month at the job cap.
-Before activation: **zero recurring runs/minutes**. [Standard public Actions runners are free](https://docs.github.com/en/actions/concepts/billing-and-usage).
+[Standard public Actions runners are free](https://docs.github.com/en/actions/concepts/billing-and-usage).
 The private state repo runs no jobs. Optional short-lived artifacts count against the account's
 artifact allowance. Expected $0/month with an existing compatible SMTP account and the
 [Healthchecks.io Hobbyist plan](https://healthchecks.io/pricing/); provider costs depend on
-the owner's account. No accounts, secrets, services or state repo were created for this draft.
+the owner's account.
 
-### Owner activation checklist (after independent review; not done here)
+### Owner setup and verification checklist
 
-- [ ] Review the draft and CI before deciding whether to merge. Try the manual report in trusted
+- [ ] Try the manual report in trusted
   main first; it does not exercise private storage or notifications.
 - [ ] Create a dedicated **private** GitHub repo with default branch `main`, no workflows, no other
   writers, no public links. Using a trusted checkout on your private machine, initialize once:
@@ -215,12 +215,8 @@ the owner's account. No accounts, secrets, services or state repo were created f
   Delivery credentials are step-scoped to this job and unavailable to the manual/PR workflows.
   A required human approval per scheduled job prevents unattended use; confirm the environment
   is limited to trusted main before relying on it.
-- [ ] In a separate owner-approved activation change, add the following under existing `on:`,
-  retaining `workflow_dispatch:`, then set repository opt-in `AVP_HEALTH_SCHEDULE_ENABLED=true`:
-  ```yaml
-    schedule:
-      - cron: '30 3 * * *'
-  ```
+- [ ] Set the repository variable `AVP_HEALTH_SCHEDULE_ENABLED=true` after the reviewed
+  schedule reaches protected `main`. The manual trigger stays available.
   First check a scheduled checkpoint with email, delivery retries and heartbeat still disabled.
   Target is **09:00 IST / 03:30 UTC**, not guaranteed. [GitHub can delay or drop scheduled runs](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows).
   If a job misses the grace window it can still report incidents, but it does not green-ping.
