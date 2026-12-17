@@ -57,6 +57,25 @@ class PhoneSupervisorTest(unittest.TestCase):
             self.assertEqual(phone.tick(self.root), "low_storage")
             self.assertIn("storage", self.state()["faults"])
             job.assert_not_called()
+        self.assertEqual(phone.tick(self.root), "deferred")
+        outbox = [phone.read(p) for p in (self.root / "outbox").glob("*.json")]
+        self.assertEqual(sum(bool(m["is_recovery"]) for m in outbox), 1)
+
+    def test_late_sunday_monitor_refreshes_summary_after_deferred_run(self):
+        self.install_fixture()
+        with patch.object(phone, "guest", return_value=False):
+            self.assertEqual(phone.tick(self.root), "deferred")
+        weekly = self.root / "weekly.json"
+        self.assertEqual(phone.read(weekly)["checked"], 0)
+        self.clock += timedelta(hours=1)
+        with patch.object(phone, "execute", side_effect=self.health()):
+            self.assertEqual(phone.tick(self.root), "ok")
+        self.assertEqual(phone.read(weekly)["checked"], 8)
+        sunday = weekly.read_bytes()
+        self.clock += timedelta(days=1)
+        with patch.object(phone, "execute", side_effect=self.health()):
+            self.assertEqual(phone.tick(self.root), "ok")
+        self.assertEqual(weekly.read_bytes(), sunday)
 
     def test_timeout_and_network_change_stop_child(self):
         with patch.object(phone, "guest", return_value=True):

@@ -279,9 +279,11 @@ def summaries(root, state, now):
         if length == 7:
             # First Sunday at/after setup, then catch up after a missed Sunday.
             sunday = (day - timedelta(days=(day.weekday() + 1) % 7)).isoformat()
-            if sunday < state["started"] or sunday <= state.get("weekly", ""):
+            last_report = state.get("weekly", "")
+            if sunday < state["started"] or (sunday <= last_report and last_report != day.isoformat()):
                 continue
-            state["weekly"] = sunday
+            # Late updates can run before today's monitor; refresh through this reporting day.
+            state["weekly"] = day.isoformat()
         days = [row for stamp, row in state["days"].items()
                 if (day - timedelta(days=length)).isoformat() < stamp <= day.isoformat()]
         counts = {k: sum(row.get(k, 0) for row in days)
@@ -321,6 +323,7 @@ def schedule(root, cfg):
     state["days"] = {k: v for k, v in state["days"].items() if k >= start}
     today = state["days"].setdefault(day, {})
     jobs = state["jobs"]
+    previous_faults = set(state.get("faults", {}))
     for job, previous in jobs.items():
         if previous["status"] == "running":
             previous["status"] = "interrupted"
@@ -376,7 +379,8 @@ def schedule(root, cfg):
                       if state["queue"]["queued"] >= 100 else None)
     state["tick_status"] = status
     save(path, state)
-    if status not in {"idle", "deferred"} or state.get("delivery_failures"):
+    if (status not in {"idle", "deferred"} or state.get("delivery_failures")
+            or set(state.get("faults", {})) != previous_faults):
         notify(root, cfg, state, report)
     summaries(root, state, now)
     save(path, state)
