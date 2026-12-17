@@ -1,12 +1,13 @@
-name: Automation Health Report (manual)
+name: Automation Health Report
 
 on:
   workflow_dispatch:
+  # No cron until a separate owner-approved activation change. See docs/AUTOMATION_HEALTH.md.
 
 permissions: {}
 
 concurrency:
-  group: avp-automation-health-manual
+  group: avp-automation-health
   cancel-in-progress: false
 
 jobs:
@@ -54,4 +55,72 @@ jobs:
             ${{ runner.temp }}/avp-health-report/automation-health.md
             ${{ runner.temp }}/avp-health-report/automation-health.json
           if-no-files-found: error
+          retention-days: 7
+
+  daily:
+    name: Scheduled health and durable incident checkpoint (opt-in)
+    if: >-
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/automation-health-report.yml@refs/heads/main' &&
+      github.event_name == 'schedule' && github.event.schedule == '30 3 * * *' &&
+      github.run_attempt == '1' && vars.AVP_HEALTH_SCHEDULE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: automation-health
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run owner-enabled monitor (trusted main only)
+        env:
+          PYTHONNOUSERSITE: '1'
+          GH_TOKEN: ${{ github.token }}
+          AVP_HEALTH_SCHEDULE_CRON: ${{ github.event.schedule }}
+          AVP_HEALTH_SCHEDULE_ENABLED: ${{ vars.AVP_HEALTH_SCHEDULE_ENABLED }}
+          AVP_HEALTH_STATE_REPO: ${{ secrets.AVP_HEALTH_STATE_REPO }}
+          AVP_HEALTH_STATE_REPO_ID: ${{ secrets.AVP_HEALTH_STATE_REPO_ID }}
+          AVP_HEALTH_STATE_NAMESPACE: ${{ secrets.AVP_HEALTH_STATE_NAMESPACE }}
+          AVP_HEALTH_STATE_TOKEN: ${{ secrets.AVP_HEALTH_STATE_TOKEN }}
+          AVP_HEALTH_EMAIL_ENABLED: ${{ vars.AVP_HEALTH_EMAIL_ENABLED }}
+          AVP_HEALTH_EMAIL_RETRY_ENABLED: ${{ vars.AVP_HEALTH_EMAIL_RETRY_ENABLED }}
+          AVP_HEALTH_SMTP_HOST: ${{ secrets.AVP_HEALTH_SMTP_HOST }}
+          AVP_HEALTH_SMTP_FROM: ${{ secrets.AVP_HEALTH_SMTP_FROM }}
+          AVP_HEALTH_SMTP_TO: ${{ secrets.AVP_HEALTH_SMTP_TO }}
+          AVP_HEALTH_SMTP_USER: ${{ secrets.AVP_HEALTH_SMTP_USER }}
+          AVP_HEALTH_SMTP_PASSWORD: ${{ secrets.AVP_HEALTH_SMTP_PASSWORD }}
+          AVP_HEALTH_HEARTBEAT_ENABLED: ${{ vars.AVP_HEALTH_HEARTBEAT_ENABLED }}
+          AVP_HEALTH_HEARTBEAT_URL: ${{ secrets.AVP_HEALTH_HEARTBEAT_URL }}
+          AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES: ${{ vars.AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES }}
+          AVP_HEALTH_HEARTBEAT_GRACE_MINUTES: ${{ vars.AVP_HEALTH_HEARTBEAT_GRACE_MINUTES }}
+          AVP_HEALTH_WEEKLY_ENABLED: ${{ vars.AVP_HEALTH_WEEKLY_ENABLED }}
+        run: |
+          umask 077
+          rc=0
+          python3 -B -m scripts.automation_health_daily \
+            --scratch-dir "$RUNNER_TEMP/avp-health-private" \
+            --output-dir "$RUNNER_TEMP/avp-health-daily" || rc=$?
+          if [ -f "$RUNNER_TEMP/avp-health-daily/automation-health.md" ]; then
+            cat "$RUNNER_TEMP/avp-health-daily/automation-health.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
+      - name: Keep optional sanitized weekly Markdown only
+        if: ${{ !cancelled() && vars.AVP_HEALTH_WEEKLY_ENABLED == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avp-automation-health-weekly
+          path: ${{ runner.temp }}/avp-health-daily/automation-health-weekly.md
+          if-no-files-found: ignore
           retention-days: 7

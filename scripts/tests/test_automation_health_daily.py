@@ -1,0 +1,532 @@
+"""Offline Phase 5 checkpoint, delivery and scheduled monitoring fault injection."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr
+from datetime import datetime, timedelta, timezone
+from io import BytesIO, StringIO
+import base64
+import json
+from pathlib import Path
+import smtplib
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+import urllib.error
+
+from scripts.automation_health import BUILD, CI, CI_JOB, OPTIONAL, PR, PROMOTE, STATS, STATS_JOB, STATS_STEP, TERMUX, TV_SMOKE, TV_SOAK, Checker, WEB
+from scripts.automation_health_checkpoint import (
+    CheckpointError, FileCheckpoint, PrivateGitHubCheckpoint, decode, empty_state, encode, file_sha, initialize_file, reconcile_file,
+)
+from scripts.automation_health_daily import main, permitted, run
+from scripts.automation_health_delivery import FAILED, SENT, UNKNOWN, HealthchecksProvider, HeartbeatPolicy, SMTPProvider
+from scripts.automation_health_evidence import API, API_PATH, REPO, REPO_ID, GitHub, Unavailable
+from scripts.automation_health_state import Ledger, iso_time
+from scripts.monitor.alerts import AlertMessage
+from scripts.tests.test_automation_health import (
+    CATALOG_STEP, ScopedGitHub, api_run, archive, executed_job, make_xml, pull_run, result_artifact, stats_data,
+)
+
+NOW = datetime(2026, 12, 20, 3, 36, tzinfo=timezone.utc)
+LATER = NOW + timedelta(days=1)
+NAMESPACE = "a" * 16
+RED_FLAG = "secret-not-for-public-output"
+STATE_REPO = "naveeneppalapally/private-checkpoint-fixture"
+STATE_ID = 987654321
+STATE_TOKEN = "github_pat_fake_private_state_only"
+PING = "https://hc-ping.com/12345678-abcd-efab-cdef-123456789abc"
+
+
+def row(status="FAILED", key="ci_main", serial=10, now=NOW, **kwargs):
+    return {"key": key, "status": status, "detail": "Verified outcome.", "link": f"{WEB}/actions/runs/{serial}",
+            "evidence_order": [iso_time(now), serial, 1]} | kwargs
+
+
+class Response(BytesIO):
+    status = 200
+    headers = {}
+
+
+class PrivateAPI:
+    """A faithful fake of one authenticated repository, including old SHA validation."""
+    def __init__(self):
+        self.raw = encode(empty_state(NAMESPACE), 0)
+        self.calls = []
+        self.repo = {"id": STATE_ID, "full_name": STATE_REPO, "private": True, "visibility": "private",
+                     "default_branch": "main", "archived": False}
+        self.redirect = False
+        self.drop_ack = False
+
+    def __call__(self, request, timeout):
+        self.calls.append(request)
+        assert request.headers.get("Authorization") == f"Bearer {STATE_TOKEN}" and timeout == 8
+        prefix = API + f"/repos/{STATE_REPO}"
+        assert request.full_url.startswith(prefix)
+        path = request.full_url[len(prefix):]
+        if self.redirect:
+            raise urllib.error.HTTPError(request.full_url, 302, RED_FLAG, {"Location": f"https://x.invalid/{RED_FLAG}"}, None)
+        if request.method == "GET" and not path:
+            return Response(json.dumps(self.repo).encode())
+        if request.method == "GET" and path == "/contents/incidents.json?ref=main":
+            if self.raw is None:
+                raise urllib.error.HTTPError(request.full_url, 404, RED_FLAG, {}, None)
+            data = {"type": "file", "path": "incidents.json", "encoding": "base64", "size": len(self.raw),
+                    "content": base64.b64encode(self.raw).decode(), "sha": file_sha(self.raw)}
+            return Response(json.dumps(data).encode())
+        assert request.method == "PUT" and path == "/contents/incidents.json"
+        data = json.loads(request.data)
+        assert data["branch"] == "main"
+        if self.raw is None or file_sha(self.raw) != data["sha"]:
+            raise urllib.error.HTTPError(request.full_url, 409, RED_FLAG, {}, None)
+        self.raw = base64.b64decode(data["content"])
+        if self.drop_ack:
+            raise TimeoutError(RED_FLAG)
+        return Response(json.dumps({"content": {"path": "incidents.json", "sha": file_sha(self.raw)}}).encode())
+
+    def store(self):
+        return PrivateGitHubCheckpoint(STATE_REPO, STATE_ID, NAMESPACE, STATE_TOKEN, opener=self)
+
+
+class LocalState(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.state = self.root / "state"
+        initialize_file(self.state, NAMESPACE)
+
+    def ledger(self, *names, suffix="local", store=None):
+        return Ledger(self.root / suffix, names, checkpoint=store or FileCheckpoint(self.state, NAMESPACE))
+
+    def payload(self):
+        return FileCheckpoint(self.state, NAMESPACE).load()
+
+
+class CheckpointTests(LocalState):
+    def test_no_implicit_initialization_or_reinitialization(self):
+        with self.assertRaises(FileExistsError):
+            initialize_file(self.state, NAMESPACE)
+        self.ledger().observe([row()], now=NOW)
+        (self.state / "incidents.json").unlink()
+        with self.assertRaisesRegex(CheckpointError, "do not reinitialize"):
+            self.ledger().observe([row("HEALTHY")], now=LATER)
+        self.assertFalse((self.state / "incidents.json").exists())
+
+    def test_checksum_namespace_and_last_timestamp_protect_state(self):
+        self.ledger().observe([row()], now=NOW)
+        path = self.state / "incidents.json"
+        preserved = path.read_bytes()
+        tampered = preserved.replace(b"Verified outcome.", b"Unverified outcome.")
+        path.write_bytes(tampered)
+        with self.assertRaisesRegex(CheckpointError, "Invalid private checkpoint"):
+            self.ledger().observe([], now=LATER)
+        self.assertEqual(path.read_bytes(), tampered)
+        path.write_bytes(preserved)
+        with self.assertRaisesRegex(CheckpointError, "namespace"):
+            FileCheckpoint(self.state, "b" * 16).load()
+        self.assertFalse(self.ledger().observe([row("HEALTHY")], now=NOW)["observation_applied"])
+        self.assertEqual(self.payload()["open"], {"ci_main": 1})
+
+    def test_interrupted_atomic_replace_keeps_last_good_state(self):
+        self.ledger().observe([row()], now=NOW)
+        raw = (self.state / "incidents.json").read_bytes()
+        with patch("scripts.automation_health_checkpoint.os.replace", side_effect=OSError(RED_FLAG)):
+            with self.assertRaises(OSError):
+                self.ledger().observe([row("HEALTHY", serial=11, now=LATER)], now=LATER)
+        self.assertEqual((self.state / "incidents.json").read_bytes(), raw)
+        self.assertEqual(list(self.state.glob(".incidents.json-*")), [])
+        self.assertEqual(self.ledger(suffix="replacement").observe(
+            [row("HEALTHY", serial=11, now=LATER)], now=LATER)["open_incidents"], 0)
+
+    def test_concurrent_cas_one_write_and_no_stale_overwrite(self):
+        gate = threading.Barrier(2)
+        def write(seq):
+            store = FileCheckpoint(self.state, NAMESPACE)
+            d = store.load()
+            d["sequence"] = seq
+            gate.wait(timeout=5)
+            try:
+                store.save(d)
+                return seq
+            except CheckpointError:
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            result = list(pool.map(write, (1, 2)))
+        self.assertEqual(len([n for n in result if n is None]), 1)
+        self.assertEqual(self.payload()["sequence"], max(n for n in result if n is not None))
+
+    def test_retention_keeps_unresolved_old_incidents(self):
+        ledger = self.ledger()
+        ledger.observe([row(key="unresolved"), row(key="temporary")], now=NOW)
+        ledger.observe([row("HEALTHY", key="temporary", serial=11, now=LATER)], now=LATER)
+        after = NOW + timedelta(days=40)
+        plan = ledger.observe([], now=after)
+        self.assertEqual(plan["open_incidents"], 1)
+        self.assertEqual(plan["weekly_incidents_opened"], 0)
+        self.assertEqual([(e["key"], e["kind"]) for e in self.payload()["events"]], [("unresolved", "open")])
+
+    def test_remote_private_identity_verified_before_state_read_and_write(self):
+        api = PrivateAPI()
+        store = api.store()
+        data = store.load()
+        api.repo["visibility"] = "public"
+        with self.assertRaisesRegex(CheckpointError, "not the expected"):
+            store.save(data)
+        self.assertEqual([c.method for c in api.calls], ["GET", "GET", "GET"])
+        with self.assertRaises(CheckpointError):
+            PrivateGitHubCheckpoint(REPO, REPO_ID, NAMESPACE, STATE_TOKEN, opener=api)
+        wrong_id = PrivateGitHubCheckpoint(STATE_REPO, STATE_ID + 1, NAMESPACE, STATE_TOKEN, opener=api)
+        with self.assertRaises(CheckpointError):
+            wrong_id.load()
+        self.assertEqual(len(api.calls), 4)
+
+    def test_remote_cas_and_interrupted_put_never_replayed(self):
+        api = PrivateAPI()
+        old, new = api.store(), api.store()
+        stale = old.load()
+        d = new.load()
+        d["sequence"] = 1
+        api.drop_ack = True
+        with self.assertRaisesRegex(CheckpointError, "acknowledgement uncertain"):
+            new.save(d)
+        self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
+        with self.assertRaisesRegex(CheckpointError, "Load the existing"):
+            new.save(d)
+        with self.assertRaisesRegex(CheckpointError, "conflict"):
+            old.save(stale)
+        self.assertEqual(api.store().load()["sequence"], 1)
+
+    def test_remote_absence_or_redirect_fails_without_credentials_leaking(self):
+        for attr, value in (("raw", None), ("redirect", True)):
+            with self.subTest(attr=attr):
+                api = PrivateAPI()
+                setattr(api, attr, value)
+                with self.assertRaises(CheckpointError) as error:
+                    api.store().load()
+                self.assertNotIn(RED_FLAG, str(error.exception))
+                self.assertTrue(all(c.full_url.startswith(API) and c.method == "GET" for c in api.calls))
+
+
+class DeliveryTests(LocalState):
+    def test_per_provider_restart_retry_and_recovery_use_live_counts(self):
+        primary, alternate = Mock(return_value=SENT), Mock(return_value=FAILED)
+        sinks = {"primary": primary, "alternate": alternate}
+        ledger = self.ledger("primary", "alternate")
+        ledger.observe([row(key="tv_smoke_pr_34")], now=NOW)
+        result = ledger.drain_providers(sinks, now=NOW)
+        self.assertEqual((result["accepted_batches"], result["failed_batches"]), (1, 1))
+        self.assertEqual(self.ledger("primary", "alternate").drain_providers(sinks, now=NOW)["accepted_batches"], 0)
+        ledger = self.ledger("primary", "alternate", suffix="next-runner")
+        ledger.observe([row(key="tv_smoke_pr_34")], now=LATER)
+        alternate.return_value = SENT
+        self.assertEqual(ledger.drain_providers(sinks, now=LATER)["accepted_batches"], 0)
+        retry = LATER + timedelta(days=1)
+        ledger.observe([row(key="tv_smoke_pr_34")], now=retry)
+        self.assertEqual(ledger.drain_providers(sinks, now=retry, retry=True)["accepted_batches"], 1)
+        self.assertEqual((primary.call_count, alternate.call_count), (1, 2))
+        recover = retry + timedelta(days=1)
+        ledger.observe([row("HEALTHY", key="tv_smoke_pr_34", serial=11, now=recover,
+                            tests={"executed": 12, "failures": 1, "skipped": 2})], now=recover)
+        self.assertEqual(ledger.drain_providers(sinks, now=recover)["accepted_batches"], 2)
+        self.assertIn("Tests passed: 11; failures: 1; skipped: 2", primary.call_args.args[0].summary)
+        self.assertIn("Android TV Smoke (PR #34)", primary.call_args.args[0].summary)
+
+    def test_recovery_following_undelivered_failure_is_quiet(self):
+        ledger = self.ledger("email")
+        sender = Mock(return_value=FAILED)
+        ledger.observe([row()], now=NOW)
+        ledger.drain_providers({"email": sender}, now=NOW)
+        ledger.observe([row("HEALTHY", serial=11, now=LATER)], now=LATER)
+        plan = ledger.drain_providers({"email": sender}, now=LATER, retry=True)
+        self.assertEqual((sender.call_count, plan["undelivered"], plan["open_incidents"]), (1, 0, 0))
+
+    def test_old_recovery_never_sent_after_new_incident(self):
+        ledger = self.ledger("email")
+        sender = Mock(return_value=SENT)
+        ledger.observe([row()], now=NOW)
+        ledger.drain_providers({"email": sender}, now=NOW)
+        ledger.observe([row("HEALTHY", serial=11, now=LATER)], now=LATER)
+        after = LATER + timedelta(days=1)
+        ledger.observe([row(serial=12, now=after)], now=after)
+        plan = ledger.drain_providers({"email": sender}, now=after)
+        self.assertEqual((sender.call_count, plan["superseded_recovery_deliveries"]), (2, 1))
+        self.assertFalse(sender.call_args.args[0].is_recovery)
+
+    def test_interrupted_or_ambiguous_submission_is_never_replayed(self):
+        for how in ("exception", "interrupted"):
+            with self.subTest(how=how):
+                ledger = self.ledger("email")
+                delay = 0 if how == "exception" else 4
+                since = NOW + timedelta(days=delay)
+                ledger.observe([row(key=f"ci_pr_{delay+1}", now=since)], now=since)
+                if how == "interrupted":
+                    with self.assertRaises(KeyboardInterrupt):
+                        ledger.drain_providers({"email": Mock(side_effect=KeyboardInterrupt)}, now=since)
+                else:
+                    result = ledger.drain_providers({"email": Mock(side_effect=TimeoutError(RED_FLAG))}, now=since)
+                    self.assertEqual(result["ambiguous_batches"], 1)
+                next_run = since + timedelta(days=1)
+                restarted = self.ledger("email", suffix="resume")
+                restarted.observe([], now=next_run)
+                sink = Mock(return_value=SENT)
+                self.assertGreaterEqual(restarted.drain_providers({"email": sink}, now=next_run, retry=True)["ambiguous_deliveries"], 1)
+                sink.assert_not_called()
+                self.assertNotIn(RED_FLAG, json.dumps(self.payload()))
+
+    def test_notification_budget_groups_failures_and_survives_restart(self):
+        sender = Mock(return_value=SENT)
+        ledger = self.ledger("email")
+        ledger.observe([row(key=f"ci_pr_{i}", serial=10+i) for i in range(15)], now=NOW)
+        plan = ledger.drain_providers({"email": sender}, now=NOW)
+        self.assertEqual(plan["undelivered"], 7)
+        self.assertEqual(sender.call_args.args[0].summary.count("Component:"), 8)
+        near = NOW + timedelta(hours=2)
+        ledger.observe([], now=near)
+        self.ledger("email", suffix="resume").drain_providers({"email": sender}, now=near)
+        self.assertEqual(sender.call_count, 1)
+        ledger.observe([], now=LATER)
+        self.assertEqual(ledger.drain_providers({"email": sender}, now=LATER)["undelivered"], 0)
+        self.assertEqual(sender.call_count, 2)
+
+    def test_no_submission_when_reservation_cannot_commit(self):
+        store = FileCheckpoint(self.state, NAMESPACE)
+        ledger = self.ledger("email", store=store)
+        ledger.observe([row()], now=NOW)
+        sender = Mock(return_value=SENT)
+        with patch.object(store, "save", side_effect=CheckpointError(RED_FLAG)):
+            with self.assertRaises(CheckpointError):
+                ledger.drain_providers({"email": sender}, now=NOW)
+        sender.assert_not_called()
+
+    def test_ambiguous_receipt_reconciliation_releases_recovery_only_after_confirmation(self):
+        ledger = self.ledger("email")
+        ledger.observe([row()], now=NOW)
+        ledger.drain_providers({"email": Mock(return_value=UNKNOWN)}, now=NOW)
+        with self.assertRaises(CheckpointError):
+            reconcile_file(self.state, NAMESPACE, "wrong-provider", 1, "open", "accepted")
+        reconcile_file(self.state, NAMESPACE, "email", 1, "open", "accepted")
+        with self.assertRaises(CheckpointError):
+            reconcile_file(self.state, NAMESPACE, "email", 1, "open", "accepted")
+        ledger.observe([row("HEALTHY", serial=11, now=LATER)], now=LATER)
+        sender = Mock(return_value=SENT)
+        self.assertEqual(ledger.drain_providers({"email": sender}, now=LATER)["accepted_batches"], 1)
+        self.assertTrue(sender.call_args.args[0].is_recovery)
+
+    def test_incident_details_cannot_store_provider_urls_or_tokens(self):
+        ledger = self.ledger("email")
+        ledger.observe([row(detail=f"Bearer {STATE_TOKEN} at {PING}")], now=NOW)
+        sender = Mock(return_value=SENT)
+        ledger.drain_providers({"email": sender}, now=NOW)
+        for private in (STATE_TOKEN, PING):
+            self.assertNotIn(private, json.dumps(self.payload()))
+            self.assertNotIn(private, sender.call_args.args[0].summary)
+
+    def test_smtp_credentials_refusal_timeout_and_close_count_correctly(self):
+        smtp = Mock()
+        factory = Mock(return_value=smtp)
+        provider = SMTPProvider("smtp.example.invalid", 587, "from@example.invalid", "to@example.invalid",
+                                "owner", RED_FLAG, factory=factory)
+        alert = AlertMessage("batch-id", "WARNING", "Automation Failure", "Safe diagnostic.", {})
+        smtp.login.side_effect = smtplib.SMTPAuthenticationError(535, RED_FLAG.encode())
+        self.assertEqual(provider(alert), FAILED)
+        smtp.send_message.assert_not_called()
+        smtp.login.side_effect = None
+        smtp.send_message.side_effect = TimeoutError(RED_FLAG)
+        self.assertEqual(provider(alert), UNKNOWN)
+        smtp.send_message.side_effect = smtplib.SMTPDataError(450, RED_FLAG.encode())
+        self.assertEqual(provider(alert), FAILED)
+        smtp.send_message.side_effect = None
+        smtp.send_message.return_value = {}
+        smtp.close.side_effect = OSError(RED_FLAG)
+        self.assertEqual(provider(alert), SENT)
+        self.assertNotIn(RED_FLAG, str(smtp.send_message.call_args.args[0]))
+        self.assertEqual(smtp.starttls.call_args.kwargs["context"].verify_mode, 2)
+        self.assertEqual(factory.call_args.kwargs["timeout"], 8)
+
+
+def complete_checker(*, now=NOW, result="success", malformed=False, partial=False):
+    specs = {spec: [] for spec in (CI, PR, TV_SMOKE, TV_SOAK, STATS, TERMUX, OPTIONAL, BUILD, PROMOTE)}
+    # Existing Phase 4 fixture times are anchored to Dec 20 noon. Shift to the custom clock.
+    smoke = pull_run(66, id=81)
+    smoke["created_at"], smoke["updated_at"] = iso_time(now-timedelta(hours=1)), iso_time(now-timedelta(minutes=56))
+    smoke["event"] = "pull_request"
+    xml = archive(make_xml() if not malformed else b"invalid XML")
+    artifact = result_artifact(smoke, "tv-smoke", xml, created_at=iso_time(now-timedelta(minutes=59)))
+    specs[TV_SMOKE] = [smoke]
+    main_run = api_run(id=83, event="workflow_dispatch", result=result)
+    main_run["created_at"], main_run["updated_at"] = smoke["created_at"], smoke["updated_at"]
+    specs[CI] = [main_run]
+    cat_result = {"name": CATALOG_STEP, "status": "completed", "conclusion": result,
+                  "started_at": main_run["created_at"], "completed_at": main_run["updated_at"]}
+    stats = api_run(id=84, event="schedule")
+    stats["created_at"], stats["updated_at"] = smoke["created_at"], smoke["updated_at"]
+    specs[STATS] = [stats]
+    stats_steps = [{"name": name, "conclusion": "success", "completed_at": stats["updated_at"]}
+                   for name in (STATS_STEP, "Commit stats only if apkDownloads or byRelease changed")]
+    gh = ScopedGitHub(specs, jobs_by_run={(81, 1): [executed_job(smoke, "tv-smoke")],
+                                           (83, 1): [executed_job(main_run, CI_JOB, result=result, steps=[cat_result])],
+                                           (84, 1): [executed_job(stats, STATS_JOB, steps=stats_steps)]},
+                      artifacts_by_run={81: [artifact]}, incomplete=(CI,) if partial else (), raw=xml)
+    gh.stats = stats_data()
+    return Checker(gh, now)
+
+
+class ScheduledTests(LocalState):
+    def audit(self, *, now=NOW, result="success", malformed=False, partial=False,
+              store=None, heartbeat=None, providers=None, finish=None):
+        ledger = self.ledger(*tuple(providers or ()), store=store, suffix=f"runner-{now.day}")
+        out = self.root / f"output-{now.day}"
+        return run(complete_checker(now=now, result=result, malformed=malformed, partial=partial),
+                   ledger, out, heartbeat=heartbeat, providers=providers, weekly=True,
+                   clock=lambda: finish or now + timedelta(minutes=1)), out
+
+    def test_verified_healthy_and_unhealthy_checks_can_both_ping(self):
+        pulse = Mock(return_value=True)
+        good, out = self.audit(heartbeat=pulse)
+        self.assertEqual(good["heartbeat"], "sent")
+        self.assertIn("total observed runs: 3", (out / "automation-health-weekly.md").read_text())
+        self.assertIn("Valid deterministic TV JUnit evidence", (out / "automation-health.md").read_text())
+        bad, out = self.audit(now=LATER, result="failure", malformed=True, heartbeat=pulse)
+        self.assertEqual(bad["heartbeat"], "sent")
+        self.assertEqual(pulse.call_count, 2)
+        self.assertIn("Unreadable TV JUnit evidence", (out / "automation-health.md").read_text())
+
+    def test_incomplete_history_no_delivery_no_ping_and_keeps_incidents(self):
+        pulse, mail = Mock(return_value=True), Mock(return_value=SENT)
+        self.ledger().observe([row()], now=NOW)
+        plan, out = self.audit(now=LATER, partial=True, heartbeat=pulse, providers={"email": mail})
+        self.assertFalse(plan["monitoring_complete"])
+        self.assertIn("Some evidence or history was unavailable", (out / "automation-health.md").read_text())
+        self.assertIn("ci_main", self.payload()["open"])
+        pulse.assert_not_called()
+        mail.assert_not_called()
+
+    def test_monitor_crash_persistence_failure_or_report_failure_never_pings(self):
+        pulse = Mock()
+        store = FileCheckpoint(self.state, NAMESPACE)
+        with patch.object(store, "save", side_effect=OSError(RED_FLAG)):
+            with self.assertRaises(OSError):
+                self.audit(store=store, heartbeat=pulse)
+        with patch("scripts.automation_health_daily.Checker.report", side_effect=RuntimeError(RED_FLAG)):
+            with self.assertRaises(RuntimeError):
+                self.audit(heartbeat=pulse)
+        with patch("scripts.automation_health_daily.atomic_private", side_effect=OSError(RED_FLAG)):
+            with self.assertRaises(OSError):
+                self.audit(heartbeat=pulse)
+        self.assertNotIn("heartbeat_slot", self.payload())
+        pulse.assert_not_called()
+
+    def test_mail_failure_is_visible_but_does_not_mask_functional_monitor(self):
+        pulse, mail = Mock(return_value=True), Mock(side_effect=TimeoutError(RED_FLAG))
+        result, out = self.audit(result="failure", heartbeat=pulse, providers={"email": mail})
+        self.assertTrue(result["delivery_attention"])
+        self.assertEqual(result["heartbeat"], "sent")
+        self.assertNotIn(RED_FLAG, (out / "automation-health.md").read_text())
+        self.assertNotIn(RED_FLAG, json.dumps(self.payload()))
+        self.assertEqual(mail.call_count, 1)
+
+    def test_unavailable_heartbeat_claimed_once_and_restart_does_not_replay(self):
+        pulse = Mock(side_effect=TimeoutError(RED_FLAG))
+        plan, _ = self.audit(heartbeat=pulse)
+        self.assertEqual(plan["heartbeat"], "unavailable")
+        later_same_slot = NOW + timedelta(hours=2)
+        replay, _ = self.audit(now=later_same_slot, heartbeat=pulse)
+        self.assertEqual(replay["heartbeat"], "withheld")
+        self.assertEqual(pulse.call_count, 1)
+
+    def test_missing_execution_and_grace_use_fixed_schedule(self):
+        policy = HeartbeatPolicy(interval_minutes=1440, grace_minutes=180)
+        last = "2026-12-20T03:30:00Z"
+        self.assertFalse(policy.overdue(last, NOW + timedelta(days=1, hours=2)))
+        self.assertTrue(policy.overdue(last, NOW + timedelta(days=1, hours=3)))
+        self.assertIsNotNone(policy.slot(NOW + timedelta(hours=2)))
+        self.assertIsNone(policy.slot(NOW + timedelta(hours=3)))
+        pulse = Mock()
+        plan, _ = self.audit(now=NOW + timedelta(hours=7), heartbeat=pulse)
+        self.assertEqual(plan["heartbeat"], "withheld")
+        pulse.assert_not_called()
+
+    def trusted(self):
+        return {"GITHUB_REPOSITORY": REPO, "GITHUB_REPOSITORY_ID": str(REPO_ID),
+                   "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
+                   "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ATTEMPT": "1",
+                   "AVP_HEALTH_SCHEDULE_CRON": "30 3 * * *", "AVP_HEALTH_SCHEDULE_ENABLED": "true"}
+
+    def test_owner_scheduled_entrypoint_with_private_api_fixture_and_no_delivery(self):
+        api = PrivateAPI()
+        env = self.trusted() | {"AVP_HEALTH_STATE_REPO": STATE_REPO, "AVP_HEALTH_STATE_REPO_ID": str(STATE_ID),
+                               "AVP_HEALTH_STATE_NAMESPACE": NAMESPACE, "AVP_HEALTH_STATE_TOKEN": STATE_TOKEN,
+                               "GH_TOKEN": "fake_actions_read_token"}
+        out = self.root / "out"
+        with (patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", return_value=api.store()),
+              patch("scripts.automation_health_daily.Checker", return_value=complete_checker()),
+              patch("scripts.automation_health_daily.SMTPProvider") as mail,
+              patch("scripts.automation_health_daily.HealthchecksProvider") as heartbeat):
+            self.assertEqual(main(["--scratch-dir", str(self.root / "job"), "--output-dir", str(out)], env=env), 0)
+        mail.assert_not_called()
+        heartbeat.assert_not_called()
+        self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
+        self.assertEqual([c.method for c in api.calls].count("PUT"), 1)
+        report = (out / "automation-health.md").read_text()
+        self.assertNotIn(STATE_REPO, report)
+        self.assertNotIn(STATE_TOKEN, report)
+
+    def test_disabled_and_untrusted_invocations_never_construct_adapters(self):
+        trusted = self.trusted()
+        self.assertTrue(permitted(trusted))
+        argv = ["--scratch-dir", str(self.root / "temp"), "--output-dir", str(self.root / "out")]
+        with patch("scripts.automation_health_daily.PrivateGitHubCheckpoint") as factory:
+            for key, value in (("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/pull/45/merge"),
+                               ("GITHUB_REPOSITORY_ID", "77"), ("GITHUB_RUN_ATTEMPT", "2"),
+                               ("AVP_HEALTH_SCHEDULE_ENABLED", "TRUE"), ("GITHUB_REF_PROTECTED", "false")):
+                with self.subTest(key=key):
+                    self.assertEqual(main(argv, env=trusted | {key: value}), 0)
+            factory.assert_not_called()
+        with patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", side_effect=CheckpointError(RED_FLAG)):
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                self.assertEqual(main(argv, env=trusted | {"AVP_HEALTH_STATE_REPO":"something",
+                        "AVP_HEALTH_STATE_REPO_ID":"123", "AVP_HEALTH_STATE_NAMESPACE":NAMESPACE,
+                        "AVP_HEALTH_STATE_TOKEN":STATE_TOKEN}), 1)
+            self.assertNotIn(RED_FLAG, stderr.getvalue())
+
+    def test_no_unexpected_network_on_disabled_and_fixed_heartbeat_endpoint(self):
+        opener = Mock(return_value=Response(b"OK"))
+        self.assertTrue(HealthchecksProvider(PING, opener=opener)())
+        req = opener.call_args.args[0]
+        self.assertEqual((req.method, req.full_url, req.data, opener.call_args.kwargs["timeout"]), ("POST", PING, b"", 8))
+        self.assertNotIn("Authorization", req.headers)
+        for url in (PING.replace("hc-ping.com", "public.example"), PING + "?private=1", PING.replace("https", "http")):
+            with self.assertRaises(ValueError):
+                HealthchecksProvider(url, opener=opener)
+        opener.side_effect = urllib.error.HTTPError(PING, 302, RED_FLAG, {"Location": "https://public.example/"}, None)
+        self.assertFalse(HealthchecksProvider(PING, opener=opener)())
+        self.assertEqual(opener.call_count, 2)
+        opener.side_effect = None
+        opener.return_value = Response(b"OK (not found)")
+        self.assertFalse(HealthchecksProvider(PING, opener=opener)())
+        opener.return_value = Response(b"OK (rate limited)")
+        self.assertFalse(HealthchecksProvider(PING, opener=opener)())
+
+    def test_actions_request_budget_stops_before_network_and_never_writes(self):
+        opener = Mock(side_effect=lambda *_args, **_kwargs: Response(b"{}"))
+        gh = GitHub(opener=opener, request_limit=1)
+        self.assertEqual(gh.json(API_PATH + "/actions/workflows/1"), {})
+        with self.assertRaisesRegex(Unavailable, "budget"):
+            gh.json(API_PATH + "/actions/workflows/2")
+        self.assertEqual(opener.call_count, 1)
+        self.assertEqual(opener.call_args.args[0].method, "GET")
+
+    def test_workflow_no_cron_no_pr_secrets_and_not_in_monitored_definitions(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        workflow = (workflows / "automation-health-report.yml").read_text()
+        from scripts.automation_health import DEFINITIONS
+        self.assertNotIn("automation-health-report.yml", DEFINITIONS)
+        before, daily = workflow.split("\n  daily:\n")
+        self.assertNotIn("\n  schedule:", workflow)
+        self.assertNotIn("pull_request", workflow)
+        self.assertNotIn("secrets.", before)
+        self.assertIn("github.event_name == 'schedule'", daily)
+        self.assertIn("github.ref_protected", daily)
+        self.assertNotIn(" write", daily)
+        self.assertNotIn("youtube", daily.lower())
+        self.assertNotIn("private/", daily.split("uses: actions/upload-artifact", 1)[1])
