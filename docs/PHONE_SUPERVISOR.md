@@ -1,11 +1,41 @@
-# Phone automation: private supervisor (opt in, not a deployment)
+# Phone automation: private supervisor (live network jobs disabled)
 
 This is a local bootstrap entry point, **not** a new workflow, service, or signed
 payload. It does not enable a bundle channel, alter Android, connect to a PC,
 publish an APK, or modify an approved catalog. Installing files alone does not
 activate anything. Do not run it alongside the old monitor.
 
-## Before enabling
+## Why live execution is blocked
+
+**Do not schedule this supervisor for unattended use.** Even with
+`enabled=true` and a passing site check, `transport_isolated()` deliberately
+denies live work. There is no configuration override. The scheduler defers
+update, monitoring and discovery without consuming an attempt, and the
+watchdog and email sender cannot open external connections. The existing
+offline harness tests do not require enabling any of these operations.
+
+The spare Vivo's temporary Android probe matched the pinned guest identity
+and bound its **own** local socket to a Wi-Fi Network. That probe was removed.
+It was not an installed transport for Termux. The separate locked-screen
+one-shot ran on USB power, not overnight on battery. Neither proves that
+DNS or data from Python, Java/NewPipe, yt-dlp, download helpers, HTTPS pings
+or SMTP cannot fall back. An unmetered scheduling constraint and a
+15-second point check both miss brief changes. Killing the process group
+also cannot retract sent traffic, undo an activation, or contain a process
+that deliberately starts a different session.
+
+Before changing this gate, require independently reviewed enforcement for
+the whole execution tree, including in-process callers. It must prevent
+unbound traffic continuously, revoke work on loss or uncertainty, and
+require a fresh guest-only authorization before another attempt. Confirm
+an unplugged overnight offline run separately. For a physical interruption,
+obtain explicit owner approval immediately beforehand. Use only an isolated
+diagnostic; measure termination time separately from independent evidence
+about traffic paths. Never enable cellular, join another Wi-Fi, change the
+router or expose a PC listener to test this. Keep live jobs off if full
+isolation is unverified.
+
+## Prerequisites for a future rollout
 
 1. Keep the existing jobs and state intact during rehearsal. Inventory the old
    job ID, wrapper, guest guard, daily budget, queue, cooldown, alert and curator
@@ -25,7 +55,9 @@ activate anything. Do not run it alongside the old monitor.
    known-good installation independently. An update cannot seed its own trust.
    Keep updates off until publication is separately approved, a signed release
    exists, the trusted minimum run is initialized and rollback is rehearsed.
-   Keep discovery off until the verified slot supports --phone-discovery.
+   The monitor slot must echo the supervisor's --run-id; older slots without
+   that support cannot complete a phone evaluation. Keep discovery off until
+   the verified slot supports --phone-discovery.
 4. Install the independently verified private site guard as ROOT/guest-only
    (owner-only regular executable, no arguments or output; finish within 10 s).
    Exit 0 **only** if the current/default network is home guest Wi-Fi, both
@@ -44,14 +76,14 @@ activate anything. Do not run it alongside the old monitor.
 {"enabled":false,"updates":false,"discovery":false,"notify_email":false}
 ~~~
 
-No config or enabled=false is a no-op. Enable individual functions only after
-the checks above. Run tests with fixture directories, never the live root:
+No config or enabled=false is a no-op. Run tests with fixture directories,
+never the live root:
 
 ~~~sh
 python3 -B -m unittest scripts.tests.test_phone_supervisor -v
 ~~~
 
-## Trigger and recovery
+## Future trigger and recovery (do not register now)
 
 Use one owner-only launcher with the correct absolute Termux shebang and a
 reviewed absolute bootstrap path. Set a normal private PATH including Java,
@@ -119,11 +151,20 @@ job with termux-job-scheduler --cancel --job-id "$NEW_JOB_ID"; preserve state.
   skipped, partial or failed harness run cannot refresh the heartbeat.
   A completed probe reporting a YouTube outage is a working monitor with a
   separate incident. ROOT/review-only.json is a private list, not approval
-  or a new catalog. Verify its timestamp, generation and paused flag before
-  owner review; never consume a prior list after a failed cycle.
+  or a new catalog. It is invalidated before monitoring or updating, on low
+  storage or a slot change, and on an inconsistent receipt. A missing or
+  paused file means no list is ready. The last unpaused copy is retained as
+  ROOT/review-previous.json for history only. Read the current file only if
+  the monitor job is successful and its run ID, the report timestamp and the
+  installed generation match the scheduler's review record. The current file
+  is published atomically **after** the scheduler records success. Summaries
+  do not authorize removals. A failed evaluation cannot reuse old proposals.
 - Discovery uses one existing channel, zero new, at most four results; no
-  on-phone full audits. A blocked discovery or monitor bot/rate signal defers
-  discovery for 24 hours. Partial results remain incomplete. Check the durable
+  on-phone full audits. Blocked discovery, HTTP 403/429, bot challenge or an
+  explicit rate limit suspends discovery for 24 hours. The deadline is based
+  on observation time, survives restarts and is not renewed by a retained
+  incident alone. A run-matched report left by an interrupted monitor can
+  restore a hold, not success or review readiness. Check the durable
   curation queue for PC handoff; exported is not an acknowledgement. Manual
   USB transfer failures are not observable until a receipt is reconciled.
 - From **08:00 IST** read ROOT/daily.json and, on Sunday or next eligible
