@@ -1,0 +1,117 @@
+# AerialViews+ automation health (Phase 4, report-only)
+
+This is separate from the spare Vivo, draft PR #15, and release operations. Nothing in this change
+enables a timer, rerun, external heartbeat, issue, publication, or notification. Report findings are
+not an instruction to rerun a privileged workflow.
+
+## Audit baseline
+
+Read-only snapshot: 17 December 2026 IST, protected public `main` at
+`925b501ff9691d0afc124b9dd8f35322756b1da7`. GitHub reported deletion/non-fast-forward restrictions,
+pull-request review and required checks on that branch. No rules were changed. At that point the
+production Termux opt-in was not observed as enabled. Times in this table are IST; “none observed”
+does not mean a run never happened. Past run attempts can be superseded by a later attempt of the
+same run, hence the selected examples distinguish failed attempts from failed latest results.
+
+| Automation | Trigger and expected cadence | Latest observed success / evidence | Last failure in the sampled history | Existing recovery and gap |
+|---|---|---|---|---|
+| [CI](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/ci.yml) and dynamic catalog validation | Push to main; configured PR bases; manual. Event-driven, not a timer. | [Main Dec 17 02:53](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49906670408), including catalog step; [PR Dec 17 12:35](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49996825008). | [Dec 12 16:20](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/48964754392), Python post-setup step, cause not verified. [Dec 17 02:36 run, first attempt](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49904742135/attempts/1) had a read-only-confirmed dependency-repository HTTP 429 in the Gradle stage and later passed on the same commit. | Newer same-ref runs supersede old runs; manual retry only. Inspect the required job/step, stage and run-attempt count. |
+| [TV Smoke](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/tv-smoke.yml) | Relevant PR paths or manual, no calendar expectation. | [Dec 17 02:42](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49904741934); accepted checksum and JUnit, then 93 executed and 0 skipped. This is evidence, not a configured count. | [Dec 13 00:29](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49012461790), deterministic suite step failed; no more specific conclusion inferred. | Existing verifier already guards discovery and representative suites. Independently check the retained XML when a run claims success; surface missing/corrupt/expired results. |
+| [TV Playback Soak](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/tv-soak.yml) | Sunday 09:30 IST or manual; weekly window allows 24h scheduling grace. | No run observed. The workflow reached main Dec 13 after that Sunday's slot, so the first expected slot is Dec 20 09:30. | None observed. | Manual retry only; require actual soak JUnit and execution when available. It has a distinct artifact and required class. |
+| [APK download statistics](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/apk-downloads.yml) | Scheduled every six hours (15 minutes after the hour in UTC); release events, selected pushes or manual. Observation allowed up to twelve hours old. | [Dec 17 11:15](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49986177630), matching computation and persistence steps; valid stats contained 1,044 downloads. | None observed in returned failure samples. | Writer preserves history on fetch failure and skips commits for unchanged totals. Check the successful observation step for freshness, and check the stored file independently. |
+| [Termux preparation](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/termux-update-bundle.yml) | Reusable from eligible CI pushes and restricted manual build; no regular cadence. | [Main CI preparation Dec 17 02:53](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49906670408), offline step, attempt-specific checked metadata. | None observed in sampled build failures. | Signing, rehearsal and publication have different gates. A skipped publication is not an outage; validate preparation only. |
+| [Optional phone heartbeat](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/monitor-heartbeat.yml) | Daily 15:45 IST or manual, optional status URL gate. | Latest [scheduled Dec 17 01:26](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49890630107) deliberately skipped; not live evidence. | None observed. | No missing-expected alert inferred when optional configuration is unknown or disabled. This checker does not send a phone heartbeat or read a heartbeat URL. |
+| [Renovate](https://github.com/naveeneppalapally/AerialViews-Plus/blob/main/renovate.json) | Hosted bot configuration, weekly update window, Gradle managers, automerge off and at most three concurrent PRs. Not an Actions job. | Recent hosted bot activity, Dec 17 02:36 IST. | Hosted execution logs not visible through the repository API. | No PR creation does not establish failure. Report separately if hosted status cannot be verified. |
+| [Signed draft build](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/build.yml) | Owner-only main, manual. | [Dec 8 21:11](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/48095481003). | [Dec 3 21:14](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/47140573838), signer check step failed. | Owner-only review; no retry recommendation or artifact access. |
+| [Release promotion](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/promote-release.yml) | Owner-only main, manual. | None observed. | None observed. | Owner-only review; idle is healthy by design, not an unattended operation. |
+
+## What is ready now
+
+- `Automation Health Report (manual)` checks the pinned repository and owner, dispatches from trusted
+  main only, and does not use `workflow_run`, `pull_request_target`, schedules or external recipients.
+  It is intentionally not dispatchable from this draft. Existing PR CI exercises the checker’s tests.
+- Permissions on only the report job: `actions: read` for runs, attempts, jobs and narrowly selected
+  TV artifacts, and `contents: read` for checkout and the public stats file. GitHub job token is
+  step-scoped, checkout does not persist it, action revisions are commit-pinned. No `actions: write`,
+  `contents: write`, issue, signing, or release grants. If optional Renovate API read is unavailable,
+  no additional permission is requested and no outage is inferred.
+- Fixed repository allowlist and numeric links; no shell interpolation or execution of Actions
+  metadata. Text logs are considered only for the exact eligible failed non-release job. Raw logs,
+  headers, actual branch names, screenshots and artifact excerpts are not printed or published.
+  Trusted API redirect hands off to bounded HTTPS artifact storage without forwarding the token. Only
+  the matching TV run’s size- and digest-verified ZIP is opened, and only bounded JUnit XML members
+  are read from it. ZIP paths, duplicate members, compression, XML entities, declared counts and
+  required/excluded executed classes are checked. Neither APKs nor Termux payloads are downloaded.
+- Pagination/store sizes and HTTP retries are bounded. If an API is denied/unavailable, counts or
+  evidence can remain unknown; this does not close an incident. An expired artifact is unavailable,
+  different from missing evidence in a current successful run. Trusted workflow cron must match its
+  review policy before schedule absence can trigger an alert.
+- APK statistics require valid nonempty per-release rows with matching aggregate and exclusion flags.
+  An old `updatedAt` means the counts have not changed, not that the observation is stale: freshness
+  comes from the exact completed observation step in the latest eligible scheduled attempt. Changed
+  cron/policies require explicit review; no timer, stats file or schedule was modified.
+- Retry judgement is advisory and read-only. A known dependency-repository 429, a clear dependency
+  connection failure or recognizable runner/emulator startup failure can warrant **one manual retry**
+  after a 15-minute wait or provider recovery, only on an eligible unprivileged path. Assertion,
+  playback, compilation, catalog, signing and ambiguous failures do not qualify. Rerun allowance is
+  exhausted after the first additional attempt. On main pushes that can have publication jobs, use
+  only a separately reviewed unprivileged manual CI run; never advise rerunning protected jobs.
+  No automatic retry, API write or scheduled retry was implemented. Seeing attempt 2 is not evidence
+  that a retry was automatic.
+- Local report and incident state use a private Linux directory. The JSON ledger atomically saves
+  stable incident generations, transitions and per-provider outcome under a cross-process lock.
+  Duplicate observations do not re-open incidents. Failed delivery remains pending and only the
+  failed provider can retry; recovery queues behind that provider's pending open. Unknown evidence
+  doesn't close incidents, and fresh failures after recovery get new IDs. The fake-provider test
+  hook uses the existing alert message type; no existing phone app/provider behavior was changed.
+  Ambiguous real provider acknowledgements would require idempotency or manual reconciliation.
+
+### Development dry run and actual example
+
+```sh
+# Use read-only GitHub authentication supplied privately; do not paste a token in a command or log.
+umask 077
+python3 -B -m scripts.automation_health --live \
+  --state-dir /path/to/private/checker-state --output-dir /path/to/private/report
+python3 -m unittest discover -s scripts/tests -p test_automation_health.py -v
+```
+
+The real 17 Dec sample read GitHub only: main/PR CI, catalog, smoke, download statistics and Termux
+preparation healthy; weekly soak pending first due; Renovate activity observed; optional heartbeat
+disabled; signing/promote manual. 56 successful and 15 failed latest attempts in the observed
+weekly slice, 3 additional attempts and 3 eventual successes on rerun; no claim about who reran
+them. Zero checker reruns or notifications; zero current open incidents in that initial dry run.
+The exact per-workflow links came from numeric IDs, not artifact-provided URLs. Both JSON and
+Markdown use live evidence and IST rather than fixed illustrative numbers.
+
+## Activation decisions still with the owner
+
+1. Review code and draft CI. A manual report can be dispatched on trusted main only after review
+   and merge by the owner. Do not add a schedule for the initial deployment.
+2. The draft workflow’s private temp state is **disposable** and not uploaded. Durable incident
+   deduplication already works with a dedicated owner-controlled local state directory across
+   fresh processes/runners when the same trusted checkpoint is carried to them. For unattended
+   runners first choose a durable private volume/checkpoint with a verified writer; don’t use
+   cache as the only copy and don’t load arbitrary artifacts from another run or allow a token to
+   update main. Retain the owner’s trusted state outside short-lived report artifacts.
+3. Approve a provider/recipient separately, then rehearse fake delivery failures and recovery.
+   No runtime switch exposes real delivery in this PR. Require per-provider deduplication or
+   explicit ambiguous-result reconciliation before enabling live alerts.
+4. Independent checker availability is a future, **separate** Healthchecks.io check, not the
+   existing phone check. Choose the agreed interval (e.g. daily with 6h grace to allow delayed
+   GitHub schedules), hold the private ping URL in a dedicated owner-managed secret, and send a
+   success ping only **after** a complete report with meaningful evidence is durably recorded.
+   The report currently records eligibility only and never contacts a heartbeat service. Unknown
+   required GitHub evidence means no success ping; confirmed underlying automation failure is a
+   separate incident, not evidence the checker silently stopped. In an isolated check, intentionally
+   miss one deadline after approved integration, confirm one alert, run a healthy test and confirm
+   one recovery. No diagnosis from an unconfigured endpoint or one unverified ping.
+5. Confirm budget before activation. This public repository's proposed report uses one standard
+   Linux runner (max 6 minutes per manual use, typically bounded REST/ZIP reads), a small 7-day
+   sanitized report artifact, and zero recurring minutes by default. Standard public GitHub
+   runner usage is [free under current GitHub guidance](https://docs.github.com/en/actions/concepts/billing-and-usage);
+   artifact storage is distinct and should stay small. Check [Healthchecks.io plans](https://healthchecks.io/pricing/)
+   if approval is later requested; no account or paid service was added.
+
+References: [GitHub Actions workflow-run API](https://docs.github.com/en/rest/actions/workflow-runs)
+and [artifact API + redirect authorization](https://docs.github.com/en/rest/actions/artifacts).

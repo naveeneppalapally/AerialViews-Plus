@@ -1,0 +1,57 @@
+name: Automation Health Report (manual)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: avp-automation-health-manual
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Read workflow evidence and write a local report
+    if: >-
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '42688274' &&
+      github.triggering_actor == 'naveeneppalapally'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Collect read-only evidence (no delivery or reruns)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONNOUSERSITE: '1'
+        run: |
+          umask 077
+          python3 -B -m scripts.automation_health --live \
+            --state-dir "$RUNNER_TEMP/avp-health-dry-run" \
+            --output-dir "$RUNNER_TEMP/avp-health-report"
+          cat "$RUNNER_TEMP/avp-health-report/automation-health.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload only the sanitized weekly report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avp-automation-health-report
+          path: |
+            ${{ runner.temp }}/avp-health-report/automation-health.md
+            ${{ runner.temp }}/avp-health-report/automation-health.json
+          if-no-files-found: error
+          retention-days: 7
