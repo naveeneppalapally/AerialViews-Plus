@@ -295,10 +295,20 @@ def tv_evidence(raw, *, soak=False):
     return Evidence(f"{executed} executed, {failed} failed, {skipped} skipped", executed, failed, skipped)
 
 
-def failure_cause(log):
+def failure_cause(log, *, window=None):
     """High-confidence advisory only. Never echo the supplied log."""
+    if window:
+        # GitHub logs have fractional seconds but step times have only whole
+        # seconds. Exclude both boundary seconds shared with adjacent steps.
+        start, end = window
+        selected = []
+        for line in log.splitlines():
+            stamp = re.match(rb"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z\s", line)
+            if stamp and start < utc_time(stamp[1].decode("ascii") + "Z") < end:
+                selected.append(line)
+        log = b"\n".join(selected)
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log.decode("utf-8", "replace")).lower()
-    if re.search(r"assertion(?:error|failed)|tests? failed|compilation error|catalog[^\n]{0,48}(?:invalid|failed)|signature verification|invalid attestation", text):
+    if re.search(r"assertion(?:error|failed)|tests? failed|compilation error|\bcatalog\b[^\n]{0,48}(?:invalid|failed)|signature verification|invalid attestation", text):
         return "code_test_or_integrity"
     # Gradle sometimes prints the repository URL and the nested transport error on
     # consecutive indented lines. Require bounded association with a trusted repository.

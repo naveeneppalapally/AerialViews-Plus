@@ -216,12 +216,14 @@ class HealthTests(unittest.TestCase):
 
     def test_genuine_assertion_failure_signals_without_retry(self):
         run = api_run(result="failure", event="pull_request")
-        jobs = [{"name": "Format, Catalog & Unit Tests", "conclusion": "failure", "id": 78}]
-        fake = MockGitHub({PR: [run]}, jobs=jobs, raw=b"AssertionError: genuine test failed")
+        step = dict(name="Run tests", conclusion="failure", started_at=run["created_at"], completed_at=run["updated_at"])
+        jobs = [executed_job(run, CI_JOB, result="failure", steps=[step])]
+        fake = MockGitHub({PR: [run]}, jobs=jobs, raw=b"2026-12-20T11:01:00.1000000Z AssertionError: genuine test failed")
         row = Checker(fake, NOW).row(PR, "Format, Catalog & Unit Tests")
         self.assertEqual(row.status, "FAILED")
         self.assertIn("Do not retry", row.retry_advice)
         self.assertEqual(len(fake.downloads), 1)
+        self.assertIn("code test or integrity", row.detail)
 
     def test_maven_429_one_manual_eligibility_not_on_gated_main_or_release(self):
         run = as_run(result="failure", event="pull_request")
@@ -359,6 +361,57 @@ class ScopedGitHub(MockGitHub):
 
 
 class IndependentReviewRegressions(unittest.TestCase):
+    def test_queued_smoke_cannot_hide_missing_or_invalid_settled_junit(self):
+        failed = pull_run(101, id=901, age=4, result="failure")
+        settled = pull_run(101, id=902, age=2)
+        queued = pull_run(101, id=903, age=0.25, status="queued", result=None)
+        job = executed_job(settled, "tv-smoke")
+        raw = archive(None)
+        artifact = result_artifact(settled, "tv-smoke", raw, created_at=job["completed_at"])
+        for artifacts in ([], [artifact]):
+            with self.subTest(artifacts=len(artifacts)), tempfile.TemporaryDirectory() as tmp:
+                api = ScopedGitHub({TV_SMOKE: [queued, settled, failed]}, jobs_by_run={(902, 1): [job]},
+                                   artifacts_by_run={902: artifacts}, raw=raw)
+                row = next(r for r in Checker(api, NOW).report()["rows"] if r["key"] == "tv_smoke_pr_101")
+                self.assertEqual(row["status"], "FAILED")
+                self.assertTrue(row["link"].endswith("/902"))
+                self.assertEqual(Ledger(tmp).observe([row], now=NOW)["open_incidents"], 1)
+
+    def test_late_soak_does_not_move_next_sunday_deadline(self):
+        late = as_run(event="schedule", age=-4)  # Sunday 16:00 UTC, twelve hours late
+        deadline = datetime(2026, 12, 28, 4, tzinfo=timezone.utc)
+        self.assertEqual(base_status(TV_SOAK, late, deadline)[0], "HEALTHY")
+        for delay in (timedelta(seconds=1), timedelta(hours=8), timedelta(days=8)):
+            self.assertEqual(base_status(TV_SOAK, late, deadline + delay)[0], "STALE")
+        on_time = as_run(event="schedule", age=-160)
+        self.assertEqual(base_status(TV_SOAK, on_time, deadline + timedelta(hours=8))[0], "HEALTHY")
+
+    def test_python_cleanup_failure_ignores_passing_test_names_and_earlier_429(self):
+        run = api_run(result="failure", event="pull_request")
+        step = dict(name="Post Set up Python", conclusion="failure", started_at="2026-12-20T11:02:00Z",
+                    completed_at="2026-12-20T11:02:10Z")
+        job = executed_job(run, CI_JOB, result="failure", steps=[step])
+        for earlier in (b"RemoteCatalogUpdaterTest > failed download PASSED",
+                        b"https://repo.maven.apache.org/maven2/a HTTP 429"):
+            raw = (b"2026-12-20T11:01:03.0000000Z " + earlier +
+                   b"\n2026-12-20T11:02:04.0000000Z ##[error]Cache folder path does not exist")
+            row = Checker(MockGitHub({PR: [run]}, jobs=[job], raw=raw), NOW).row(PR, CI_JOB)
+            self.assertEqual(row.status, "FAILED")
+            self.assertNotIn("Classified evidence", row.detail)
+            self.assertIn("Do not retry", row.retry_advice)
+
+    def test_only_failed_step_can_support_retry_advice(self):
+        run = api_run(result="failure", event="pull_request")
+        step = dict(name="Run Gradle", conclusion="failure", started_at="2026-12-20T11:01:00Z",
+                    completed_at="2026-12-20T11:01:30Z")
+        raw = (b"2026-12-20T11:00:03.1000000Z RemoteCatalogUpdaterTest > failed download PASSED\n"
+               b"2026-12-20T11:01:10.0000000Z https://repo.maven.apache.org/maven2/a HTTP 429")
+        boundary = step | {"started_at": "2026-12-20T11:01:10Z"}
+        for steps, eligible in (([step], True), ([], False), ([step, step], False), ([boundary], False)):
+            job = executed_job(run, CI_JOB, result="failure", steps=steps)
+            row = Checker(MockGitHub({PR: [run]}, jobs=[job], raw=raw), NOW).row(PR, CI_JOB)
+            self.assertEqual("One manual retry" in row.retry_advice, eligible)
+
     def test_pending_after_verified_recovery_does_not_reopen_old_failure(self):
         failed = pull_run(101, id=801, result="failure", age=4)
         good = pull_run(101, id=802, age=2)
