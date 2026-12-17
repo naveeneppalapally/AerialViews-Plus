@@ -475,7 +475,8 @@ class ScheduledTests(LocalState):
         self.assertTrue(permitted(trusted))
         argv = ["--scratch-dir", str(self.root / "temp"), "--output-dir", str(self.root / "out")]
         with patch("scripts.automation_health_daily.PrivateGitHubCheckpoint") as factory:
-            for key, value in (("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/pull/45/merge"),
+            for key, value in (("GITHUB_EVENT_NAME", "workflow_dispatch"), ("AVP_HEALTH_SCHEDULE_ENABLED", "false"),
+                               ("AVP_HEALTH_SCHEDULE_CRON", "0 3 * * *"), ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/pull/45/merge"),
                                ("GITHUB_REPOSITORY_ID", "77"), ("GITHUB_RUN_ATTEMPT", "2"),
                                ("AVP_HEALTH_SCHEDULE_ENABLED", "TRUE"), ("GITHUB_REF_PROTECTED", "false")):
                 with self.subTest(key=key):
@@ -516,13 +517,22 @@ class ScheduledTests(LocalState):
         self.assertEqual(opener.call_count, 1)
         self.assertEqual(opener.call_args.args[0].method, "GET")
 
-    def test_workflow_no_cron_no_pr_secrets_and_not_in_monitored_definitions(self):
+    def test_workflow_daily_slot_no_pr_secrets_and_not_in_monitored_definitions(self):
         workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
         workflow = (workflows / "automation-health-report.yml").read_text()
         from scripts.automation_health import DEFINITIONS
         self.assertNotIn("automation-health-report.yml", DEFINITIONS)
         before, daily = workflow.split("\n  daily:\n")
-        self.assertNotIn("\n  schedule:", workflow)
+        from scripts.automation_health_delivery import DAILY_CRON
+        triggers = before.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual([line.split("#")[0].rstrip() for line in triggers.splitlines() if line.strip()],
+                         ["  workflow_dispatch:", "  schedule:", "    - cron: '30 3 * * *'"])
+        self.assertEqual(DAILY_CRON, "30 3 * * *")
+        self.assertIn("github.event_name == 'workflow_dispatch'", before)
+        self.assertIn(f"github.event.schedule == '{DAILY_CRON}'", daily)
+        self.assertIn("vars.AVP_HEALTH_SCHEDULE_ENABLED == 'true'", daily)
+        self.assertIn("environment: automation-health", daily)
+        self.assertIn("github.ref == 'refs/heads/main'", daily)
         self.assertNotIn("pull_request", workflow)
         self.assertNotIn("secrets.", before)
         self.assertIn("github.event_name == 'schedule'", daily)
