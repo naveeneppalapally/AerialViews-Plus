@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import stat
 
-from scripts.automation_health import WEB, is_incident, ist
+from scripts.automation_health import MONITORED_SCHEDULES, WEB, is_incident, ist
 from scripts.automation_health_checkpoint import atomic_private, empty_state
 from scripts.automation_health_delivery import FAILED, SENT, UNKNOWN
 from scripts.automation_health_evidence import positive_id, utc_time
@@ -23,6 +23,8 @@ MAX_CURSORS = 200
 MAX_BATCH = 8
 MAX_DELIVERY_ATTEMPTS = 3
 RETRY_DELAY = timedelta(hours=18)
+UNLINKED_REVIEW = timedelta(days=7)
+BOOTSTRAP_FRESHNESS = timedelta(days=1)
 KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 LINK = re.compile(re.escape(WEB) + r"/actions/(?:runs/[1-9][0-9]{0,15}|workflows/[a-z_-]+\.yml)")
 SAFE_TEXT = re.compile(r"[\w ,;:!.?()'+=\-/]{1,450}")
@@ -50,7 +52,17 @@ def tests_valid(counts):
             and counts["failures"] <= counts["executed"])
 
 
+def pr_scope(key):
+    for family, pattern in (("ci", r"ci_pr_(?:unlinked_)?[1-9][0-9]*"),
+                            ("tv", r"tv_smoke_(?:pr_|unlinked_)[1-9][0-9]*")):
+        if re.fullmatch(pattern, key):
+            return family
+    return None
+
+
 def component(key):
+    if "_unlinked_" in key:
+        return "PR CI (unlinked run)" if pr_scope(key) == "ci" else "Android TV Smoke (unlinked run)"
     for prefix, title in (("ci_pr_", "CI"), ("tv_smoke_pr_", "Android TV Smoke")):
         if key.startswith(prefix) and key[len(prefix):].isascii() and key[len(prefix):].isdigit():
             return f"{title} (PR #{key[len(prefix):]})"
@@ -131,6 +143,24 @@ class Ledger:
             raise ValueError("Unknown incident state; preserve it for owner review")
         if d["last"] is not None:
             utc_time(d["last"])
+        if d.get("first_observed") is not None:
+            utc_time(d["first_observed"])
+        if type(d.get("last_complete", True)) is not bool:
+            raise ValueError("Invalid observation status")
+        resumed, absent = d.get("schedule_resume", {}), d.get("schedule_absent", {})
+        if not isinstance(resumed, dict) or not isinstance(absent, dict):
+            raise ValueError("Invalid schedule state")
+        for key, value in resumed.items():
+            if key not in MONITORED_SCHEDULES:
+                raise ValueError("Invalid re-enabled schedule")
+            if value is not None:
+                utc_time(value)
+        for key, value in absent.items():
+            if key not in MONITORED_SCHEDULES or not isinstance(value, list) or len(value) != 2:
+                raise ValueError("Invalid scheduled absence")
+            utc_time(value[0])
+            if value[1] is not None:
+                evidence_order(value[1])
         if d.get("heartbeat_slot") is not None:
             utc_time(d["heartbeat_slot"])
         if d.get("observed_floor") is not None:
@@ -161,6 +191,7 @@ class Ledger:
                 or not 1 <= e["seq"] <= d["sequence"] or e.get("kind") not in ("open", "recovery")
                 or not LINK.fullmatch(e.get("link", "")) or not SAFE_TEXT.fullmatch(e.get("detail", ""))
                 or not isinstance(e.get("providers"), dict) or len(e["providers"]) > 8
+                or type(e.get("aged_out", False)) is not bool
                 or e.get("tests") is not None and not tests_valid(e["tests"])):
                 raise ValueError("Invalid incident transition")
             k = e["key"], e["seq"], e["kind"]
@@ -187,7 +218,10 @@ class Ledger:
             raise ValueError("Too many open incidents; nothing discarded")
         cursors = data["observed"]
         if len(cursors) > MAX_CURSORS:
-            closed = sorted((key for key in cursors if key not in data["open"]), key=lambda k: evidence_order(cursors[k]))
+            # Idle singleton workflows keep their own known evidence. The global
+            # floor is only for evicted, short-lived PR and unlinked run scopes.
+            closed = sorted((key for key in cursors if key not in data["open"] and pr_scope(key)),
+                            key=lambda k: evidence_order(cursors[k]))
             for key in closed[:len(cursors) - MAX_CURSORS]:
                 floor = data.get("observed_floor")
                 if floor is None or evidence_order(cursors[key]) > evidence_order(floor):
@@ -229,11 +263,13 @@ class Ledger:
         )
 
     @staticmethod
-    def _summary(d, recovered=(), stale=(), *, applied=True):
+    def _summary(d, recovered=(), stale=(), waiting=(), *, applied=True, complete=True):
         recent = utc_time(d["last"]) - timedelta(days=7) if d["last"] else None
         weekly = [e for e in d["events"] if recent is not None and utc_time(e["utc"]) >= recent]
         return {
             "observation_applied": applied,
+            "observation_complete": applied and complete,
+            "waiting_schedule_scopes": list(waiting),
             "weekly_incidents_opened": sum(e["kind"] == "open" for e in weekly),
             "weekly_incidents_resolved": sum(e["kind"] == "recovery" for e in weekly),
             "ambiguous_deliveries": sum(bool(p.get("claimed")) for e in d["events"] for p in e["providers"].values()),
@@ -246,38 +282,145 @@ class Ledger:
             "stale_evidence_scopes": list(stale),
         }
 
-    def observe(self, rows, *, now):
+    @staticmethod
+    def _preflight(d, rows, now):
+        """Classify every row against a single immutable pre-observation snapshot."""
+        seen = set()
+        usable, stale, waiting = [], [], []
+        for row in rows:
+            key = row["key"]
+            if not KEY.fullmatch(key) or key in seen:
+                raise ValueError("Unexpected or duplicate health row")
+            seen.add(key)
+            # Reports do not track an unlinked run's success as a PR outcome.
+            # Only an exact-run success can settle an already tracked unlinked run.
+            exact_review = (pr_scope(key) is not None and "_unlinked_" in key and key in d["open"]
+                            and row["status"] in ("HEALTHY", "RECOVERED")
+                            and row["link"] == f"{WEB}/actions/runs/{key.rsplit('_', 1)[1]}")
+            if ((row.get("track") is False and not exact_review)
+                    or key in ("ci_pr", "tv_smoke") or row["status"] == "HISTORICAL"):
+                continue
+            raw_order = row.get("evidence_order")
+            order = evidence_order(raw_order) if raw_order is not None else None
+            raw_prior = d["observed"].get(key)
+            prior = evidence_order(raw_prior) if raw_prior is not None else None
+            if pr_scope(key) and "_unlinked_" not in key and order is not None:
+                # A later association cannot replace a higher attempt already seen under that run ID.
+                alias = ("ci_pr" if pr_scope(key) == "ci" else "tv_smoke") + f"_unlinked_{order[1]}"
+                alias_order = d["observed"].get(alias)
+                if alias_order is not None:
+                    order_bound = evidence_order(alias_order)
+                    prior = max(prior, order_bound) if prior is not None else order_bound
+            floor = d.get("observed_floor") if pr_scope(key) and key not in d["open"] and prior is None else None
+            recovery = row["status"] in ("HEALTHY", "RECOVERED")
+            absence = row.get("absent_slot")
+            if absence is not None:
+                if (key not in MONITORED_SCHEDULES or row.get("schedule_active") is not True
+                        or row["status"] != "STALE" or utc_time(absence) >= now):
+                    raise ValueError("Unexpected scheduled absence evidence")
+                schedule_resume = d.get("schedule_resume", {})
+                if key in schedule_resume and utc_time(absence) < utc_time(schedule_resume[key] or iso_time(now)):
+                    waiting.append(key)
+                    continue
+                slot = utc_time(absence)
+                recorded = d.get("schedule_absent", {}).get(key)
+                if (recorded and slot < utc_time(recorded[0])
+                        or prior is not None and prior[0] >= slot):
+                    # API history cannot erase a run already seen in this slot.
+                    stale.append(key)
+                    continue
+            absence_bound = d.get("schedule_absent", {}).get(key)
+            if (order is not None and (prior is not None and order < prior
+                                       or floor is not None and order <= evidence_order(floor))
+                    or recovery and prior is not None and order is None
+                    or recovery and absence_bound is not None and (
+                        order is None or order[0] < utc_time(absence_bound[0])
+                        or absence_bound[1] is not None and order[:2] <= evidence_order(absence_bound[1])[:2])):
+                stale.append(key)
+                continue
+            usable.append(row)
+        return usable, stale, waiting
+
+    @staticmethod
+    def _bind_pr_run(d, row, *, complete):
+        """Keep one incident generation/receipt when GitHub adds a verified association."""
+        key = row["key"]
+        scope = pr_scope(key)
+        if scope is None or not row["link"].startswith(f"{WEB}/actions/runs/"):
+            return False
+        if "_unlinked_" in key:
+            # A failed rerun may lose its association after being reviewed as
+            # part of an existing PR incident, without being that incident's origin.
+            for other in d["open"]:
+                cursor = d["observed"].get(other)
+                if (pr_scope(other) == scope and "_unlinked_" not in other and cursor is not None
+                        and row["link"] == f"{WEB}/actions/runs/{evidence_order(cursor)[1]}"):
+                    return True
+        for event in d["events"]:
+            old = event["key"]
+            if (event["kind"] != "open" or event["link"] != row["link"] or pr_scope(old) != scope
+                    or "_unlinked_" not in old and "_unlinked_" not in key):
+                continue
+            if (complete and "_unlinked_" in old and "_unlinked_" not in key and key not in d["open"]
+                    and d["open"].get(old) == event["seq"]):
+                d["open"][key] = d["open"].pop(old)
+                for linked in d["events"]:
+                    if (linked["key"], linked["seq"]) == (old, event["seq"]):
+                        linked["key"] = key
+            return True
+        return False
+
+    @staticmethod
+    def _age_out_unlinked(d, now):
+        # Exact-run findings age out of active review, never by asserting a recovery.
+        for event in d["events"]:
+            key = event["key"]
+            if ("_unlinked_" in key and d["open"].get(key) == event["seq"] and event["kind"] == "open"
+                    and now - utc_time(event["utc"]) > UNLINKED_REVIEW):
+                d["open"].pop(key)
+                event["aged_out"] = True
+                for receipt in event["providers"].values():
+                    if pending(receipt) and not receipt.get("claimed"):
+                        receipt["suppressed"] = True
+
+    def observe(self, rows, *, now, complete=True):
         iso = iso_time(now)
         utc_time(iso)
-        reviewed = set()
         recovered = []
-        stale = []
         with monitor_state_lock(self.lock):
             d = self._read()
             if d["last"] and (now < utc_time(d["last"]) or self.checkpoint is not None and now == utc_time(d["last"])):
                 return self._summary(d, applied=False)
+            rows = list(rows)
+            usable, stale, waiting = self._preflight(d, rows, now)
+            complete = complete and not stale
+            if self.checkpoint is not None:
+                d.setdefault("first_observed", d["last"] or iso)
             for row in rows:
+                key, active = row["key"], row.get("schedule_active")
+                if key in MONITORED_SCHEDULES and type(active) is bool:
+                    resumed = d.setdefault("schedule_resume", {})
+                    if not active:
+                        resumed[key] = None
+                    elif key in resumed and resumed[key] is None:
+                        resumed[key] = iso
+            for row in usable:
                 key = row["key"]
-                if not KEY.fullmatch(key) or key in reviewed:
-                    raise ValueError("Unexpected or duplicate health row")
-                reviewed.add(key)
-                if row.get("track") is False or key in ("ci_pr", "tv_smoke"):
-                    continue
-                prior = d["observed"].get(key)
-                floor = d.get("observed_floor") if key not in d["open"] and prior is None else None
+                if complete or is_incident(row):
+                    # During an incomplete check, a safe new failure is still visible.
+                    duplicate_run = self._bind_pr_run(d, row, complete=complete)
+                else:
+                    duplicate_run = False
                 order = row.get("evidence_order")
+                if row.get("absent_slot") is not None:
+                    absent = d.setdefault("schedule_absent", {})
+                    if key not in absent or utc_time(absent[key][0]) < utc_time(row["absent_slot"]):
+                        absent[key] = [row["absent_slot"], d["observed"].get(key)]
                 if order is not None:
-                    if (prior is not None and evidence_order(order) < evidence_order(prior)
-                            or floor is not None and evidence_order(order) <= evidence_order(floor)):
-                        stale.append(key)
-                        continue
-                    evidence_order(order)
                     d["observed"][key] = order
-                elif prior is not None:
-                    if row["status"] in ("HEALTHY", "RECOVERED"):
-                        stale.append(key)
+                elif row.get("absent_slot") is None and key in d["observed"]:
                     continue
-                if is_incident(row) and key not in d["open"]:
+                if is_incident(row) and key not in d["open"] and not duplicate_run:
                     # Never drain a delayed recovery for an older generation after recurrence.
                     for event in d["events"]:
                         if event["key"] == key and event["kind"] == "recovery":
@@ -286,16 +429,22 @@ class Ledger:
                                     p["superseded"] = True
                     d["sequence"] += 1
                     d["open"][key] = d["sequence"]
-                    self._event(d, row, d["sequence"], "open", iso, self.providers)
-                if row["status"] in ("HEALTHY", "RECOVERED") and key in d["open"]:
+                    historical = (order is not None and self.checkpoint is not None
+                                  and evidence_order(order)[0] < utc_time(d["first_observed"]) - BOOTSTRAP_FRESHNESS)
+                    self._event(d, row, d["sequence"], "open", iso, () if historical else self.providers)
+                if complete and row["status"] in ("HEALTHY", "RECOVERED") and key in d["open"]:
                     number = d["open"].pop(key)
+                    d.get("schedule_absent", {}).pop(key, None)
                     original = next((e for e in d["events"] if e["seq"] == number and e["key"] == key and e["kind"] == "open"), None)
                     providers = tuple(original["providers"]) if original else self.providers
                     self._event(d, row, number, "recovery", iso, providers)
                     recovered.append(key)
+            if complete:
+                self._age_out_unlinked(d, now)
             d["last"] = iso
+            d["last_complete"] = complete
             self._write(d)
-            return self._summary(d, recovered, stale)
+            return self._summary(d, recovered, stale, waiting, complete=complete)
 
     def _select(self, d, provider, now, retry):
         origins = {e["seq"]: e for e in d["events"] if e["kind"] == "open"}
@@ -330,8 +479,8 @@ class Ledger:
         result = {"accepted_batches": 0, "failed_batches": 0, "ambiguous_batches": 0}
         with monitor_state_lock(self.lock):
             d = self._read()
-            if d["last"] != iso_time(now):
-                raise ValueError("A more recent observation exists; no delivery attempted")
+            if d["last"] != iso_time(now) or not d.get("last_complete", True):
+                raise ValueError("Latest observation is different or incomplete; no delivery attempted")
             for name in self.providers:
                 if name not in providers:
                     continue
@@ -370,8 +519,8 @@ class Ledger:
             raise ValueError("A success heartbeat requires durable private state")
         with monitor_state_lock(self.lock):
             d = self._read()
-            if d["last"] != iso_time(now):
-                raise ValueError("A more recent observation exists; no heartbeat attempted")
+            if d["last"] != iso_time(now) or not d.get("last_complete", True):
+                raise ValueError("Latest observation is different or incomplete; no heartbeat attempted")
             if d.get("heartbeat_slot") and utc_time(d["heartbeat_slot"]) >= slot:
                 return False
             d["heartbeat_slot"] = iso_time(slot)

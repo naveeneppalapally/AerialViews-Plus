@@ -50,17 +50,23 @@ same run, hence the selected examples distinguish failed attempts from failed la
   a previous failure. Neither APKs nor Termux payloads are downloaded.
 - PR CI and TV smoke incidents are keyed by workflow plus an unambiguous same-repository PR number.
   Verify both repository IDs and the run's exact head association; a branch name alone is not identity.
-  Unlinked historical runs may still show failed or passed evidence, without opening or closing a
-  PR-specific incident. Main manual smoke is a separate scope from PR smoke. A pending replacement,
-  failed fetch, or incomplete history cannot close a scoped incident. A pending run after a
-  successful run does not reopen an older failure. GitHub may drop closed PR
-  associations or expose a newer head SHA on older runs. The bounded weekly scan can review up to
-  20 verified scopes per workflow; if the cap is reached, it does not claim recovery.
+  A confirmed same-repository PR failure with no verified association is tracked by its exact run
+  ID, not its branch or attempt number. The alert gives a verified run link and says the association
+  is missing. If that same run later has a verified association, reuse its original generation and
+  receipt rather than sending another alert. An unrelated PR success cannot clear it. The checker
+  examines up to eight confirmed unlinked failures per workflow per report; an unlinked finding can
+  leave active review after seven days without being labeled recovered. Older failures when the
+  private checkpoint is first used are recorded without mailing the backlog. Main manual smoke is
+  separate from PR smoke. A pending replacement or incomplete evidence cannot close an incident.
+  The bounded weekly scan can review up to 20 verified scopes per workflow.
 - Pagination/store sizes and HTTP retries are bounded. A confirmed failed run remains visible even
-  when its details are unavailable. An expired artifact is unavailable, distinct from a current
-  missing one. Trusted workflow cron must match its review policy before schedule absence is an
-  incident. Termux prep considers the newest applicable main push or manual preparation, not the
-  newest successful artifact. The catalog check tracks the combined extractor, Python tests and
+  when its details are unavailable. Verified retention expiry is displayed as HISTORICAL, not
+  success, and does not block unrelated confirmed notices or checker heartbeats. A Termux artifact
+  purged after the explicit seven-day retention is historical only with the exact attempt's
+  successful build/upload evidence. TV expiry requires matching attempt metadata and an elapsed
+  recorded expiry; disappearance without that proof is not inferred to be expiry. Current missing
+  or invalid artifacts and API failures retain their strict checks. Termux prep uses the newest
+  applicable main push or manual preparation, not the newest successful artifact. The catalog check tracks the combined extractor, Python tests and
   catalog validation step independently of downstream jobs. If the CI job passes with that step
   missing or skipped, the report flags it for owner review and opens an incident. An earlier job
   failure that prevents validation does not open a second incident for the absent step. A failed
@@ -68,8 +74,12 @@ same run, hence the selected examples distinguish failed attempts from failed la
   Renovate provides evidence of fresh bot creation only, not recent human updates or hosted health.
 - APK statistics require valid nonempty per-release rows with matching aggregate and exclusion flags.
   An old `updatedAt` means the counts have not changed, not that the observation is stale: freshness
-  comes from the exact completed observation step in the latest eligible scheduled attempt. Changed
-  cron/policies require explicit review; no timer, stats file or schedule was modified.
+  comes from the exact completed observation step in the latest eligible scheduled attempt.
+  A complete eligible history showing a missed scheduled slot after grace can open an incident
+  even when it contains no current run ID. Stats and soak store the missed slot separately from
+  run/attempt ordering; only a fresh verified scheduled run can clear it. A disabled or manual-only
+  workflow is not missing, and when re-enablement was observed, pre-resumption slots cannot open
+  a new absence. Changed cron/policies require review; no schedule was modified.
 - The checker uses log lines strictly inside a single failed step's time window. Cleanup failures,
   ambiguous steps and lines on shared boundary seconds cannot establish a cause or justify a retry.
 - Retry judgement is advisory and read-only. A known dependency-repository 429, a clear dependency
@@ -117,10 +127,11 @@ An enabled, trusted-main scheduled run:
    jobs share one concurrency group. One standard Linux runner has a six-minute job cap. Evidence
    collection has a 125-request cap, 165-second budget, eight-second request timeout, bounded
    pages and ZIPs, and a bounded set of PR scopes.
-2. Saves the observation to the private checkpoint. Complete observations can open and close
-   incidents. If API evidence is incomplete, only definite incidents are retained, not recoveries.
-   A partial/failed observation, stale data or pre-delivery persistence failure prevents email.
-   An unhealthy workflow, missing TV artifact or invalid proof can be a verified incident.
+2. Saves the observation to the private checkpoint. Under the same protected checkpoint snapshot,
+   the ledger preflights all persisted evidence cursors before it permits any recovery. Incomplete
+   API evidence or stale ordering in any scope prevents all incident closures, email and a green
+   heartbeat for that observation. Definite new failures can still be recorded for later. A genuine
+   scheduled absence with complete evidence is an incident, not a failure of the checker itself.
 3. Writes a sanitized Actions summary. Optional Monday Markdown uses the same job and shows
    observed runs, successes, failures, cancellations, skips, new/resolved/open incidents,
    repeated failures, TV JUnit results, catalog and Termux health, and coverage limits. The weekly
@@ -163,8 +174,10 @@ does not fall back to runner disk or a new ledger. Only sanitized public workflo
 delivery flags are stored, never raw artifacts, SMTP replies, recipients, credentials or ping URLs.
 
 The live checkpoint compacts settled closed history after 30 days, or older than seven days
-under pressure. Unresolved incidents and outstanding deliveries are retained. Overflow (64
-open incidents, 300 transition records, 960 KiB checkpoint) requires owner review; the last
+under pressure. Verified-scope unresolved incidents and outstanding deliveries are retained.
+Unlinked runs that age out stay in historical review without a recovery; uncertain receipts
+are still retained. Overflow (64 open incidents, 300 transition records, 960 KiB checkpoint)
+requires owner review; the last
 valid state is left intact. Private Git history remains as backup and can grow independently.
 If needed, stop the timer, copy the most recent verified checkpoint byte-for-byte to another
 owner-controlled private repo, update its ID and token, and keep any old mirror privately.
@@ -233,12 +246,32 @@ the owner's account. No accounts, secrets, services or state repo were created f
   Report job. Remove the cron in a reviewed change to stop triggers entirely. Turn off email,
   retries and heartbeat individually as needed. For planned downtime, after approval pause
   the separate external check so it does not alert; leave the Vivo and its reminder alone.
-- **Back up/recover:** privately save the most recent `incidents.json` and record the private
-  commit ID and namespace. If corrupt/missing, stop, look up the newest known-good private
-  version, and restore that copy with a normal commit. Do not use the initializer or force-push.
-  Preserve the namespace and every unresolved incident. If a restore can rewind delivery
-  receipts, leave email/heartbeat disabled until reconciled; old snapshots alone cannot prove
-  an email was not delivered. A conflict or uncertain write is not automatically replayed.
+- **Back up/recover:** a checksum and compare-and-swap protect bytes and conflicting writes.
+  They cannot tell if an older, internally valid backup was restored. That can recreate an
+  accepted SMTP delivery. There is no absolute exactly-once SMTP guarantee.
+  1. Disable scheduling, email, email retries, and the checker heartbeat; cancel active jobs.
+  2. Preserve the current checkpoint, private Git history, and private commit IDs. Do not use
+     the initializer or force-push.
+  3. Independently identify the newest trustworthy snapshot in private history. Check the
+     namespace, revision, last observation time, incident sequence and open generations
+     against any newer exports or private commit history.
+  4. Compare per-provider receipt history (accepted, failed, claimed or suppressed) across
+     the candidates for each incident generation and event. Reconcile confirmed or uncertain
+     submissions against trusted provider receipts privately. If any newer receipt is unaccounted
+     for, leave live delivery off. Keep unresolved incidents; do not simply choose the backup
+     with the fewest pending notices or assume an old pending flag means no email was sent.
+  5. Restore the checked and reconciled copy with a normal commit. Export the just-restored
+     file to a new owner-only directory. Compare it read-only against the independent trusted
+     reference copy selected and verified in the preceding steps:
+     ```sh
+     python3 -B -m scripts.automation_health_checkpoint --verify-restore-local /path/to/private/restored \
+       --trusted-reference /path/to/private/trusted-reference --namespace YOUR_NAMESPACE
+     ```
+     This checks the schema, namespace and exact contents without writing, sending or contacting
+     a service. It cannot certify that the reference you chose was the newest.
+  6. Keep delivery and heartbeat disabled while checking a clean observation. Resume live
+     notifications only after the owner explicitly approves the reconciled state and the
+     recipient/provider; re-enable retries only by a separate decision.
 - **Uncertain email:** with the writer stopped, use a private copy of the current checkpoint.
   Inspect `payload.state.events` for the sequence/kind with `providers.email.claimed` and
   check the provider receipt privately. For example:
@@ -251,8 +284,9 @@ the owner's account. No accounts, secrets, services or state repo were created f
   committing your reconciled copy. The actual incident is preserved whichever choice you make.
 - **Incomplete job:** check the public summary and verified run links; privately verify state
   repo identity/visibility, token expiry, checkpoint integrity, SMTP credentials and heartbeat
-  setup. API caps and expired/unlinked artifacts can preclude complete evidence. Do not paste
-  secret URLs, SMTP replies, full logs or checkpoint contents into public issues/artifacts.
+  setup. API caps, ambiguous identities and unavailable current artifacts can preclude complete
+  evidence. Do not paste secret URLs, SMTP replies, logs or checkpoint contents into public
+  issues/artifacts.
   SMTP rejection or heartbeat provider downtime is not authorization to weaken safeguards.
 - **Rollback:** disable first and preserve the latest private checkpoint. Revert the activation
   to remove cron, or revert Phase 5 via a reviewed change to return to Phase 4's manual report.

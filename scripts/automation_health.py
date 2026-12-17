@@ -30,6 +30,8 @@ FAILURES = frozenset(("failure", "cancelled", "timed_out", "action_required", "s
 INCIDENTS = frozenset(("FAILED", "STALE", "WARNING"))
 CONFIRMED_FAILURES = FAILURES - {"cancelled", "stale"}
 PR_SCOPE_LIMIT = 20
+UNLINKED_SCAN_LIMIT = 8
+TERMUX_RETENTION = timedelta(days=7)
 CRON = {"apk-downloads.yml": "15 */6 * * *", "tv-soak.yml": "0 4 * * 0", "monitor-heartbeat.yml": "15 10 * * *"}
 
 DEFINITIONS = {
@@ -42,6 +44,10 @@ DEFINITIONS = {
     "build.yml": 244457776,
     "promote-release.yml": 451092975,
 }
+
+
+class HistoricalArtifact(Unavailable):
+    """Only verified retention expiry, not missing/invalid current evidence."""
 
 
 @dataclass(frozen=True)
@@ -97,6 +103,8 @@ STATS = Spec("apk_stats", "APK download statistics", "apk-downloads.yml", "sched
              timedelta(hours=12), "2026-12-13T18:15:00Z")
 TERMUX = Spec("termux", "Termux bundle preparation", "termux-update-bundle.yml", "workflow_dispatch", "main", 30)
 OPTIONAL = Spec("phone_heartbeat", "Optional phone heartbeat", "monitor-heartbeat.yml", "schedule", "main")
+MONITORED_SCHEDULES = {STATS.key: (timedelta(hours=6), timedelta(hours=6)),
+                      TV_SOAK.key: (timedelta(days=7), timedelta(hours=24))}
 BUILD = Spec("release_build", "Signed release candidate (owner only)", "build.yml", "workflow_dispatch", "main")
 PROMOTE = Spec("release_promote", "Release promotion (owner only)", "promote-release.yml", "workflow_dispatch", "main")
 
@@ -115,6 +123,8 @@ class Row:
     evidence_order: tuple[str, int, int] | None = None
     track: bool = True
     required_step_missing: bool = False
+    schedule_active: bool | None = None
+    absent_slot: str | None = None
 
 
 def is_incident(row):
@@ -217,6 +227,14 @@ def consecutive_failures(runs):
     return count
 
 
+def schedule_due(spec, now):
+    """Latest nominal UTC slot whose reviewed grace has elapsed."""
+    first = utc_time(spec.first_due)
+    period, grace = MONITORED_SCHEDULES[spec.key]
+    cutoff = now - grace - timedelta(microseconds=1)
+    return None if cutoff < first else first + ((cutoff - first) // period) * period
+
+
 def base_status(spec, run, now):
     if run is None:
         if spec.first_due and now > utc_time(spec.first_due) + timedelta(hours=24 if spec.key == "tv_soak" else 6):
@@ -225,13 +243,10 @@ def base_status(spec, run, now):
             return "PENDING", "First scheduled window has not elapsed; no run to verify yet."
         return "MANUAL", "No run in the observed event-driven or manual scope; no missing schedule declared."
     if spec == TV_SOAK:
-        first = utc_time(spec.first_due)
-        week = timedelta(days=7)
-        slot = first + ((now - first) // week) * week
         # During grace, the previous Sunday still counts. A delayed start
         # never shifts the next deadline.
-        required = slot - week if now <= slot + timedelta(hours=24) else slot
-        if run.started < required:
+        required = schedule_due(spec, now)
+        if required is not None and run.started < required:
             return "STALE", "Sunday's scheduled soak is overdue after its 24-hour grace period."
     if spec.gap and now - run.started > spec.gap:
         return "STALE", "Expected scheduled execution is overdue; manual runs cannot substitute."
@@ -323,23 +338,37 @@ class Checker:
             self.job_cache[key] = rows
         return self.job_cache[key]
 
-    def artifact(self, run, name):
+    def artifact(self, run, name, *, window=None, retention=None):
         rows, complete = self.api.pages(f"{API_PATH}/actions/runs/{run.id}/artifacts", "artifacts", cap=2)
         if not complete:
             raise Unavailable("Artifact metadata exceeded the bounded observation")
         matches = [a for a in rows if a.get("name") == name]
         if not matches:
+            if retention is not None and self.now >= run.updated + retention:
+                raise HistoricalArtifact("Historical artifact is past its retention window; no recovery is verified.")
             raise Missing("Expected result artifact is missing")
         if len(matches) != 1:
             raise Invalid("More than one artifact claims the same evidence name")
         a = matches[0]
-        if a.get("expired") is True:
-            raise Unavailable("Historical artifact expired under its retention policy")
-        if a.get("expired") is not False or not positive_id(a.get("id")) or not positive_id(a.get("size_in_bytes")):
+        if type(a.get("expired")) is not bool or not positive_id(a.get("id")) or not positive_id(a.get("size_in_bytes")):
             raise Invalid("Invalid artifact metadata")
         owner = a.get("workflow_run")
         if not isinstance(owner, dict) or owner.get("id") != run.id or owner.get("repository_id") != REPO_ID or owner.get("head_sha") != run.sha:
             raise Invalid("Artifact is not tied to the expected run and commit")
+        if window is not None:
+            start, end = window
+            if owner.get("head_repository_id") != REPO_ID or not start < utc_time(a.get("created_at")) <= end:
+                raise Invalid("TV artifact was not created during this attempt's verified job window")
+        if a["expired"]:
+            expired = retention is not None and self.now >= run.updated + retention
+            if window is not None and a.get("expires_at"):
+                # TV retains artifacts under repo policy; don't guess expiry if GitHub purged
+                # the metadata or an artifact claims to have expired while still current.
+                expiry = utc_time(a["expires_at"])
+                expired = utc_time(a["created_at"]) + timedelta(days=1) <= expiry <= self.now
+            if expired:
+                raise HistoricalArtifact("Historical artifact expired under its retention policy; no recovery is verified.")
+            raise Unavailable("Current artifact was unexpectedly reported expired")
         return a
 
     def tv(self, run, job, spec):
@@ -349,10 +378,7 @@ class Checker:
         start, end = utc_time(job.get("started_at")), utc_time(job.get("completed_at"))
         if not (run.attempt_started or run.started) <= start < end <= run.updated:
             raise Invalid("TV job timestamps do not match the current attempt window")
-        a = self.artifact(run, spec.key.replace("_", "-"))
-        if (a["workflow_run"].get("head_repository_id") != REPO_ID
-                or not start < utc_time(a.get("created_at")) <= end):
-            raise Invalid("TV artifact was not created during this attempt's verified job window")
+        a = self.artifact(run, spec.key.replace("_", "-"), window=(start, end))
         if a["size_in_bytes"] > ARTIFACT_LIMIT:
             raise Unavailable("TV artifact too large for safe inspection")
         digest = a.get("digest")
@@ -425,16 +451,20 @@ class Checker:
             if spec.file in CRON and spec.event == "schedule":
                 cadence = scheduled_policy(spec.file)
                 if cadence is False:
-                    return replace(base, status="MANUAL", detail="No scheduled trigger in the trusted workflow checkout.")
+                    return replace(base, status="MANUAL", schedule_active=False if spec.key in MONITORED_SCHEDULES else None,
+                                   detail="No scheduled trigger in the trusted workflow checkout.")
                 if cadence is None:
                     self.incomplete = True
                     return replace(base, detail="Schedule differs from reviewed policy; review its expected window.")
             state, runs = self.history(spec)
             if state != "active":
-                return replace(base, status="DISABLED", detail="GitHub reports this workflow disabled; no outage inferred.")
+                return replace(base, status="DISABLED", schedule_active=False if spec.key in MONITORED_SCHEDULES else None,
+                               detail="GitHub reports this workflow disabled; no outage inferred.")
         except (Unavailable, KeyError, TypeError):
             self.incomplete = True
             return replace(base, detail="GitHub workflow history could not be verified.")
+        if spec.key in MONITORED_SCHEDULES and spec.key not in self.partial_histories:
+            base = replace(base, schedule_active=True)
         return self.run_row(spec, base, runs, jobname, evidence, manual)
 
     def run_row(self, spec, base, runs, jobname, evidence, manual=False):
@@ -457,6 +487,10 @@ class Checker:
             if self.now - run.started > timedelta(hours=36):
                 return replace(latest, status="MANUAL", detail="Optional schedule age exceeded; no outage inferred.")
         status, detail = base_status(spec, run, self.now)
+        if status == "STALE" and latest.schedule_active:
+            due = schedule_due(spec, self.now)
+            if due is not None:
+                latest = replace(latest, absent_slot=due.isoformat().replace("+00:00", "Z"))
         if status == "FAILED" and run:
             cause = self.safe_cause(run, spec, jobname) if jobname else "unknown_failure"
             if cause != "unknown_failure":
@@ -481,6 +515,8 @@ class Checker:
                     else:
                         detail += f" Attempt {run.attempt} passed; the earlier outcome is not verified as a failure."
             return replace(latest, status=status, detail=detail)
+        except HistoricalArtifact as exc:
+            return replace(latest, status="HISTORICAL", detail=str(exc))
         except (Missing, Invalid) as ex:
             return replace(latest, status="FAILED", detail=str(ex))
         except (Unavailable, KeyError, TypeError):
@@ -535,20 +571,25 @@ class Checker:
                         row = replace(row, status="FAILED", link=prior.link, detail=settled.detail)
                     elif settled.status == "UNKNOWN" and row.status == "PENDING":
                         row = replace(row, status="UNKNOWN", link=prior.link, detail=settled.detail)
+                    elif settled.status == "HISTORICAL":
+                        row = replace(row, detail=row.detail + " Previous TV artifact expired; no recovery is verified.")
                 elif prior and prior.result in CONFIRMED_FAILURES:
                     row = replace(row, status="FAILED", link=prior.link, retry_advice=None,
                                   detail="A prior failure in this scope remains; the newer result has not verified recovery.")
             rows.append(row)
 
         if unlinked:
-            # Surface exact-run evidence, not a synthetic incident that a different PR could clear.
-            newest = unlinked[0]
-            recent_failure = next((r for r in unlinked if r.status == "completed" and r.result in CONFIRMED_FAILURES), None)
-            for run in dict.fromkeys(r for r in (newest, recent_failure) if r):
+            # Run identity survives dropped PR associations and attempt changes. Keep
+            # diagnostic rows for other unlinked outcomes, but do not alert on them.
+            failures = [r for r in unlinked if r.event == "pull_request" and r.status == "completed"
+                        and r.result in CONFIRMED_FAILURES]
+            candidates = dict.fromkeys([unlinked[0], *failures[:UNLINKED_SCAN_LIMIT]])
+            for run in candidates:
                 key = f"{spec.key}_unlinked_{run.id}"
-                base = Row(key, f"{spec.title} · unlinked run", "UNKNOWN", "", spec.url, track=False)
+                track = run.event == "pull_request" and run.result in CONFIRMED_FAILURES
+                base = Row(key, f"{spec.title} · unlinked run", "UNKNOWN", "", spec.url, track=track)
                 row = self.run_row(spec, base, [run], jobname, evidence)
-                rows.append(replace(row, detail=row.detail + " No verified PR or main-manual scope; no incident closed."))
+                rows.append(replace(row, detail=row.detail + " GitHub did not verify a PR association."))
         return rows or [self.row(spec, jobname, evidence=evidence)]
 
     def catalog_row(self):
@@ -616,6 +657,10 @@ class Checker:
                 if len(matches) > 1:
                     raise Unavailable("Ambiguous Termux preparation job")
                 job = matches[0] if matches else {}
+                if not dispatched and not matches and run.status == "completed":
+                    primary = exactly_one(jobs, CI_JOB)
+                    if primary and primary.get("conclusion") in FAILURES | {"skipped"}:
+                        continue  # This failed CI attempt never reached bundle preparation.
                 conclusion = job.get("conclusion")
                 if conclusion == "skipped" or dispatched and run.result == "skipped":
                     continue  # Inapplicable preparation, unlike skipped downstream publication.
@@ -633,6 +678,8 @@ class Checker:
             if self.partial_histories.intersection((CI.key, TERMUX.key)):
                 raise Unavailable("Incomplete Termux preparation history")
             return replace(base, link=TERMUX.url, evidence_order=None)
+        except HistoricalArtifact as exc:
+            return replace(base, status="HISTORICAL", detail=str(exc))
         except (Missing, Invalid) as ex:
             return replace(base, status="FAILED", detail=str(ex))
         except (Unavailable, TypeError, KeyError):
@@ -642,7 +689,12 @@ class Checker:
     def _bundle_evidence(self, run, job):
         if not succeeded_step(job, TERMUX_PROOF_STEP) or not succeeded_step(job, "Upload only the verified bundle"):
             return "FAILED", "Bundle's offline verification or artifact upload step did not succeed."
-        a = self.artifact(run, f"termux-update-bundle-{run.sha}-{run.attempt}")
+        # Purged metadata is only benign when the exact attempt's upload is known and
+        # the explicit seven-day artifact retention (not merely run age) has elapsed.
+        bound = (job.get("run_id"), job.get("run_attempt"), job.get("head_sha"), job.get("status")) == (
+            run.id, run.attempt, run.sha, "completed")
+        a = self.artifact(run, f"termux-update-bundle-{run.sha}-{run.attempt}",
+                          retention=TERMUX_RETENTION if bound else None)
         if not isinstance(a.get("digest"), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", a["digest"]):
             raise Invalid("Bundle metadata lacks an exact-content digest")
         return "HEALTHY", "Offline verification job and this attempt's bundle metadata verified. Publication and signing remain outside the checker."
@@ -734,10 +786,16 @@ def update_report(report, plan):
             row["status"] = "UNKNOWN"
             row["detail"] = "The ledger already recorded newer evidence in this scope; this older result was not applied."
             row["retry_advice"] = None
+        elif row["key"] in plan["waiting_schedule_scopes"]:
+            row["status"] = "PENDING"
+            row["detail"] = "No absence inferred until the first expected slot after the observed re-enablement."
         elif row["key"] in plan["recovered_this_observation"]:
             row["status"] = "RECOVERED"
+        elif not plan["observation_complete"] and row["status"] == "RECOVERED":
+            row["status"] = "HEALTHY"
+            row["detail"] = "This result passed, but incomplete observations cannot close incidents."
     report["metrics"]["tracked_recoveries_this_observation"] = len(plan["recovered_this_observation"])
-    if not plan["observation_applied"] or plan["stale_evidence_scopes"]:
+    if not plan["observation_complete"]:
         report["bounded_observation_incomplete"] = True
         report["future_checker_heartbeat_candidate"] = False
 
@@ -754,7 +812,7 @@ def main(argv=None):
     audit = Checker(GitHub(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")))
     report = audit.report()
     ledger = Ledger(opts.state_dir)
-    plan = ledger.observe(report["rows"], now=audit.now)
+    plan = ledger.observe(report["rows"], now=audit.now, complete=not report["bounded_observation_incomplete"])
     update_report(report, plan)
     opts.output_dir.mkdir(parents=True, exist_ok=True)
     (opts.output_dir / "automation-health.json").write_text(json.dumps(report | {"local_review": plan}, indent=2) + "\n", encoding="utf-8")

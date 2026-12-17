@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sys
 
-from scripts.automation_health import Checker, IST, is_incident, markdown, update_report
+from scripts.automation_health import Checker, IST, markdown, update_report
 from scripts.automation_health_checkpoint import PrivateGitHubCheckpoint, atomic_private
 from scripts.automation_health_delivery import DAILY_CRON, HealthchecksProvider, HeartbeatPolicy, SMTPProvider
 from scripts.automation_health_evidence import GitHub, REPO, REPO_ID
@@ -19,11 +19,8 @@ def run(checker, ledger, output_dir, *, providers=None, retry_delivery=False, he
     """Commit verified observation first, then bounded optional delivery and separate heartbeat."""
     clock = clock or (lambda: datetime.now(timezone.utc))
     report = checker.report()
-    complete = not report["bounded_observation_incomplete"]
-    # Confirmed faults remain recorded during partial observations, but never use a
-    # partial report to resolve incidents or to send notifications/green heartbeats.
-    observed = report["rows"] if complete else [r for r in report["rows"] if is_incident(r)]
-    plan = ledger.observe(observed, now=checker.now)
+    # The ledger preflights every cursor before applying any recovery.
+    plan = ledger.observe(report["rows"], now=checker.now, complete=not report["bounded_observation_incomplete"])
     update_report(report, plan)
     complete = not report["bounded_observation_incomplete"]
 

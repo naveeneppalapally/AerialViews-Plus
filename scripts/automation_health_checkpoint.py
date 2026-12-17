@@ -267,11 +267,25 @@ def reconcile_file(directory, namespace, provider, sequence, kind, decision):
     raise CheckpointError("No matching uncertain delivery or no valid decision")
 
 
+def verify_restore_file(directory, reference, namespace):
+    """Read only: confirm restored bytes equal an independently selected trusted export."""
+    from scripts.automation_health_state import Ledger
+    candidate = FileCheckpoint(directory, namespace).read_raw()[0]
+    trusted = FileCheckpoint(reference, namespace).read_raw()[0]
+    state, rev = decode(candidate, namespace)
+    Ledger._validate(state)
+    if candidate != trusted:
+        raise CheckpointError("Restored checkpoint does not match the selected trusted reference")
+    return rev
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Initialize or reconcile an exported private checkpoint without network access.")
+    parser = argparse.ArgumentParser(description="Initialize, reconcile, or verify a private checkpoint offline.")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--initialize-local", type=Path, metavar="PRIVATE_DIRECTORY")
     action.add_argument("--reconcile-local", type=Path, metavar="PRIVATE_DIRECTORY")
+    action.add_argument("--verify-restore-local", type=Path, metavar="PRIVATE_DIRECTORY")
+    parser.add_argument("--trusted-reference", type=Path, metavar="BACKUP_DIRECTORY")
     parser.add_argument("--namespace")
     parser.add_argument("--provider", default="email")
     parser.add_argument("--sequence", type=int)
@@ -282,6 +296,11 @@ def main():
         if opts.initialize_local:
             namespace = initialize_file(opts.initialize_local)
             print(f"Private checkpoint created. Keep its file private. Namespace: {namespace}")
+        elif opts.verify_restore_local:
+            if opts.trusted_reference is None or opts.verify_restore_local.resolve() == opts.trusted_reference.resolve():
+                parser.error("A separate independently trusted reference directory is required")
+            revision = verify_restore_file(opts.verify_restore_local, opts.trusted_reference, opts.namespace or "")
+            print(f"Restored checkpoint matches the trusted reference at revision {revision}. Read-only; nothing enabled.")
         else:
             reconcile_file(opts.reconcile_local, opts.namespace or "", opts.provider, opts.sequence, opts.event, opts.decision)
             print("One uncertain delivery reconciled in the local copy. No message sent.")
