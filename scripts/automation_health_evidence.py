@@ -74,7 +74,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class GitHub:
     """Fixed repository, authenticated API GETs, no mutating method or ambient proxy."""
 
-    def __init__(self, token=None, *, opener=None, sleep=time.sleep):
+    def __init__(self, token=None, *, opener=None, sleep=time.sleep, clock=time.monotonic,
+                 request_limit=125, time_limit=165):
         self.token = token
         self.open = opener or urllib.request.build_opener(
             urllib.request.ProxyHandler({}), NoRedirect(),
@@ -82,6 +83,9 @@ class GitHub:
         ).open
         self.sleep = sleep
         self.rate_limited = False
+        self.clock = clock
+        self.deadline = clock() + time_limit
+        self.remaining = request_limit
 
     def _fetch(self, url, *, limit, authenticated, missing=False, allow_location=False):
         headers = {"User-Agent": "AerialViews-Automation-Audit", "Accept": "application/vnd.github+json"}
@@ -92,8 +96,12 @@ class GitHub:
         if self.rate_limited:
             raise Unavailable("GitHub rate limit")
         for attempt in range(2):
+            seconds = self.deadline - self.clock()
+            if self.remaining <= 0 or seconds < 1:
+                raise Unavailable("GitHub monitoring budget exhausted")
+            self.remaining -= 1
             try:
-                with self.open(urllib.request.Request(url, headers=headers, method="GET"), timeout=10) as response:
+                with self.open(urllib.request.Request(url, headers=headers, method="GET"), timeout=min(seconds, 8)) as response:
                     return _bounded(response, limit)
             except urllib.error.HTTPError as error:
                 code = error.code

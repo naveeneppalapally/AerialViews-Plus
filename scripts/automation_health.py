@@ -1,4 +1,4 @@
-"""Phase 4 read-only Actions health report; no reruns, notifications, or heartbeat pings."""
+"""Read-only GitHub automation evidence and the manual report entry point."""
 from __future__ import annotations
 
 import argparse
@@ -270,6 +270,7 @@ class Checker:
         self.week = self.now - timedelta(days=7)
         self.histories = {}
         self.job_cache = {}
+        self.tv_results = {}
         self.partial_histories = set()
         self.incomplete = False
 
@@ -361,6 +362,7 @@ class Checker:
         if len(raw) != a["size_in_bytes"] or hashlib.sha256(raw).hexdigest() != digest[7:]:
             raise Invalid("TV artifact digest or size did not verify")
         result = tv_evidence(raw, soak=spec == TV_SOAK)
+        self.tv_results[run.link] = {"executed": result.executed, "failures": result.failures, "skipped": result.skipped}
         if result.failures or result.skipped:
             return "FAILED", f"JUnit evidence: {result.summary}. An eligible emulator check did not pass."
         return "HEALTHY", f"Valid deterministic TV JUnit evidence: {result.summary}."
@@ -674,24 +676,32 @@ class Checker:
         ]
         history = {r.id: r for state, runs in self.histories.values() for r in runs if self.week <= r.started <= self.now}
         metrics = {
+            "total_observed_runs": len(history),
             "successful_latest_attempts": sum(r.result == "success" for r in history.values()),
-            "failed_latest_attempts": sum(r.result in FAILURES for r in history.values()),
+            "failed_latest_attempts": sum(r.result in FAILURES - {"cancelled"} for r in history.values()),
+            "cancelled_latest_attempts": sum(r.result == "cancelled" for r in history.values()),
             "intentionally_or_otherwise_skipped": sum(r.result == "skipped" for r in history.values()),
             "additional_attempts_seen": sum(r.attempt - 1 for r in history.values()),
             "successful_latest_attempts_numbered_above_one": sum(r.result == "success" and r.attempt > 1 for r in history.values()),
             "automatic_retries_by_this_checker": 0,
         }
+        # An inspected workflow can be unhealthy yet fully observed. In contrast, a required
+        # scope with unknown identity/outcome isn't evidence the monitor finished its work.
+        self.incomplete |= any(r.status == "UNKNOWN" and r.key not in {OPTIONAL.key, "renovate", BUILD.key, PROMOTE.key}
+                               for r in rows)
         return {
             "from_ist": ist(self.week), "to_ist": ist(self.now),
-            "metrics": metrics, "rows": [asdict(r) for r in rows],
+            "metrics": metrics, "rows": [asdict(r) | {"tests": self.tv_results[r.link]}
+                                         if r.link in self.tv_results and r.key.startswith("tv_") else asdict(r) for r in rows],
             "bounded_observation_incomplete": self.incomplete,
             "future_checker_heartbeat_candidate": not self.incomplete,
             "external_delivery_enabled": False,
         }
 
 
-def markdown(report, plan):
-    lines = ["# AerialViews+ weekly automation health", "", f"{report['from_ist']} to {report['to_ist']}", "",
+def markdown(report, plan, *, weekly=True, private_summary=True):
+    title = "weekly automation health" if weekly else "automation health"
+    lines = [f"# AerialViews+ {title}", "", f"Observed: {report['from_ist']} to {report['to_ist']}", "",
              "| Check | Status | Evidence | Latest successful run (IST) | Consecutive failures |",
              "|---|---|---|---|---|"]
     for r in report["rows"]:
@@ -701,13 +711,35 @@ def markdown(report, plan):
     lines += ["", "### Owner actions", ""]
     relevant = [r for r in report["rows"] if is_incident(r) or r["status"] in {"UNKNOWN", "MISSING"}]
     lines += [f"- [{r['title']}]({r['link']}): {r['retry_advice'] or r['detail']}" for r in relevant] or ["- No confirmed issues in this slice."]
-    lines += ["", f"Local review ledger: {plan['open_incidents']} open, {plan['undelivered']} pending provider deliveries.",
-              "This is a read-only report. Reruns, notification delivery, recurring checks, and external heartbeat pings are off."]
-    if plan.get("legacy_unscoped_incidents"):
+    if weekly:
+        lines += ["", "### Tracked incidents (last seven days)", "",
+                  f"- New: {plan.get('weekly_incidents_opened', 0)}",
+                  f"- Resolved: {plan.get('weekly_incidents_resolved', 0)}",
+                  f"- Still open (all recorded history): {plan['open_incidents']}",
+                  "- Repeated failures are shown per check above. Counts refer to observed current attempts, not all attempts.",
+                  "- The ledger measures changes since it was initialized; GitHub history and artifact retention can limit evidence."]
+    if private_summary:
+        lines += ["", f"Local review ledger: {plan['open_incidents']} open, {plan['undelivered']} pending provider deliveries.",
+                  "This manual report does not rerun jobs, send notifications, or send heartbeat pings."]
+    if private_summary and plan.get("legacy_unscoped_incidents"):
         lines.append("Older aggregate PR or TV smoke incidents remain open for owner review; they have no verified scope.")
     if report["bounded_observation_incomplete"]:
         lines.append("Some evidence or history was unavailable; totals may be incomplete and no checker-success heartbeat is eligible.")
     return "\n".join(lines) + "\n"
+
+
+def update_report(report, plan):
+    for row in report["rows"]:
+        if row["key"] in plan["stale_evidence_scopes"]:
+            row["status"] = "UNKNOWN"
+            row["detail"] = "The ledger already recorded newer evidence in this scope; this older result was not applied."
+            row["retry_advice"] = None
+        elif row["key"] in plan["recovered_this_observation"]:
+            row["status"] = "RECOVERED"
+    report["metrics"]["tracked_recoveries_this_observation"] = len(plan["recovered_this_observation"])
+    if not plan["observation_applied"] or plan["stale_evidence_scopes"]:
+        report["bounded_observation_incomplete"] = True
+        report["future_checker_heartbeat_candidate"] = False
 
 
 def main(argv=None):
@@ -723,14 +755,7 @@ def main(argv=None):
     report = audit.report()
     ledger = Ledger(opts.state_dir)
     plan = ledger.observe(report["rows"], now=audit.now)
-    for row in report["rows"]:
-        if row["key"] in plan["stale_evidence_scopes"]:
-            row["status"] = "UNKNOWN"
-            row["detail"] = "The ledger already recorded newer evidence in this scope; this older result was not applied."
-            row["retry_advice"] = None
-        elif row["key"] in plan["recovered_this_observation"]:
-            row["status"] = "RECOVERED"
-    report["metrics"]["tracked_recoveries_this_observation"] = len(plan["recovered_this_observation"])
+    update_report(report, plan)
     opts.output_dir.mkdir(parents=True, exist_ok=True)
     (opts.output_dir / "automation-health.json").write_text(json.dumps(report | {"local_review": plan}, indent=2) + "\n", encoding="utf-8")
     (opts.output_dir / "automation-health.md").write_text(markdown(report, plan), encoding="utf-8")
