@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import smtplib
+import ssl
 import sys
 import tempfile
 from typing import Any, Callable, Protocol
@@ -217,7 +218,7 @@ class EmailNotifier:
         msg["To"] = self.recipient
         msg.set_content(f"{alert.summary}\n\n{json.dumps(alert.details, indent=2, sort_keys=True)}\n")
         with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=15) as client:
-            client.starttls()
+            client.starttls(context=ssl.create_default_context())
             if self.username and self.password:
                 client.login(self.username, self.password)
             client.send_message(msg)
