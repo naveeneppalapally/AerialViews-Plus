@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "label": "APK Downloads",
-  "message": "1082",
+  "message": "1084",
   "color": "blue",
-  "apkDownloads": 1082,
+  "apkDownloads": 1084,
   "byRelease": {
-    "v1.5.2": 271,
+    "v1.5.2": 273,
     "v1.5.1": 462,
     "v1.5.0": 31,
     "v1.0.0": 318
@@ -13,5 +13,5 @@
   "excludesDrafts": true,
   "excludesPrereleases": true,
   "note": "Downloads reflect asset fetches across non-draft, non-prerelease GitHub Releases, not verified installs.",
-  "updatedAt": "2026-12-19T16:58:37Z"
+  "updatedAt": "2026-12-19T21:13:00Z"
 }
