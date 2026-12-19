@@ -111,13 +111,15 @@ def empty_state(namespace):
 class FileCheckpoint(Checkpoint):
     """A single host/private filesystem or deterministic fixture; no cache fallback."""
 
+    filename = "incidents.json"
+
     def __init__(self, directory, namespace):
         super().__init__(namespace)
         self.dir = Path(directory)
         meta = self.dir.lstat()
         if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
             raise CheckpointError("Use an owner-only private checkpoint directory")
-        self.path = self.dir / "incidents.json"
+        self.path = self.dir / self.filename
 
     def read_raw(self):
         try:
@@ -149,12 +151,17 @@ def initialize_file(directory, namespace=None):
     namespace = namespace or secrets.token_hex(8)
     path = Path(directory)
     path.mkdir(mode=0o700, exist_ok=True)
-    store = FileCheckpoint(path, namespace)
+    create_local_checkpoint(FileCheckpoint(path, namespace), empty_state(namespace))
+    return namespace
+
+
+def create_local_checkpoint(store, state):
+    """Publish a checked fixture/bootstrap file only if its fixed path does not exist."""
     # Hard link atomically publishes the fully written file only if absent.
     fd, temp = tempfile.mkstemp(prefix=".initial-", dir=store.dir)
     try:
         with os.fdopen(fd, "wb") as file:
-            file.write(encode(empty_state(namespace), 0))
+            file.write(encode(state, 0))
             file.flush()
             os.fsync(file.fileno())
         os.link(temp, store.path)
@@ -165,7 +172,6 @@ def initialize_file(directory, namespace=None):
             os.close(dirfd)
     finally:
         Path(temp).unlink(missing_ok=True)
-    return namespace
 
 
 def https_opener():
@@ -175,6 +181,9 @@ def https_opener():
 
 class PrivateGitHubCheckpoint(Checkpoint):
     """One fixed file in a separate, explicitly pinned, private owner repository."""
+
+    filename = "incidents.json"
+    commit_message = "Checkpoint automation health"
 
     def __init__(self, repo, repo_id, namespace, token, *, opener=None):
         super().__init__(namespace)
@@ -218,9 +227,9 @@ class PrivateGitHubCheckpoint(Checkpoint):
 
     def read_raw(self):
         self.assert_private()
-        result = self.request("/contents/incidents.json?ref=main")
+        result = self.request(f"/contents/{self.filename}?ref=main")
         try:
-            if (result["type"] != "file" or result["path"] != "incidents.json" or result["encoding"] != "base64"
+            if (result["type"] != "file" or result["path"] != self.filename or result["encoding"] != "base64"
                     or type(result["size"]) is not int or not 1 <= result["size"] <= MAX_CHECKPOINT):
                 raise ValueError
             raw = base64.b64decode("".join(result["content"].splitlines()), validate=True)
@@ -232,15 +241,15 @@ class PrivateGitHubCheckpoint(Checkpoint):
 
     def compare_and_swap(self, raw, prior):
         self.assert_private()
-        result = self.request("/contents/incidents.json", method="PUT", body=stable_json({
-            "message": "Checkpoint automation health",
+        result = self.request(f"/contents/{self.filename}", method="PUT", body=stable_json({
+            "message": self.commit_message,
             "branch": "main",
             "content": base64.b64encode(raw).decode("ascii"),
             "sha": prior,
         }))
         wanted = file_sha(raw)
         content = result.get("content") if isinstance(result, dict) else None
-        if not isinstance(content, dict) or content.get("path") != "incidents.json" or content.get("sha") != wanted:
+        if not isinstance(content, dict) or content.get("path") != self.filename or content.get("sha") != wanted:
             raise CheckpointError("Private checkpoint write acknowledgement uncertain; reload before proceeding")
         return wanted
 
