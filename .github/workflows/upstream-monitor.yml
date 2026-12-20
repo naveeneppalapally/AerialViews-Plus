@@ -1,0 +1,109 @@
+name: Weekly Upstream Review
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Full upstream commit SHA already reviewed (read-only preview)
+        required: true
+        type: string
+  # No cron until a separate owner-approved activation change.
+
+permissions: {}
+
+concurrency:
+  group: avp-upstream-review
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Preview upstream changes (read-only)
+    if: >-
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/upstream-monitor.yml@refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor_id == '42688274' && github.triggering_actor == 'naveeneppalapally'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 129 # Bound fork-history evidence; never checks out upstream.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Compare public upstream evidence, without accessing private state
+        env:
+          UPSTREAM_BASE_SHA: ${{ inputs.base_sha }}
+        run: |
+          umask 077
+          python3 -B -m scripts.upstream_monitor preview \
+            --base "$UPSTREAM_BASE_SHA" --directory "$RUNNER_TEMP/avp-upstream"
+          cat "$RUNNER_TEMP/avp-upstream/upstream-report.md" >> "$GITHUB_STEP_SUMMARY"
+
+  weekly:
+    name: Verify and retain upstream changes (opt-in)
+    if: >-
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/upstream-monitor.yml@refs/heads/main' &&
+      github.event_name == 'schedule' && github.event.schedule == '35 4 * * 1' &&
+      github.run_attempt == '1' && vars.AVP_UPSTREAM_SCHEDULE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: upstream-monitor
+    permissions:
+      contents: read
+    env:
+      AVP_UPSTREAM_SCHEDULE: ${{ github.event.schedule }}
+      AVP_UPSTREAM_SCHEDULE_ENABLED: ${{ vars.AVP_UPSTREAM_SCHEDULE_ENABLED }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 129 # Bound fork-history evidence; never checks out upstream.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Verify comparison and render sanitized Markdown
+        id: compare
+        env:
+          AVP_UPSTREAM_STATE_REPO: ${{ secrets.AVP_UPSTREAM_STATE_REPO }}
+          AVP_UPSTREAM_STATE_REPO_ID: ${{ secrets.AVP_UPSTREAM_STATE_REPO_ID }}
+          AVP_UPSTREAM_STATE_NAMESPACE: ${{ secrets.AVP_UPSTREAM_STATE_NAMESPACE }}
+          AVP_UPSTREAM_STATE_TOKEN: ${{ secrets.AVP_UPSTREAM_STATE_TOKEN }}
+        run: |
+          umask 077
+          python3 -B -m scripts.upstream_monitor prepare --directory "$RUNNER_TEMP/avp-upstream"
+          cat "$RUNNER_TEMP/avp-upstream/upstream-report.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/avp-upstream/pending.json" ]; then
+            echo 'changes=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Retain only the sanitized report when there are new commits
+        if: steps.compare.outputs.changes == 'true'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avp-upstream-review
+          path: ${{ runner.temp }}/avp-upstream/upstream-report.md
+          if-no-files-found: error
+          retention-days: 14
+      - name: Advance only the separate private cursor after successful retention
+        if: steps.compare.outputs.changes == 'true' && steps.upload.outcome == 'success'
+        env:
+          AVP_UPSTREAM_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          AVP_UPSTREAM_STATE_REPO: ${{ secrets.AVP_UPSTREAM_STATE_REPO }}
+          AVP_UPSTREAM_STATE_REPO_ID: ${{ secrets.AVP_UPSTREAM_STATE_REPO_ID }}
+          AVP_UPSTREAM_STATE_NAMESPACE: ${{ secrets.AVP_UPSTREAM_STATE_NAMESPACE }}
+          AVP_UPSTREAM_STATE_TOKEN: ${{ secrets.AVP_UPSTREAM_STATE_TOKEN }}
+        run: |
+          umask 077
+          python3 -B -m scripts.upstream_monitor advance --directory "$RUNNER_TEMP/avp-upstream"
