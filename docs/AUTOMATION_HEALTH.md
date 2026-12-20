@@ -120,27 +120,31 @@ Both JSON and Markdown use live numeric evidence links and IST rather than illus
 
 ## If the 09:00 IST run is missing
 
-GitHub can delay or drop either scheduled event. Both use one concurrency group and the same
-03:30 UTC daily boundary. Normally the first complete checkpoint wins and the other cron
-exits without scanning or delivering again. If the primary never ran or its evidence was
-incomplete, the fallback can finish the observation. A complete check that found incidents
-still counts. A delayed run never backfills a prior slot.
+The primary (09:00 IST) and fallback (10:47 IST) share a concurrency group and one daily
+slot beginning at 03:30 UTC. GitHub can delay or drop either trigger. If the first run never
+started or did not complete, the next cron runs the normal check, including the usual email
+rules. A complete observation can contain real incidents. Neither cron backfills yesterday.
 
-There is one exception when the independent heartbeat is enabled. A complete observation
-is **not** a heartbeat claim: the owner may have run a catch-up, or a runner may have stopped
-after saving evidence but before claiming a ping. The next genuine primary **or** fallback cron
-before **09:30 UTC (15:00 IST)** takes a fresh observation, without draining email again.
-Pending email waits for the next normal delivery opportunity.
-Incomplete new evidence is saved as incomplete and sends no ping; the prior revision is
-still in private history. A durable claim is never retried, even if the previous POST timed
-out. The fallback time does not start a new six-hour grace period.
+If the private checkpoint already shows a complete observation for this slot, a genuine
+scheduled run checks two things independently:
 
-For example, on 19 December 2026 the [primary job](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50470963261/job/155731783027)
-was allocated at 09:29:59 UTC, but the monitoring step began at 09:30:10 and ended at 09:30:34.
-The [fallback](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50478064982/job/155753851677)
-also entered monitoring after the deadline, at 10:47:49 UTC. The late observation can still be
-saved; neither execution qualifies for this heartbeat. A queued job or successful Actions
-conclusion is not proof of an on-time ping.
+- **Email:** Is there a never-attempted notice for an enabled provider, still actionable and
+  eligible under the 18-hour batch limit? If so, take a fresh observation. This recovers a
+  primary that saved the incident but crashed before writing its report or reserving SMTP.
+  Only after the new report is complete and saved can the fallback reserve and send. It can
+  include newly found failures; it suppresses stale failures and does not send a recovery for
+  an unseen failure. A prior SMTP reservation is **not** proof that nothing was sent, even if
+  the runner crashed before the receipt was saved. Never replay it automatically. This second
+  observation does not retry rejected submissions, even if normal delivery retries are enabled.
+- **Heartbeat:** Is the slot still eligible and unclaimed? If so, take a fresh observation
+  before claiming and sending. A saved observation alone is not permission to ping. A manual
+  catch-up cannot claim the scheduler heartbeat. Once claimed, neither cron tries that slot
+  again. The fallback never starts a second grace period.
+
+Either reason is enough for one fresh scan. With neither reason, the duplicate exits
+without rescanning. An incident that starts after a settled check is then seen on the next
+observation, not necessarily on the fallback. Email does not depend on a working heartbeat or
+its cutoff. Incomplete evidence or an unusable private checkpoint prevents both deliveries.
 
 Use **Automation Health Report → Run workflow** on protected main. The default `report`
 remains read-only. Two explicit owner-only choices require the schedule switch and attempt 1.
@@ -155,6 +159,31 @@ remains read-only. Two explicit owner-only choices require the schedule switch a
 
 A fallback on GitHub cannot detect a total GitHub scheduler outage. Keep the independent
 heartbeat on the primary target time if separately activated.
+
+### Choosing the heartbeat deadline
+
+**Recommendation for owner review: keep both existing GitHub crons and the 09:00 IST target;
+use a fixed eight-hour grace period. No production setting changes as part of this PR.**
+These are actual times for the monitoring **step** in IST, not run-creation timestamps:
+
+| Date (2026) | Primary start → finish | Fallback |
+|---|---|---|
+| Dec 18 | [15:25:42 → 15:26:14](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50270816914) | — |
+| Dec 19 | [15:00:10 → 15:00:34](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50470963261) | [16:17:49, duplicate skipped](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50478064982) |
+| Dec 20 | [15:07:53 → 15:08:12](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50608544257) | [16:21:49, duplicate skipped](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50615656694) |
+
+| Alternative | Consequence |
+|---|---|
+| 09:00 + six hours (15:00 IST) | Detects a missing monitor two hours sooner, but all three primaries **started** after cutoff. An armed provider would have missed all three slots without another timely receipt. |
+| **09:00 + eight hours (17:00 IST)** | All three primaries finished before cutoff and both fallback steps started inside it. Costs two hours of detection time, not an extra job. Fits one daily UTC Cron check at Healthchecks.io. |
+| Earlier primary, fixed afternoon deadline (e.g. 07:00 IST + eight hours → 15:00) | Could regain some detection time, but there is no timing evidence for a different cron. It would require new scheduler and provider settings and validation that both crons still refer to the same slot. |
+
+Three days are not a scheduling guarantee. The skipped fallbacks prove neither a fresh scan nor
+a ping, and none of these run links proves provider receipt. The checker requires the time
+**immediately before starting its POST** to be earlier than **17:00 IST / 11:30 UTC**. At or
+after the cutoff it does not start the request. Healthchecks.io independently judges when it
+**receives** the ping: a request started just before 17:00 can arrive late or never arrive.
+Do not work around a missed slot with a late ping.
 
 ## Phase 5 execution flow
 
@@ -193,8 +222,12 @@ An enabled, trusted-main scheduled run:
    that the checker ran correctly. Email provider failure is shown separately and does not
    suppress a heartbeat when complete evidence and delivery status were durably saved. No
    success ping follows incomplete evidence, stale execution, a failed checkpoint or report
-   write, or a process crash. The external provider detects missed runs. There is no catch-up
-   ping or same-slot retry.
+   write, or a crash before the POST. The external provider detects missed runs; there is no
+   catch-up ping or same-slot retry. A missing/invalid URL, invalid switch, nonnumeric or
+   unsupported interval/grace, or provider initialization failure disables **only** heartbeat
+   for this run. A timeout or rejected acknowledgement leaves its durable claim consumed.
+   Both cases produce a sanitized Actions warning: incidents and authorized email still work.
+   A successful job conclusion is not a heartbeat receipt.
 
 ### Private checkpoint and budget
 
@@ -227,7 +260,7 @@ owner-controlled private repo, update its ID and token, and keep any old mirror 
 No code prunes Git history or resets unresolved incidents.
 
 Expect roughly 1–3 runner minutes per daily run (planning estimate, not a production measurement),
-plus a short fallback check. Two six-minute job caps per day allow up to 372 scheduled runner minutes in a 31-day month.
+plus a normally short duplicate check. A fallback that needs fresh evidence can take as long as a primary. Two six-minute job caps per day allow up to 372 scheduled runner minutes in a 31-day month.
 [Standard public Actions runners are free](https://docs.github.com/en/actions/concepts/billing-and-usage).
 The private state repo runs no jobs. Optional short-lived artifacts count against the account's
 artifact allowance. Expected $0/month with an existing compatible SMTP account and the
@@ -272,7 +305,7 @@ the owner's account.
 | `AVP_HEALTH_SCHEDULE_ENABLED` | Repository variable | Exact lowercase `true` and reviewed cron; otherwise off. |
 | `AVP_HEALTH_EMAIL_ENABLED`, `AVP_HEALTH_EMAIL_RETRY_ENABLED` | Repository variables | Optional, separately off by default. |
 | `AVP_HEALTH_SMTP_HOST`, `AVP_HEALTH_SMTP_FROM`, `AVP_HEALTH_SMTP_TO`, `AVP_HEALTH_SMTP_USER`, `AVP_HEALTH_SMTP_PASSWORD` | Environment secrets | Only for approved SMTP. |
-| `AVP_HEALTH_HEARTBEAT_ENABLED`, `AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES`, `AVP_HEALTH_HEARTBEAT_GRACE_MINUTES` | Repository variables | Delivery off by default. Keep interval at 1440 and grace at 360 minutes (both are defaults); also configure the external check's own fixed Cron schedule. |
+| `AVP_HEALTH_HEARTBEAT_ENABLED`, `AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES`, `AVP_HEALTH_HEARTBEAT_GRACE_MINUTES` | Repository variables | Off by default. Proposed policy: interval 1440, grace 480 minutes (defaults and only supported values). Match the external Cron check below; changing a GitHub variable does not configure Healthchecks.io. |
 | `AVP_HEALTH_HEARTBEAT_URL` | Environment secret | Optional approved separate check URL; keep UUID private. |
 | `AVP_HEALTH_WEEKLY_ENABLED` | Repository variable | Optional Monday Markdown, off by default. |
 
@@ -300,12 +333,12 @@ the disposable Healthchecks check.
    Do not use `/fail` to simulate absence or the production UUID to simulate a healthy run.
 3. **Prepare production only after review and approval.** When Codex has separately verified the
    existing checkpoint-only run, create a different check named `AerialViews+ GitHub Automation`.
-   Use **Change Schedule → Cron**, `30 3 * * *`, **UTC**, **6 hours**. Repeat the **Only POST**,
+   Use **Change Schedule → Cron**, `30 3 * * *`, **UTC**, **8 hours** grace. Repeat the **Only POST**,
    no body filtering, and manual-resume options above. Attach only the approved notification
    method. [Cron uses wall-clock time](https://healthchecks.io/docs/): target
-   **09:00 IST / 03:30 UTC**, late until **15:00 IST / 09:30 UTC**, then eligible for a missed-run
-   alert. A delayed ping today cannot shift tomorrow's deadline. Do not use a rolling 24-hour
-   **Simple** schedule.
+   **09:00 IST / 03:30 UTC**. Without a receipt by **17:00 IST / 11:30 UTC**, an armed check
+   becomes eligible for a missed-run alert; notification delivery itself can be later. A delayed
+   ping today must not shift tomorrow's deadline. Do not use a rolling 24-hour **Simple** schedule.
 4. From that check's **How To Ping → uuid**, copy only the base HTTPS ping URL
    (`https://hc-ping.com/<uuid>`, no suffix, query or slug). In the source repository navigate to
    **Settings → Environments → automation-health → Environment secrets → Add secret**; name it
@@ -313,15 +346,16 @@ the disposable Healthchecks check.
    Do not put the URL in a repository variable, issue, report, screenshot or shell history.
    No Healthchecks management API key is needed. Only when ready to activate, under
    **Settings → Secrets and variables → Actions → Variables** set
-   `AVP_HEALTH_HEARTBEAT_ENABLED=true`; leave interval at `1440` and grace at `360`
-   (either leave defaults unset or set those exact numbers). Leave the existing schedule,
-   state secrets, and all SMTP settings unchanged.
+   `AVP_HEALTH_HEARTBEAT_ENABLED=true` **only after** checking interval `1440` and grace `480`
+   on both sides (in GitHub, leave the numeric defaults unset or set those exact numbers).
+   An old explicit grace such as `360` must be corrected before activation or the checker
+   will warn and withhold the heartbeat. Leave the existing crons, state and SMTP settings alone.
 5. **Supervise the first scheduled receipt.** Do not click **Ping Now!** on production. Check the
    next **Automation Health Report → Scheduled health and durable incident checkpoint** result and
    its summary, privately verify the new checkpoint, and look for exactly one successful **POST**
    in the production check's **Events**. Confirm status **Up** and that tomorrow's expected time
    remains **03:30 UTC**. A new or just-resumed check is unarmed until its first genuine success.
-   If no ping has arrived by **15:00 IST** on that first day there may be no alert; investigate
+   If no ping has arrived by **17:00 IST** on that first day there may be no alert; investigate
    directly. **Up** is not proof that SMTP sent or that every observed workflow passed.
 6. **Stop only this heartbeat:** in the production check choose **Pause**, set
    `AVP_HEALTH_HEARTBEAT_ENABLED=false` (or remove that variable), and verify **Paused**. If
@@ -344,7 +378,7 @@ expected new operating cost is $0/month.
 Offline regression from a trusted checkout (no accounts, notifications or provider requests):
 
 ```sh
-python3 -B -m unittest discover -s scripts/tests -p 'test_automation_health*.py' -v
+python3 -B -m unittest discover -s scripts/tests -p 'test_automation_*.py' -v
 ```
 
 ### Emergency stop, recovery and troubleshooting
@@ -389,6 +423,11 @@ python3 -B -m unittest discover -s scripts/tests -p 'test_automation_health*.py'
   Use `accepted` only if submission was confirmed; use `abandon` to suppress an unconfirmed
   delivery. This sends nothing. Verify the remote checkpoint still matches the original before
   committing your reconciled copy. The actual incident is preserved whichever choice you make.
+- **Heartbeat warning but monitoring succeeded:** for a configuration warning, privately check
+  the enable switch, secret scope, HTTPS UUID format and the two numeric settings. For an
+  unavailable acknowledgement, inspect the provider's Events privately. Do not retry the same
+  slot or assume email failed. After fixing configuration, supervise the next eligible scheduled
+  receipt. Never publish the URL, UUID or provider response.
 - **Incomplete job:** check the public summary and verified run links; privately verify state
   repo identity/visibility, token expiry, checkpoint integrity, SMTP credentials and heartbeat
   setup. API caps, ambiguous identities and unavailable current artifacts can preclude complete

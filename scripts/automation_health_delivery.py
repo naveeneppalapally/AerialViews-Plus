@@ -24,11 +24,11 @@ SMTP_HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{1,252}")
 @dataclass(frozen=True)
 class HeartbeatPolicy:
     interval_minutes: int = 1440
-    grace_minutes: int = 360
+    grace_minutes: int = 480
 
     def __post_init__(self):
-        if self.interval_minutes != 1440 or not 15 <= self.grace_minutes <= 720:
-            raise ValueError("Monitor heartbeat requires a daily schedule and a valid grace period")
+        if self.interval_minutes != 1440 or self.grace_minutes != 480:
+            raise ValueError("Monitor heartbeat requires the daily schedule and its fixed eight-hour grace period")
 
     @staticmethod
     def _daily_slot(now):
