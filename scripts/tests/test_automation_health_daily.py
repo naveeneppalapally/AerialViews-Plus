@@ -17,7 +17,7 @@ from scripts.automation_health import BUILD, CI, CI_JOB, OPTIONAL, PR, PROMOTE, 
 from scripts.automation_health_checkpoint import (
     CheckpointError, FileCheckpoint, PrivateGitHubCheckpoint, decode, empty_state, encode, file_sha, initialize_file, reconcile_file,
 )
-from scripts.automation_health_daily import main, permitted, run
+from scripts.automation_health_daily import FALLBACK_CRON, already_complete, main, permitted, run, send_test
 from scripts.automation_health_delivery import FAILED, SENT, UNKNOWN, HealthchecksProvider, HeartbeatPolicy, SMTPProvider
 from scripts.automation_health_evidence import API, API_PATH, REPO, REPO_ID, GitHub, Unavailable, utc_time
 from scripts.automation_health_state import Ledger, iso_time
@@ -540,6 +540,79 @@ class ScheduledTests(LocalState):
         self.assertNotIn(STATE_REPO, report)
         self.assertNotIn(STATE_TOKEN, report)
 
+    def test_fallback_and_late_primary_share_one_observation(self):
+        api = PrivateAPI()
+        env = self.trusted() | {"AVP_HEALTH_STATE_REPO": STATE_REPO, "AVP_HEALTH_STATE_REPO_ID": str(STATE_ID),
+                                "AVP_HEALTH_STATE_NAMESPACE": NAMESPACE, "AVP_HEALTH_STATE_TOKEN": STATE_TOKEN,
+                                "GH_TOKEN": "fixture"}
+        argv = ["--scratch-dir", str(self.root / "scratch"), "--output-dir", str(self.root / "report")]
+        with (patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", return_value=api.store()),
+              patch("scripts.automation_health_daily.Checker", side_effect=[
+                  complete_checker(now=NOW+timedelta(hours=h)) for h in (2, 3, 24)])):
+            self.assertEqual(main(argv, env=env | {"AVP_HEALTH_SCHEDULE_CRON": FALLBACK_CRON}), 0)
+            self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
+            self.assertEqual(main(argv, env=env), 0)
+            self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
+            self.assertEqual(main(argv, env=env), 0)
+            self.assertEqual(decode(api.raw, NAMESPACE)[1], 2)
+
+    def test_slot_rejects_future_and_rechecks_incomplete(self):
+        state = {"last": iso_time(NOW), "last_complete": False}
+        self.assertFalse(already_complete(state, NOW))
+        state["last_complete"] = True
+        self.assertTrue(already_complete(state, LATER-timedelta(minutes=7)))
+        self.assertFalse(already_complete(state, LATER-timedelta(minutes=6)))
+        with self.assertRaises(ValueError):
+            already_complete(state, NOW-timedelta(seconds=1))
+
+    def test_dispatch_requires_owner_explicit_mode_and_protected_main(self):
+        env = self.trusted() | {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "42688274",
+                                "GITHUB_TRIGGERING_ACTOR": "naveeneppalapally", "AVP_HEALTH_SCHEDULE_CRON": ""}
+        for mode in ("catch-up", "test-email"):
+            trusted = env | {"AVP_HEALTH_MODE": mode}
+            self.assertTrue(permitted(trusted))
+            for key in ("GITHUB_ACTOR_ID", "GITHUB_TRIGGERING_ACTOR", "GITHUB_REF_PROTECTED",
+                        "GITHUB_RUN_ATTEMPT", "AVP_HEALTH_SCHEDULE_ENABLED"):
+                self.assertFalse(permitted(trusted | {key: "invalid"}))
+            self.assertFalse(permitted(self.trusted() | {"AVP_HEALTH_MODE": mode}))
+        self.assertFalse(permitted(env | {"AVP_HEALTH_MODE": "report"}))
+
+    def test_smtp_test_claim_survives_ambiguous_submission_and_restart(self):
+        store = FileCheckpoint(self.state, NAMESPACE)
+        client = Mock()
+        client.send_message.side_effect = TimeoutError()
+        address = "fixture@example.org"
+        mail = SMTPProvider("smtp.gmail.com", 587, address, address, address, "fake", factory=lambda *a, **kw: client)
+        with self.assertRaises(ValueError):
+            send_test(store, mail, NOW, "19")
+        client.send_message.assert_not_called()
+        self.ledger().observe([], now=NOW)
+        with self.assertRaises(ValueError):
+            send_test(store, mail, NOW, "19")
+        with self.assertRaises(ValueError):
+            send_test(FileCheckpoint(self.state, NAMESPACE), mail, NOW, "20")
+        client.send_message.assert_called_once()
+        self.assertIn("/runs/19", client.send_message.call_args.args[0].get_content())
+        self.assertEqual(self.payload()["events"], [])
+
+    def test_smtp_test_requires_self_delivery_and_successful_save(self):
+        store = FileCheckpoint(self.state, NAMESPACE)
+        self.ledger().observe([], now=NOW)
+        client = Mock()
+        client.send_message.return_value = {}
+        address = "fixture@example.org"
+        mail = SMTPProvider("smtp.gmail.com", 587, address, address, address, "fake", factory=lambda *a, **kw: client)
+        other = SMTPProvider("smtp.gmail.com", 587, address, "other@example.org", address, "fake",
+                             factory=lambda *a, **kw: client)
+        with self.assertRaises(ValueError):
+            send_test(store, other, NOW, "19")
+        with patch.object(store, "save", side_effect=CheckpointError()), self.assertRaises(CheckpointError):
+            send_test(store, mail, NOW, "19")
+        client.send_message.assert_not_called()
+        self.assertEqual(send_test(store, mail, NOW, "19"), 0)
+        client.send_message.assert_called_once()
+        self.assertEqual(self.payload()["events"], [])
+
     def test_disabled_and_untrusted_invocations_never_construct_adapters(self):
         trusted = self.trusted()
         self.assertTrue(permitted(trusted))
@@ -595,8 +668,15 @@ class ScheduledTests(LocalState):
         before, daily = workflow.split("\n  daily:\n")
         from scripts.automation_health_delivery import DAILY_CRON
         triggers = before.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual([line.split("#")[0].rstrip() for line in triggers.splitlines() if line.strip()],
-                         ["  workflow_dispatch:", "  schedule:", "    - cron: '30 3 * * *'"])
+        self.assertEqual([line.strip() for line in triggers.splitlines() if line.startswith("  ") and not line.startswith("   ")],
+                         ["workflow_dispatch:", "schedule:"])
+        self.assertEqual([line.split("#")[0].strip() for line in triggers.splitlines() if "cron:" in line],
+                         ["- cron: '30 3 * * *'", f"- cron: '{FALLBACK_CRON}'"])
+        self.assertIn("default: report", triggers)
+        self.assertIn("inputs.mode == 'report'", before)
+        self.assertIn("github.actor_id == '42688274'", daily)
+        self.assertIn("github.triggering_actor == 'naveeneppalapally'", daily)
+        self.assertIn(f"github.event.schedule == '{FALLBACK_CRON}'", daily)
         self.assertEqual(DAILY_CRON, "30 3 * * *")
         self.assertIn("github.event_name == 'workflow_dispatch'", before)
         self.assertIn(f"github.event.schedule == '{DAILY_CRON}'", daily)

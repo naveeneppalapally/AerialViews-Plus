@@ -1,6 +1,6 @@
 # AerialViews+ automation health
 
-GitHub schedules one check daily at 09:00 IST (03:30 UTC). The scheduled job requires
+GitHub targets 09:00 IST (03:30 UTC) with a fallback at 10:47 IST (05:17 UTC). The scheduled job requires
 `AVP_HEALTH_SCHEDULE_ENABLED=true` and writes incident history to private storage.
 Email, delivery retries, the external heartbeat and Monday summaries have separate switches
 that default to off. The schedule does not start phone monitoring or release operations.
@@ -28,7 +28,7 @@ same run, hence the selected examples distinguish failed attempts from failed la
 
 ## What is ready now
 
-- The manual job in `Automation Health Report` checks the pinned repository and owner, dispatches
+- The default read-only job in `Automation Health Report` checks the pinned repository and owner, dispatches
   from trusted main only, and does not use `workflow_run`, `pull_request_target`, schedules or external recipients.
   It is intentionally not dispatchable from this draft. Existing PR CI exercises the checker’s tests.
 - Permissions on only the report job: `actions: read` for runs, attempts, jobs and narrowly selected
@@ -118,9 +118,31 @@ were not reported as recovered. The first weekly soak was not yet due. Fresh Ren
 observed, with no hosted execution status. The checker made no reruns or notifications.
 Both JSON and Markdown use live numeric evidence links and IST rather than illustrative totals.
 
+## If the 09:00 IST run is missing
+
+GitHub can delay or drop either scheduled event. Both use one concurrency group and the same
+03:30 UTC daily boundary. The first complete observation saved in that interval wins.
+The other invocation verifies the checkpoint and exits without another observation, email or
+heartbeat. An incomplete observation allows a later check. A complete check that found
+incidents still counts. A delayed run never backfills a previous slot or retries delivery.
+
+Use **Automation Health Report → Run workflow** on protected main. The default `report`
+remains read-only. Two explicit owner-only choices require the schedule switch and attempt 1.
+
+- `catch-up` runs the normal monitor if this daily interval lacks a complete checkpoint.
+  The current delivery and heartbeat switches apply. This verifies storage but cannot prove
+  GitHub triggered a schedule. Check revision, timestamp, completeness and outstanding incidents.
+- `test-email` requires email enabled and a complete checkpoint in this interval. It uses
+  the configured Gmail sender as the sole recipient, saves a test claim before submission,
+  and never creates a synthetic incident. A failed or uncertain test also consumes the slot.
+  Check the mailbox separately. SMTP acceptance alone does not confirm inbox delivery.
+
+A fallback on GitHub cannot detect a total GitHub scheduler outage. Keep the independent
+heartbeat on the primary target time if separately activated.
+
 ## Phase 5 execution flow
 
-The owner can run the manual report using disposable runner state. It cannot read the scheduled
+The owner can run the default manual report using disposable runner state. It cannot read the scheduled
 job's credentials or send email or a ping. The daily job uses the same checker with a persistent
 checkpoint. Neither job dispatches or retries other Actions jobs.
 The checker excludes itself, the phone and live YouTube. The existing optional phone heartbeat
@@ -189,7 +211,7 @@ owner-controlled private repo, update its ID and token, and keep any old mirror 
 No code prunes Git history or resets unresolved incidents.
 
 Expect roughly 1–3 runner minutes per daily run (planning estimate, not a production measurement),
-about 30–90 minutes in a 30-day month, maximum 186 minutes in a 31-day month at the job cap.
+plus a short fallback check. Two six-minute job caps per day allow up to 372 scheduled runner minutes in a 31-day month.
 [Standard public Actions runners are free](https://docs.github.com/en/actions/concepts/billing-and-usage).
 The private state repo runs no jobs. Optional short-lived artifacts count against the account's
 artifact allowance. Expected $0/month with an existing compatible SMTP account and the
@@ -212,7 +234,7 @@ the owner's account.
   access, Actions write, workflow, release, or signing permissions.
 - [ ] Add a dedicated `automation-health` Actions environment on the public source repo, limited
   to protected `main`. Add the state secrets below there, not in code or general CI secrets.
-  Delivery credentials are step-scoped to this job and unavailable to the manual/PR workflows.
+  Delivery credentials are limited to the protected job. The default report and PR jobs have no access.
   A required human approval per scheduled job prevents unattended use; confirm the environment
   is limited to trusted main before relying on it.
 - [ ] Set the repository variable `AVP_HEALTH_SCHEDULE_ENABLED=true` after the reviewed

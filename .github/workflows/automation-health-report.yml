@@ -2,8 +2,15 @@ name: Automation Health Report
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Default report is read-only. Protected operations require the owner.
+        type: choice
+        default: report
+        options: [report, catch-up, test-email]
   schedule:
     - cron: '30 3 * * *' # 09:00 IST
+    - cron: '17 5 * * *' # 10:47 IST fallback for the same daily slot
 
 permissions: {}
 
@@ -18,7 +25,7 @@ jobs:
       github.repository == 'naveeneppalapally/AerialViews-Plus' &&
       github.repository_id == '1177138810' &&
       github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'report' &&
       github.actor_id == '42688274' &&
       github.triggering_actor == 'naveeneppalapally'
     runs-on: ubuntu-latest
@@ -65,7 +72,11 @@ jobs:
       github.repository_id == '1177138810' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
       github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/automation-health-report.yml@refs/heads/main' &&
-      github.event_name == 'schedule' && github.event.schedule == '30 3 * * *' &&
+      ((github.event_name == 'schedule' &&
+        (github.event.schedule == '30 3 * * *' || github.event.schedule == '17 5 * * *')) ||
+       (github.event_name == 'workflow_dispatch' && github.actor_id == '42688274' &&
+        github.triggering_actor == 'naveeneppalapally' &&
+        (inputs.mode == 'catch-up' || inputs.mode == 'test-email'))) &&
       github.run_attempt == '1' && vars.AVP_HEALTH_SCHEDULE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -88,6 +99,7 @@ jobs:
         env:
           PYTHONNOUSERSITE: '1'
           GH_TOKEN: ${{ github.token }}
+          AVP_HEALTH_MODE: ${{ inputs.mode }}
           AVP_HEALTH_SCHEDULE_CRON: ${{ github.event.schedule }}
           AVP_HEALTH_SCHEDULE_ENABLED: ${{ vars.AVP_HEALTH_SCHEDULE_ENABLED }}
           AVP_HEALTH_STATE_REPO: ${{ secrets.AVP_HEALTH_STATE_REPO }}
