@@ -14,6 +14,7 @@ on:
       - 'gradlew'
       - 'gradlew.bat'
       - 'scripts/verify_connected_test_results.py'
+      - 'scripts/fence_tv_emulator.sh'
       - '.github/workflows/tv-smoke.yml'
 
 permissions: {}
@@ -63,14 +64,18 @@ jobs:
           script: |
             rm -f /tmp/test-failed /tmp/tv-diagnostics.txt
             adb wait-for-device
+            bash scripts/fence_tv_emulator.sh
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
             ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.notClass=com.neilturner.aerialviews.ui.core.YouTubeStreamingSmokeTest,com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest,com.neilturner.aerialviews.services.projectivy.WallpaperProviderServiceRebootPersistenceTest" || touch /tmp/test-failed
             python3 scripts/verify_connected_test_results.py --results-dir app/build/outputs/androidTest-results/connected || touch /tmp/test-failed
+            if grep -R -Fq --include='logcat-*.txt' 'NewPipeHelper.extractPlaybackStreams(' app/build/outputs/androidTest-results/connected; then echo "Unexpected production YouTube extractor in offline instrumentation"; touch /tmp/test-failed; fi
             adb exec-out screencap -p > /tmp/tv-frame.png || true
             adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/logcat.txt || true
             (echo "=== EMULATOR DIAGNOSTICS ==="; adb shell getprop ro.build.fingerprint || true; adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true; adb shell dumpsys media.codec || true) > /tmp/tv-diagnostics.txt 2>&1 || true
+            sudo iptables -nvL OUTPUT | grep av-tv-test
+            sudo ip6tables -nvL OUTPUT | grep av-tv-test
             test ! -f /tmp/test-failed
 
       - name: Upload TV test diagnostics

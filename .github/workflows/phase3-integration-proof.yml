@@ -41,7 +41,7 @@ jobs:
         run: |
           ./gradlew --no-daemon --no-build-cache :app:spotlessCheck :youtube-core:spotlessCheck :yt-health-harness:spotlessCheck :app:testBetaDebugUnitTest :app:testGithubReleaseUnitTest :app:assembleBetaDebug
   tv-smoke:
-    needs: combined
+    if: github.repository == 'naveeneppalapally/AerialViews-Plus' && github.repository_id == '1177138810'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -59,36 +59,6 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-
-      - name: Prepare disposable emulator egress fence
-        shell: bash
-        run: |
-          cat > "$RUNNER_TEMP/isolate-soak.sh" <<'FENCE'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          group=av-soak
-          mountpoint -q /sys/fs/cgroup
-          test -e /sys/fs/cgroup/cgroup.controllers
-          mkdir "/sys/fs/cgroup/$group"
-          iptables -I OUTPUT 1 -m cgroup --path "$group" ! -o lo -j REJECT
-          ip6tables -I OUTPUT 1 -m cgroup --path "$group" ! -o lo -j REJECT
-          qemu=0
-          for proc in /proc/[0-9]*; do
-            exe=$(readlink "$proc/exe") || continue
-            case "${exe##*/}" in
-              qemu-system-*) qemu=$((qemu + 1)) ;;
-              netsimd|netsim|modem_simulator) ;;
-              *) continue ;;
-            esac
-            pid=${proc##*/}
-            echo "$pid" > "/sys/fs/cgroup/$group/cgroup.procs"
-            grep -Fx "0::/$group" "$proc/cgroup"
-            echo "Fenced emulator process: ${exe##*/}"
-          done
-          test "$qemu" -gt 0
-          iptables -C OUTPUT -m cgroup --path "$group" ! -o lo -j REJECT
-          ip6tables -C OUTPUT -m cgroup --path "$group" ! -o lo -j REJECT
-          FENCE
 
       - name: Enable KVM for emulator hardware acceleration
         run: |
@@ -114,7 +84,7 @@ jobs:
           script: |
             rm -f /tmp/test-failed /tmp/tv-diagnostics.txt
             adb wait-for-device
-            sudo bash "$RUNNER_TEMP/isolate-soak.sh"
+            bash scripts/fence_tv_emulator.sh
             adb shell getprop ro.build.version.sdk
             adb shell wm size
             adb shell settings put global window_animation_scale 0 || true
@@ -122,11 +92,12 @@ jobs:
             adb shell settings put global animator_duration_scale 0 || true
             ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.notClass=com.neilturner.aerialviews.ui.core.YouTubeStreamingSmokeTest,com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest,com.neilturner.aerialviews.services.projectivy.WallpaperProviderServiceRebootPersistenceTest" || touch /tmp/test-failed
             python3 scripts/verify_connected_test_results.py --results-dir app/build/outputs/androidTest-results/connected || touch /tmp/test-failed
+            if grep -R -Fq --include='logcat-*.txt' 'NewPipeHelper.extractPlaybackStreams(' app/build/outputs/androidTest-results/connected; then echo "Unexpected production YouTube extractor in offline instrumentation"; touch /tmp/test-failed; fi
             adb exec-out screencap -p > /tmp/tv-frame.png || true
             adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/logcat.txt || true
             (echo "=== EMULATOR DIAGNOSTICS ==="; adb shell getprop ro.build.fingerprint || true; adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true; adb shell dumpsys media.codec || true) > /tmp/tv-diagnostics.txt 2>&1 || true
-            sudo iptables -nvL OUTPUT | grep av-soak
-            sudo ip6tables -nvL OUTPUT | grep av-soak
+            sudo iptables -nvL OUTPUT | grep av-tv-test
+            sudo ip6tables -nvL OUTPUT | grep av-tv-test
             test ! -f /tmp/test-failed
 
       - name: Upload TV test diagnostics
