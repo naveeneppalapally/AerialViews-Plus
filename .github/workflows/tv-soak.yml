@@ -1,8 +1,9 @@
-name: Isolated PR TV soak proof
+name: TV Playback Soak
 
 on:
-  push:
-    branches: ['codex/verify-tv-soak-20261220']
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 0'
 
 permissions: {}
 
@@ -20,49 +21,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-        with:
-          ref: 09a44ec0676f5e19f8a37ca742b1954ee5cdd413
-          persist-credentials: false
-
-      - name: Verify exact source under test
-        run: test "$(git rev-parse HEAD)" = "09a44ec0676f5e19f8a37ca742b1954ee5cdd413" && git rev-parse HEAD
-
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
-
-      - name: Prepare disposable emulator egress fence
-        shell: bash
-        run: |
-          cat > "$RUNNER_TEMP/isolate-soak.sh" <<'FENCE'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          group=av-soak
-          mountpoint -q /sys/fs/cgroup
-          test -e /sys/fs/cgroup/cgroup.controllers
-          mkdir "/sys/fs/cgroup/$group"
-          iptables -I OUTPUT 1 -m cgroup --path "$group" ! -o lo -j REJECT
-          ip6tables -I OUTPUT 1 -m cgroup --path "$group" ! -o lo -j REJECT
-          qemu=0
-          for proc in /proc/[0-9]*; do
-            exe=$(readlink "$proc/exe") || continue
-            case "${exe##*/}" in
-              qemu-system-*) qemu=$((qemu + 1)) ;;
-              netsimd|netsim|modem_simulator) ;;
-              *) continue ;;
-            esac
-            pid=${proc##*/}
-            echo "$pid" > "/sys/fs/cgroup/$group/cgroup.procs"
-            grep -Fx "0::/$group" "$proc/cgroup"
-            echo "Fenced emulator process: ${exe##*/}"
-          done
-          test "$qemu" -gt 0
-          iptables -C OUTPUT -m cgroup --path "$group" ! -o lo -j REJECT
-          ip6tables -C OUTPUT -m cgroup --path "$group" ! -o lo -j REJECT
-          FENCE
 
       - name: Enable KVM for emulator hardware acceleration
         run: |
@@ -88,7 +52,6 @@ jobs:
           script: |
             rm -f /tmp/soak-failed /tmp/tv-soak-diagnostics.txt
             adb wait-for-device
-            sudo bash "$RUNNER_TEMP/isolate-soak.sh"
             adb shell getprop ro.build.version.sdk
             adb shell wm size
             adb shell settings put global window_animation_scale 0 || true
@@ -96,8 +59,6 @@ jobs:
             adb shell settings put global animator_duration_scale 0 || true
             ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest -Pandroid.testInstrumentationRunnerArguments.soakTest=true || touch /tmp/soak-failed
             python3 scripts/verify_connected_test_results.py --require-class com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest --forbid-class com.neilturner.aerialviews.ui.core.YouTubeStreamingSmokeTest || touch /tmp/soak-failed
-            sudo iptables -nvL OUTPUT | grep av-soak
-            sudo ip6tables -nvL OUTPUT | grep av-soak
             adb exec-out screencap -p > /tmp/tv-soak-frame.png || true
             adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/soak-logcat.txt || true
             (echo "=== SOAK EMULATOR DIAGNOSTICS ==="; adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true; adb shell dumpsys media.codec || true) > /tmp/tv-soak-diagnostics.txt 2>&1 || true
