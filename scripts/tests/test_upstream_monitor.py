@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 
 from scripts.automation_health import DEFINITIONS
 from scripts.automation_health_checkpoint import CheckpointError, create_local_checkpoint, file_sha
+from scripts.upstream_tree_evidence import Finding
 from scripts.upstream_monitor import (
     BRANCH, CRON, CURSOR_FILE, FILE_CAP, MAX_COMMITS, PAGE, PLAN_FILE, REPORT_FILE, UPSTREAM, UPSTREAM_ID,
     WORKFLOW, Incomplete, LocalCursor, RemoteCursor, Upstream, advance, checked_cursor, cursor_state,
@@ -25,6 +26,10 @@ NS = "0123456789abcdef"
 NOW = datetime(2026, 12, 21, 4, 35, tzinfo=timezone.utc)
 READ_ROUTE = f"https://api.github.com/repos/{UPSTREAM}"
 CREDENTIAL = "github_pat_fixture_not_a_real_secret"
+
+
+def fixture_tree(delta):
+    return set(), {c.sha: Finding("No exact match; review", ()) for c in delta.commits}
 
 
 class Response(BytesIO):
@@ -208,7 +213,7 @@ class CursorTests(unittest.TestCase):
 
     def stage(self, name="report", client=None):
         path = self.root / name
-        prepare(client or PublicAPI().client(), path, store=self.store(), run_id=9, inventory=lambda: set())
+        prepare(client or PublicAPI().client(), path, store=self.store(), run_id=9, inventory=fixture_tree)
         return path
 
     def publish(self, path, client=None, artifact=11):
@@ -280,6 +285,14 @@ class CursorTests(unittest.TestCase):
         self.assertFalse((self.root / "api-failed" / PLAN_FILE).exists())
         self.assertEqual(path.read_bytes(), before)
 
+    def test_missing_one_fork_evidence_row_cannot_stage_success(self):
+        api = PublicAPI(subjects=("First", "Second")).client()
+        with self.assertRaisesRegex(Incomplete, "does not cover"):
+            prepare(api, self.root / "partial", store=self.store(), run_id=9,
+                    inventory=lambda _: (set(), {HEAD: Finding("No exact match; review", ())}))
+        self.assertEqual(checked_cursor(self.store())["head"], BASE)
+        self.assertFalse((self.root / "partial" / PLAN_FILE).exists())
+
     def test_remote_reuses_private_identity_and_cas_for_only_the_new_fixed_file(self):
         repo = "naveeneppalapally/upstream-fixture"
         token_root = f"https://api.github.com/repos/{repo}"
@@ -310,7 +323,7 @@ class CursorTests(unittest.TestCase):
 
         remote = RemoteCursor(repo, 132, NS, CREDENTIAL, opener=private_api)
         staged = self.root / "remote"
-        prepare(PublicAPI().client(), staged, store=remote, run_id=9, inventory=lambda: set())
+        prepare(PublicAPI().client(), staged, store=remote, run_id=9, inventory=fixture_tree)
         advance(PublicAPI().client(), staged, remote, run_id=9, artifact_id=11, now=NOW)
         self.assertEqual(checked_cursor(remote)["head"], HEAD)
         self.assertEqual(sum(method == "PUT" for method, _ in calls), 1)
@@ -325,14 +338,18 @@ class EntryPoints(unittest.TestCase):
     def test_preview_and_bootstrap_do_not_construct_remote_storage(self):
         with tempfile.TemporaryDirectory() as work, patch("scripts.upstream_monitor.RemoteCursor") as remote:
             out, local = Path(work) / "out", Path(work) / "new"
-            with patch("scripts.upstream_monitor.Upstream", return_value=PublicAPI().client()), redirect_stdout(StringIO()):
+            with (patch("scripts.upstream_monitor.Upstream", return_value=PublicAPI().client()),
+                  patch("scripts.upstream_monitor.compare_fork", side_effect=fixture_tree), redirect_stdout(StringIO())):
                 self.assertEqual(main(["preview", "--base", BASE, "--directory", str(out)], env={}), 0)
-                self.assertEqual(main(["bootstrap", "--base", BASE, "--directory", str(local)], env={}), 0)
-                self.assertEqual(main(["bootstrap", "--base", BASE, "--directory", str(local)], env={}), 1)
+                self.assertEqual(main(["bootstrap", "--directory", str(local)], env={}), 0)
+                self.assertEqual(main(["bootstrap", "--directory", str(local)], env={}), 1)
             remote.assert_not_called()
             self.assertTrue((out / REPORT_FILE).exists())
             self.assertFalse((out / PLAN_FILE).exists())
             self.assertTrue((local / CURSOR_FILE).exists())
+            state = json.loads((local / CURSOR_FILE).read_bytes())["payload"]["state"]
+            self.assertEqual(state["head"], HEAD)
+            self.assertIsNone(state["report"])
 
     @staticmethod
     def trusted_environment():
@@ -353,6 +370,7 @@ class EntryPoints(unittest.TestCase):
                                                "AVP_UPSTREAM_STATE_TOKEN": CREDENTIAL}
             argv = ["--directory", str(root / "job")]
             with (patch("scripts.upstream_monitor.Upstream", side_effect=PublicAPI().client),
+                  patch("scripts.upstream_monitor.compare_fork", side_effect=fixture_tree),
                   patch("scripts.upstream_monitor.RemoteCursor", side_effect=lambda *_: LocalCursor(state, NS))):
                 self.assertEqual(main(["prepare", *argv], env=env), 0)
                 self.assertEqual(checked_cursor(LocalCursor(state, NS))["head"], BASE)

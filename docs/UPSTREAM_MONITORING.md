@@ -15,13 +15,24 @@ starts YouTube extraction, opens an issue, or sends email or pings.
   Do not check out or execute upstream code.
 - Validate the first page's net changed paths, including both names of renames. A count at
   GitHub's 300-file limit is ambiguous and fails closed. Compare names with the trusted fork
-  checkout; a matching path does **not** prove a conflict. Net paths do not attribute files to
-  individual commits and can omit intermediate edits later reverted.
+  checkout; a matching path does **not** prove a conflict. Range totals can omit intermediate
+  edits later reverted. For each single-parent commit, also report changed paths (three examples;
+  the verified commit link shows the rest), independently derived from Git's tree objects.
   [GitHub compare API and limits](https://docs.github.com/en/rest/commits/commits#compare-two-commits).
+- Fetch only commit/tree metadata for the pinned upstream tip into a fresh bare Git repo.
+  No upstream checkout, hook, text converter, or executable is used; the Git child receives no
+  token or inherited credential configuration. Compare exact paths, object IDs, modes, and
+  deletions against the fork's current tree. Identical resulting files can establish that the
+  *file result* is present after a rebase, cherry-pick or squash; not that behavior is compatible.
+  Compare the last 128 reachable fork commits for identical SHAs or exact single-parent tree
+  edits (before and after). If a backport was later reverted, show its historical match **and**
+  that current files differ. An adapted change on a different file base, an older historical
+  match or a merge can remain **review**, never “definitely missing.” A data-fetch failure is
+  incomplete: no report is committed and the cursor does not advance.
 - Separately label sanitized subjects and shared-path risks as heuristics. Use those labels to
   triage bugs, security, playback/Media3, TV compatibility, performance/memory, UI/settings,
   dependencies, new features and docs. Check curated playback, NewPipeExtractor, Projectivy,
-  catalog, Firebase, release/signing, and automation before adopting relevant changes. The
+  catalog, Firebase, the fork update checker, release/signing, and automation before adopting changes. The
   report does not establish semantic compatibility. Only inert display text and links built
   from verified SHAs are shown, not raw patches, user metadata, or credentials.
 
@@ -40,9 +51,13 @@ starts YouTube extraction, opens an issue, or sends email or pings.
 - **Defer:** [upstream version bump](https://github.com/theothernt/AerialViews/commit/63307885fdb78296ff427d9c59724d6e1702889e).
   Shared Gradle changes are a review cue, not evidence that NewPipe or Firebase changed.
 
-The production preview links to every verified commit; long lists collapse. This preview ran
-locally in 2.35 seconds with the checkout and Python already available. It did not dispatch
-Actions or read/write durable state.
+A follow-up comparison on 20 December verified [13 commits and 55 net changed files](https://github.com/theothernt/AerialViews/compare/6f5276be297b6283c0e4f59deeece75ec1a61c86...d1eae7ef36fd78c70acb2ee9dcc693983953ea22);
+38 changed path names were shared with the fork. None of the 13 commit results exactly matched.
+Inspect the [platform crash guard](https://github.com/theothernt/AerialViews/commit/d1eae7ef36fd78c70acb2ee9dcc693983953ea22)
+before considering the Gradle/library updates. An exact mismatch does not exclude a manual backport.
+The cloud's anonymous API quota was exhausted; verified GitHub comparison data and actual Git
+trees were fed to the same report logic locally. This was not a hosted workflow run. No issue
+was posted and no durable state changed.
 
 ## Checkpoint safety and cost
 
@@ -67,7 +82,9 @@ No new scheduled runs now. After activation, budget 4–5 runs/month, roughly 4�
 runner minutes in a normal month, at most 20 minutes for five four-minute jobs. This is an
 estimate, not a scheduled-run measurement. Each command is capped at 12 public GETs with
 eight-second request timeouts and an 85-second request-start budget; a complete interval has
-at most 400 commits and 299 net files. No paid AI APIs or other services are needed.
+at most 400 commits and 299 net files. For a nonempty range there is one additional anonymous
+metadata-only HTTPS Git fetch of depth `new commits + 2` with a 45-second timeout; no fork or
+upstream checkout is created from that fetch. A shallow fork history may prove fewer matches. No paid AI APIs or other services are needed.
 [Standard runners for public repos are free](https://docs.github.com/en/actions/concepts/billing-and-usage);
 the small 14-day artifact is subject to the account's storage allowances. The state repo runs
 no Actions jobs.
@@ -95,11 +112,12 @@ heartbeat or email unless separately reviewed and approved.
    ~~~
    Check the commit links and report; preview cannot advance any checkpoint.
 2. For scheduled use, create a dedicated private GitHub repo under your existing account
-   with default branch `main` and no workflows. Choose the last independently reviewed
-   upstream SHA. Generate the bootstrap file offline **once**:
+   with default branch `main` and no workflows. Generate the bootstrap file **once**. It does
+   two read-only public API GETs to verify and select the current upstream tip, so activation
+   cannot open a historical backlog. Preview older ranges explicitly if you want that history:
    ~~~sh
    umask 077
-   python3 -B -m scripts.upstream_monitor bootstrap --base FULL_REVIEWED_UPSTREAM_SHA \
+   python3 -B -m scripts.upstream_monitor bootstrap \
      --directory /path/to/private-bootstrap
    ~~~
    Commit only `upstream-comparison.json` to that private repo. Preserve the namespace and

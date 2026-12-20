@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -19,6 +18,7 @@ from scripts.automation_health_checkpoint import (
     CheckpointError, FileCheckpoint, PrivateGitHubCheckpoint, atomic_private, create_local_checkpoint,
     https_opener, stable_json,
 )
+from scripts.upstream_tree_evidence import TreeEvidenceError, compare_fork
 from scripts.automation_health_evidence import API, REPO, REPO_ID, positive_id, utc_time
 
 UPSTREAM = "theothernt/AerialViews"
@@ -52,6 +52,8 @@ AREAS = (
      "Keep catalog schema, validation, and approved assets independent."),
     ("Firebase diagnostics", r"firebase|google-services|crashlytics|analytics|app/build\.gradle|libs\.versions\.toml",
      "Check build integration and diagnostic event contracts."),
+    ("App update checker", r"updatechecker|appupdatehelper|releasechecker|/settings_about|updateprefs",
+     "Keep the fork release endpoint, update comparison, and owner-controlled publication."),
     ("Release / signing", r"\.github/workflows/.*(?:release|build|sign)|(?:signing|keystore)|gradle/wrapper|version\.properties|app/build\.gradle",
      "Do not import upstream publishing or signing settings; audit any shared build change."),
     ("Automation workflows", r"^\.github/|^scripts/|^gradle/wrapper/|settings\.gradle",
@@ -227,28 +229,15 @@ class Upstream:
 
 
 
-def fork_paths():
-    try:
-        # Trusted fork checkout only; no fetch, checkout, or code execution from upstream.
-        root = Path(__file__).resolve().parents[1]
-        result = subprocess.run(["git", "ls-tree", "-rz", "--name-only", "HEAD"], cwd=root,
-                                capture_output=True, check=True, timeout=8)
-        if not result.stdout or len(result.stdout) > 4 * 1024**2:
-            raise ValueError
-        return set(result.stdout.decode("utf-8", "surrogateescape").rstrip("\0").split("\0"))
-    except (OSError, subprocess.SubprocessError, ValueError):
-        raise Incomplete("Trusted fork path inventory could not be verified.") from None
-
-
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def render(delta, tracked):
+def render(delta, tracked, findings=None):
     pair = f"{WEB}/compare/{delta.base}...{delta.head}"
     lines = ["# AerialViews+ upstream review", "", f"Upstream: \x60{UPSTREAM}:{BRANCH}\x60",
              f"Range: [{delta.base[:10]} → {delta.head[:10]}]({pair})", "",
-             f"**Verified GitHub evidence:** {len(delta.commits)} new commits, {delta.files} net changed files."]
+             f"**Verified GitHub evidence:** {len(delta.commits)} newly observed upstream commits, {delta.files} net changed files."]
     if not delta.commits:
         return "\n".join(lines + ["", "No upstream changes. Nothing to review or advance.", ""])
     common = tracked.intersection(delta.paths)
@@ -278,12 +267,33 @@ def render(delta, tracked):
         lines.append("- No clearly ignorable change was identified from this evidence.")
     lines += ["", "## Upstream commits (subjects and heuristic categories)", "",
               "The commit IDs and links are verified. The subjects are upstream text, shown in inert form."]
+    if findings:
+        matches = sum(f.status == "Resulting files match fork tip" for f in findings.values())
+        lines += [f"**Fork triage:** {matches} commit result(s) already match the tip; {len(findings) - matches} need review.",
+                  "Matching files means identical Git object, mode and deletion results at the fork tip, not semantic compatibility.",
+                  "History links show the same SHA or exact before/after file changes in the last 128 fork commits. "
+                  "No exact match is not proof that an adapted fix is absent."]
     if len(delta.commits) > 15:
         lines += ["", "<details>", f"<summary>All {len(delta.commits)} observed commits</summary>", ""]
-    lines += ["", "| Commit | Upstream subject | Heuristic categories |", "|---|---|---|"]
+    lines += ["", "| Commit | Upstream subject | Heuristic categories | Fork evidence / changed paths |", "|---|---|---|---|"]
     for c in delta.commits:
-        tags = ", ".join(c.tags) or "Unclassified"
-        lines.append(f"| [{c.sha[:10]}]({WEB}/commit/{c.sha}) | \x60{c.subject}\x60 | {tags} |")
+        categories = list(c.tags)
+        comparison = "Not assessed"
+        if findings:
+            finding = findings[c.sha]
+            if "Dependencies" not in categories and any(
+                    p == "gradle/libs.versions.toml" or p.startswith("gradle/wrapper/") for p in finding.paths):
+                categories.append("Dependencies")
+            paths = ", ".join(f"`{shown(p)}`" for p in finding.paths[:3])
+            if len(finding.paths) > 3:
+                paths += f", +{len(finding.paths) - 3} more"
+            link = (f" ([fork {finding.fork_commit[:10]}](https://github.com/{REPO}/commit/{finding.fork_commit}))"
+                    if finding.fork_commit else "")
+            comparison = f"{finding.status}{link}" + (f": {paths}" if paths else "")
+        hint = ("Inspect first" if any(tag in categories for tag in ("Security", "Bug fixes", "Android TV compatibility"))
+                else "Defer" if categories == ["Docs / low priority"] else "Normal")
+        tags = ", ".join(categories) or "Unclassified"
+        lines.append(f"| [{c.sha[:10]}]({WEB}/commit/{c.sha}) | \x60{c.subject}\x60 | {hint}: {tags} | {comparison} |")
     if len(delta.commits) > 15:
         lines += ["", "</details>"]
     return "\n".join(lines + [""])
@@ -319,7 +329,7 @@ def checked_cursor(store):
     return data
 
 
-def prepare(api, directory, *, base=None, store=None, run_id=None, inventory=fork_paths):
+def prepare(api, directory, *, base=None, store=None, run_id=None, inventory=None):
     """All evidence and report generation must succeed before an advancement can be staged."""
     directory = Path(directory)
     directory.mkdir(mode=0o700)  # Never reuse a staging directory or stale advancement plan.
@@ -328,7 +338,10 @@ def prepare(api, directory, *, base=None, store=None, run_id=None, inventory=for
             raise Incomplete("Durable comparisons use only their existing checkpoint and a verified run ID.")
         base = checked_cursor(store)["head"]
     delta = api.compare(base)
-    report = render(delta, inventory() if delta.commits else set()).encode("utf-8")
+    tracked, findings = (inventory or compare_fork)(delta) if delta.commits else (set(), {})
+    if set(findings) != {c.sha for c in delta.commits}:
+        raise Incomplete("Fork evidence does not cover the verified upstream commits.")
+    report = render(delta, tracked, findings).encode("utf-8")
     atomic_private(directory / REPORT_FILE, report)
     if store is not None and delta.commits:
         plan = {"prior": store.head, "base": delta.base, "head": delta.head, "run": run_id, "sha256": digest(report)}
@@ -376,17 +389,17 @@ def main(argv=None, *, env=None):
     for mode in ("preview", "bootstrap", "prepare", "advance"):
         item = sub.add_parser(mode)
         item.add_argument("--directory", required=True, type=Path)
-        if mode in ("preview", "bootstrap"):
+        if mode == "preview":
             item.add_argument("--base", required=True)
     args = parser.parse_args(argv)
     env = os.environ if env is None else env
     try:
         if args.mode == "bootstrap":
             namespace = secrets.token_hex(8)
-            initial = cursor_state(namespace, args.base)
+            initial = cursor_state(namespace, Upstream().head())
             args.directory.mkdir(mode=0o700, exist_ok=True)
             create_local_checkpoint(LocalCursor(args.directory, namespace), initial)
-            print(f"Local bootstrap file created. Namespace: {namespace}. No network request made.")
+            print(f"Local bootstrap file created. Namespace: {namespace}. Baseline is the verified current upstream tip; no historical report or remote write.")
         elif args.mode == "preview":
             prepare(Upstream(), args.directory, base=args.base)
         elif not scheduled(env):
@@ -400,7 +413,7 @@ def main(argv=None, *, env=None):
             else:
                 advance(Upstream(), args.directory, store, run_id=run_id,
                         artifact_id=int(env["AVP_UPSTREAM_ARTIFACT_ID"]), now=datetime.now(timezone.utc))
-    except Incomplete as exc:
+    except (Incomplete, TreeEvidenceError) as exc:
         print(f"Upstream comparison incomplete. {exc}")
         return 1
     except (CheckpointError, OSError, ValueError, KeyError, TypeError):
