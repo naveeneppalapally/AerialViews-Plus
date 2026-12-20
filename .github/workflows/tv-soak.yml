@@ -21,11 +21,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
         with:
-          ref: 74ffd26aa86546e5df735962103bed0fd43f61cb
+          ref: 09a44ec0676f5e19f8a37ca742b1954ee5cdd413
           persist-credentials: false
 
       - name: Verify exact source under test
-        run: test "$(git rev-parse HEAD)" = "74ffd26aa86546e5df735962103bed0fd43f61cb" && git rev-parse HEAD
+        run: test "$(git rev-parse HEAD)" = "09a44ec0676f5e19f8a37ca742b1954ee5cdd413" && git rev-parse HEAD
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
