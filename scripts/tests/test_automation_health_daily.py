@@ -343,7 +343,7 @@ class DeliveryTests(LocalState):
         self.assertEqual(factory.call_args.kwargs["timeout"], 8)
 
 
-def complete_checker(*, now=NOW, result="success", malformed=False, partial=False):
+def complete_checker(*, now=NOW, result="success", malformed=False, partial=False, upstream_env=None):
     specs = {spec: [] for spec in (CI, PR, TV_SMOKE, TV_SOAK, STATS, TERMUX, OPTIONAL, BUILD, PROMOTE)}
     # Existing Phase 4 fixture times are anchored to Dec 20 noon. Shift to the custom clock.
     smoke = pull_run(66, id=81)
@@ -367,7 +367,7 @@ def complete_checker(*, now=NOW, result="success", malformed=False, partial=Fals
                                            (84, 1): [executed_job(stats, STATS_JOB, steps=stats_steps)]},
                       artifacts_by_run={81: [artifact]}, incomplete=(CI,) if partial else (), raw=xml)
     gh.stats = stats_data()
-    return Checker(gh, now)
+    return Checker(gh, now, upstream_env=upstream_env)
 
 
 class ScheduledTests(LocalState):
@@ -564,15 +564,58 @@ class ScheduledTests(LocalState):
             HealthchecksProvider(url, opener=Mock())  # production URL validation, offline transport only
             return pulse
         runner = Path(tempfile.mkdtemp(dir=self.root))
-        checker = complete_checker(now=start, partial=partial, result=result, malformed=malformed)
+        github = complete_checker(now=start, partial=partial, result=result, malformed=malformed).api
         with (patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", return_value=api.store()),
-              patch("scripts.automation_health_daily.Checker", return_value=checker),
+              patch("scripts.automation_health_daily.GitHub", return_value=github),
+              patch("scripts.automation_health_daily.Checker", side_effect=lambda transport, **kw: Checker(transport, start, **kw)),
               patch("scripts.automation_health_daily.datetime") as wall,
               patch("scripts.automation_health_daily.HealthchecksProvider", side_effect=heartbeat_factory or fixture_heartbeat),
               patch("scripts.automation_health_daily.SMTPProvider", return_value=mail)):
             wall.now.return_value = finish or start + timedelta(seconds=10)
             rc = main(["--scratch-dir", str(runner / "scratch"), "--output-dir", str(runner / "out")], env=env)
         return rc, (runner / "out" / "automation-health.md").exists()
+
+    def test_malformed_explicit_upstream_enrollment_is_not_a_complete_report(self):
+        for value in ("567@2026-12-22", "567@2026-02-30", "567@2026-13-01", "0@2026-12-21",
+                      "05@2026-12-21", "9007199254740992@2026-12-21", "x@2026-12-21",
+                      "567@20261221", "567", "567@2026-12-21@UTC", " "):
+            with self.subTest(value=value):
+                env = {"AVP_UPSTREAM_SCHEDULE_ENABLED": "true", "AVP_UPSTREAM_HEALTH_ENROLLMENT": value}
+                report = complete_checker(upstream_env=env).report()
+                self.assertEqual((report["bounded_observation_incomplete"], report["future_checker_heartbeat_candidate"]), (True, False))
+        # Enabling the switch without an enrollment is still intentional; neither empty nor
+        # expressly disabled nor valid-but-manual configuration should make the daily run fail.
+        for switch, value in (("true", ""), ("false", "bad"), ("true", "567@2026-12-21")):
+            cfg = {"AVP_UPSTREAM_SCHEDULE_ENABLED": switch, "AVP_UPSTREAM_HEALTH_ENROLLMENT": value}
+            report = complete_checker(upstream_env=cfg).report()
+            self.assertEqual((report["bounded_observation_incomplete"], report["future_checker_heartbeat_candidate"]), (False, True))
+
+    def test_invalid_enrollment_prevents_primary_and_fallback_delivery_and_recovery(self):
+        api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
+        self.assertEqual(self.invoke_slot(api, NOW-timedelta(days=1), pulse, mail=mail, result="failure"), (0, True))
+        mail.reset_mock()
+        pulse.reset_mock()
+        invalid = {"AVP_UPSTREAM_SCHEDULE_ENABLED": "true", "AVP_UPSTREAM_HEALTH_ENROLLMENT": "567@2026-12-22"}
+        initial, _ = decode(api.raw, NAMESPACE)
+        for hours, fallback in ((0, False), (2, True)):
+            with self.subTest(fallback=fallback):
+                rc = self.invoke_slot(api, NOW+timedelta(hours=hours), pulse, fallback=fallback, mail=mail,
+                                      malformed=True, overrides=invalid)
+                state, _ = decode(api.raw, NAMESPACE)
+                self.assertEqual(rc, (1, True))
+                self.assertFalse(state["last_complete"])
+                self.assertEqual(state["heartbeat_slot"], initial["heartbeat_slot"])
+                self.assertEqual(set(state["open"]), {"ci_main", "catalog", "tv_smoke_pr_66"})
+                self.assertFalse(any(e["kind"] == "recovery" for e in state["events"]))
+                mail.assert_not_called()
+                pulse.assert_not_called()
+        # Explicitly disabled is intentionally idle. A fresh complete observation can now recover.
+        fixed = invalid | {"AVP_UPSTREAM_SCHEDULE_ENABLED": "false"}
+        self.assertEqual(self.invoke_slot(api, NOW+timedelta(hours=3), pulse, fallback=True, mail=mail,
+                                          overrides=fixed), (0, True))
+        self.assertFalse(decode(api.raw, NAMESPACE)[0]["open"])
+        mail.assert_called_once()
+        pulse.assert_called_once()
 
     def test_crash_before_report_fallback_sends_previously_unattempted_batch(self):
         for enabled in ("true", "false"):

@@ -815,7 +815,7 @@ class Checker:
         }
         # An inspected workflow can be unhealthy yet fully observed. In contrast, a required
         # scope with unknown identity/outcome isn't evidence the monitor finished its work.
-        self.incomplete |= any(r.status == "UNKNOWN" and r.key not in {OPTIONAL.key, UPSTREAM.key, "renovate", BUILD.key, PROMOTE.key}
+        self.incomplete |= any(r.status == "UNKNOWN" and r.key not in {OPTIONAL.key, "renovate", BUILD.key, PROMOTE.key}
                                for r in rows)
         return {
             "from_ist": ist(self.week), "to_ist": ist(self.now),

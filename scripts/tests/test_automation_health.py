@@ -183,6 +183,20 @@ class EvidenceTests(unittest.TestCase):
                 g.json(API_PATH + "/actions/workflows")
         self.assertEqual(len(called), 1)
 
+    def test_actions_counts_required_even_on_later_or_stop_page_but_not_for_plain_arrays(self):
+        api = GitHub()
+        records = [{"id":1}, {"id":2}]
+        path = API_PATH+"/actions/jobs"
+        for count in (None, True, -1, "2"):
+            def json_page(route):
+                return {"total_count": 3 if route.endswith("page=1") else count,
+                        "jobs": [records[0] if route.endswith("page=1") else records[1]]}
+            api.json = json_page
+            self.assertEqual(api.pages(path, "jobs", count=1, cap=2, stop=lambda pg: pg == [records[1]]),
+                             (records, False))
+        api.json = lambda route: records
+        self.assertEqual(api.pages(API_PATH+"/issues"), (records, True))
+
     def test_github_pagination_is_finite_and_does_not_follow_links(self):
         calls = []
         class Response(BytesIO):

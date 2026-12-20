@@ -102,13 +102,17 @@ Empty enrollment, a missing cron, or a deliberately disabled workflow does not o
 The checker verifies the pinned workflow ID and path, repository, event, branch, SHA and exact
 attempt. Its attempt-scoped job must finish the trusted comparison, upload one bounded Markdown
 artifact in the correct step window and, for changes, finish the durable cursor step *after* retention.
-The artifact's GitHub digest, size, provenance, exact range and unique commit table must agree.
+Its size and GitHub digest must match the archive. The scheduled report must also end in the
+producer's content checksum; its headings, complete commit rows, fork-match totals and optional
+collapsible table must agree. A cutoff after a genuine commit link cannot prove recovery.
+These checks validate the trusted producer's output, not the truth of upstream commit subjects.
 No-change means an equal range plus an explicit skipped cursor step, not just a green workflow.
 Reports past retention never prove recovery. The checker trusts the protected producer and the
 outcome of its checked write; it never opens the private cursor to double-check it. A retained
 report without a successful checkpoint write is not success. A rate-limited or partial Actions
 response is unknown, not an absence or recovery. Until explicitly enrolled, this scope has no effect on overall completeness, delivery or the
-heartbeat. Once enrolled as required, unavailable/partial evidence follows the normal checker
+heartbeat. With the schedule switch explicitly enabled, a nonempty malformed enrollment (including
+a non-Monday date) is incomplete, not a harmless opt-out. Such configuration and unavailable/partial evidence follow the normal checker
 policy: preserve existing incidents, record other confirmed failures, withhold recoveries, external
 delivery and the success heartbeat until a complete observation. A confirmed weekly failure uses the
 existing ledger, deduplication and grouped failure/recovery notifications. No upstream-specific mailer.

@@ -11,11 +11,12 @@ import zipfile
 
 from scripts.automation_health import Checker, Row, UPSTREAM
 from scripts.automation_health_checkpoint import create_local_checkpoint
-from scripts.automation_health_evidence import REPO_ID, Unavailable
+from scripts.automation_health_evidence import GitHub, REPO_ID, Unavailable
 from scripts.automation_health_state import Ledger
 from scripts.tests.test_automation_health import MockGitHub, SHA, time_text
 from scripts.tests.test_upstream_monitor import BASE, HEAD, NS, NOW, PublicAPI, fixture_tree
 from scripts.upstream_health_evidence import ADVANCE, COMPARE, JOB, UPLOAD
+from scripts.upstream_tree_evidence import Finding
 from scripts.upstream_monitor import LocalCursor, REPORT_FILE, cursor_state, prepare
 
 SPEC = replace(UPSTREAM, workflow_id=567, first_due=time_text(NOW))
@@ -32,14 +33,14 @@ def step(name, result, start=2, end=4, *, base=NOW):
                 completed_at=time_text(base+timedelta(seconds=end)))
 
 
-def fixture(root, *, changed, run_id=RID, head=SHA, start=NOW, archive_edit=None):
+def fixture(root, *, changed, run_id=RID, head=SHA, start=NOW, archive_edit=None, commits=1, inventory=fixture_tree):
     private = root / "private"
     private.mkdir(mode=0o700)
     store = LocalCursor(private, NS)
     create_local_checkpoint(store, cursor_state(NS, BASE))
     work = root / "stage"
-    prepare(PublicAPI(head=HEAD if changed else BASE).client(), work, store=store, run_id=run_id,
-            fork_sha=head, inventory=fixture_tree)
+    prepare(PublicAPI(head=HEAD if changed else BASE, subjects=("Fix Media3 playback",)*commits).client(), work, store=store, run_id=run_id,
+            fork_sha=head, inventory=inventory)
 
     def at(seconds):
         return time_text(start + timedelta(seconds=seconds))
@@ -97,6 +98,81 @@ class UpstreamHealthTests(unittest.TestCase):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as t:
                 self.assertEqual(self.row(fixture(Path(t), changed=True, archive_edit=change)).status, "FAILED")
 
+    def test_truncated_final_commit_row_cannot_recover_persisted_incident(self):
+        def truncate(report):
+            # Keep even the delimiter after the *last* genuine public commit link.
+            prefix = b"/commit/" + HEAD.encode() + b") | "
+            return report[:report.rindex(prefix) + len(prefix)]
+
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            for name in ("old", "truncated", "good"):
+                (root/name).mkdir()
+            first = fixture(root/"old", changed=True)
+            first.specs[SPEC][0]["conclusion"] = "failure"
+            def observe(api, when):
+                row = self.row(api, now=when)
+                # Fresh instance reloads the same real fixture ledger on every observation.
+                plan = Ledger(root/"ledger").observe([asdict(row)], now=when)
+                return row.status, plan["open_incidents"], plan["recovered_this_observation"]
+            self.assertEqual(observe(first, NOW+timedelta(seconds=30)), ("FAILED", 1, []))
+            nxt = NOW+timedelta(days=7)
+            bad = fixture(root/"truncated", changed=True, run_id=RID+1, start=nxt, archive_edit=truncate)
+            self.assertEqual(observe(bad, nxt+timedelta(seconds=30)), ("FAILED", 1, []))
+            later = nxt+timedelta(days=7)
+            good = fixture(root/"good", changed=True, run_id=RID+2, start=later)
+            self.assertEqual(observe(good, later+timedelta(seconds=30)), ("HEALTHY", 0, [UPSTREAM.key]))
+
+    def test_complete_report_schema_even_with_recomputed_inner_and_outer_digests(self):
+        edits = {
+            "subject": lambda b: b.replace(b"`Fix Media3 playback`", b"``", 1),
+            "blank subject": lambda b: b.replace(b"`Fix Media3 playback`", b"`  `", 1),
+            "missing disposition": lambda b: b.replace(b"- No clearly ignorable change was identified from this evidence.\n", b"", 1),
+            "duplicate disposition": lambda b: b.replace(b"- No clearly ignorable change was identified from this evidence.\n", b"- No clearly ignorable change was identified from this evidence.\n"*2, 1),
+            "categories": lambda b: b.replace(b"Inspect first: Playback / Media3, Bug fixes", b"Inspect first: ", 1),
+            "wrong categories": lambda b: b.replace(b"Inspect first: Playback / Media3, Bug fixes", b"Normal: UI / settings", 1),
+            "comparison": lambda b: b.replace(b"No exact match; review |", b" |", 1),
+            "closing delimiter": lambda b: b.replace(b"No exact match; review |", b"No exact match; review", 1),
+            "table header": lambda b: b.replace(b"| Commit | Upstream subject", b"| Ignored | Upstream subject"),
+            "false fork history": lambda b: b.replace(b"No exact match; review |", b"In fork history; current files differ |", 1),
+            "untrusted fork link": lambda b: b.replace(b"No exact match; review |", b"Resulting files match fork tip ([fork x](https://invalid.example)) |", 1),
+            "duplicate heading": lambda b: b.replace(b"## Review guidance (heuristic)", b"## Review guidance (heuristic)\n## Review guidance (heuristic)"),
+            "missing heading": lambda b: b.replace(b"## Upstream commits (subjects and heuristic categories)", b""),
+            "inconsistent triage": lambda b: b.replace(b"0 commit result(s)", b"1 commit result(s)"),
+            "inconsistent match": lambda b: b.replace(b"0 commit result(s) already match the tip; 16", b"1 commit result(s) already match the tip; 15"),
+            "misplaced row": lambda b: b.replace(b"|---|---|---|---|\n", b"").replace(b"\n</details>", b"\n|---|---|---|---|\n</details>"),
+            "duplicate row": lambda b: b.replace(b"0000000000000000000000000000000000000002", b"0000000000000000000000000000000000000001"),
+            "incorrect summary": lambda b: b.replace(b"All 16 observed", b"All 15 observed"),
+            "unclosed details": lambda b: b.replace(b"</details>\n", b""),
+        }
+        for name, edit in edits.items():
+            def alter(data):
+                marker = b"<!-- avp-weekly-complete-v1 "
+                body, footer, _ = data.partition(marker)
+                altered = edit(body)
+                self.assertNotEqual(altered, body)  # Never test a no-op mutation.
+                return altered + (footer + hashlib.sha256(altered).hexdigest().encode() + b" -->\n" if footer else b"")
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as t:
+                a = fixture(Path(t), changed=True, commits=16, archive_edit=alter)
+                self.assertEqual(self.row(a).status, "FAILED")
+
+    def test_generated_reports_at_collapsible_boundary(self):
+        for count in (15, 16):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as t:
+                self.assertEqual(self.row(fixture(Path(t), changed=True, commits=count)).status, "HEALTHY")
+
+    def test_real_renderer_comparison_links_paths_and_hidden_dependency_paths_are_accepted(self):
+        def inventory(delta):
+            findings = (Finding("Resulting files match fork tip", ("a", "gradle/libs.versions.toml"), "e"*40),
+                        Finding("In fork history; current files differ", ("a", "b", "c", "gradle/wrapper/test"), "f"*40),
+                        Finding("Merge/empty: review full commit", ()),
+                        Finding("No exact match; review", ("apostrophe's file",)),
+                        Finding("No exact match; review", ("gradle/libs.versions.toml~",)))
+            return set(), dict(zip((c.sha for c in delta.commits), findings, strict=True))
+        with tempfile.TemporaryDirectory() as t:
+            a = fixture(Path(t), changed=True, commits=5, inventory=inventory)
+            self.assertEqual(self.row(a).status, "HEALTHY")
+
     def test_wrong_workflow_job_attempt_commit_time_or_no_report_is_not_recovery(self):
         with tempfile.TemporaryDirectory() as t:
             a = fixture(Path(t), changed=True)
@@ -150,6 +226,44 @@ class UpstreamHealthTests(unittest.TestCase):
                 self.assertEqual(self.row(a).status,"UNKNOWN")
             a.states[SPEC.api] = "disabled_manually"
             self.assertEqual(self.row(a).status, "DISABLED")
+
+    def test_missing_actions_page_totals_cannot_open_or_clear_incidents(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            good = fixture(root, changed=False)
+            original = good.pages
+            http = GitHub(opener=lambda *_: self.fail("no network"))
+            def observe(field_without_total, when, ledger, *, explicit_null=False):
+                def served(path, field, **kwargs):
+                    rows, _ = original(path, field)
+                    envelope = {field: rows, "total_count": len(rows)}
+                    if field == field_without_total:
+                        if explicit_null:
+                            envelope["total_count"] = None
+                        else:
+                            del envelope["total_count"]
+                    with patch.object(http, "json", return_value=envelope):
+                        return http.pages(path, field, **kwargs)  # real bounded pagination
+                with patch.object(good, "pages", side_effect=served):
+                    row = self.row(good, now=when)
+                    plan = ledger.observe([asdict(row)], now=when)
+                    return row.status, plan["open_incidents"]
+            runs = good.specs[SPEC]
+            for field in ("workflow_runs", "jobs", "artifacts"):
+                for null in (False, True):
+                    with self.subTest(field=field, null=null):
+                        ledger = Ledger(root/f"ledger-{field}-{null}")
+                        # Confirmed new failures remain actionable even from partial run history.
+                        good.specs[SPEC] = [runs[0] | {"conclusion":"failure"}]
+                        self.assertEqual(observe("workflow_runs", NOW+timedelta(hours=1), ledger), ("FAILED", 1))
+                        good.specs[SPEC] = runs
+                        self.assertEqual(observe(field, NOW+timedelta(hours=2), ledger, explicit_null=null), ("UNKNOWN", 1))
+                        self.assertEqual(observe(None, NOW+timedelta(hours=3), ledger), ("HEALTHY", 0))
+            good.specs[SPEC] = []
+            ledger = Ledger(root/"absence")
+            due = NOW+timedelta(hours=25)
+            self.assertEqual(observe("workflow_runs", due, ledger), ("UNKNOWN", 0))
+            self.assertEqual(observe(None, due+timedelta(seconds=1), ledger), ("STALE", 1))
 
     def test_ledger_deduplicates_failures_and_recovers_only_with_fresh_scheduled_proof(self):
         with tempfile.TemporaryDirectory() as t:
