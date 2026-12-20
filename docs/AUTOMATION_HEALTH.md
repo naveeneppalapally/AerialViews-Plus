@@ -22,7 +22,7 @@ same run, hence the selected examples distinguish failed attempts from failed la
 | [APK download statistics](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/apk-downloads.yml) | Scheduled every six hours (15 minutes after the hour in UTC); release events, selected pushes or manual. Observation allowed up to twelve hours old. | [Dec 17 11:15](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49986177630), matching computation and persistence steps; valid stats contained 1,044 downloads. | None observed in returned failure samples. | Writer preserves history on fetch failure and skips commits for unchanged totals. Check the successful observation step for freshness, and check the stored file independently. |
 | [Termux preparation](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/termux-update-bundle.yml) | Reusable from eligible CI pushes and restricted manual build; no regular cadence. | [Main CI preparation Dec 17 02:53](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49906670408), offline step, attempt-specific checked metadata. | None observed in sampled build failures. | Compare eligible main pushes and manual builds by creation time. Skipped publication is not an outage; validate preparation only. |
 | [Optional phone heartbeat](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/monitor-heartbeat.yml) | Daily 15:45 IST or manual, optional status URL gate. | Latest [scheduled Dec 17 01:26](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/49890630107) deliberately skipped; not live evidence. | None observed. | No missing-expected alert inferred when optional configuration is unknown or disabled. This checker does not send a phone heartbeat or read a heartbeat URL. |
-| [Renovate](https://github.com/naveeneppalapally/AerialViews-Plus/blob/main/renovate.json) | Hosted bot configuration, weekly update window, Gradle managers, automerge off and at most three concurrent PRs. Not an Actions job. | Recent hosted bot activity, Dec 17 02:36 IST. | Hosted execution logs not visible through the repository API. | No PR creation does not establish failure. Report separately if hosted status cannot be verified. |
+| [Renovate](https://github.com/naveeneppalapally/AerialViews-Plus/blob/main/renovate.json) | [Hosted Gradle policy](DEPENDENCY_MAINTENANCE.md): NewPipe eligible daily, other proposals weekly; no automerge, three concurrent PRs maximum. Not an Actions job. | Recent hosted bot activity, Dec 17 02:36 IST. | Hosted execution logs not visible through the repository API. | No PR creation does not establish failure. Report separately if hosted status cannot be verified. |
 | [Signed draft build](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/build.yml) | Owner-only main, manual. | [Dec 8 21:11](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/48095481003). | [Dec 3 21:14](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/47140573838), signer check step failed. | Owner-only review; no retry recommendation or artifact access. |
 | [Release promotion](https://github.com/naveeneppalapally/AerialViews-Plus/actions/workflows/promote-release.yml) | Owner-only main, manual. | None observed. | None observed. | Owner-only review; idle is healthy by design, not an unattended operation. |
 
@@ -443,3 +443,13 @@ References: [GitHub workflow runs](https://docs.github.com/en/rest/actions/workf
 [artifact API](https://docs.github.com/en/rest/actions/artifacts),
 [private Contents API and prior file SHA](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents),
 and [Healthchecks.io acknowledgment semantics](https://healthchecks.io/docs/http_api/).
+
+## Optional weekly upstream review
+
+The default, manual-only upstream monitor adds no required schedule, external service or delivery.
+After explicit owner approval it can be enrolled as a Monday 04:35 UTC + 24-hour check with
+verified report and cursor-step evidence. Its failures and recoveries use this ledger. Once explicitly enrolled, incomplete
+evidence uses normal fail-closed observation rules; a confirmed workflow failure in a complete observation
+is not a failed monitor. For the two repository variables, operator
+checklist, verification, cost and emergency stop, see [Weekly upstream review](UPSTREAM_MONITORING.md#integration-with-phase-45).
+Manual issue triage is not a scheduled duty and never produces missing-run alerts.

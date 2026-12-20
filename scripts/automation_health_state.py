@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import stat
 
-from scripts.automation_health import MONITORED_SCHEDULES, WEB, is_incident, ist
+from scripts.automation_health import MONITORED_SCHEDULES, UPSTREAM, WEB, is_incident, ist
 from scripts.automation_health_checkpoint import atomic_private, empty_state
 from scripts.automation_health_delivery import FAILED, SENT, UNKNOWN
 from scripts.automation_health_evidence import positive_id, utc_time
@@ -69,7 +69,7 @@ def component(key):
     return {
         "ci_main": "Main CI", "tv_smoke_main": "Android TV Smoke", "tv_soak": "Android TV Soak",
         "apk_stats": "APK download statistics", "termux": "Termux bundle preparation",
-        "catalog": "Catalog validation", "phone_heartbeat": "Optional phone heartbeat workflow",
+        UPSTREAM.key: UPSTREAM.title, "catalog": "Catalog validation", "phone_heartbeat": "Optional phone heartbeat workflow",
     }.get(key, "Automation check")
 
 

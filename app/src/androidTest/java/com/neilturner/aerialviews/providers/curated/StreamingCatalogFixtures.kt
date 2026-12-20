@@ -1,6 +1,7 @@
 package com.neilturner.aerialviews.providers.curated
 
 import android.content.Context
+import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -14,12 +15,15 @@ object StreamingCatalogFixtures {
         start: Long = 1000,
         end: Long = 301000,
         theme: String = "FOREST",
-    ) = JSONObject()
-        .put("videoId", videoId)
-        .put("title", "SYNTHETIC TEST ONLY")
-        .put("theme", theme)
-        .put("startMs", start)
-        .put("endMs", end)
+    ): JSONObject {
+        require(YouTubeRequestConfig.isValidVideoId(videoId)) { "Invalid playback fixture video ID: $videoId" }
+        return JSONObject()
+            .put("videoId", videoId)
+            .put("title", "SYNTHETIC TEST ONLY")
+            .put("theme", theme)
+            .put("startMs", start)
+            .put("endMs", end)
+    }
 
     fun reviewedProof(rows: List<JSONObject>): JSONObject {
         val segments = JSONObject()

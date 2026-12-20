@@ -14,7 +14,9 @@
     {
       "matchPackageNames": [
         "junit:junit",
-        "io.mockk:*"
+        "io.mockk:*",
+        "org.junit.jupiter:*",
+        "org.junit.platform:*"
       ],
       "matchUpdateTypes": [
         "patch"
@@ -33,7 +35,12 @@
       ],
       "registryUrls": [
         "https://jitpack.io"
-      ]
+      ],
+      "description": "Daily eligibility; compare only exact stable JitPack v-tags (never bare aliases).",
+      "schedule": [
+        "* * * * *"
+      ],
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     }
   ]
 }
