@@ -443,3 +443,13 @@ References: [GitHub workflow runs](https://docs.github.com/en/rest/actions/workf
 [artifact API](https://docs.github.com/en/rest/actions/artifacts),
 [private Contents API and prior file SHA](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents),
 and [Healthchecks.io acknowledgment semantics](https://healthchecks.io/docs/http_api/).
+
+## Optional weekly upstream review
+
+The default, manual-only upstream monitor adds no required schedule, external service or delivery.
+After explicit owner approval it can be enrolled as a Monday 04:35 UTC + 24-hour check with
+verified report and cursor-step evidence. Its failures and recoveries use this ledger. Once explicitly enrolled, incomplete
+evidence uses normal fail-closed observation rules; a confirmed workflow failure in a complete observation
+is not a failed monitor. For the two repository variables, operator
+checklist, verification, cost and emergency stop, see [Weekly upstream review](UPSTREAM_MONITORING.md#integration-with-phase-45).
+Manual issue triage is not a scheduled duty and never produces missing-run alerts.

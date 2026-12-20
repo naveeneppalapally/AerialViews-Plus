@@ -14,6 +14,11 @@ on:
 
 permissions: {}
 
+# Public policy only. Empty values make zero upstream requests and leave the current checker alone.
+env:
+  AVP_UPSTREAM_SCHEDULE_ENABLED: ${{ vars.AVP_UPSTREAM_SCHEDULE_ENABLED }}
+  AVP_UPSTREAM_HEALTH_ENROLLMENT: ${{ vars.AVP_UPSTREAM_HEALTH_ENROLLMENT }}
+
 concurrency:
   group: avp-automation-health
   cancel-in-progress: false

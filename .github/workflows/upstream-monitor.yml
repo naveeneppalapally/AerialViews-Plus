@@ -87,8 +87,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/avp-upstream/pending.json" ]; then
             echo 'changes=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Retain only the sanitized report when there are new commits
-        if: steps.compare.outputs.changes == 'true'
+      - name: Retain the sanitized scheduled comparison report
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

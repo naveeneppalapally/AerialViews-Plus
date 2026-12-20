@@ -329,7 +329,7 @@ def checked_cursor(store):
     return data
 
 
-def prepare(api, directory, *, base=None, store=None, run_id=None, inventory=None):
+def prepare(api, directory, *, base=None, store=None, run_id=None, fork_sha=None, inventory=None):
     """All evidence and report generation must succeed before an advancement can be staged."""
     directory = Path(directory)
     directory.mkdir(mode=0o700)  # Never reuse a staging directory or stale advancement plan.
@@ -342,6 +342,12 @@ def prepare(api, directory, *, base=None, store=None, run_id=None, inventory=Non
     if set(findings) != {c.sha for c in delta.commits}:
         raise Incomplete("Fork evidence does not cover the verified upstream commits.")
     report = render(delta, tracked, findings).encode("utf-8")
+    if fork_sha is not None:
+        # Only the protected first scheduled attempt supplies this public provenance.
+        # The digest covers these bytes too when the cursor is advanced.
+        if store is None or not positive_id(run_id):
+            raise Incomplete("Scheduled report has no verified run.")
+        report = f"<!-- avp-weekly-v1 {run_id} 1 {commit_sha(fork_sha)} -->\n".encode() + report
     atomic_private(directory / REPORT_FILE, report)
     if store is not None and delta.commits:
         plan = {"prior": store.head, "base": delta.base, "head": delta.head, "run": run_id, "sha256": digest(report)}
@@ -409,7 +415,7 @@ def main(argv=None, *, env=None):
             store = RemoteCursor(env["AVP_UPSTREAM_STATE_REPO"], int(env["AVP_UPSTREAM_STATE_REPO_ID"]),
                                  env["AVP_UPSTREAM_STATE_NAMESPACE"], env["AVP_UPSTREAM_STATE_TOKEN"])
             if args.mode == "prepare":
-                prepare(Upstream(), args.directory, store=store, run_id=run_id)
+                prepare(Upstream(), args.directory, store=store, run_id=run_id, fork_sha=commit_sha(env["GITHUB_SHA"]))
             else:
                 advance(Upstream(), args.directory, store, run_id=run_id,
                         artifact_id=int(env["AVP_UPSTREAM_ARTIFACT_ID"]), now=datetime.now(timezone.utc))
