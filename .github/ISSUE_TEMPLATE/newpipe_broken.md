@@ -1,11 +1,16 @@
-name: YouTube Not Working
-about: YouTube videos stopped after a YouTube update
-title: "[NEWPIPE] YouTube broken"
-labels: youtube, newpipe
 ---
-**When did it stop?**
+name: YouTube extraction problem
+about: Report when curated YouTube videos stop resolving
+title: "[NewPipe] "
+---
+
 **Device:**
 **Android Version:**
-**Current NewPipe version in libs.versions.toml:**
-**Latest NewPipe release:** (check github.com/TeamNewPipe/NewPipeExtractor/releases)
-**What happens:** Videos fail / App crashes / Nothing plays
+**App Version:**
+**When did it start:**
+**What happened:**
+**Steps to reproduce:**
+
+<!-- Does this affect one video or several? Do non-YouTube sources still play?
+You do not need to look up the extractor version. If useful, paste only a short,
+sanitized error excerpt: no raw logs, tokens, account details or private URLs. -->

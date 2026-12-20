@@ -3,10 +3,12 @@ name: Bug Report
 about: Report a bug or broken feature
 ---
 
-**Device:** [e.g. Nvidia Shield Pro, Mi TV Stick]
+**Device:**
 **Android Version:**
-**App Version:** [check Settings → About]
+**App Version:**
 **What happened:**
 **What you expected:**
-**Logcat (if available):**
 **Steps to reproduce:**
+
+<!-- If useful, include only a short, sanitized error excerpt. Never share raw logs,
+private URLs, usernames, email addresses, credentials, network names or device identifiers. -->

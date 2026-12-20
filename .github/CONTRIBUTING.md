@@ -33,7 +33,7 @@ Always include:
 - Android version
 - App version
 - Whether the issue happens in YouTube-only playback, mixed playback, or non-YouTube sources
-- Relevant logcat output if available
+- A short sanitized error excerpt only if useful; never post raw logs, private URLs, credentials, account details, network names or device identifiers
 
 ## Pull Requests
 
