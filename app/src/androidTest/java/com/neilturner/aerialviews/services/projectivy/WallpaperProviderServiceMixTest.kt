@@ -28,12 +28,11 @@ import com.neilturner.aerialviews.providers.curated.CuratedRepository
 import com.neilturner.aerialviews.providers.curated.StreamingCatalogFixtures
 import com.neilturner.aerialviews.providers.youtube.NewPipeHelper
 import com.neilturner.aerialviews.providers.youtube.NewPipeStreamExtractor
-import com.neilturner.aerialviews.providers.youtube.StreamExtractor
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
-import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashMediaSpec
 import com.neilturner.aerialviews.providers.youtube.YouTubeDashTrackSpec
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
+import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.testing.LocalRangeMediaServer
@@ -50,6 +49,7 @@ import org.junit.runner.RunWith
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.stream.AudioStream
+import timber.log.Timber
 import tv.projectivy.plugin.wallpaperprovider.api.Event
 import tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService
 import tv.projectivy.plugin.wallpaperprovider.api.Wallpaper
@@ -320,35 +320,7 @@ class WallpaperProviderServiceMixTest {
                 NewPipeHelper.PlaybackStreams(
                     videoUrl = videoFixtureUrl,
                     audioUrl = chosenAudio.getContent(),
-                    dashMediaSpec =
-                        YouTubeDashMediaSpec(
-                            video =
-                                YouTubeDashTrackSpec(
-                                    url = videoFixtureUrl,
-                                    mimeType = "video/mp4",
-                                    codecs = "avc1.640028",
-                                    bandwidth = 4_000_000,
-                                    width = 1920,
-                                    height = 1080,
-                                    frameRate = 24,
-                                    initStart = 0,
-                                    initEnd = 836,
-                                    indexStart = 837,
-                                    indexEnd = 888,
-                                ),
-                            audio =
-                                YouTubeDashTrackSpec(
-                                    url = chosenAudio.getContent(),
-                                    mimeType = "audio/mp4",
-                                    codecs = chosenAudio.getCodec().orEmpty(),
-                                    bandwidth = chosenAudio.getBitrate(),
-                                    initStart = 0,
-                                    initEnd = 764,
-                                    indexStart = 765,
-                                    indexEnd = 816,
-                                ),
-                            durationMs = 4_000L,
-                        ),
+                    dashMediaSpec = dashFixtureSpec(videoFixtureUrl, chosenAudio.getContent()),
                 )
             }
 
@@ -485,122 +457,88 @@ class WallpaperProviderServiceMixTest {
     @Test
     fun servedProjectivyWallpaperUriAndMpdManifestRenderFramesInExoPlayer() {
         val srv = requireNotNull(server)
-        val streamUrl = srv.urlFor("/yt-stream.mp4")
-        val dashSpec =
-            YouTubeDashMediaSpec(
-                video =
-                    YouTubeDashTrackSpec(
-                        url = streamUrl,
-                        mimeType = "video/mp4",
-                        codecs = "avc1.4d401f",
-                        bandwidth = 1_500_000,
-                        width = 1280,
-                        height = 720,
-                        frameRate = 24,
-                        initStart = 0,
-                        initEnd = 200,
-                        indexStart = 201,
-                        indexEnd = 400,
-                    ),
-                durationMs = 4_000L,
-            )
+        val directId = "projplay001"
+        val dashId = "projdash001"
+        val directPath = "/yt-stream.mp4"
+        val videoPath = "/yt-video-1080p.mp4"
+        val audioPath = "/yt-audio-aac.m4a"
+        val streamUrl = srv.urlFor(directPath)
+        val dashVideoUrl = srv.urlFor(videoPath)
+        val dashAudioUrl = srv.urlFor(audioPath)
 
-        // Serve a direct local HTTP Range wallpaper URI from Projectivy and verify ExoPlayer renders frames.
+        // Cold cache: both URIs must be resolved by the actual service through the exact fixture
+        // IDs, not a preseeded cache entry or a live extractor.
         StreamingCatalogFixtures.install(
             context,
-            listOf(StreamingCatalogFixtures.row(videoId = "projplay001", start = 0L, end = 180_000L, theme = "NATURE")),
+            listOf(directId, dashId).map { StreamingCatalogFixtures.row(videoId = it, start = 0L, end = 180_000L, theme = "NATURE") },
             reviewed = true,
         )
-        runBlocking {
-            database.youtubeCacheDao().insertAll(
-                listOf(
-                    YouTubeCacheEntity(
-                        videoId = "projplay001",
-                        videoPageUrl = "https://www.youtube.com/watch?v=projplay001",
-                        streamUrl = streamUrl,
-                        title = "Projectivy Playable Clip",
-                        uploaderName = "Test Creator",
-                        durationSeconds = 4,
-                        categoryKey = "nature",
-                        streamUrlExpiresAt = System.currentTimeMillis() + 86_400_000L,
-                        searchCachedAt = System.currentTimeMillis(),
-                        dashMetadataJson = "",
-                    ),
+        YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(context, prefs, quality = "1080p")
+        val requestedIds =
+            YouTubeInstrumentationFixtures.installProjectivyStreamFixtures(
+                mapOf(
+                    directId to YouTubePlaybackUrls(videoUrl = streamUrl),
+                    dashId to
+                        YouTubePlaybackUrls(
+                            videoUrl = dashVideoUrl,
+                            audioUrl = dashAudioUrl,
+                            dashMediaSpec = dashFixtureSpec(dashVideoUrl, dashAudioUrl),
+                        ),
                 ),
             )
-        }
-        YouTubeInstrumentationFixtures.configureProjectivyForYouTubeOnly(context, prefs, quality = "1080p")
 
+        ProjectivyWallpaperSession.setDuplicateCoalesceWindowForTest(0L)
         val service = bindWallpaperService()
-        val wallpaper = service.getWallpapers(Event.TimeElapsed).first()
-        assertTrue(
-            "Expected local HTTP URL for Projectivy playback test, got ${wallpaper.uri}",
-            wallpaper.uri.startsWith("http://127.0.0.1"),
-        )
-
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val firstFrame = CountDownLatch(1)
-        val errorRef = AtomicReference<PlaybackException?>(null)
-        var player: ExoPlayer? = null
-        var texture: SurfaceTexture? = null
-        var surface: Surface? = null
-
-        try {
-            instrumentation.runOnMainSync {
-                texture = SurfaceTexture(false)
-                surface = Surface(texture)
-                player =
-                    ExoPlayer.Builder(context).build().apply {
-                        setVideoSurface(surface)
-                        addListener(
-                            object : Player.Listener {
-                                override fun onRenderedFirstFrame() {
-                                    firstFrame.countDown()
-                                }
-
-                                override fun onPlayerError(error: PlaybackException) {
-                                    errorRef.set(error)
-                                    firstFrame.countDown()
-                                }
-                            },
-                        )
-                        setMediaItem(MediaItem.fromUri(wallpaper.uri.toUri()))
-                        prepare()
-                        play()
-                    }
+        // One cold item per event is legitimate: the service includes only already-cached extras.
+        val uris = List(2) { service.getWallpapers(Event.TimeElapsed) }.flatten().map { it.uri }
+        val directUri =
+            checkNotNull(uris.firstOrNull { it.substringBefore('#') == streamUrl }) {
+                "Projectivy did not serve the direct loopback fixture"
             }
-
-            assertTrue("Timed out waiting for Projectivy wallpaper first frame", firstFrame.await(20, TimeUnit.SECONDS))
-            assertNull("Unexpected ExoPlayer error for Projectivy wallpaper", errorRef.get())
-
-            var posBefore = 0L
-            var posAfter = 0L
-            instrumentation.runOnMainSync { posBefore = requireNotNull(player).currentPosition }
-            SystemClock.sleep(500L)
-            instrumentation.runOnMainSync { posAfter = requireNotNull(player).currentPosition }
-            assertTrue("Expected Projectivy wallpaper position to advance ($posBefore -> $posAfter)", posAfter > posBefore)
-        } finally {
-            instrumentation.runOnMainSync {
-                player?.setVideoSurface(null)
-                player?.release()
-            }
-            surface?.release()
-            texture?.release()
-        }
-
-        // Also confirm ProjectivyDashManifestStore generates a readable content:// MPD URI for valid specs.
         val mpdUri =
-            ProjectivyDashManifestStore.prepareMpdUri(
-                context = context,
-                videoId = "projplay001",
-                startMs = 0L,
-                expiresAtMs = System.currentTimeMillis() + 86_400_000L,
-                spec = dashSpec,
-                fallbackDurationMs = 4_000L,
-                fragments = "t=0,4&yt=projplay001",
-            )
-        assertTrue("Expected content:// MPD URI", mpdUri != null && mpdUri.startsWith("content://"))
+            checkNotNull(uris.firstOrNull { it.startsWith("content://") }) {
+                "Projectivy did not serve the generated MPD fixture"
+            }
+        assertEquals("Projectivy extraction should use only the two installed fixture IDs", setOf(directId, dashId), requestedIds.toSet())
+        assertExoPlayerPlaysAndRequestsFixtures(directUri, srv, listOf(directPath), listOf(videoPath, audioPath))
+
+        srv.clearRequests()
+        assertExoPlayerPlaysAndRequestsFixtures(mpdUri, srv, listOf(videoPath, audioPath), listOf(directPath))
     }
+
+    // These byte ranges are the real initialization and sidx ranges in the bundled
+    // FFmpeg single-file DASH fixtures. A malformed manifest cannot satisfy real decoding.
+    private fun dashFixtureSpec(
+        videoUrl: String,
+        audioUrl: String,
+    ) = YouTubeDashMediaSpec(
+        video =
+            YouTubeDashTrackSpec(
+                url = videoUrl,
+                mimeType = "video/mp4",
+                codecs = "avc1.640028",
+                bandwidth = 4_000_000,
+                width = 1920,
+                height = 1080,
+                frameRate = 24,
+                initStart = 0,
+                initEnd = 836,
+                indexStart = 837,
+                indexEnd = 888,
+            ),
+        audio =
+            YouTubeDashTrackSpec(
+                url = audioUrl,
+                mimeType = "audio/mp4",
+                codecs = "mp4a.40.2",
+                bandwidth = 128_000,
+                initStart = 0,
+                initEnd = 764,
+                indexStart = 765,
+                indexEnd = 816,
+            ),
+        durationMs = 4_000L,
+    )
 
     private fun isYouTubeWallpaperUri(uri: String): Boolean =
         uri.contains("googlevideo.com") ||
@@ -715,8 +653,8 @@ class WallpaperProviderServiceMixTest {
                     }
             }
 
-            assertTrue("Timed out waiting for recovered Projectivy first frame", firstFrame.await(20, TimeUnit.SECONDS))
-            assertNull("Unexpected ExoPlayer error for recovered Projectivy wallpaper", errorRef.get())
+            assertTrue("Timed out waiting for Projectivy first frame", firstFrame.await(20, TimeUnit.SECONDS))
+            assertNull("Unexpected ExoPlayer error for Projectivy wallpaper", errorRef.get())
 
             var posBefore = 0L
             var posAfter = 0L
@@ -728,7 +666,7 @@ class WallpaperProviderServiceMixTest {
                 instrumentation.runOnMainSync { posAfter = requireNotNull(player).currentPosition }
                 assertNull("Playback failed after the first frame", errorRef.get())
             } while (posAfter - posBefore < 250L && SystemClock.elapsedRealtime() < deadline)
-            assertTrue("Expected at least 250 ms of recovered playback ($posBefore -> $posAfter)", posAfter - posBefore >= 250L)
+            assertTrue("Expected at least 250 ms of Projectivy playback ($posBefore -> $posAfter)", posAfter - posBefore >= 250L)
         } finally {
             instrumentation.runOnMainSync {
                 player?.setVideoSurface(null)
@@ -745,6 +683,7 @@ class WallpaperProviderServiceMixTest {
         for (forbiddenPath in forbiddenRequestPaths) {
             assertFalse("Unexpected LocalRangeMediaServer request for $forbiddenPath, saw $paths", forbiddenPath in paths)
         }
+        Timber.i("Projectivy decoded frames, advanced by at least 250ms, and requested $expectedRequestPaths")
     }
 
     private fun seedCatalogAndProjectivyYouTubeCache(count: Int) {
