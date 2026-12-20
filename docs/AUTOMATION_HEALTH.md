@@ -121,17 +121,33 @@ Both JSON and Markdown use live numeric evidence links and IST rather than illus
 ## If the 09:00 IST run is missing
 
 GitHub can delay or drop either scheduled event. Both use one concurrency group and the same
-03:30 UTC daily boundary. The first complete observation saved in that interval wins.
-The other invocation verifies the checkpoint and exits without another observation, email or
-heartbeat. An incomplete observation allows a later check. A complete check that found
-incidents still counts. A delayed run never backfills a previous slot or retries delivery.
+03:30 UTC daily boundary. Normally the first complete checkpoint wins and the other cron
+exits without scanning or delivering again. If the primary never ran or its evidence was
+incomplete, the fallback can finish the observation. A complete check that found incidents
+still counts. A delayed run never backfills a prior slot.
+
+There is one exception when the independent heartbeat is enabled. A complete observation
+is **not** a heartbeat claim: the owner may have run a catch-up, or a runner may have stopped
+after saving evidence but before claiming a ping. The next genuine primary **or** fallback cron
+before **09:30 UTC (15:00 IST)** takes a fresh observation, without draining email again.
+Pending email waits for the next normal delivery opportunity.
+Incomplete new evidence is saved as incomplete and sends no ping; the prior revision is
+still in private history. A durable claim is never retried, even if the previous POST timed
+out. The fallback time does not start a new six-hour grace period.
+
+For example, on 19 December 2026 the [primary job](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50470963261/job/155731783027)
+was allocated at 09:29:59 UTC, but the monitoring step began at 09:30:10 and ended at 09:30:34.
+The [fallback](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/50478064982/job/155753851677)
+also entered monitoring after the deadline, at 10:47:49 UTC. The late observation can still be
+saved; neither execution qualifies for this heartbeat. A queued job or successful Actions
+conclusion is not proof of an on-time ping.
 
 Use **Automation Health Report → Run workflow** on protected main. The default `report`
 remains read-only. Two explicit owner-only choices require the schedule switch and attempt 1.
 
 - `catch-up` runs the normal monitor if this daily interval lacks a complete checkpoint.
-  The current delivery and heartbeat switches apply. This verifies storage but cannot prove
-  GitHub triggered a schedule. Check revision, timestamp, completeness and outstanding incidents.
+  Normal email rules apply, but a manual run never sends or claims the scheduler heartbeat,
+  even inside the grace window. Check revision, timestamp, completeness and outstanding incidents.
 - `test-email` requires email enabled and a complete checkpoint in this interval. It uses
   the configured Gmail sender as the sole recipient, saves a test claim before submission,
   and never creates a synthetic incident. A failed or uncertain test also consumes the slot.

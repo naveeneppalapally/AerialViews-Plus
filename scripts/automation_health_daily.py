@@ -142,7 +142,8 @@ def main(argv=None, *, env=None):
             return send_test(checkpoint, providers["email"], datetime.now(timezone.utc), env["GITHUB_RUN_ID"])
         heartbeat = None
         policy = HeartbeatPolicy()
-        if switch(env, "AVP_HEALTH_HEARTBEAT_ENABLED"):
+        # Owner catch-up can restore incident evidence, not prove the scheduler worked.
+        if env["GITHUB_EVENT_NAME"] == "schedule" and switch(env, "AVP_HEALTH_HEARTBEAT_ENABLED"):
             heartbeat = HealthchecksProvider(env["AVP_HEALTH_HEARTBEAT_URL"])
             policy = HeartbeatPolicy(int(env.get("AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES") or "1440"),
                                      int(env.get("AVP_HEALTH_HEARTBEAT_GRACE_MINUTES") or "360"))
@@ -152,9 +153,20 @@ def main(argv=None, *, env=None):
         ledger = Ledger(opts.scratch_dir, tuple(providers), checkpoint=checkpoint)
         checker = Checker(GitHub(env["GH_TOKEN"]))
         weekly = switch(env, "AVP_HEALTH_WEEKLY_ENABLED") and checker.now.astimezone(IST).weekday() == 0
-        if already_complete(Ledger._validate(checkpoint.load()), checker.now):
-            print("Daily checkpoint already complete. Skipping duplicate observation and delivery.")
-            return 0
+        state = Ledger._validate(checkpoint.load())
+        if already_complete(state, checker.now):
+            slot = policy.slot(checker.now) if heartbeat is not None else None
+            claimed = state.get("heartbeat_slot")
+            if slot is None or (claimed and utc_time(claimed) >= slot):
+                print("Daily checkpoint already complete. Skipping duplicate observation and delivery.")
+                if heartbeat is not None and slot is None:
+                    print("Outside the heartbeat window; a late check cannot make the slot healthy.")
+                return 0
+            # The observation may be a manual catch-up, or a runner may have died
+            # before its claim. Prove this cron completed with FRESH evidence;
+            # never send from the old report or drain the email queue twice.
+            print("Daily checkpoint complete, heartbeat unclaimed. Rechecking without email delivery.")
+            providers, weekly = {}, False
         outcome = run(checker, ledger, opts.output_dir, providers=providers, heartbeat=heartbeat,
                       heartbeat_policy=policy, retry_delivery=switch(env, "AVP_HEALTH_EMAIL_RETRY_ENABLED"),
                       weekly=weekly)

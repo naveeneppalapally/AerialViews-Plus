@@ -540,21 +540,149 @@ class ScheduledTests(LocalState):
         self.assertNotIn(STATE_REPO, report)
         self.assertNotIn(STATE_TOKEN, report)
 
+    def invoke_slot(self, api, start, pulse, *, fallback=False, mode=None, partial=False,
+                    mail=None, finish=None, result="success"):
+        """Run the real hosted entry point with fresh runner storage and offline transports."""
+        env = self.trusted() | {"AVP_HEALTH_STATE_REPO": STATE_REPO, "AVP_HEALTH_STATE_REPO_ID": str(STATE_ID),
+                                "AVP_HEALTH_STATE_NAMESPACE": NAMESPACE, "AVP_HEALTH_STATE_TOKEN": STATE_TOKEN,
+                                "GH_TOKEN": "fixture", "AVP_HEALTH_HEARTBEAT_ENABLED": "true",
+                                "AVP_HEALTH_HEARTBEAT_URL": PING}
+        if fallback:
+            env["AVP_HEALTH_SCHEDULE_CRON"] = FALLBACK_CRON
+        if mode:
+            env.update(GITHUB_EVENT_NAME="workflow_dispatch", AVP_HEALTH_MODE=mode, GITHUB_ACTOR_ID="42688274",
+                       GITHUB_TRIGGERING_ACTOR="naveeneppalapally", AVP_HEALTH_SCHEDULE_CRON="")
+        if mail is not None:
+            env.update(AVP_HEALTH_EMAIL_ENABLED="true", **{f"AVP_HEALTH_SMTP_{k}": "fixture"
+                       for k in ("HOST", "FROM", "TO", "USER", "PASSWORD")})
+        runner = Path(tempfile.mkdtemp(dir=self.root))
+        checker = complete_checker(now=start, partial=partial, result=result)
+        with (patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", return_value=api.store()),
+              patch("scripts.automation_health_daily.Checker", return_value=checker),
+              patch("scripts.automation_health_daily.datetime") as wall,
+              patch("scripts.automation_health_daily.HealthchecksProvider", return_value=pulse),
+              patch("scripts.automation_health_daily.SMTPProvider", return_value=mail)):
+            wall.now.return_value = finish or start + timedelta(seconds=10)
+            rc = main(["--scratch-dir", str(runner / "scratch"), "--output-dir", str(runner / "out")], env=env)
+        return rc, (runner / "out" / "automation-health.md").exists()
+
+    def test_crash_before_claim_fallback_reobserves_without_resending_email(self):
+        api, mail = PrivateAPI(), Mock(return_value=SENT)
+        fallback = NOW.replace(hour=5, minute=17)
+        def pulse():
+            state, revision = decode(api.raw, NAMESPACE)
+            self.assertTrue(state["last_complete"])
+            self.assertEqual((state["last"], revision), (iso_time(fallback), 3))
+            self.assertEqual(state["heartbeat_slot"], iso_time(NOW.replace(minute=30)))
+            return True
+        sender = Mock(side_effect=pulse)
+        # The observation committed; the primary died before even writing its summary or claiming a ping.
+        with patch("scripts.automation_health_daily.atomic_private", side_effect=OSError("interrupted")):
+            self.assertEqual(self.invoke_slot(api, NOW, sender, result="failure", mail=mail), (1, False))
+        self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
+        self.assertEqual(self.invoke_slot(api, fallback, sender, fallback=True, result="failure", mail=mail), (0, True))
+        self.assertEqual(sender.call_count, 1)
+        mail.assert_not_called()  # The exception re-observes, it never drains SMTP.
+
+    def test_manual_catchup_cannot_arm_heartbeat_or_preempt_an_eligible_cron(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        self.assertEqual(self.invoke_slot(api, NOW, pulse, mode="catch-up"), (0, True))
+        pulse.assert_not_called()
+        self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
+        fallback = NOW.replace(hour=5, minute=17)
+        self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True), (0, True))
+        self.assertEqual(decode(api.raw, NAMESPACE)[0]["last"], iso_time(fallback))
+        pulse.assert_called_once()
+
+    def test_incomplete_fallback_cannot_ping_using_a_prior_complete_checkpoint(self):
+        api, pulse, mail = PrivateAPI(), Mock(return_value=True), Mock(return_value=SENT)
+        with patch("scripts.automation_health_daily.atomic_private", side_effect=OSError("interrupted")):
+            self.assertEqual(self.invoke_slot(api, NOW, pulse, result="failure", mail=mail), (1, False))
+        fallback = NOW.replace(hour=5, minute=17)
+        self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True, partial=True, mail=mail), (1, True))
+        state, _ = decode(api.raw, NAMESPACE)
+        self.assertFalse(state["last_complete"])
+        self.assertEqual(state["last"], iso_time(fallback))
+        self.assertNotIn("heartbeat_slot", state)
+        pulse.assert_not_called()
+        mail.assert_not_called()
+
+    def test_failed_primary_then_timely_fallback_claims_one_slot(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        self.assertEqual(self.invoke_slot(api, NOW, pulse, partial=True), (1, True))
+        pulse.assert_not_called()
+        fallback = NOW.replace(hour=5, minute=17)
+        self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True), (0, True))
+        before = api.raw
+        self.assertEqual(self.invoke_slot(api, fallback + timedelta(minutes=1), pulse), (0, False))
+        self.assertEqual(api.raw, before)
+        pulse.assert_called_once()
+
+    def test_late_primary_within_daily_window_does_not_preempt_timely_fallback(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        # Exceeded the six-minute run budget but NOT the fixed six-hour daily deadline.
+        self.assertEqual(self.invoke_slot(api, NOW, pulse, finish=NOW+timedelta(minutes=7)), (0, True))
+        self.assertTrue(decode(api.raw, NAMESPACE)[0]["last_complete"])
+        self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
+        pulse.assert_not_called()
+        self.assertEqual(self.invoke_slot(api, NOW.replace(hour=5, minute=17), pulse, fallback=True), (0, True))
+        pulse.assert_called_once()
+
+    def test_overlapping_eligible_crons_never_retry_an_inflight_or_ambiguous_post(self):
+        start = NOW.replace(hour=5, minute=17)
+        for acknowledged in (True, False):
+            with self.subTest(acknowledged=acknowledged):
+                api, overlap = PrivateAPI(), []
+                def post():
+                    # The other cron arrives after the durable claim, before the sender's response.
+                    saved = api.raw
+                    overlap.append((decode(saved, NAMESPACE)[0]["heartbeat_slot"],
+                                    self.invoke_slot(api, start+timedelta(seconds=15), pulse, fallback=True),
+                                    api.raw == saved))
+                    if not acknowledged:
+                        raise TimeoutError("uncertain receipt")
+                    return True
+                pulse = Mock(side_effect=post)
+                self.assertEqual(self.invoke_slot(api, start, pulse), (0 if acknowledged else 1, True))
+                self.assertEqual(overlap, [(iso_time(NOW.replace(minute=30)), (0, False), True)])
+                self.assertEqual(self.invoke_slot(api, start+timedelta(minutes=2), pulse, fallback=True), (0, False))
+                pulse.assert_called_once()
+
+    def test_dec19_runner_allocation_is_not_completion_and_late_fallback_cannot_extend_deadline(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        deadline = NOW.replace(day=19, hour=9, minute=30)
+        # Public job #6 allocated one second BEFORE 09:30 UTC; the monitored step actually
+        # began ten seconds AFTER it. Neither queue nor runner allocation is a heartbeat.
+        start = deadline + timedelta(seconds=10)
+        self.assertEqual(self.invoke_slot(api, start, pulse, finish=deadline+timedelta(seconds=34)), (0, True))
+        before = api.raw
+        self.assertTrue(decode(before, NAMESPACE)[0]["last_complete"])
+        self.assertNotIn("heartbeat_slot", decode(before, NAMESPACE)[0])
+        self.assertEqual(self.invoke_slot(api, deadline.replace(hour=10, minute=47, second=49), pulse,
+                                         fallback=True), (0, False))
+        self.assertEqual(api.raw, before)
+        pulse.assert_not_called()
+        armed = iso_time(deadline - timedelta(days=1, seconds=1))
+        self.assertFalse(HeartbeatPolicy().overdue(armed, deadline-timedelta(microseconds=1)))
+        self.assertTrue(HeartbeatPolicy().overdue(armed, deadline))
+
     def test_fallback_and_late_primary_share_one_observation(self):
         api = PrivateAPI()
         env = self.trusted() | {"AVP_HEALTH_STATE_REPO": STATE_REPO, "AVP_HEALTH_STATE_REPO_ID": str(STATE_ID),
                                 "AVP_HEALTH_STATE_NAMESPACE": NAMESPACE, "AVP_HEALTH_STATE_TOKEN": STATE_TOKEN,
                                 "GH_TOKEN": "fixture"}
         argv = ["--scratch-dir", str(self.root / "scratch"), "--output-dir", str(self.root / "report")]
+        checks = [complete_checker(now=NOW+timedelta(hours=h)) for h in (2, 3, 24)]
         with (patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", return_value=api.store()),
-              patch("scripts.automation_health_daily.Checker", side_effect=[
-                  complete_checker(now=NOW+timedelta(hours=h)) for h in (2, 3, 24)])):
+              patch("scripts.automation_health_daily.Checker", side_effect=checks),
+              patch.object(checks[1], "report", wraps=checks[1].report) as duplicate_scan):
             self.assertEqual(main(argv, env=env | {"AVP_HEALTH_SCHEDULE_CRON": FALLBACK_CRON}), 0)
             self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
             self.assertEqual(main(argv, env=env), 0)
             self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
             self.assertEqual(main(argv, env=env), 0)
             self.assertEqual(decode(api.raw, NAMESPACE)[1], 2)
+        duplicate_scan.assert_not_called()  # Heartbeat unset: original zero-scan duplicate path.
 
     def test_slot_rejects_future_and_rechecks_incomplete(self):
         state = {"last": iso_time(NOW), "last_complete": False}
