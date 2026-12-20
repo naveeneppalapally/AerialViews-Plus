@@ -1,6 +1,6 @@
 """Offline Phase 5 checkpoint, delivery and scheduled monitoring fault injection."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import BytesIO, StringIO
 import base64
@@ -19,7 +19,7 @@ from scripts.automation_health_checkpoint import (
 )
 from scripts.automation_health_daily import FALLBACK_CRON, already_complete, main, permitted, run, send_test
 from scripts.automation_health_delivery import FAILED, SENT, UNKNOWN, HealthchecksProvider, HeartbeatPolicy, SMTPProvider
-from scripts.automation_health_evidence import API, API_PATH, REPO, REPO_ID, GitHub, Unavailable
+from scripts.automation_health_evidence import API, API_PATH, REPO, REPO_ID, GitHub, Unavailable, utc_time
 from scripts.automation_health_state import Ledger, iso_time
 from scripts.monitor.alerts import AlertMessage
 from scripts.tests.test_automation_health import (
@@ -372,12 +372,13 @@ def complete_checker(*, now=NOW, result="success", malformed=False, partial=Fals
 
 class ScheduledTests(LocalState):
     def audit(self, *, now=NOW, result="success", malformed=False, partial=False,
-              store=None, heartbeat=None, providers=None, finish=None):
+              store=None, heartbeat=None, providers=None, finish=None, clock=None, outage=False):
         ledger = self.ledger(*tuple(providers or ()), store=store, suffix=f"runner-{now.day}")
         out = self.root / f"output-{now.day}"
-        return run(complete_checker(now=now, result=result, malformed=malformed, partial=partial),
-                   ledger, out, heartbeat=heartbeat, providers=providers, weekly=True,
-                   clock=lambda: finish or now + timedelta(minutes=1)), out
+        checker = complete_checker(now=now, result=result, malformed=malformed, partial=partial)
+        checker.api.failure = outage  # Fail reads at the API fixture boundary, not the checker verdict.
+        return run(checker, ledger, out, heartbeat=heartbeat, providers=providers, weekly=True,
+                   clock=clock or (lambda: finish or now + timedelta(minutes=1))), out
 
     def test_verified_healthy_and_unhealthy_checks_can_both_ping(self):
         pulse = Mock(return_value=True)
@@ -433,17 +434,86 @@ class ScheduledTests(LocalState):
         self.assertEqual(replay["heartbeat"], "withheld")
         self.assertEqual(pulse.call_count, 1)
 
-    def test_missing_execution_and_grace_use_fixed_schedule(self):
-        policy = HeartbeatPolicy(interval_minutes=1440, grace_minutes=180)
-        last = "2026-12-20T03:30:00Z"
-        self.assertFalse(policy.overdue(last, NOW + timedelta(days=1, hours=2)))
-        self.assertTrue(policy.overdue(last, NOW + timedelta(days=1, hours=3)))
-        self.assertIsNotNone(policy.slot(NOW + timedelta(hours=2)))
-        self.assertIsNone(policy.slot(NOW + timedelta(hours=3)))
-        pulse = Mock()
-        plan, _ = self.audit(now=NOW + timedelta(hours=7), heartbeat=pulse)
-        self.assertEqual(plan["heartbeat"], "withheld")
+    def test_armed_cron_check_misses_one_fixed_slot_and_recovers_without_duplicate_post(self):
+        api = PrivateAPI()
+        pings = []
+
+        def post(req, timeout):
+            state, _ = decode(api.raw, NAMESPACE)
+            self.assertTrue(state["last_complete"])
+            self.assertGreaterEqual(utc_time(state["last"]), utc_time(state["heartbeat_slot"]))
+            self.assertTrue((self.root / f"output-{utc_time(state['last']).day}" / "automation-health.md").is_file())
+            self.assertEqual((req.method, req.data, req.full_url, timeout), ("POST", b"", PING, 8))
+            pings.append(state["last"])
+            return Response(b"OK")
+
+        pulse = HealthchecksProvider(PING, opener=post)
+        policy = HeartbeatPolicy()
+        first = NOW + timedelta(hours=4)
+        second_deadline = LATER.replace(hour=11, minute=30)  # 17:00 IST
+        self.assertFalse(policy.overdue(None, second_deadline))  # a new check is not armed
+        good, _ = self.audit(now=first, store=api.store(), heartbeat=pulse)
+        self.assertEqual(good["heartbeat"], "sent")
+        duplicate, _ = self.audit(now=first + timedelta(minutes=1), store=api.store(), heartbeat=pulse)
+        self.assertEqual(duplicate["heartbeat"], "withheld")
+        self.assertEqual(pings, [iso_time(first)])
+
+        api_outage, _ = self.audit(now=LATER, outage=True, store=api.store(), heartbeat=pulse)
+        self.assertFalse(api_outage["monitoring_complete"])
+        self.assertEqual(api_outage["heartbeat"], "withheld")
+        self.assertFalse(policy.overdue(pings[-1], second_deadline - timedelta(seconds=1)))
+        self.assertTrue(policy.overdue(pings[-1], second_deadline))
+        late, _ = self.audit(now=second_deadline, store=api.store(), heartbeat=pulse)
+        self.assertEqual(late["heartbeat"], "withheld")
+        self.assertEqual(pings, [iso_time(first)])
+
+        next_day = LATER + timedelta(days=1)
+        recovered, _ = self.audit(now=next_day, result="failure", store=api.store(), heartbeat=pulse)
+        self.assertEqual(recovered["heartbeat"], "sent")  # workflow unhealthy, checker observed it
+        self.assertFalse(policy.overdue(pings[-1], next_day + timedelta(minutes=1)))
+        self.assertEqual(pings, [iso_time(first), iso_time(next_day)])
+
+    def test_checkpoint_claim_crossing_the_deadline_does_not_post(self):
+        deadline = NOW.replace(hour=11, minute=30)  # 17:00 IST
+        just_before = deadline - timedelta(seconds=2)
+        clocks = iter((just_before, deadline))
+        api, pulse = PrivateAPI(), Mock()
+        result, _ = self.audit(now=just_before - timedelta(seconds=1), store=api.store(), heartbeat=pulse,
+                               clock=lambda: next(clocks))
+        self.assertTrue(result["monitoring_complete"])
+        self.assertEqual(result["heartbeat"], "withheld")
+        self.assertIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])  # consumed, not retried
         pulse.assert_not_called()
+
+    def test_corrupt_checkpoint_or_lost_claim_acknowledgement_never_posts(self):
+        broken, pulse = PrivateAPI(), Mock(return_value=True)
+        broken.raw = b"not a checkpoint"
+        with self.assertRaises(CheckpointError):
+            self.audit(store=broken.store(), heartbeat=pulse)
+        self.assertEqual(broken.raw, b"not a checkpoint")
+        self.assertNotIn("PUT", [request.method for request in broken.calls])
+
+        api = PrivateAPI()
+        store = api.store()
+        save = store.save
+
+        def lose_ack_of_claim(data):
+            api.drop_ack = bool(data.get("heartbeat_slot"))
+            try:
+                save(data)
+            finally:
+                api.drop_ack = False
+
+        with patch.object(store, "save", side_effect=lose_ack_of_claim):
+            with self.assertRaises(CheckpointError):
+                self.audit(store=store, heartbeat=pulse)
+        self.assertIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])  # host accepted, runner not sure
+        duplicate, _ = self.audit(now=NOW + timedelta(minutes=2), store=api.store(), heartbeat=pulse)
+        self.assertEqual(duplicate["heartbeat"], "withheld")
+        pulse.assert_not_called()
+        recovered, _ = self.audit(now=LATER, store=api.store(), heartbeat=pulse)
+        self.assertEqual(recovered["heartbeat"], "sent")
+        pulse.assert_called_once()
 
     def trusted(self):
         return {"GITHUB_REPOSITORY": REPO, "GITHUB_REPOSITORY_ID": str(REPO_ID),
@@ -470,21 +540,296 @@ class ScheduledTests(LocalState):
         self.assertNotIn(STATE_REPO, report)
         self.assertNotIn(STATE_TOKEN, report)
 
+    def invoke_slot(self, api, start, pulse, *, fallback=False, mode=None, partial=False,
+                    mail=None, finish=None, result="success", overrides=None, heartbeat_factory=None, malformed=False):
+        """Run the real hosted entry point with fresh runner storage and offline transports."""
+        env = self.trusted() | {"AVP_HEALTH_STATE_REPO": STATE_REPO, "AVP_HEALTH_STATE_REPO_ID": str(STATE_ID),
+                                "AVP_HEALTH_STATE_NAMESPACE": NAMESPACE, "AVP_HEALTH_STATE_TOKEN": STATE_TOKEN,
+                                "GH_TOKEN": "fixture", "AVP_HEALTH_HEARTBEAT_ENABLED": "true",
+                                "AVP_HEALTH_HEARTBEAT_URL": PING}
+        if fallback:
+            env["AVP_HEALTH_SCHEDULE_CRON"] = FALLBACK_CRON
+        if mode:
+            env.update(GITHUB_EVENT_NAME="workflow_dispatch", AVP_HEALTH_MODE=mode, GITHUB_ACTOR_ID="42688274",
+                       GITHUB_TRIGGERING_ACTOR="naveeneppalapally", AVP_HEALTH_SCHEDULE_CRON="")
+        if mail is not None:
+            env.update(AVP_HEALTH_EMAIL_ENABLED="true", **{f"AVP_HEALTH_SMTP_{k}": "fixture"
+                       for k in ("HOST", "FROM", "TO", "USER", "PASSWORD")})
+        for key, value in (overrides or {}).items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
+        def fixture_heartbeat(url):
+            HealthchecksProvider(url, opener=Mock())  # production URL validation, offline transport only
+            return pulse
+        runner = Path(tempfile.mkdtemp(dir=self.root))
+        checker = complete_checker(now=start, partial=partial, result=result, malformed=malformed)
+        with (patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", return_value=api.store()),
+              patch("scripts.automation_health_daily.Checker", return_value=checker),
+              patch("scripts.automation_health_daily.datetime") as wall,
+              patch("scripts.automation_health_daily.HealthchecksProvider", side_effect=heartbeat_factory or fixture_heartbeat),
+              patch("scripts.automation_health_daily.SMTPProvider", return_value=mail)):
+            wall.now.return_value = finish or start + timedelta(seconds=10)
+            rc = main(["--scratch-dir", str(runner / "scratch"), "--output-dir", str(runner / "out")], env=env)
+        return rc, (runner / "out" / "automation-health.md").exists()
+
+    def test_crash_before_report_fallback_sends_previously_unattempted_batch(self):
+        for enabled in ("true", "false"):
+            with self.subTest(heartbeat=enabled):
+                api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
+                opts = {"mail": mail, "result": "failure", "overrides": {"AVP_HEALTH_HEARTBEAT_ENABLED": enabled}}
+                with patch("scripts.automation_health_daily.atomic_private", side_effect=OSError(RED_FLAG)):
+                    self.assertEqual(self.invoke_slot(api, NOW, pulse, **opts), (1, False))
+                mail.assert_not_called()
+                self.assertEqual(set(decode(api.raw, NAMESPACE)[0]["open"]), {"ci_main", "catalog"})
+                self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
+                self.assertEqual(self.invoke_slot(api, NOW+timedelta(hours=2), pulse, fallback=True, **opts), (0, True))
+                mail.assert_called_once()
+                self.assertEqual(pulse.call_count, int(enabled == "true"))
+                self.assertEqual(self.invoke_slot(api, LATER, pulse, mail=mail, overrides=opts["overrides"]), (0, True))
+                self.assertEqual([c.args[0].title for c in mail.call_args_list], ["Automation Failure", "Automation Recovered"])
+
+    def test_crash_after_report_before_reservation_fallback_even_outside_heartbeat_window(self):
+        api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
+        late = NOW.replace(hour=12)
+        with patch.object(Ledger, "drain_providers", side_effect=OSError(RED_FLAG)):
+            self.assertEqual(self.invoke_slot(api, NOW, pulse, result="failure", mail=mail), (1, True))
+        self.assertEqual(self.invoke_slot(api, late, pulse, fallback=True, result="failure", mail=mail), (0, True))
+        self.assertEqual(self.invoke_slot(api, late+timedelta(minutes=1), pulse, result="failure", mail=mail), (0, False))
+        mail.assert_called_once()
+        pulse.assert_not_called()
+
+    def test_recovery_between_runners_suppresses_unseen_failure_and_recovery(self):
+        api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
+        with patch.object(Ledger, "drain_providers", side_effect=OSError(RED_FLAG)):
+            self.assertEqual(self.invoke_slot(api, NOW, pulse, result="failure", mail=mail), (1, True))
+        self.assertEqual(self.invoke_slot(api, NOW+timedelta(hours=1), pulse, fallback=True, mail=mail), (0, True))
+        state = decode(api.raw, NAMESPACE)[0]
+        self.assertFalse(state["open"])
+        self.assertEqual([e["providers"]["email"].get("suppressed") for e in state["events"]], [True]*4)
+        mail.assert_not_called()
+        pulse.assert_called_once()
+
+    def test_fallback_observes_new_incident_when_primary_died_and_respects_disabled_email(self):
+        for send in (True, False):
+            with self.subTest(email=send):
+                api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
+                with patch.object(Checker, "report", side_effect=RuntimeError(RED_FLAG)):
+                    self.assertEqual(self.invoke_slot(api, NOW, pulse, mail=mail if send else None), (1, False))
+                self.assertEqual(self.invoke_slot(api, NOW+timedelta(hours=1), pulse, fallback=True,
+                                                 result="failure", mail=mail if send else None), (0, True))
+                self.assertEqual(mail.call_count, int(send))
+                self.assertEqual(set(decode(api.raw, NAMESPACE)[0]["open"]), {"ci_main", "catalog"})
+                pulse.assert_called_once()
+
+    def test_new_failure_discovered_on_fresh_fallback_after_healthy_primary(self):
+        api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
+        with patch.object(Ledger, "claim_heartbeat", side_effect=OSError(RED_FLAG)):
+            self.assertEqual(self.invoke_slot(api, NOW, pulse, mail=mail), (1, True))
+        self.assertFalse(decode(api.raw, NAMESPACE)[0]["open"])
+        self.assertEqual(self.invoke_slot(api, NOW+timedelta(hours=1), pulse, fallback=True,
+                                         result="failure", mail=mail), (0, True))
+        mail.assert_called_once()
+        pulse.assert_called_once()
+
+    def test_unattempted_rescue_does_not_mix_retries_into_fresh_batch(self):
+        api, mail = PrivateAPI(), Mock(side_effect=[FAILED, SENT])
+        cfg = {"AVP_HEALTH_HEARTBEAT_ENABLED": "false", "AVP_HEALTH_EMAIL_RETRY_ENABLED": "true"}
+        opts = {"mail": mail, "result": "failure", "overrides": cfg}
+        self.assertEqual(self.invoke_slot(api, NOW, None, **opts), (0, True))
+        # The original CI/catalog batch is an eligible (opted-in, 24h old) rejection.
+        # A new TV failure has never been reserved. The fresh primary dies before SMTP.
+        with patch.object(Ledger, "drain_providers", side_effect=OSError(RED_FLAG)):
+            self.assertEqual(self.invoke_slot(api, LATER, None, malformed=True, **opts), (1, True))
+        self.assertEqual(self.invoke_slot(api, LATER+timedelta(hours=1), None, fallback=True,
+                                         malformed=True, **opts), (0, True))
+        self.assertEqual(mail.call_count, 2)
+        batch = mail.call_args.args[0].summary
+        self.assertIn("Android TV Smoke", batch)
+        self.assertNotIn("Main CI", batch)
+        self.assertNotIn("Catalog validation", batch)
+        receipts = {e["key"]: e["providers"]["email"] for e in decode(api.raw, NAMESPACE)[0]["events"]}
+        self.assertTrue(receipts["tv_smoke_pr_66"]["sent"])
+        self.assertTrue(all(receipts[k]["failed"] == 1 and not receipts[k]["sent"] for k in ("ci_main", "catalog")))
+
+    def test_normal_explicit_retry_not_spent_by_completed_slot_fallback(self):
+        api, mail, pulse = PrivateAPI(), Mock(side_effect=[FAILED, SENT]), Mock(return_value=True)
+        cfg = {"AVP_HEALTH_EMAIL_RETRY_ENABLED": "true"}
+        self.assertEqual(self.invoke_slot(api, NOW, pulse, mail=mail, result="failure", overrides=cfg), (0, True))
+        self.assertEqual(self.invoke_slot(api, NOW+timedelta(hours=19), pulse, fallback=True,
+                                         mail=mail, result="failure", overrides=cfg), (0, False))
+        mail.assert_called_once()
+        self.assertEqual(self.invoke_slot(api, LATER, pulse, mail=mail, result="failure", overrides=cfg), (0, True))
+        self.assertEqual(mail.call_count, 2)
+
+    def test_interleaved_smtp_claim_never_replayed_before_submission_or_after_acceptance(self):
+        # Losing a runner after a durable reservation is ambiguous to the replacement.
+        for submitted in (False, True):
+            with self.subTest(submitted=submitted):
+                api, pulse, accepted = PrivateAPI(), Mock(return_value=True), []
+                fallback = NOW+timedelta(minutes=1)
+                def crash(alert):
+                    self.assertTrue(all(e["providers"]["email"].get("claimed") for e in decode(api.raw, NAMESPACE)[0]["events"]))
+                    if submitted:
+                        accepted.append(alert.dedup_key)
+                    # Primary is still in the SMTP boundary. A fresh checkout sees the claims.
+                    self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True, mail=mail, result="failure"), (0, True))
+                    raise SystemExit("simulated power loss")
+                mail = Mock(side_effect=crash)
+                with self.assertRaises(SystemExit):
+                    self.invoke_slot(api, NOW, pulse, mail=mail, result="failure")
+                self.assertEqual(self.invoke_slot(api, fallback+timedelta(minutes=1), pulse, mail=mail,
+                                                 fallback=True, result="failure"), (0, False))
+                mail.assert_called_once()
+                self.assertEqual(len(accepted), int(submitted))
+                pulse.assert_called_once()
+
+    def test_invalid_optional_heartbeat_still_persists_and_delivers_without_secret_disclosure(self):
+        cases = (("AVP_HEALTH_HEARTBEAT_URL", None), ("AVP_HEALTH_HEARTBEAT_URL", RED_FLAG),
+                 ("AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES", "60"), ("AVP_HEALTH_HEARTBEAT_INTERVAL_MINUTES", RED_FLAG),
+                 ("AVP_HEALTH_HEARTBEAT_GRACE_MINUTES", "720"), ("AVP_HEALTH_HEARTBEAT_GRACE_MINUTES", RED_FLAG),
+                 ("AVP_HEALTH_HEARTBEAT_ENABLED", RED_FLAG), ("constructor", RED_FLAG))
+        for key, value in cases:
+            with self.subTest(setting=key, missing=value is None):
+                api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock()
+                public = StringIO()
+                ctor = Mock(side_effect=RuntimeError(RED_FLAG)) if key == "constructor" else None
+                with redirect_stdout(public), redirect_stderr(public):
+                    rc, report = self.invoke_slot(api, NOW, pulse, result="failure", mail=mail,
+                                                  overrides={key: value}, heartbeat_factory=ctor)
+                self.assertEqual((rc, report), (0, True))
+                self.assertIn("::warning::", public.getvalue())
+                self.assertNotIn(RED_FLAG, public.getvalue())
+                self.assertNotIn(PING, public.getvalue())
+                state, _ = decode(api.raw, NAMESPACE)
+                self.assertTrue(state["last_complete"])
+                self.assertEqual(set(state["open"]), {"ci_main", "catalog"})
+                self.assertNotIn("heartbeat_slot", state)
+                self.assertNotIn(RED_FLAG, api.raw.decode())
+                mail.assert_called_once()
+                pulse.assert_not_called()
+
+    def test_provider_rejection_and_timeout_are_isolated_after_persistence(self):
+        for reply in (False, TimeoutError(RED_FLAG)):
+            with self.subTest(reply=type(reply).__name__):
+                api, mail, public = PrivateAPI(), Mock(return_value=SENT), StringIO()
+                pulse = Mock(side_effect=[reply])
+                with redirect_stdout(public), redirect_stderr(public):
+                    self.assertEqual(self.invoke_slot(api, NOW, pulse, result="failure", mail=mail), (0, True))
+                self.assertIn("::warning::", public.getvalue())
+                self.assertNotIn(RED_FLAG, public.getvalue())
+                self.assertTrue(decode(api.raw, NAMESPACE)[0]["last_complete"])
+                self.assertIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
+                self.assertEqual(self.invoke_slot(api, NOW+timedelta(hours=1), pulse, mail=mail,
+                                                 fallback=True, result="failure"), (0, False))
+                mail.assert_called_once()
+                pulse.assert_called_once()
+
+    def test_only_fixed_eight_hour_policy_and_exclusive_local_post_deadline(self):
+        for minutes in (15, 360, 361, 479, 481, 720):
+            with self.subTest(grace=minutes), self.assertRaises(ValueError):
+                HeartbeatPolicy(1440, minutes)
+        policy = HeartbeatPolicy()
+        self.assertEqual(policy.grace_minutes, 480)
+        edge = NOW.replace(hour=11, minute=30)
+        self.assertIsNotNone(policy.slot(edge-timedelta(microseconds=1)))
+        self.assertIsNone(policy.slot(edge))
+
+    def test_manual_catchup_cannot_arm_heartbeat_or_preempt_an_eligible_cron(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        self.assertEqual(self.invoke_slot(api, NOW, pulse, mode="catch-up"), (0, True))
+        pulse.assert_not_called()
+        self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
+        fallback = NOW.replace(hour=5, minute=17)
+        self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True), (0, True))
+        self.assertEqual(decode(api.raw, NAMESPACE)[0]["last"], iso_time(fallback))
+        pulse.assert_called_once()
+
+    def test_incomplete_fallback_cannot_ping_using_a_prior_complete_checkpoint(self):
+        api, pulse, mail = PrivateAPI(), Mock(return_value=True), Mock(return_value=SENT)
+        with patch("scripts.automation_health_daily.atomic_private", side_effect=OSError("interrupted")):
+            self.assertEqual(self.invoke_slot(api, NOW, pulse, result="failure", mail=mail), (1, False))
+        fallback = NOW.replace(hour=5, minute=17)
+        self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True, partial=True, mail=mail), (1, True))
+        state, _ = decode(api.raw, NAMESPACE)
+        self.assertFalse(state["last_complete"])
+        self.assertEqual(state["last"], iso_time(fallback))
+        self.assertNotIn("heartbeat_slot", state)
+        pulse.assert_not_called()
+        mail.assert_not_called()
+
+    def test_failed_primary_then_timely_fallback_claims_one_slot(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        self.assertEqual(self.invoke_slot(api, NOW, pulse, partial=True), (1, True))
+        pulse.assert_not_called()
+        fallback = NOW.replace(hour=5, minute=17)
+        self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True), (0, True))
+        before = api.raw
+        self.assertEqual(self.invoke_slot(api, fallback + timedelta(minutes=1), pulse), (0, False))
+        self.assertEqual(api.raw, before)
+        pulse.assert_called_once()
+
+    def test_late_primary_within_daily_window_does_not_preempt_timely_fallback(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        # Exceeded the six-minute run budget but NOT the fixed eight-hour daily deadline.
+        self.assertEqual(self.invoke_slot(api, NOW, pulse, finish=NOW+timedelta(minutes=7)), (0, True))
+        self.assertTrue(decode(api.raw, NAMESPACE)[0]["last_complete"])
+        self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
+        pulse.assert_not_called()
+        self.assertEqual(self.invoke_slot(api, NOW.replace(hour=5, minute=17), pulse, fallback=True), (0, True))
+        pulse.assert_called_once()
+
+    def test_overlapping_eligible_crons_never_retry_an_inflight_or_ambiguous_post(self):
+        start = NOW.replace(hour=5, minute=17)
+        for acknowledged in (True, False):
+            with self.subTest(acknowledged=acknowledged):
+                api, overlap = PrivateAPI(), []
+                def post():
+                    # The other cron arrives after the durable claim, before the sender's response.
+                    saved = api.raw
+                    overlap.append((decode(saved, NAMESPACE)[0]["heartbeat_slot"],
+                                    self.invoke_slot(api, start+timedelta(seconds=15), pulse, fallback=True),
+                                    api.raw == saved))
+                    if not acknowledged:
+                        raise TimeoutError("uncertain receipt")
+                    return True
+                pulse = Mock(side_effect=post)
+                self.assertEqual(self.invoke_slot(api, start, pulse), (0, True))
+                self.assertEqual(overlap, [(iso_time(NOW.replace(minute=30)), (0, False), True)])
+                self.assertEqual(self.invoke_slot(api, start+timedelta(minutes=2), pulse, fallback=True), (0, False))
+                pulse.assert_called_once()
+
+    def test_dec19_late_primary_and_fallback_within_eight_hours_share_one_claim(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        # Observed Dec 19 monitoring step starts, NOT queue/runner allocation.
+        start = NOW.replace(day=19, hour=9, minute=30, second=10)
+        self.assertEqual(self.invoke_slot(api, start, pulse, finish=start+timedelta(seconds=24)), (0, True))
+        before = api.raw
+        self.assertTrue(decode(before, NAMESPACE)[0]["last_complete"])
+        self.assertIn("heartbeat_slot", decode(before, NAMESPACE)[0])
+        self.assertEqual(self.invoke_slot(api, start.replace(hour=10, minute=47, second=49), pulse,
+                                         fallback=True), (0, False))
+        self.assertEqual(api.raw, before)
+        pulse.assert_called_once()
+
     def test_fallback_and_late_primary_share_one_observation(self):
         api = PrivateAPI()
         env = self.trusted() | {"AVP_HEALTH_STATE_REPO": STATE_REPO, "AVP_HEALTH_STATE_REPO_ID": str(STATE_ID),
                                 "AVP_HEALTH_STATE_NAMESPACE": NAMESPACE, "AVP_HEALTH_STATE_TOKEN": STATE_TOKEN,
                                 "GH_TOKEN": "fixture"}
         argv = ["--scratch-dir", str(self.root / "scratch"), "--output-dir", str(self.root / "report")]
+        checks = [complete_checker(now=NOW+timedelta(hours=h)) for h in (2, 3, 24)]
         with (patch("scripts.automation_health_daily.PrivateGitHubCheckpoint", return_value=api.store()),
-              patch("scripts.automation_health_daily.Checker", side_effect=[
-                  complete_checker(now=NOW+timedelta(hours=h)) for h in (2, 3, 24)])):
+              patch("scripts.automation_health_daily.Checker", side_effect=checks),
+              patch.object(checks[1], "report", wraps=checks[1].report) as duplicate_scan):
             self.assertEqual(main(argv, env=env | {"AVP_HEALTH_SCHEDULE_CRON": FALLBACK_CRON}), 0)
             self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
             self.assertEqual(main(argv, env=env), 0)
             self.assertEqual(decode(api.raw, NAMESPACE)[1], 1)
             self.assertEqual(main(argv, env=env), 0)
             self.assertEqual(decode(api.raw, NAMESPACE)[1], 2)
+        duplicate_scan.assert_not_called()  # Heartbeat unset: original zero-scan duplicate path.
 
     def test_slot_rejects_future_and_rechecks_incomplete(self):
         state = {"last": iso_time(NOW), "last_complete": False}
@@ -615,6 +960,9 @@ class ScheduledTests(LocalState):
         self.assertIn("github.ref == 'refs/heads/main'", daily)
         self.assertNotIn("pull_request", workflow)
         self.assertNotIn("secrets.", before)
+        self.assertIn("AVP_HEALTH_HEARTBEAT_URL: ${{ secrets.AVP_HEALTH_HEARTBEAT_URL }}", daily)
+        self.assertNotIn("MONITOR_HEARTBEAT_STATUS_URL", daily)
+        self.assertNotIn("AVP_HEALTH_HEARTBEAT_URL", (workflows / "monitor-heartbeat.yml").read_text())
         self.assertIn("github.event_name == 'schedule'", daily)
         self.assertIn("github.ref_protected", daily)
         self.assertNotIn(" write", daily)
