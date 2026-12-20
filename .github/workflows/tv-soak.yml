@@ -1,8 +1,9 @@
-name: Isolated PR TV soak proof
+name: TV Playback Soak
 
 on:
-  push:
-    branches: ['codex/verify-tv-soak-20261220']
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 0'
 
 permissions: {}
 
@@ -19,13 +20,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-        with:
-          ref: a208322a6b94f5c6171d49f9181406586be80493
-          persist-credentials: false
-
-      - name: Verify exact source under test
-        run: test "$(git rev-parse HEAD)" = "a208322a6b94f5c6171d49f9181406586be80493" && git rev-parse HEAD
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
