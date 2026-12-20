@@ -471,7 +471,15 @@ class Ledger:
             self._write(d)
             return self._summary(d, recovered, stale, waiting, complete=complete)
 
-    def _select(self, d, provider, now, retry):
+    def has_unattempted_delivery(self, state, *, now):
+        """Read-only fast-path check. The actual reservation rechecks current durable state."""
+        return any(self._select(state, name, now, retry=False, settle=False)[0] for name in self.providers)
+
+    @staticmethod
+    def _select(d, provider, now, retry, *, settle=True):
+        last = d.get("delivery_last", {}).get(provider)
+        if last and now - utc_time(last) < RETRY_DELAY:
+            return [], False
         origins = {e["seq"]: e for e in d["events"] if e["kind"] == "open"}
         batch = []
         changed = False
@@ -486,7 +494,7 @@ class Ledger:
             obsolete = (e["kind"] == "open" and current != e["seq"]
                         or e["kind"] == "recovery" and (bool(current) or not original.get("sent")))
             if obsolete:
-                if not original.get("claimed"):
+                if settle and not original.get("claimed"):
                     q["suppressed"] = True
                     changed = True
                 continue
@@ -508,9 +516,6 @@ class Ledger:
                 raise ValueError("Latest observation is different or incomplete; no delivery attempted")
             for name in self.providers:
                 if name not in providers:
-                    continue
-                last = d.get("delivery_last", {}).get(name)
-                if last and now - utc_time(last) < RETRY_DELAY:
                     continue
                 batch, changed = self._select(d, name, now, retry)
                 if not batch:
