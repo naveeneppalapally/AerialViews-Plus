@@ -5,7 +5,7 @@ on:
 permissions: {}
 concurrency:
   group: avp-phase3-combined-proof
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   combined:
     if: github.repository == 'naveeneppalapally/AerialViews-Plus' && github.repository_id == '1177138810'
@@ -60,6 +60,36 @@ jobs:
           java-version: '21'
           cache: gradle
 
+      - name: Prepare disposable emulator egress fence
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/isolate-soak.sh" <<'FENCE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          group=av-soak
+          mountpoint -q /sys/fs/cgroup
+          test -e /sys/fs/cgroup/cgroup.controllers
+          mkdir "/sys/fs/cgroup/$group"
+          iptables -I OUTPUT 1 -m cgroup --path "$group" ! -o lo -j REJECT
+          ip6tables -I OUTPUT 1 -m cgroup --path "$group" ! -o lo -j REJECT
+          qemu=0
+          for proc in /proc/[0-9]*; do
+            exe=$(readlink "$proc/exe") || continue
+            case "${exe##*/}" in
+              qemu-system-*) qemu=$((qemu + 1)) ;;
+              netsimd|netsim|modem_simulator) ;;
+              *) continue ;;
+            esac
+            pid=${proc##*/}
+            echo "$pid" > "/sys/fs/cgroup/$group/cgroup.procs"
+            grep -Fx "0::/$group" "$proc/cgroup"
+            echo "Fenced emulator process: ${exe##*/}"
+          done
+          test "$qemu" -gt 0
+          iptables -C OUTPUT -m cgroup --path "$group" ! -o lo -j REJECT
+          ip6tables -C OUTPUT -m cgroup --path "$group" ! -o lo -j REJECT
+          FENCE
+
       - name: Enable KVM for emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -84,6 +114,7 @@ jobs:
           script: |
             rm -f /tmp/test-failed /tmp/tv-diagnostics.txt
             adb wait-for-device
+            sudo bash "$RUNNER_TEMP/isolate-soak.sh"
             adb shell getprop ro.build.version.sdk
             adb shell wm size
             adb shell settings put global window_animation_scale 0 || true
@@ -94,6 +125,8 @@ jobs:
             adb exec-out screencap -p > /tmp/tv-frame.png || true
             adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/logcat.txt || true
             (echo "=== EMULATOR DIAGNOSTICS ==="; adb shell getprop ro.build.fingerprint || true; adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true; adb shell dumpsys media.codec || true) > /tmp/tv-diagnostics.txt 2>&1 || true
+            sudo iptables -nvL OUTPUT | grep av-soak
+            sudo ip6tables -nvL OUTPUT | grep av-soak
             test ! -f /tmp/test-failed
 
       - name: Upload TV test diagnostics

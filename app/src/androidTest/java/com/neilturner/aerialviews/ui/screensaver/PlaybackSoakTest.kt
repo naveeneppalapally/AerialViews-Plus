@@ -8,8 +8,8 @@ import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.ui.PlayerView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
@@ -29,7 +29,6 @@ import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -38,6 +37,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Extended deterministic soak test (60+ playback transitions and repeated lifecycle cycles).
@@ -137,7 +138,8 @@ class PlaybackSoakTest {
     @Test
     fun sixtyTransitionsSoakMaintainsBoundedMemoryAndActivePlayback() {
         lateinit var view: PlayerView
-        lateinit var counters: DecoderCounters
+        val decoderReleased = CountDownLatch(1)
+        var releasedDecoderName = ""
         ActivityScenario.launch(TestActivity::class.java).use { scenario ->
             var current =
                 ScreenControllerProbe.waitFor(
@@ -192,23 +194,35 @@ class PlaybackSoakTest {
             Timber.i(
                 "Soak: renderedTransitions=$transitions resumed=$resumes finalFrames=${finalPlayback.renderedFrames} positionMs=${finalPlayback.currentPositionMs} localRequests=${requests.size}",
             )
-            val controller = ScreenControllerProbe.controller(scenario)
-            scenario.onActivity {
-                view = ScreenControllerProbe.getField(controller, "videoPlayer")
-                counters = checkNotNull((view.player as ExoPlayer).videoDecoderCounters)
-            }
             Timber.i(
                 "Soak telemetry: initialJava=${initialJavaKb}KB midSamples=${midRunSamplesKb}KB finalJava=${finalJavaKb}KB initialNative=${initialNativeKb}KB finalNative=${finalNativeKb}KB",
             )
             assertTrue("Soak Java heap delta exceeded bound", finalJavaKb - initialJavaKb < 128 * 1024L)
             assertTrue("Soak native heap delta exceeded bound", finalNativeKb - initialNativeKb < 128 * 1024L)
+            val controller = ScreenControllerProbe.controller(scenario)
+            scenario.onActivity {
+                view = ScreenControllerProbe.getField(controller, "videoPlayer")
+                val player = view.player as ExoPlayer
+                // Renderer counters reset between items even when Media3 keeps using the same decoder.
+                // Observe the actual release from the active player, not the last item's init count.
+                player.addAnalyticsListener(
+                    object : AnalyticsListener {
+                        override fun onVideoDecoderReleased(
+                            eventTime: AnalyticsListener.EventTime,
+                            decoderName: String,
+                        ) {
+                            releasedDecoderName = decoderName
+                            decoderReleased.countDown()
+                        }
+                    },
+                )
+            }
         }
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             assertNull("Soak player still attached after close", view.player)
-            counters.ensureUpdated()
-            assertTrue("Expected an initialized video decoder", counters.decoderInitCount > 0)
-            assertEquals("Video decoder not released after close", counters.decoderInitCount, counters.decoderReleaseCount)
-            Timber.i("Soak teardown: decoderInit=${counters.decoderInitCount} decoderRelease=${counters.decoderReleaseCount}")
         }
+        assertTrue("No video decoder release callback after close", decoderReleased.await(3, TimeUnit.SECONDS))
+        assertTrue("Missing released decoder identity", releasedDecoderName.isNotBlank())
+        Timber.i("Soak teardown: detached player, released decoder=$releasedDecoderName")
     }
 }
