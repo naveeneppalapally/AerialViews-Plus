@@ -4,13 +4,18 @@ import android.content.Context
 import android.content.Context.MODE_PRIVATE
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.neilturner.aerialviews.providers.youtube.StreamExtractor
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheDatabase
 import com.neilturner.aerialviews.providers.youtube.YouTubeCacheEntity
+import com.neilturner.aerialviews.providers.youtube.YouTubeDashSpecCodec
 import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
+import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.services.projectivy.ProjectivyWallpaperSession
+import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.ConcurrentLinkedQueue
 
 object YouTubeInstrumentationFixtures {
     private const val KEY_SOURCE_MODE = "source_mode"
@@ -45,6 +50,9 @@ object YouTubeInstrumentationFixtures {
     ) {
         ProjectivyWallpaperSession.resetForTest(context)
         YouTubeFeature.resetTestState()
+        // Projectivy may prewarm a wallpaper as a previous test ends. An unmapped ID must not
+        // fall back to the real extractor, even between tests.
+        installProjectivyStreamFixtures(emptyMap())
         YouTubeThrottling.clearForTest()
         com.neilturner.aerialviews.ui.core.YouTubeRecoveryPolicy
             .setRetryDelayOverrideForTest(null)
@@ -148,11 +156,13 @@ object YouTubeInstrumentationFixtures {
         runBlocking {
             database.youtubeCacheDao().insertAll(
                 (1..entryCount).map { index ->
-                    val paddedIndex = index.toString().padStart(4, '0')
+                    val paddedIndex = index.toString().padStart(3, '0')
+                    val videoId = "playable$paddedIndex"
+                    require(YouTubeRequestConfig.isValidVideoId(videoId))
                     YouTubeCacheEntity(
-                        videoId = "playable$paddedIndex",
-                        videoPageUrl = "https://www.youtube.com/watch?v=playable$paddedIndex",
-                        streamUrl = "$PLAYABLE_STREAM_URL#video=playable$paddedIndex",
+                        videoId = videoId,
+                        videoPageUrl = "https://www.youtube.com/watch?v=$videoId",
+                        streamUrl = "$PLAYABLE_STREAM_URL#video=$videoId",
                         title = "Playable YouTube Video $paddedIndex",
                         uploaderName = "playable-channel-$paddedIndex",
                         durationSeconds = 30,
@@ -186,29 +196,59 @@ object YouTubeInstrumentationFixtures {
                     ""
                 }
             }
-        runBlocking {
-            database.youtubeCacheDao().insertAll(
-                (1..entryCount).map { index ->
-                    val paddedIndex = index.toString().padStart(4, '0')
-                    val videoId = "$sanitizedPrefix$paddedIndex"
-                    YouTubeCacheEntity(
-                        videoId = videoId,
-                        videoPageUrl = "https://www.youtube.com/watch?v=$videoId",
-                        streamUrl = "https://$PROJECTIVY_STREAM_HOST/videoplayback?id=$videoId.mp4&itag=$itag&quality_label=$qualityLabel",
-                        title = "Ambient Projectivy Video $paddedIndex",
-                        uploaderName = "$sanitizedPrefix-channel-$paddedIndex",
-                        durationSeconds = 600,
-                        categoryKey = "nature",
-                        streamUrlExpiresAt = now + 86_400_000L,
-                        searchCachedAt = now,
-                        searchQuery = "4K ambient nature $sanitizedPrefix",
-                        isBad = false,
-                        lastPlayedAt = 0L,
-                        dashMetadataJson = resolvedDashJson,
+        val entries =
+            (1..entryCount).map { index ->
+                val paddedIndex = index.toString().padStart(4, '0')
+                val videoId = "$sanitizedPrefix$paddedIndex"
+                require(YouTubeRequestConfig.isValidVideoId(videoId))
+                YouTubeCacheEntity(
+                    videoId = videoId,
+                    videoPageUrl = "https://www.youtube.com/watch?v=$videoId",
+                    streamUrl = "https://$PROJECTIVY_STREAM_HOST/videoplayback?id=$videoId.mp4&itag=$itag&quality_label=$qualityLabel",
+                    title = "Ambient Projectivy Video $paddedIndex",
+                    uploaderName = "$sanitizedPrefix-channel-$paddedIndex",
+                    durationSeconds = 600,
+                    categoryKey = "nature",
+                    streamUrlExpiresAt = now + 86_400_000L,
+                    searchCachedAt = now,
+                    searchQuery = "4K ambient nature $sanitizedPrefix",
+                    isBad = false,
+                    lastPlayedAt = 0L,
+                    dashMetadataJson = resolvedDashJson,
+                )
+            }
+        // Cache expiry or a settings change can trigger resolution; serve the same deterministic
+        // metadata rather than bypassing the real cache and selection path or using NewPipe.
+        installProjectivyStreamFixtures(
+            entries.associate { entry ->
+                entry.videoId to
+                    YouTubePlaybackUrls(
+                        videoUrl = entry.streamUrl,
+                        dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(entry.dashMetadataJson),
                     )
-                },
-            )
-        }
+            },
+        )
+        runBlocking { database.youtubeCacheDao().insertAll(entries) }
+    }
+
+    fun installProjectivyStreamFixtures(fixtures: Map<String, YouTubePlaybackUrls>): Collection<String> {
+        val requestedIds = ConcurrentLinkedQueue<String>()
+        YouTubeFeature.testStreamExtractorOverride =
+            object : StreamExtractor {
+                override suspend fun extractPlaybackStreams(
+                    videoPageUrl: String,
+                    preferredQuality: String,
+                    preferVideoOnly: Boolean,
+                    allowAdaptiveManifests: Boolean,
+                    preferAdaptiveManifests: Boolean,
+                    preferManifests: Boolean,
+                ): YouTubePlaybackUrls {
+                    val id = requireNotNull(YouTubeRequestConfig.extractVideoId(videoPageUrl)) { "Malformed Projectivy fixture URL" }
+                    requestedIds += id
+                    return checkNotNull(fixtures[id]) { "No offline Projectivy fixture for $id" }
+                }
+            }
+        return requestedIds
     }
 
     private fun defaultDashSpecJson(
