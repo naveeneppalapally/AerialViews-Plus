@@ -14,15 +14,16 @@ from scripts.automation_health_evidence import API, API_PATH, REPO, GitHub, Inva
 
 WEB = f"https://github.com/{REPO}/issues"
 RULES = {
-    "youtube-extraction": r"\b(newpipe(?:extractor)?|extractor|extraction)\b|\byoutube\b.{0,45}\b(stopped working|won.t play|not working|unplayable|403|429)\b",
+    "youtube-report": r"\byoutube\b",
+    "youtube-extraction": r"\b(newpipe(?:extractor)?|extractor|extraction)\b",
     "playback-quality": r"\b(playback|buffer(?:ing)?|stutter\w*|picture quality|blurry|resolution|frame rate|hdr|audio sync)\b",
     "projectivy-wallpaper": r"\b(projectivy|wallpaper)\b",
     "catalog": r"\b(catalog(?:ue)?|approved segment|curated playlist)\b",
     "crash": r"\b(crash\w*|anr|force close[ds]?|not responding)\b",
     "device-compatibility": r"\b(incompatible|compatibility|unsupported device|only on|won.t run on|not supported on)\b",
     "installation-update": r"\b(install\w*|apk|update checker|app update|updat(?:e|ing) the app|cannot update)\b",
-    "feature-request": r"\b(feature request|please add|could you add|please support|suggestion)\b",
-    "question": r"\b(question|how (?:do|can|to)|where (?:can|is)|is it possible)\b|\?\s*$",
+    "feature-request": r"\b(feature request|please add|could you (?:add|support)|please support|suggestion)\b",
+    "question": r"\b(question|how (?:do|can|to)|what (?:does|is|are|causes)|where (?:can|is)|is it possible)\b|\?(?=\s|$)",
 }
 FIELDS = {
     "TV/device model": r"device(?: model)?|tv model",
@@ -32,6 +33,42 @@ FIELDS = {
 }
 HTML_COMMENTS = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 STOP = set("a an the it is on in and for from my does not with app tv youtube broken newpipe issue bug when after fails".split())
+
+
+# A question mark describes phrasing, not whether a failure was observed. Ignore
+# definition/help/feature-request clauses, but examine independent bug clauses in the same issue.
+NON_REPORT = re.compile(
+    r"^(?:what (?:does\b.{0,50}\bmean|is (?!caus|wrong\b)|are (?!caus)|causes\b|can cause\b)|(?:how|where) (?:do|can|should) (?:i|we) "
+    r"(?:report|enable|configure|find|view|change|collect)\b|(?:can|could|would) you (?:add|support|explain)\b|"
+    r"(?:please (?:add|support)|feature request)\b|(?:does|can) .{0,30}\bsupport\b)", re.I)
+FAILURE = re.compile(
+    r"\b(?:403|429|errors?|fail(?:ed|s|ure)?|crash\w*|anrs?|buffering|stutter\w*|freez\w*|froz\w*|"
+    r"black screen|not responding|not working|stopped (?:working|displaying|playing)|bot challenge|"
+    r"sign in to confirm|(?:wallpaper|screen) (?:is |stays )?(?:blank|black)|"
+    r"(?:cannot|can't|won't|unable to) (?:i |we )?(?:play|load|install|update))\b", re.I)
+# Labels describe reported symptoms, not diagnoses. Use only fixed text in the report.
+SYMPTOMS = {
+    "HTTP 403; cause unknown": r"(?<![#\w])403\b",
+    "HTTP 429 / rate limit": r"(?<![#\w])429\b|rate[- ]limit",
+    "bot challenge": r"\bbot challenge|sign in to confirm",
+    "expired stream URL": r"\b(?:stream (?:url|link) (?:has |is )?expired|expired stream (?:url|link))\b",
+    "extractor/parsing error": r"extract(?:ion|or)[ \w]{0,24}(?:fail|error)|could not extract|pars(?:e|ing) (?:exception|error)",
+    "reported YouTube API change": r"\b(?:youtube api (?:change|broke)|api (?:change|regression))",
+    "media download failure": r"(?:media|stream|video) download (?:fail|error)|failed to download (?:media|stream|video)",
+    "individual video restriction": r"\b(?:private video|region[- ](?:locked|restricted)|age[- ]restricted|video (?:is |was )?(?:private|removed))\b",
+    "connectivity failure": r"\b(?:network (?:unreachable|unavailable|error)|no (?:internet|connection)|connection (?:timed out|refused))\b",
+}
+CONTEXTS = {
+    "simulation": r"\b(?:simulat(?:ed|ion)|test fixtures?|mocked)\b",
+    "CI/cloud infrastructure": r"\b(?:CI(?: runner)?|GitHub Actions|cloud emulator|datacenter runner)\b",
+    "residential monitoring": r"\b(?:residential (?:monitor\w*|probe)|home network monitor\w*)\b",
+}
+SUSPECTED_EGRESS = re.compile(r"\b(?:egress ip|(?:cloud|datacenter) ip) (?:block\w*|restrict\w*)\b", re.I)
+
+
+def observed_text(content):
+    clauses = re.split(r"[\n;.!?]+|\b(?:but|because|however|yet)\b", content, flags=re.I)
+    return "\n".join(clause for clause in clauses if not NON_REPORT.match(clause.strip()))
 
 
 def field_value(body, names):
@@ -52,32 +89,36 @@ def inspect(issue):
     prose = re.sub(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)", " ", body, flags=re.S)
     prose = re.sub(r"(?m)^[ \t]*\*\*[^*\n]{1,100}\*\*|^[ \t]*#{1,6} [^\n]+", " ", prose)
     title = issue["title"]
-    content = title + "\n" + prose
+    content = (title + "\n" + prose).replace("’", "'")
     categories = [key for key, pattern in RULES.items() if re.search(pattern, content, re.I)]
     # Keep blank feature/question template headings useful without classifying their boilerplate.
     if "**Describe the feature:**" in body and "feature-request" not in categories:
         categories.append("feature-request")
     if "**Your question:**" in body and "question" not in categories:
         categories.append("question")
+    reported = observed_text(content)
+    youtube_topic = "youtube-report" in categories or "youtube-extraction" in categories
+    symptoms = [label for label, pattern in SYMPTOMS.items()
+                if youtube_topic and re.search(pattern, reported, re.I)]
+    contexts = [label for label, pattern in CONTEXTS.items() if re.search(pattern, content, re.I)]
+    context = " + ".join(contexts) if contexts else "issue report"
+    if symptoms and SUSPECTED_EGRESS.search(reported):
+        categories.append("reported possible egress restriction (unverified)")
     missing = []
-    if ("feature-request" not in categories and ("question" not in categories or
-            re.search(r"\b(crash\w*|fail\w*|buffering|stuttering|not working|freez\w*)\b", content, re.I))):
+    if symptoms or FAILURE.search(reported) or not {"question", "feature-request"}.intersection(categories):
         present = {key for key, names in FIELDS.items() if field_value(body, names)}
-        if re.search(r"\bandroid(?: tv)?\s*(?:version\s*)?\d{1,2}\b", prose, re.I):
+        if re.search(r"\bandroid(?: tv)?\s*(?:v(?:ersion)?\s*)?\d{1,2}\b", content, re.I):
             present.add("Android version")
-        if re.search(r"\b(?:app|aerialviews\+?)\s+(?:v(?:ersion)?\s*)?\d+\.\d+", prose, re.I):
+        if re.search(r"\b(?:app|aerialviews\+?)\s+(?:v(?:ersion)?\s*)?\d+\.\d+|"
+                     r"\bupdat(?:ed|ing) from v?\d+(?:\.\d+){2} to v?\d+(?:\.\d+){2}", content, re.I):
             present.add("app version")
+        if re.search(r"\b(?:chromecast with google tv|dune hd (?:premier|pro|homatics)|(?:nvidia )?shield (?:tv|pro)|fire tv (?:stick|cube))\b", content, re.I):
+            present.add("TV/device model")
+        if re.search(r"(?m)^[ \t]*1[.)] \S[^\n]*\n[ \t]*2[.)] \S", prose):
+            present.add("steps to reproduce")
         missing = [key for key in FIELDS if key not in present]
     words = set(re.findall(r"[a-z0-9]{2,}", title.lower())) - STOP
-    symptom = None
-    if "youtube-extraction" in categories:
-        for group, pattern in (("HTTP 403", r"\b403\b"), ("HTTP 429", r"\b429\b"),
-                               ("challenge", r"\bbot challenge|sign in to confirm"),
-                               ("extraction error", r"extract(?:ion|or)[ \w]{0,24}(?:fail|error)|could not extract|parsing exception")):
-            if re.search(pattern, content, re.I):
-                symptom = group
-                break
-    return categories or ["needs-manual-review"], missing, words, symptom
+    return categories or ["needs-manual-review"], missing, words, symptoms, context
 
 
 def snapshot(rows):
@@ -123,33 +164,36 @@ def collect(api):
     return first
 
 
-def render(issues):
+def render(issues, *, fixture=False):
     lines = ["# Issue triage preview", "", f"Complete scan: {len(issues)} open issue(s) for triage. PRs and the verified Renovate dashboard excluded. No changes made.",
+             "Source: offline fixture; not a live incident." if fixture else "Source: GitHub issue reports, not monitoring results.",
              "Suggestions are for human review, never confirmed duplicates or diagnoses.",
              "For bug diagnostics, request only a short sanitized error excerpt if necessary; never raw logs or private URLs.", ""]
     prior, clusters = {}, defaultdict(list)
     for n in sorted(issues):
-        tags, missing, words, symptom = inspect(issues[n])
-        matches = [other for other, (labels, tokens) in prior.items()
-                   if set(tags) & labels and len(words & tokens) >= 3
+        tags, missing, words, symptoms, context = inspect(issues[n])
+        matches = [other for other, (labels, tokens, source) in prior.items()
+                   if context == source and set(tags) & labels and len(words & tokens) >= 3
                    and len(words & tokens) / len(words | tokens) >= 0.7][:3]
-        prior[n] = (set(tags) - {"needs-manual-review", "feature-request", "question"}, words)
+        prior[n] = (set(tags) - {"needs-manual-review", "feature-request", "question"}, words, context)
         lines.append(f"- [#{n}]({WEB}/{n}): {', '.join(tags)}")
         if missing:
             lines.append("  - Missing or unclear: " + ", ".join(missing) + ".")
         if matches:
             lines.append("  - Possible related open reports (compare manually): " + ", ".join(f"#{i}" for i in matches))
-        if symptom:
-            clusters[symptom].append((utc_time(issues[n]["created_at"]), n))
-    for symptom, reports in sorted(clusters.items()):
+        if symptoms:
+            lines.append(f"  - Reported symptoms ({context}): " + ", ".join(symptoms) + ".")
+        for symptom in symptoms:
+            clusters[context, symptom].append((utc_time(issues[n]["created_at"]), n))
+    for (context, symptom), reports in sorted(clusters.items()):
         batches = []
         for when, n in sorted(reports):
-            if not batches or when - batches[-1][0][0] > timedelta(days=7):
+            if not batches or when - batches[-1][-1][0] > timedelta(days=7):
                 batches.append([])
             batches[-1].append((when, n))
         for batch in batches:
             if len(batch) > 1:
-                lines.append(f"- Possible shared extractor incident ({symptom}): " + ", ".join(f"#{i}" for _, i in batch))
+                lines.append(f"- Possibly related reports ({context}; {symptom}): " + ", ".join(f"#{i}" for _, i in batch))
     return "\n".join(lines) + "\n"
 
 
@@ -168,7 +212,7 @@ def main(argv=None):
             if len(data) > 2 * 1024**2:
                 raise Invalid("oversized fixture")
             issues = snapshot(json.loads(data))
-        result = render(issues)
+        result = render(issues, fixture=not opts.live)
     except (OSError, ValueError, RecursionError, Unavailable):
         print("Issue triage incomplete: could not verify a stable, bounded open-issue snapshot. No suggestions issued.", file=sys.stderr)
         return 2

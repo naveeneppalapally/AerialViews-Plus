@@ -23,13 +23,24 @@ secret, artifact, persistent state or APK change is needed. Normal recurring use
 minutes and $0 additional monthly cost. Each optional dispatch is capped at three Linux runner
 minutes; the reader has a 60-second, ten-request budget and two MiB per API response.
 
-**How to read it:** suggested categories and missing fields are heuristic. Device model,
-Android/app version and reproduction steps are requested only where relevant. Ordinary English
-keywords may miss other languages or mistake a feature discussion for a bug. Nearby extraction
-reports with the same 403, 429, challenge or extraction-error symptom within seven days are
-grouped for human investigation, **not** declared one outage. Similar, sufficiently specific
-titles in the same category suggest at most three related open issues; the owner must verify.
-Closed issues and comments are not considered. No one is dismissed as a duplicate.
+**How to read it:** categories and missing fields are suggestions. A failure phrased as a
+question (e.g. “YouTube 403?”) still gets diagnostics; a definition or feature request alone
+does not. The preview recognizes some device names, version strings and numbered steps in prose.
+These English rules cannot interpret every description. It prints no free-form issue text.
+
+The fixture CLI marks its output as synthetic. In the GitHub preview, a simulation, CI/cloud
+failure or residential monitor mentioned by a reporter is **not** verified monitoring evidence.
+HTTP 403 alone has no known cause. In particular it does not establish an extractor bug, an IP
+restriction, a deleted video or a catalog error. A separately reported possible egress restriction
+is labeled unverified. HTTP 429, challenges, expired stream URLs, reported parsing/API or download
+failures, individual restrictions and connectivity symptoms stay distinct.
+
+For each reported YouTube symptom and context, group open reports by creation time. Exactly
+seven days after the **previous** matching report is included; a longer gap starts a new chain.
+A chain may span weeks, and an issue with two symptoms can appear in two chains. These are
+leads for human review, **not** a shared cause or a single outage. Similar titles in the same
+context and category suggest at most three related reports; nobody is dismissed as a duplicate.
+Closed issues and comments are not considered.
 
 **Completeness/no duplication:** two matching, paginated reads (up to four pages of 50 each,
 including PR rows) are required. PRs and the verified Renovate bot’s [Dependency Dashboard #12](https://github.com/naveeneppalapally/AerialViews-Plus/issues/12) are
