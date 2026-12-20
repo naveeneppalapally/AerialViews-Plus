@@ -101,6 +101,11 @@ def snapshot(rows):
                 or not (row["body"] is None or isinstance(row["body"], str) and len(row["body"]) <= 65536)
                 or utc_time(row.get("updated_at")) < utc_time(row.get("created_at"))):
             raise Invalid("invalid issue metadata")
+        author = row.get("user")
+        if (n == 12 and row["title"] == "Dependency Dashboard" and isinstance(author, dict)
+                and author.get("login") == "renovate[bot]" and author.get("type") == "Bot"
+                and author.get("id") == 29139614):
+            continue  # Administrative tracker; other issues from the bot remain eligible.
         issues[n] = {key: row[key] for key in ("title", "body", "created_at", "updated_at")}
     return issues
 
@@ -119,7 +124,7 @@ def collect(api):
 
 
 def render(issues):
-    lines = ["# Issue triage preview", "", f"Complete scan: {len(issues)} open issue(s). No changes made.",
+    lines = ["# Issue triage preview", "", f"Complete scan: {len(issues)} open issue(s) for triage. PRs and the verified Renovate dashboard excluded. No changes made.",
              "Suggestions are for human review, never confirmed duplicates or diagnoses.",
              "For bug diagnostics, request only a short sanitized error excerpt if necessary; never raw logs or private URLs.", ""]
     prior, clusters = {}, defaultdict(list)

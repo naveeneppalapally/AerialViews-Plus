@@ -96,6 +96,23 @@ class TriagePreviewTests(unittest.TestCase):
             self.assertEqual(self.cli("--fixture", str(fixture)), (0, report, ""))
             self.assertEqual(list(Path(td).iterdir()), [fixture])
 
+    def test_verified_renovate_dashboard_is_not_a_bug_but_other_reports_remain(self):
+        bot = {"type": "Bot", "login": "renovate[bot]", "id": 29139614}
+        admin = dict(issue(12, "Dependency Dashboard", "Catalog / NewPipe / crash"), user=bot)
+        same_title = dict(issue(13, "Dependency Dashboard"), user={"type": "User", "id": 1})
+        genuine = dict(issue(14, "Android TV crash"), user=bot)
+        lookalike = dict(issue(15, "Dependency Dashboard"), user=dict(bot, id=1))
+        other_tracker = dict(issue(16, "Dependency Dashboard"), user=bot)
+        rows = [admin, same_title, genuine, lookalike, other_tracker]
+        report = triage.render(triage.collect(source([rows, rows])))
+        self.assertNotIn("[#12]", report)
+        for n in (13, 14, 15, 16):
+            self.assertIn(f"[#{n}]", report)
+        for changed in ({"user": None}, {"user": dict(bot, id=1)}, {"user": dict(bot, type="User")},
+                        {"user": dict(bot, login="another[bot]")}, {"title": "A different report"}):
+            with self.subTest(changed=changed):
+                self.assertIn(12, triage.snapshot([dict(admin, **changed)]))
+
     def test_complete_empty_is_not_a_failure(self):
         self.assertIn("0 open issue(s)", triage.render(triage.collect(source([[], []]))))
 

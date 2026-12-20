@@ -32,7 +32,8 @@ titles in the same category suggest at most three related open issues; the owner
 Closed issues and comments are not considered. No one is dismissed as a duplicate.
 
 **Completeness/no duplication:** two matching, paginated reads (up to four pages of 50 each,
-including PR rows) are required. PRs are excluded from the report. If the budget or page cap
+including PR rows) are required. PRs and the verified Renovate bot’s [Dependency Dashboard #12](https://github.com/naveeneppalapally/AerialViews-Plus/issues/12) are
+excluded. A matching title alone cannot hide a report. If the budget or page cap
 is hit before the end, GitHub is unavailable, data is malformed, or the two snapshots disagree,
 the command exits nonzero with **no recommendations**. Try later; there is no automatic retry
 of the workflow. The reader can retry a transient GET within its existing budget. GitHub does
