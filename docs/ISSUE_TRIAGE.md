@@ -29,7 +29,8 @@ does not. The preview recognizes some device names, version strings and numbered
 These English rules cannot interpret every description. It prints no free-form issue text.
 
 The fixture CLI marks its output as synthetic. In the GitHub preview, a simulation, CI/cloud
-failure or residential monitor mentioned by a reporter is **not** verified monitoring evidence.
+failure or residential monitor must be mentioned as part of a reported symptom, not merely
+asked about. It is still **not** verified monitoring evidence.
 HTTP 403 alone has no known cause. In particular it does not establish an extractor bug, an IP
 restriction, a deleted video or a catalog error. A separately reported possible egress restriction
 is labeled unverified. HTTP 429, challenges, expired stream URLs, reported parsing/API or download

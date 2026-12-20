@@ -234,6 +234,24 @@ class TriagePreviewTests(unittest.TestCase):
             with self.subTest(title=text):
                 self.assertIn(label, triage.render(triage.snapshot([issue(1, text)])))
 
+    def test_independent_question_and_source_controls(self):
+        for title in ("Decoder failures?", "Installation failures?", "Why won't YouTube extraction start?",
+                      "Why does Android report the app is not installed?"):
+            with self.subTest(title=title):
+                self.assertEqual(list(triage.FIELDS), triage.inspect(issue(title=title))[1])
+        for title in ("How does AerialViews handle YouTube HTTP 403?",
+                      "Could you add a settings page that explains YouTube 403 errors?"):
+            with self.subTest(title=title):
+                tags, missing, _, symptoms, _ = triage.inspect(issue(title=title))
+                self.assertFalse(missing or symptoms, (tags, missing, symptoms))
+        rows = [issue(1, "YouTube 403 on my TV. Is it a CI issue?"),
+                issue(2, "YouTube 403. This is not a CI failure."),
+                issue(3, "CI runner: YouTube 403"), issue(4, "GitHub Actions: YouTube 403")]
+        clusters = [line for line in triage.render(triage.snapshot(rows)).splitlines()
+                    if line.startswith("- Possibly related reports")]
+        self.assertCountEqual(clusters, ["- Possibly related reports (issue report; HTTP 403; cause unknown): #1, #2",
+                                         "- Possibly related reports (CI/cloud infrastructure; HTTP 403; cause unknown): #3, #4"])
+
     def test_bad_fixture_never_prints_raw_payload(self):
         with tempfile.TemporaryDirectory() as td:
             fixture = Path(td, "issues.json")

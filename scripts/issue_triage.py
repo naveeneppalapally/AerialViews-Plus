@@ -23,7 +23,7 @@ RULES = {
     "device-compatibility": r"\b(incompatible|compatibility|unsupported device|only on|won.t run on|not supported on)\b",
     "installation-update": r"\b(install\w*|apk|update checker|app update|updat(?:e|ing) the app|cannot update)\b",
     "feature-request": r"\b(feature request|please add|could you (?:add|support)|please support|suggestion)\b",
-    "question": r"\b(question|how (?:do|can|to)|what (?:does|is|are|causes)|where (?:can|is)|is it possible)\b|\?(?=\s|$)",
+    "question": r"\b(question|how (?:does|do|can|to)|what (?:does|is|are|causes)|where (?:can|is)|is it possible)\b|\?(?=\s|$)",
 }
 FIELDS = {
     "TV/device model": r"device(?: model)?|tv model",
@@ -39,13 +39,13 @@ STOP = set("a an the it is on in and for from my does not with app tv youtube br
 # definition/help/feature-request clauses, but examine independent bug clauses in the same issue.
 NON_REPORT = re.compile(
     r"^(?:what (?:does\b.{0,50}\bmean|is (?!caus|wrong\b)|are (?!caus)|causes\b|can cause\b)|(?:how|where) (?:do|can|should) (?:i|we) "
-    r"(?:report|enable|configure|find|view|change|collect)\b|(?:can|could|would) you (?:add|support|explain)\b|"
+    r"(?:report|enable|configure|find|view|change|collect)\b|how (?:does|do|would)\b.{0,55}\b(?:handle|detect|work|respond to)\b|(?:can|could|would) you (?:add|support|explain)\b|"
     r"(?:please (?:add|support)|feature request)\b|(?:does|can) .{0,30}\bsupport\b)", re.I)
 FAILURE = re.compile(
-    r"\b(?:403|429|errors?|fail(?:ed|s|ure)?|crash\w*|anrs?|buffering|stutter\w*|freez\w*|froz\w*|"
-    r"black screen|not responding|not working|stopped (?:working|displaying|playing)|bot challenge|"
+    r"\b(?:403|429|errors?|fail(?:ed|s|ing|ures?)?|crash\w*|anrs?|buffering|stutter\w*|freez\w*|froz\w*|"
+    r"black screen|not responding|not installed|not working|stopped (?:working|displaying|playing)|bot challenge|"
     r"sign in to confirm|(?:wallpaper|screen) (?:is |stays )?(?:blank|black)|"
-    r"(?:cannot|can't|won't|unable to) (?:i |we )?(?:play|load|install|update))\b", re.I)
+    r"(?:cannot|can't|won't|unable to) (?:(?:i|we|youtube|the) )?(?:extraction )?(?:start|play|load|install|update))\b", re.I)
 # Labels describe reported symptoms, not diagnoses. Use only fixed text in the report.
 SYMPTOMS = {
     "HTTP 403; cause unknown": r"(?<![#\w])403\b",
@@ -63,6 +63,8 @@ CONTEXTS = {
     "CI/cloud infrastructure": r"\b(?:CI(?: runner)?|GitHub Actions|cloud emulator|datacenter runner)\b",
     "residential monitoring": r"\b(?:residential (?:monitor\w*|probe)|home network monitor\w*)\b",
 }
+UNCERTAIN_SOURCE = re.compile(r"^\s*(?:is|are|was|did|does|would|could|might|how|why)\b|"
+                              r"\b(?:not (?:a |an |from |on |in )|maybe |might be |could be |unlike )", re.I)
 SUSPECTED_EGRESS = re.compile(r"\b(?:egress ip|(?:cloud|datacenter) ip) (?:block\w*|restrict\w*)\b", re.I)
 
 
@@ -100,7 +102,11 @@ def inspect(issue):
     youtube_topic = "youtube-report" in categories or "youtube-extraction" in categories
     symptoms = [label for label, pattern in SYMPTOMS.items()
                 if youtube_topic and re.search(pattern, reported, re.I)]
-    contexts = [label for label, pattern in CONTEXTS.items() if re.search(pattern, content, re.I)]
+    # A question or aside about CI/monitoring is not the source of a reported failure.
+    source_evidence = "\n".join(clause for clause in reported.splitlines()
+                                if not UNCERTAIN_SOURCE.search(clause) and (FAILURE.search(clause) or
+                                    any(re.search(SYMPTOMS[label], clause, re.I) for label in symptoms)))
+    contexts = [label for label, pattern in CONTEXTS.items() if re.search(pattern, source_evidence, re.I)]
     context = " + ".join(contexts) if contexts else "issue report"
     if symptoms and SUSPECTED_EGRESS.search(reported):
         categories.append("reported possible egress restriction (unverified)")
