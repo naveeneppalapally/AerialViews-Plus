@@ -1,0 +1,29 @@
+name: Issue triage preview
+on: workflow_dispatch
+
+permissions: {}
+concurrency:
+  group: issue-triage-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: >-
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.actor_id == '42688274' &&
+      github.triggering_actor == 'naveeneppalapally'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Preview proposed triage (no labels, comments or delivery)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m scripts.issue_triage --live >> "$GITHUB_STEP_SUMMARY"
