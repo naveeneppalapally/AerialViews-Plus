@@ -10,6 +10,7 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
 import com.neilturner.aerialviews.services.projectivy.ProjectivyWallpaperSession
+import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
 import kotlinx.coroutines.runBlocking
 
 object YouTubeInstrumentationFixtures {
@@ -148,11 +149,13 @@ object YouTubeInstrumentationFixtures {
         runBlocking {
             database.youtubeCacheDao().insertAll(
                 (1..entryCount).map { index ->
-                    val paddedIndex = index.toString().padStart(4, '0')
+                    val paddedIndex = index.toString().padStart(3, '0')
+                    val videoId = "playable$paddedIndex"
+                    require(YouTubeRequestConfig.isValidVideoId(videoId))
                     YouTubeCacheEntity(
-                        videoId = "playable$paddedIndex",
-                        videoPageUrl = "https://www.youtube.com/watch?v=playable$paddedIndex",
-                        streamUrl = "$PLAYABLE_STREAM_URL#video=playable$paddedIndex",
+                        videoId = videoId,
+                        videoPageUrl = "https://www.youtube.com/watch?v=$videoId",
+                        streamUrl = "$PLAYABLE_STREAM_URL#video=$videoId",
                         title = "Playable YouTube Video $paddedIndex",
                         uploaderName = "playable-channel-$paddedIndex",
                         durationSeconds = 30,
@@ -191,6 +194,7 @@ object YouTubeInstrumentationFixtures {
                 (1..entryCount).map { index ->
                     val paddedIndex = index.toString().padStart(4, '0')
                     val videoId = "$sanitizedPrefix$paddedIndex"
+                    require(YouTubeRequestConfig.isValidVideoId(videoId))
                     YouTubeCacheEntity(
                         videoId = videoId,
                         videoPageUrl = "https://www.youtube.com/watch?v=$videoId",

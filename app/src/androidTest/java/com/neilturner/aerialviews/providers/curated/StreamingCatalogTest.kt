@@ -19,6 +19,13 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class StreamingCatalogTest {
+    @Test fun playbackFixturesRejectMalformedIdsBeforeInstallation() {
+        for (id in listOf("soaktv0001", "playable0001", "soaktv!0001")) {
+            assertThrows(IllegalArgumentException::class.java) { StreamingCatalogFixtures.row(videoId = id) }
+        }
+        assertEquals("soaktv_0001", StreamingCatalogFixtures.row(videoId = "soaktv_0001").getString("videoId"))
+    }
+
     @Test fun bundledManifestContainsReviewedSegments() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manifestBytes = context.assets.open("youtube_catalog/current.json").use { it.readBytes() }

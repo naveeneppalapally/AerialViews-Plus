@@ -5,6 +5,12 @@ import android.content.SharedPreferences
 import android.os.Debug
 import android.os.SystemClock
 import android.view.KeyEvent
+import androidx.annotation.OptIn
+import androidx.lifecycle.Lifecycle
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,8 +26,11 @@ import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
 import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
+import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -79,7 +88,7 @@ class PlaybackSoakTest {
             (1..80).map { index ->
                 val padded = index.toString().padStart(4, '0')
                 StreamingCatalogFixtures.row(
-                    videoId = "soaktv$padded",
+                    videoId = "soaktv_$padded",
                     start = 0L,
                     end = 180_000L,
                     theme = "NATURE",
@@ -96,7 +105,7 @@ class PlaybackSoakTest {
                     preferAdaptiveManifests: Boolean,
                     preferManifests: Boolean,
                 ): YouTubePlaybackUrls {
-                    val videoId = videoPageUrl.substringAfter("v=").ifBlank { "soaktv0001" }
+                    val videoId = requireNotNull(YouTubeRequestConfig.extractVideoId(videoPageUrl)) { "Malformed soak fixture URL" }
                     return YouTubePlaybackUrls(
                         videoUrl = "${server.urlFor("/soak.mp4")}?vid=$videoId",
                     )
@@ -116,15 +125,27 @@ class PlaybackSoakTest {
         localServer = null
     }
 
+    private fun awaitProgress(
+        scenario: ActivityScenario<TestActivity>,
+        start: ScreenControllerProbe.Snapshot,
+    ) = ScreenControllerProbe.waitFor(scenario, timeoutMs = 4_000L, description = "advancing decoded frames for ${start.videoId}") {
+        it.videoId == start.videoId && it.isRenderingVideo && it.renderedFrames > start.renderedFrames &&
+            it.currentPositionMs > start.currentPositionMs
+    }
+
+    @OptIn(UnstableApi::class)
     @Test
     fun sixtyTransitionsSoakMaintainsBoundedMemoryAndActivePlayback() {
+        lateinit var view: PlayerView
+        lateinit var counters: DecoderCounters
         ActivityScenario.launch(TestActivity::class.java).use { scenario ->
             var current =
                 ScreenControllerProbe.waitFor(
                     scenario = scenario,
                     timeoutMs = 25_000L,
                     description = "initial soak playback",
-                ) { it.canSkip && it.isRenderingVideo && it.videoId.isNotBlank() }
+                ) { it.canSkip && it.isRenderingVideo && it.renderedFrames > 0 && it.videoId.isNotBlank() }
+            current = awaitProgress(scenario, current)
 
             Runtime.getRuntime().gc()
             SystemClock.sleep(250L)
@@ -132,6 +153,8 @@ class PlaybackSoakTest {
             val initialNativeKb = Debug.getNativeHeapAllocatedSize() / 1024L
 
             val midRunSamplesKb = mutableListOf<Long>()
+            var transitions = 0
+            var resumes = 0
             repeat(60) { step ->
                 val previousId = current.videoId
                 scenario.onActivity { activity ->
@@ -143,7 +166,14 @@ class PlaybackSoakTest {
                         scenario = scenario,
                         timeoutMs = 12_000L,
                         description = "soak transition $step from $previousId",
-                    ) { it.canSkip && it.isRenderingVideo && it.videoId.isNotBlank() && it.videoId != previousId }
+                    ) { it.canSkip && it.isRenderingVideo && it.renderedFrames > 0 && it.videoId.isNotBlank() && it.videoId != previousId }
+                transitions++
+                if (transitions == 20 || transitions == 40) {
+                    scenario.moveToState(Lifecycle.State.STARTED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    current = awaitProgress(scenario, current)
+                    resumes++
+                }
                 if ((step + 1) % 20 == 0) {
                     Runtime.getRuntime().gc()
                     SystemClock.sleep(150L)
@@ -156,11 +186,29 @@ class PlaybackSoakTest {
             val finalJavaKb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024L
             val finalNativeKb = Debug.getNativeHeapAllocatedSize() / 1024L
 
+            val finalPlayback = awaitProgress(scenario, current)
+            val requests = checkNotNull(localServer).recordedRequests()
+            assertTrue("Expected real GETs to the loopback video fixture", requests.any { it.method == "GET" && it.path == "/soak.mp4" })
+            Timber.i(
+                "Soak: renderedTransitions=$transitions resumed=$resumes finalFrames=${finalPlayback.renderedFrames} positionMs=${finalPlayback.currentPositionMs} localRequests=${requests.size}",
+            )
+            val controller = ScreenControllerProbe.controller(scenario)
+            scenario.onActivity {
+                view = ScreenControllerProbe.getField(controller, "videoPlayer")
+                counters = checkNotNull((view.player as ExoPlayer).videoDecoderCounters)
+            }
             Timber.i(
                 "Soak telemetry: initialJava=${initialJavaKb}KB midSamples=${midRunSamplesKb}KB finalJava=${finalJavaKb}KB initialNative=${initialNativeKb}KB finalNative=${finalNativeKb}KB",
             )
             assertTrue("Soak Java heap delta exceeded bound", finalJavaKb - initialJavaKb < 128 * 1024L)
             assertTrue("Soak native heap delta exceeded bound", finalNativeKb - initialNativeKb < 128 * 1024L)
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertNull("Soak player still attached after close", view.player)
+            counters.ensureUpdated()
+            assertTrue("Expected an initialized video decoder", counters.decoderInitCount > 0)
+            assertEquals("Video decoder not released after close", counters.decoderInitCount, counters.decoderReleaseCount)
+            Timber.i("Soak teardown: decoderInit=${counters.decoderInitCount} decoderRelease=${counters.decoderReleaseCount}")
         }
     }
 }
