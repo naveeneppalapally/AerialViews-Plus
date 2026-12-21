@@ -52,9 +52,9 @@ internal class PlaylistSettingsHashTest {
     }
 
     @Test
-    fun `cache format version is part of the key`() {
-        // Old caches stored a filtered, period-dependent list. Bumping the version invalidates
-        // them once when this code ships, without touching the database schema.
-        assertEquals(2, PlaylistSettingsHash.CACHE_FORMAT_VERSION)
+    fun `old cached Apple HTTP playlists are rebuilt without changing preferences`() {
+        val oldGeneral = "2|true|false|true|false|false|false"
+        val oldKey = (listOf(oldGeneral) + providers).joinToString("||").hashCode().toString()
+        assertNotEquals(oldKey, PlaylistSettingsHash.build(settings, providers))
     }
 }
