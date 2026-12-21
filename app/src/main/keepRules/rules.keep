@@ -51,6 +51,13 @@
 # valueOf() when the SMB config is built.
 -keep enum com.hierynomus.mssmb2.SMB2Dialect { *; }
 
+# SMBJ 0.13 uses MBassador's reflective @Handler lookup when closing sessions.
+# Without sessionLogoff, a stale session can make client shutdown wait on a second logoff.
+-keepclassmembers class com.hierynomus.smbj.** {
+    @net.engio.mbassy.listener.Handler <methods>;
+}
+-keep class net.engio.mbassy.dispatch.** { *; }
+
 # Room
 # Room resolves the generated implementation class by name using reflection, and
 # the entity field names are used as the database column names.
