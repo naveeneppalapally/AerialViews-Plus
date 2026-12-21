@@ -464,7 +464,8 @@ object VideoPlayerHelper {
         if (media.metadata.approvedSegmentId.isNotBlank()) {
             return Pair(0L, media.metadata.approvedEndMs - media.metadata.approvedStartMs)
         }
-        if (usePlayerDuration && hasSlidingWindow(player, media)) return 0L to 0L
+        // This is an elapsed playback budget, never a position in the sliding timeline.
+        if (usePlayerDuration && hasSlidingWindow(player, media)) return 0L to liveSkipLimitMs(prefs)
 
         val type = media.source
         val metadataDurationMs =
@@ -564,6 +565,12 @@ object VideoPlayerHelper {
         // Use normal start + end/duration
         Timber.i("Calculating normal video type...")
         return Pair(if (isCurated) curatedStartMs else 0L, if (isCurated) curatedEndMs else effectiveDuration)
+    }
+
+    internal fun liveSkipLimitMs(prefs: GeneralPrefs): Long {
+        val seconds = prefs.maxVideoLength.toLongOrNull() ?: return 0
+        if (prefs.limitLongerVideos != LimitLongerVideos.LIMIT || seconds !in 10L..Long.MAX_VALUE / 1000L) return 0L
+        return seconds * 1000L
     }
 
     // The current live DVR window is not the end of the program. A finite HLS playlist
