@@ -55,7 +55,8 @@ class WallpaperProviderService : Service() {
                 val token = Binder.clearCallingIdentity()
                 try {
                     val packages = packageManager.getPackagesForUid(caller).orEmpty()
-                    val launchers = packages.filter { it in ProjectivyYouTubeRotationWorker.PROJECTIVY_PACKAGES }
+                    val trusted = ProjectivyYouTubeRotationWorker.launcherPackages(this@WallpaperProviderService)
+                    val launchers = packages.filter { it in trusted }
                     return wallpapers.filter { wallpaper ->
                         !wallpaper.uri.startsWith(prefix) || launchers.any { grantMovie(Uri.parse(wallpaper.uri), it, caller) }
                     }

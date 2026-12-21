@@ -61,11 +61,9 @@ class ProjectivyYouTubeRotationWorker(
     companion object {
         const val UNIQUE_WORK_NAME = "projectivy_youtube_clip_rotation"
         const val KEY_LAST_SERVED_IS_YOUTUBE = "projectivy_last_served_is_youtube"
-        internal val PROJECTIVY_PACKAGES =
-            listOf(
-                "com.spocky.projengmenu",
-                "com.spocky.projengmenu.trial",
-            )
+
+        internal fun launcherPackages(context: Context): List<String> =
+            context.resources.getStringArray(R.array.projectivy_launcher_packages).toList()
 
         fun schedule(
             context: Context,
@@ -89,7 +87,7 @@ class ProjectivyYouTubeRotationWorker(
 
         private fun resolveProjectivyPackages(context: Context): List<String> {
             val pm = context.packageManager
-            return PROJECTIVY_PACKAGES.filter { pkg -> isPackageInstalled(pm, pkg) }.ifEmpty {
+            return launcherPackages(context).filter { pkg -> isPackageInstalled(pm, pkg) }.ifEmpty {
                 listOf("com.spocky.projengmenu")
             }
         }

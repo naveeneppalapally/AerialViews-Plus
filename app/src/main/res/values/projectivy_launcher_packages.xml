@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="projectivy_launcher_packages" translatable="false">
+        <item>com.spocky.projengmenu</item>
+        <item>com.spocky.projengmenu.trial</item>
+    </string-array>
+</resources>
