@@ -33,8 +33,7 @@ object NetworkHelper {
      * Get network capabilities for the active network.
      * Returns null if no active network or capabilities cannot be determined.
      */
-    fun getActiveNetworkCapabilities(context: Context): NetworkCapabilities? =
-        readActiveNetwork(context).capabilities
+    fun getActiveNetworkCapabilities(context: Context): NetworkCapabilities? = readActiveNetwork(context).capabilities
 
     private data class NetworkReading(
         val capabilities: NetworkCapabilities? = null,
