@@ -203,6 +203,12 @@
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
 
+        <provider
+            android:name=".services.projectivy.AppleWallpaperProvider"
+            android:authorities="${applicationId}.projectivy.apple"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- Firebase Analytics and Crashlytics options -->
         <meta-data
             android:name="google_analytics_default_allow_analytics_storage"

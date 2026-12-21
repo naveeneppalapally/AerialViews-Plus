@@ -61,7 +61,7 @@ class ProjectivyYouTubeRotationWorker(
     companion object {
         const val UNIQUE_WORK_NAME = "projectivy_youtube_clip_rotation"
         const val KEY_LAST_SERVED_IS_YOUTUBE = "projectivy_last_served_is_youtube"
-        private val PROJECTIVY_PACKAGES =
+        internal val PROJECTIVY_PACKAGES =
             listOf(
                 "com.spocky.projengmenu",
                 "com.spocky.projengmenu.trial",
