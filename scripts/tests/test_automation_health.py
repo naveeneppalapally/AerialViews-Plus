@@ -255,15 +255,18 @@ class HealthTests(unittest.TestCase):
             checkpoint = Ledger(path)
             plan = checkpoint.observe([asdict(row)], now=when, complete=not checker.incomplete)
             return row.status, plan["open_incidents"], plan["recovered_this_observation"]
-        for owner in (None, {}, {"id": float(REPO_ID)}):
-            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as directory:
+        for routing in ({"head_repository": None}, {"head_repository": {}}, {"head_repository": {"id": float(REPO_ID)}},
+                        {"head_repository": None, "head_branch": None}, {"head_repository": None, "head_branch": ""},
+                        {"head_repository": None, "event": None}, {"head_repository": None, "head_branch": " "},
+                        {"head_repository": None, "event": ""}, {"head_repository": None, "event": {"name": "push"}}):
+            with self.subTest(routing=routing), tempfile.TemporaryDirectory() as directory:
                 when = NOW - timedelta(minutes=15)
                 self.assertEqual(observe(directory, when, [failed], []), ("FAILED", 1, []))
-                unknown = newer | {"head_repository": owner}
+                unknown = newer | routing
                 job = executed_job(older_green, CI_JOB)
                 self.assertEqual(observe(directory, when + timedelta(minutes=1), [unknown, older_green, failed], [job]),
                                  ("UNKNOWN", 1, []))
-                self.assertEqual(observe(directory, NOW, [verified, failed], [executed_job(verified, CI_JOB)]),
+                self.assertEqual(observe(directory, NOW, [verified, unknown, failed], [executed_job(verified, CI_JOB)]),
                                  ("HEALTHY", 0, [CI.key]))
                 self.assertEqual(observe(directory, NOW + timedelta(minutes=1), [verified], [executed_job(verified, CI_JOB)]),
                                  ("HEALTHY", 0, []))
@@ -275,6 +278,31 @@ class HealthTests(unittest.TestCase):
             checker = Checker(MockGitHub({CI: [excluded, verified]}, jobs=[executed_job(verified, CI_JOB)]), NOW)
             self.assertEqual(checker.row(CI, CI_JOB).status, "HEALTHY")
             self.assertFalse(checker.incomplete)
+
+    def test_newer_unbound_scoped_pr_must_not_hide_behind_older_green(self):
+        for spec, name in ((PR, CI_JOB), (TV_SMOKE, "tv-smoke")):
+            with self.subTest(workflow=spec.key), tempfile.TemporaryDirectory() as directory:
+                raw = archive(make_xml())
+                def check(runs, now):
+                    green = next((r for r in runs if r["conclusion"] == "success"), runs[0])
+                    job = executed_job(green, name)
+                    artifact = result_artifact(green, name, raw, created_at=job["completed_at"])
+                    gh = ScopedGitHub({spec:runs}, jobs_by_run={(green["id"],1):[job]},
+                                      artifacts_by_run={green["id"]:[artifact]}, raw=raw)
+                    c = Checker(gh, now)
+                    rows = c.scoped_rows(spec, name, (lambda r, j: c.tv(r, j, spec)) if spec == TV_SMOKE else None)
+                    plan = Ledger(directory).observe([asdict(r) for r in rows], now=now, complete=not c.incomplete)
+                    return rows[0].status, plan["open_incidents"], plan["recovered_this_observation"]
+                fail = pull_run(901, id=201, result="failure", age=4)
+                good = pull_run(901, id=202, age=3)
+                newer = pull_run(901, id=203, result="failure", age=2) | {"head_repository": None}
+                self.assertEqual(check([fail], NOW - timedelta(minutes=3)), ("FAILED", 1, []))
+                for route in ({}, {"event": None}, {"head_branch": None}, {"event": "", "head_branch": ""}):
+                    self.assertEqual(check([newer | route, good, fail], NOW - timedelta(minutes=2)), ("UNKNOWN", 1, []))
+                fixed = pull_run(901, id=204, age=1)
+                self.assertEqual(check([fixed, fail], NOW - timedelta(minutes=1)),
+                                 ("HEALTHY", 0, ["ci_pr_901" if spec == PR else "tv_smoke_pr_901"]))
+                self.assertEqual(check([newer, fixed, fail], NOW), ("HEALTHY", 0, []))
 
     def test_stats_incomplete_measurement_or_persistence_step_cannot_recover(self):
         from scripts.automation_health import STATS_JOB, STATS_STEP

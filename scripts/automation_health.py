@@ -215,6 +215,33 @@ def verified_pr(data, branch, sha):
     return None
 
 
+def unknown_owner_scope(spec, raw):
+    """Can this row affect a monitored main history or a verified PR scope? Never infer a PR from a ref."""
+    owner, branch, event = raw.get("head_repository"), raw.get("head_branch"), raw.get("event")
+    if isinstance(owner, dict) and positive_id(owner.get("id")):
+        return False, None  # from_api already excluded this positively identified foreign fork.
+    # Unknown/empty/malformed fields are not affirmative proof of a different trigger.
+    repo_events = ("push", "pull_request", "schedule", "workflow_dispatch", "release", "workflow_run", "merge_group",
+                   "workflow_call", "pull_request_target")
+    allowed = (spec.event,) if spec.event else ("push", "workflow_dispatch") if spec == CI else ("pull_request", "workflow_dispatch")
+    if event in repo_events and event not in allowed:
+        return False, None
+    if spec.branch == "main":
+        # Recognize ordinary distinct branch names; ambiguous text cannot prove exclusion.
+        other = (isinstance(branch, str) and branch != "main" and len(branch) <= 255
+                 and re.fullmatch(r"(?!.*\.lock(?:/|$))[-\w]+(?:[./][-\w]+)*", branch))
+        return not other, None
+    # Use the nested association only to hold a possibly affected PR, never as
+    # execution proof. Broken top-level ref/SHA fields must not erase that scope.
+    links = raw.get("pull_requests")
+    if spec in (PR, TV_SMOKE) and event != "workflow_dispatch" and isinstance(links, list) and len(links) == 1:
+        head = links[0].get("head") if isinstance(links[0], dict) else None
+        if isinstance(head, dict):
+            pr = verified_pr(raw, head.get("ref"), head.get("sha"))
+            return pr is not None, pr
+    return False, None
+
+
 def from_api(data):
     """Ignore foreign forks and never use user-supplied URLs."""
     if (not isinstance(data.get("head_repository"), dict) or not positive_id(data["head_repository"].get("id"))
@@ -353,6 +380,7 @@ class Checker:
         self.job_cache = {}
         self.tv_results = {}
         self.partial_histories = set()
+        self.unbound_preparations = []
         self.incomplete = False
 
     def history(self, spec):
@@ -378,18 +406,21 @@ class Checker:
         except (Invalid, KeyError):
             raise Unavailable("Unexpected workflow history timestamps") from None
         parsed = {}
+        unbound = []
         for raw in rows:
             r = from_api(raw)
             if not r:
                 if spec.key == UPSTREAM.key:
                     raise Unavailable("Unexpected repository in scheduled upstream history")
-                # A verified foreign fork is out of scope. An otherwise eligible main run
-                # with an unknown owner is not: older green evidence cannot replace it.
-                owner = raw.get("head_repository")
-                if (spec.branch == "main" and raw.get("head_branch") == "main"
-                        and (raw.get("event") == spec.event if spec.event else raw.get("event") in ("push", "workflow_dispatch"))
-                        and not (isinstance(owner, dict) and positive_id(owner.get("id")))):
-                    complete = False
+                possible, pr = unknown_owner_scope(spec, raw)
+                if possible:
+                    try:
+                        when = utc_time(raw.get("created_at"))
+                    except Invalid:
+                        when = None  # No trusted chronological order.
+                    unbound.append((when, pr))
+                    if spec == TERMUX or (spec == CI and raw.get("event") != "workflow_dispatch"):
+                        self.unbound_preparations.append(when)
                 continue
             if spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
                 continue
@@ -419,6 +450,13 @@ class Checker:
                 complete = False  # Pagination moved during collection; don't claim a recovery.
             parsed.setdefault(r.id, r)
         runs = sorted(parsed.values(), key=lambda x: x.order, reverse=True)
+        # An old uncertain row does not poison the history once a genuinely newer
+        # settled run is verified in the same protected-main or linked-PR scope.
+        for when, pr in unbound:
+            if when is None or not any(r.started > when and (pr is None or r.pr == pr)
+                                       and r.status == "completed" and r.result in CONFIRMED_FAILURES | {"success"} for r in runs):
+                complete = False
+                break
         if not complete:
             self.incomplete = True
             self.partial_histories.add(spec.key)
@@ -701,7 +739,8 @@ class Checker:
                 r.event == "pull_request" and r.branch == scope[0].branch and r.order > scope[0].order for r in unlinked
             ):
                 row = replace(row, status="UNKNOWN", detail="Newer PR run on this ref has no verified PR identity.")
-            if row.status in ("PENDING", "WARNING", "UNKNOWN"):
+            if (row.status in ("PENDING", "WARNING", "UNKNOWN")
+                    and not (spec.key in self.partial_histories and scope[0].status == "completed" and scope[0].result == "success")):
                 # Stop at a later success. Pending or incomplete evidence can neither
                 # close an open incident nor resurrect one that was already resolved.
                 prior = next((r for r in scope[1:] if r.status == "completed"
@@ -825,11 +864,12 @@ class Checker:
                     return replace(base, status=status, detail="Newer Termux preparation is not complete; older success does not substitute.")
                 if job.get("name") != jobname or conclusion != "success":
                     raise Unavailable("No conclusive preparation job evidence")
-                if self.partial_histories.intersection((CI.key, TERMUX.key)):
+                if (self.partial_histories.intersection((CI.key, TERMUX.key))
+                        or any(when is None or run.started <= when for when in self.unbound_preparations)):
                     raise Unavailable("Incomplete Termux preparation history")
                 status, detail = self._bundle_evidence(run, job)
                 return replace(base, status=status, detail=detail, last_success_ist=ist(run.updated) if status == "HEALTHY" else None)
-            if self.partial_histories.intersection((CI.key, TERMUX.key)):
+            if self.partial_histories.intersection((CI.key, TERMUX.key)) or self.unbound_preparations:
                 raise Unavailable("Incomplete Termux preparation history")
             return replace(base, link=TERMUX.url, evidence_order=None)
         except HistoricalArtifact as exc:
