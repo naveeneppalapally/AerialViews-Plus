@@ -216,8 +216,128 @@ class HealthTests(unittest.TestCase):
     def test_successful_ci_and_unexpected_required_skip(self):
         for conclusion, expected in (("success", "HEALTHY"), ("skipped", "FAILED")):
             with self.subTest(conclusion=conclusion):
-                fake = MockGitHub({CI: [api_run()]}, jobs=[{"name": "Format, Catalog & Unit Tests", "conclusion": conclusion}])
+                run = api_run()
+                fake = MockGitHub({CI: [run]}, jobs=[executed_job(run, CI_JOB, result=conclusion)])
                 self.assertEqual(Checker(fake, NOW).row(CI, "Format, Catalog & Unit Tests").status, expected)
+
+    def test_successful_job_from_wrong_run_never_proves_recovery(self):
+        from scripts.automation_health import HEARTBEAT_JOB, OPTIONAL, STATS_JOB, STATS_STEP
+        for spec, name in ((CI, CI_JOB), (PR, CI_JOB), (CI, "catalog"), (STATS, STATS_JOB),
+                           (TV_SMOKE, "tv-smoke"), (TV_SOAK, "tv-soak"), (OPTIONAL, HEARTBEAT_JOB)):
+            with self.subTest(component=name, workflow=spec.key):
+                r = api_run(event=spec.event or "push")
+                core = "catalog" == name
+                job = executed_job(r, CI_JOB if core else name)
+                names = ((CATALOG_STEP,) if core else
+                         (STATS_STEP, "Commit stats only if apkDownloads or byRelease changed") if spec == STATS else ())
+                for step_name in names:
+                    job["steps"].append({"name": step_name, "status":"completed", "conclusion":"success",
+                                         "started_at":job["started_at"], "completed_at":job["started_at"]})
+                raw = archive(make_xml([SOAK]) if spec == TV_SOAK else make_xml())
+                artifact = result_artifact(r, name, raw, created_at=job["completed_at"])
+                def observe():
+                    gh = MockGitHub({spec:[r]}, jobs=[job], artifacts=[artifact], raw=raw, stats=stats_data())
+                    c = Checker(gh, NOW)
+                    proof = c.apk_stats if spec == STATS else (lambda run, j: c.tv(run, j, spec)) if spec in (TV_SMOKE, TV_SOAK) else None
+                    return c.catalog_row().status if core else c.row(spec, name, evidence=proof).status
+                self.assertEqual(observe(), "HEALTHY")
+                job["run_id"] += 1
+                self.assertEqual(observe(), "UNKNOWN")
+
+    def test_unverifiable_newer_main_owner_does_not_make_older_success_actionable(self):
+        failed = api_run(id=100, result="failure", age=4)
+        older_green = api_run(id=101, age=3)
+        newer = api_run(id=102, result="failure", age=2)
+        verified = api_run(id=103, age=1)
+        def observe(path, when, runs, jobs):
+            checker = Checker(MockGitHub({CI: runs}, jobs=jobs), when)
+            row = checker.row(CI, CI_JOB)
+            checkpoint = Ledger(path)
+            plan = checkpoint.observe([asdict(row)], now=when, complete=not checker.incomplete)
+            return row.status, plan["open_incidents"], plan["recovered_this_observation"]
+        for routing in ({"head_repository": None}, {"head_repository": {}}, {"head_repository": {"id": float(REPO_ID)}},
+                        {"head_repository": None, "head_branch": None}, {"head_repository": None, "head_branch": ""},
+                        {"head_repository": None, "event": None}, {"head_repository": None, "head_branch": " "},
+                        {"head_repository": None, "event": ""}, {"head_repository": None, "event": {"name": "push"}}):
+            with self.subTest(routing=routing), tempfile.TemporaryDirectory() as directory:
+                when = NOW - timedelta(minutes=15)
+                self.assertEqual(observe(directory, when, [failed], []), ("FAILED", 1, []))
+                unknown = newer | routing
+                job = executed_job(older_green, CI_JOB)
+                self.assertEqual(observe(directory, when + timedelta(minutes=1), [unknown, older_green, failed], [job]),
+                                 ("UNKNOWN", 1, []))
+                self.assertEqual(observe(directory, NOW, [verified, unknown, failed], [executed_job(verified, CI_JOB)]),
+                                 ("HEALTHY", 0, [CI.key]))
+                self.assertEqual(observe(directory, NOW + timedelta(minutes=1), [verified], [executed_job(verified, CI_JOB)]),
+                                 ("HEALTHY", 0, []))
+
+        # Positive foreign identity, a different branch, or a PR event are not evidence
+        # about our protected main push history and must not block an otherwise valid run.
+        for excluded in (newer | {"head_repository": {"id": 999}}, newer | {"head_repository": None, "head_branch":"feature"},
+                         newer | {"head_repository": None, "event":"pull_request"}):
+            checker = Checker(MockGitHub({CI: [excluded, verified]}, jobs=[executed_job(verified, CI_JOB)]), NOW)
+            self.assertEqual(checker.row(CI, CI_JOB).status, "HEALTHY")
+            self.assertFalse(checker.incomplete)
+
+    def test_newer_unbound_scoped_pr_must_not_hide_behind_older_green(self):
+        for spec, name in ((PR, CI_JOB), (TV_SMOKE, "tv-smoke")):
+            with self.subTest(workflow=spec.key), tempfile.TemporaryDirectory() as directory:
+                raw = archive(make_xml())
+                def check(runs, now):
+                    green = next((r for r in runs if r["conclusion"] == "success"), runs[0])
+                    job = executed_job(green, name)
+                    artifact = result_artifact(green, name, raw, created_at=job["completed_at"])
+                    gh = ScopedGitHub({spec:runs}, jobs_by_run={(green["id"],1):[job]},
+                                      artifacts_by_run={green["id"]:[artifact]}, raw=raw)
+                    c = Checker(gh, now)
+                    rows = c.scoped_rows(spec, name, (lambda r, j: c.tv(r, j, spec)) if spec == TV_SMOKE else None)
+                    plan = Ledger(directory).observe([asdict(r) for r in rows], now=now, complete=not c.incomplete)
+                    return rows[0].status, plan["open_incidents"], plan["recovered_this_observation"]
+                fail = pull_run(901, id=201, result="failure", age=4)
+                good = pull_run(901, id=202, age=3)
+                newer = pull_run(901, id=203, result="failure", age=2) | {"head_repository": None}
+                self.assertEqual(check([fail], NOW - timedelta(minutes=3)), ("FAILED", 1, []))
+                for route in ({}, {"event": None}, {"head_branch": None}, {"event": "", "head_branch": ""}):
+                    self.assertEqual(check([newer | route, good, fail], NOW - timedelta(minutes=2)), ("UNKNOWN", 1, []))
+                fixed = pull_run(901, id=204, age=1)
+                self.assertEqual(check([fixed, fail], NOW - timedelta(minutes=1)),
+                                 ("HEALTHY", 0, ["ci_pr_901" if spec == PR else "tv_smoke_pr_901"]))
+                self.assertEqual(check([newer, fixed, fail], NOW), ("HEALTHY", 0, []))
+
+    def test_fractional_nested_repository_ids_cannot_prove_pr_recovery(self):
+        for side in ("head", "base"):
+            with self.subTest(side=side), tempfile.TemporaryDirectory() as directory:
+                failed = pull_run(209, id=300, result="failure", age=3)
+                green = pull_run(209, id=301, age=2)
+                def observe(runs, now):
+                    gh = ScopedGitHub({PR:runs}, jobs_by_run={(301,1):[executed_job(green, CI_JOB)]})
+                    c = Checker(gh, now)
+                    rows = c.scoped_rows(PR, CI_JOB)
+                    plan = Ledger(directory).observe([asdict(r) for r in rows], now=now, complete=not c.incomplete)
+                    return plan["open_incidents"], plan["recovered_this_observation"]
+                self.assertEqual(observe([failed], NOW - timedelta(minutes=2)), (1, []))
+                green["pull_requests"][0][side]["repo"]["id"] = float(REPO_ID)
+                self.assertEqual(observe([green, failed], NOW - timedelta(minutes=1)), (1, []))
+                green["pull_requests"][0][side]["repo"]["id"] = REPO_ID
+                self.assertEqual(observe([green, failed], NOW), (0, ["ci_pr_209"]))
+
+    def test_stats_incomplete_measurement_or_persistence_step_cannot_recover(self):
+        from scripts.automation_health import STATS_JOB, STATS_STEP
+        r = api_run(event="schedule")
+        for which in (0, 1):
+            for status in (None, "in_progress"):
+                with self.subTest(which=which, status=status):
+                    job = executed_job(r, STATS_JOB)
+                    job["steps"] = [dict(name=name, status="completed", conclusion="success",
+                                         started_at=job["started_at"], completed_at=job["started_at"])
+                                    for name in (STATS_STEP, "Commit stats only if apkDownloads or byRelease changed")]
+                    c = Checker(MockGitHub({STATS:[r]}, jobs=[job], stats=stats_data()), NOW)
+                    self.assertEqual(c.row(STATS, STATS_JOB, evidence=c.apk_stats).status, "HEALTHY")
+                    if status is None:
+                        job["steps"][which].pop("status")
+                    else:
+                        job["steps"][which]["status"] = status
+                    self.assertEqual(c.row(STATS, STATS_JOB, evidence=c.apk_stats).status, "UNKNOWN")
 
     def test_github_api_unavailable_is_unknown_not_outage(self):
         c = Checker(MockGitHub(failure=True), NOW)
@@ -267,9 +387,10 @@ class HealthTests(unittest.TestCase):
 
     def test_scheduled_stats_missing_and_unchanged_fresh(self):
         r = api_run(event="schedule")
-        steps = [{"name": n, "conclusion": "success", "completed_at": r["updated_at"]} for n in
+        steps = [{"name": n, "status": "completed", "conclusion": "success", "started_at": r["created_at"],
+                  "completed_at": r["created_at"]} for n in
           ("Compute paginated APK-only download totals and skip unchanged counts", "Commit stats only if apkDownloads or byRelease changed")]
-        jobs = [{"name":"Count APK Release Downloads","conclusion":"success","steps":steps}]
+        jobs = [executed_job(r, "Count APK Release Downloads", steps=steps)]
         for data, expect in ((None, "FAILED"), (stats_data(), "HEALTHY")):
             fake = MockGitHub({STATS: [r]}, jobs=jobs, stats=data)
             c = Checker(fake, NOW)
@@ -326,7 +447,7 @@ def executed_job(run, name, *, result="success", steps=()):
     # Model a later attempt deliberately far enough from the previous upload to disambiguate.
     start += timedelta(minutes=10 * (run["run_attempt"] - 1))
     return dict(name=name, status="completed", conclusion=result, id=580,
-                run_id=run["id"], run_attempt=run["run_attempt"], head_sha=run["head_sha"],
+                run_id=run["id"], run_attempt=run["run_attempt"], head_sha=run["head_sha"], head_branch=run["head_branch"],
                 started_at=time_text(start), completed_at=time_text(start + timedelta(minutes=2)), steps=list(steps))
 
 
@@ -596,7 +717,7 @@ class IndependentReviewRegressions(unittest.TestCase):
                 for i, outcome in enumerate(("skipped", "skipped", "success")):
                     run = api_run(id=810+i, age=4-i)
                     steps = [] if missing and i < 2 else [
-                        dict(name=CATALOG_STEP, status="completed", conclusion=outcome, completed_at=run["updated_at"])]
+                        dict(name=CATALOG_STEP, status="completed", conclusion=outcome, started_at=run["created_at"], completed_at=run["created_at"])]
                     job = executed_job(run, CI_JOB, steps=steps)
                     api = ScopedGitHub({CI: [run]}, jobs_by_run={(run["id"], 1): [job]})
                     report = Checker(api, NOW).report()
@@ -679,7 +800,7 @@ class IndependentReviewRegressions(unittest.TestCase):
     def test_catalog_pass_independent_of_failed_termux_job(self):
         main = api_run(id=621,result="failure")
         ci_job = executed_job(main,"Format, Catalog & Unit Tests", steps=[
-            {"name":CATALOG_STEP,"status":"completed","conclusion":"success","completed_at":main["updated_at"]}])
+            {"name":CATALOG_STEP,"status":"completed","conclusion":"success","started_at":main["created_at"],"completed_at":main["created_at"]}])
         termux_job = executed_job(main,"Prepare verified Termux ZIP / Build and verify monitor and curation bundle",
                                   result="failure")
         fake = ScopedGitHub({CI:[main],TERMUX:[]},jobs_by_run={(621,1):[ci_job,termux_job]})
@@ -699,7 +820,8 @@ class IndependentReviewRegressions(unittest.TestCase):
                                     artifacts_by_run={12345:[stale]},raw=raw)
                 c = Checker(fake,NOW)
                 row = c.row(spec,jobname,evidence=lambda run, job:c.tv(run,job,spec))
-                self.assertEqual(row.status,"FAILED")
+                self.assertEqual(row.status,"UNKNOWN")  # stale metadata is not an observed test failure
+                self.assertTrue(c.incomplete)
                 self.assertEqual(fake.downloads,[])
 
     def test_second_attempt_success_alone_does_not_prove_original_failure(self):
@@ -848,11 +970,11 @@ class AdditionalReviewBoundaries(unittest.TestCase):
         r["run_started_at"], r["updated_at"] = job["started_at"], job["completed_at"]
         a = result_artifact(r,"tv-smoke",raw,created_at=job["completed_at"])
         variants = (
-            ("wrong job attempt",job | {"run_attempt":1},[a],(),"FAILED"),
-            ("exact start ambiguous",job,[a | {"created_at":job["started_at"]}],(),"FAILED"),
-            ("post-job",job,[a | {"created_at":time_text(NOW)}],(),"FAILED"),
-            ("missing creation",job,[a | {"created_at":None}],(),"FAILED"),
-            ("duplicate name",job,[a,a | {"id":556}],(),"FAILED"),
+            ("wrong job attempt",job | {"run_attempt":1},[a],(),"UNKNOWN"),
+            ("exact start ambiguous",job,[a | {"created_at":job["started_at"]}],(),"UNKNOWN"),
+            ("post-job",job,[a | {"created_at":time_text(NOW)}],(),"UNKNOWN"),
+            ("missing creation",job,[a | {"created_at":None}],(),"UNKNOWN"),
+            ("duplicate name",job,[a,a | {"id":556}],(),"UNKNOWN"),
             ("artifact page incomplete",job,[a],(("artifacts",12345),),"UNKNOWN"),
             ("expired artifact",job,[a | {"expired":True}],(),"UNKNOWN"),
         )
@@ -867,7 +989,7 @@ class AdditionalReviewBoundaries(unittest.TestCase):
 
     def test_catalog_outcomes_distinguish_fail_skip_missing_and_unavailable(self):
         r = api_run(id=737)
-        base = {"name":CATALOG_STEP,"status":"completed","completed_at":r["updated_at"]}
+        base = {"name":CATALOG_STEP,"status":"completed","started_at":r["created_at"],"completed_at":r["created_at"]}
         variants = (
             ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"success"}])],"HEALTHY"),
             ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"failure"}])],"FAILED"),

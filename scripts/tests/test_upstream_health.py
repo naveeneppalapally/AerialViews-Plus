@@ -6,14 +6,17 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
-from scripts.automation_health import Checker, Row, UPSTREAM, update_report
-from scripts.automation_health_checkpoint import create_local_checkpoint
-from scripts.automation_health_evidence import GitHub, REPO_ID, Unavailable
+from scripts.automation_health import Checker, Row, TV_SOAK, UPSTREAM, WEB, scheduled_policy, update_report
+from scripts.automation_health_checkpoint import FileCheckpoint, create_local_checkpoint, initialize_file
+from scripts.automation_health_daily import run as daily_run
+from scripts.automation_health_delivery import SENT
+from scripts.automation_health_evidence import API, API_PATH, GitHub, REPO_ID, Unavailable
 from scripts.automation_health_state import Ledger
 from scripts.tests.test_automation_health import MockGitHub, SHA, time_text
+from scripts.tests.test_automation_health_daily import complete_checker
 from scripts.tests.test_upstream_monitor import BASE, HEAD, NS, NOW, PublicAPI, fixture_tree
 from scripts.upstream_health_evidence import ADVANCE, COMPARE, JOB, UPLOAD
 from scripts.upstream_tree_evidence import Finding
@@ -29,7 +32,7 @@ def stamp(n):
 
 
 def step(name, result, start=2, end=4, *, base=NOW):
-    return dict(name=name, conclusion=result, started_at=time_text(base+timedelta(seconds=start)),
+    return dict(name=name, status="completed", conclusion=result, started_at=time_text(base+timedelta(seconds=start)),
                 completed_at=time_text(base+timedelta(seconds=end)))
 
 
@@ -54,10 +57,12 @@ def fixture(root, *, changed, run_id=RID, head=SHA, start=NOW, archive_edit=None
              conclusion="success", head_branch="main", created_at=at(0), updated_at=at(18),
              run_started_at=at(0), repository={"id": REPO_ID}, head_repository={"id": REPO_ID},
              path=".github/workflows/upstream-monitor.yml", run_attempt=1)
-    owner = dict(id=run_id, head_sha=head, repository_id=REPO_ID, head_repository_id=REPO_ID)
+    owner = dict(id=run_id, head_sha=head, head_branch="main", repository_id=REPO_ID, head_repository_id=REPO_ID)
     a = dict(id=36, expired=False, name="avp-upstream-review", created_at=at(8), size_in_bytes=len(raw),
              digest="sha256:" + hashlib.sha256(raw).hexdigest(), workflow_run=owner)
-    j = dict(name=JOB, run_id=run_id, run_attempt=1, head_sha=head, status="completed", conclusion="success",
+    j = dict(id=17, name=JOB, run_id=run_id, run_attempt=1, head_sha=head, head_branch="main",
+             run_url=f"{API}{API_PATH}/actions/runs/{run_id}", url=f"{API}{API_PATH}/actions/jobs/17",
+             html_url=f"{WEB}/actions/runs/{run_id}/job/17", status="completed", conclusion="success",
              started_at=at(1), completed_at=at(17),
              steps=[step(COMPARE, "success", base=start), step(UPLOAD, "success", 6, 10, base=start),
                     step(ADVANCE, "success" if changed else "skipped", 12, 14, base=start)])
@@ -90,6 +95,85 @@ class UpstreamHealthTests(unittest.TestCase):
                 row = self.row(a)
                 self.assertEqual((row.status, row.evidence_order[1:], len(a.downloads)), ("HEALTHY", (RID, 1), 1), row.detail)
                 self.assertIn("cursor step succeeded" if changed else "no new commits", row.detail)
+
+    def test_unverified_job_or_step_cannot_notify_recovery_or_ping(self):
+        def observe(root, day, changed, mail, pulse, corrupt=None, failure=False):
+            at = NOW + timedelta(days=day)
+            rid = RID + day
+            folder = root / str(day)
+            folder.mkdir(exist_ok=True)
+            api = fixture(folder, changed=changed, run_id=rid, start=at)
+            if failure:
+                api.specs[SPEC][0]["conclusion"] = "failure"
+            if corrupt == "newer scheduled branch":
+                # The queried branch is main. A newer contradictory failure must not
+                # silently disappear and let the apparently-good older result recover.
+                newer = time_text(at + timedelta(seconds=30))
+                api.specs[SPEC].insert(0, dict(api.specs[SPEC][0], id=rid+100, head_branch="other",
+                                               conclusion="failure", created_at=newer,
+                                               run_started_at=newer, updated_at=newer))
+            elif corrupt:
+                corrupt(api.job_data[0], api.artifacts[0], api.specs[SPEC][0])
+            when = at + timedelta(minutes=2)
+            checker = complete_checker(now=when, upstream_env=ENROLL)
+            gh = checker.api
+            gh.states[TV_SOAK.api] = "disabled_manually"  # unrelated fixture, not under test
+            gh.specs[SPEC] = api.specs[SPEC]
+            gh.jobs_by_run[(rid, 1)], gh.artifacts_by_run[rid] = api.job_data, api.artifacts
+            other = gh.download
+            gh.download = lambda url, lim: api.download(url, lim) if url.endswith("/36/zip") else other(url, lim)
+            # Reload the real private checkpoint on every daily checker execution.
+            checkpoint = FileCheckpoint(root / "state", NS)
+            ledger = Ledger(root / "local", ["email"], checkpoint=checkpoint)
+            with patch("scripts.automation_health.scheduled_policy", side_effect=lambda f: True if f == UPSTREAM.file else scheduled_policy(f)):
+                outcome = daily_run(checker, ledger, root / "out", providers={"email": mail}, heartbeat=pulse, clock=lambda: when)
+            state = checkpoint.load()
+            events = [e["kind"] for e in state["events"] if e["key"] == UPSTREAM.key]
+            return outcome["monitoring_complete"], UPSTREAM.key in state["open"], events
+
+        cases = {
+            "newer contradictory scheduled branch": "newer scheduled branch",
+            "wrong run repository name": lambda j, a, r: r["repository"].update(full_name="other/repository"),
+            "wrong head repository name": lambda j, a, r: r["head_repository"].update(full_name="other/repository"),
+            "wrong run workflow URL": lambda j, a, r: r.update(workflow_url=f"{API}{SPEC.api}1"),
+            "wrong job check URL": lambda j, a, r: j.update(check_run_url=f"{API}{API_PATH}/check-runs/71"),
+            "wrong artifact URL": lambda j, a, r: a.update(url=f"{API}{API_PATH}/actions/artifacts/63"),
+            "wrong artifact archive URL": lambda j, a, r: a.update(archive_download_url=f"{API}{API_PATH}/actions/artifacts/63/zip"),
+        }
+        for index, name in enumerate((COMPARE, UPLOAD, ADVANCE)):
+            cases[name + ": absent status"] = lambda j, a, r, i=index: j["steps"][i].pop("status")
+            cases[name + ": running"] = lambda j, a, r, i=index: j["steps"][i].update(status="in_progress")
+        cases.update({
+            "wrong job branch": lambda j, a, r: j.update(head_branch="elsewhere"),
+            "wrong artifact branch": lambda j, a, r: a["workflow_run"].update(head_branch="elsewhere"),
+            "zero job ID": lambda j, a, r: j.update(id=0),
+            "contradictory job URL": lambda j, a, r: j.update(url=j["url"] + "0"),
+            "contradictory job run URL": lambda j, a, r: j.update(run_url=j["run_url"] + "0"),
+            "contradictory job HTML URL": lambda j, a, r: j.update(html_url=j["html_url"] + "0"),
+            "duplicate comparison": lambda j, a, r: j["steps"].append(dict(j["steps"][0])),
+            "overlapping compare and upload": lambda j, a, r: j["steps"][0].update(completed_at=j["steps"][1]["completed_at"]),
+            "inconsistent cursor chronology": lambda j, a, r: j["steps"][2].update(completed_at=j["started_at"]),
+            "fractional attempt": lambda j, a, r: j.update(run_attempt=1.0),
+            "artifact belongs to another attempt": lambda j, a, r: a["workflow_run"].update(run_attempt=2),
+            "artifact fractional attempt": lambda j, a, r: a["workflow_run"].update(run_attempt=1.0),
+            "fractional workflow ID": lambda j, a, r: r.update(workflow_id=float(r["workflow_id"])),
+            "fractional run repository": lambda j, a, r: r["repository"].update(id=float(REPO_ID)),
+            "fractional head repository": lambda j, a, r: r["head_repository"].update(id=float(REPO_ID)),
+            "wrong head repo": lambda j, a, r: a["workflow_run"].update(head_repository_id=99),
+        })
+        for changed in (True, False):
+            for name, corrupt in cases.items():
+                with self.subTest(changed=changed, case=name), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    initialize_file(root / "state", NS)
+                    mail, pulse = Mock(return_value=SENT), Mock(return_value=True)
+                    self.assertEqual(observe(root, 0, changed, mail, pulse, failure=True), (True, True, ["open"]))
+                    self.assertEqual((mail.call_count, pulse.call_count), (1, 1))
+                    self.assertEqual(observe(root, 1, changed, mail, pulse, corrupt), (False, True, ["open"]))
+                    self.assertEqual((mail.call_count, pulse.call_count), (1, 1))
+                    self.assertEqual(observe(root, 2, changed, mail, pulse), (True, False, ["open", "recovery"]))
+                    self.assertEqual(observe(root, 3, changed, mail, pulse), (True, False, ["open", "recovery"]))
+                    self.assertEqual((mail.call_count, pulse.call_count), (2, 3))
 
     def test_stale_artifact_markdown_or_incomplete_changed_table_is_not_recovery(self):
         for change in (lambda b: b.replace(b"471 1 ", b"470 1 "), lambda b: b.replace(b"471 1 ", b"471 2 "),
@@ -179,12 +263,12 @@ class UpstreamHealthTests(unittest.TestCase):
             job, art = a.job_data[0], a.artifacts[0]
             for edit in ({"run_id": RID + 1}, {"run_attempt": 2}, {"head_sha": "e"*40}, {"started_at": stamp(-5)}):
                 a.job_data = [job | edit]
-                self.assertEqual(self.row(a).status, "FAILED")
+                self.assertEqual(self.row(a).status, "UNKNOWN")
             a.job_data = [job]
             for edit in ({"created_at": stamp(5)}, {"workflow_run": art["workflow_run"] | {"id": RID+1}},
                          {"digest": "sha256:" + "f"*64}):
                 a.artifacts = [art | edit]
-                self.assertEqual(self.row(a).status, "FAILED")
+                self.assertEqual(self.row(a).status, "FAILED" if "digest" in edit else "UNKNOWN")
             a.artifacts = []
             self.assertEqual(self.row(a).status, "FAILED")
             a.specs[SPEC][0]["workflow_id"] = 12
@@ -199,7 +283,7 @@ class UpstreamHealthTests(unittest.TestCase):
                     steps[-1]["conclusion"] = result
                     self.assertEqual(self.row(a).status, "FAILED")
                 steps[-1] = step(ADVANCE, "success", 7, 8)  # before retention finished
-                self.assertEqual(self.row(a).status, "FAILED")
+                self.assertEqual(self.row(a).status, "UNKNOWN")
 
     def test_fixed_monday_deadline_excludes_manual_history_and_initial_backlog(self):
         with tempfile.TemporaryDirectory() as t:

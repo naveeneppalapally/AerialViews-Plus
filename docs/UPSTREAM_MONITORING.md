@@ -195,3 +195,40 @@ second daily workflow or a measured guarantee. Verify actual runner duration aft
 Keep the private repository for the **upstream cursor** separate: a separate file in the daily
 private repository would still grant its token repository-wide Contents:write. The existing
 private **incident ledger** requires no new token, file or repository for the upstream incident row.
+
+## Stable releases and integration (report only)
+
+Development reports describe unreleased changes; they never authorize an import. Normally
+evaluate an integration only after an official, non-preview release. Early critical fixes need
+separate owner approval. The stable-release planner is local/read-only, not a cron or writer:
+
+```sh
+python3 -B -m scripts.stable_upstream --bootstrap-preview > initial-preview.json
+python3 -B -m scripts.stable_upstream --previous trusted-observation.json > candidate-preview.json
+```
+
+Use different files; never redirect over the trusted observation. On failure discard the
+candidate, **not** the prior checkpoint. On the first scan there is no historical backlog
+and both owner decision cursors are null. The report includes the separately observed
+development SHA, every official stable release ID, publication time, exact tag object and peeled
+commit, the highest numeric stable version and every newly seen stable ID (including an
+older-version backport). `since_integration` lists higher numeric releases, not proof that
+their changes are absent in the fork. Without an approved integration baseline it is null.
+
+The planner verifies the numeric repository identity, reads bounded release pages twice, filters
+legacy preview tags/titles even when the release flag is false, and resolves only the verified
+numeric tags using a fresh bare Git repository. It does not check out upstream files. Moved or
+replaced tags, missing previous releases, duplicate version aliases, contradictory release data
+or exhausted budgets require human review. The inventory digest detects accidental damage;
+it cannot authenticate a restored or rolled-back report. Use a trusted private revision history.
+Only an owner-approved review can change `last_reviewed_id`. Set `last_integrated_id` only
+after verified functional integration and approval; for now leave it unset. Reading the report
+never changes either decision.
+
+Future activation needs a separately reviewed change to the existing weekly job: stage the
+development report and stable observation together, retain both, then advance their distinct
+observed cursors in one private compare-and-swap. A new stable release must still be detected when
+the development SHA did not change. Preserve the separate reviewed/integrated IDs, fail closed
+on incomplete scans and never initialize over missing state. Do not reuse a development-only
+“no change” receipt for a release change. No additional schedule, writer or live integration is
+enabled by this planner.
