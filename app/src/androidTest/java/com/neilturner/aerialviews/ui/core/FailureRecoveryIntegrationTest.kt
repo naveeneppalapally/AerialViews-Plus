@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.view.KeyEvent
 import androidx.core.content.edit
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,6 +82,64 @@ class FailureRecoveryIntegrationTest {
         fixtureDir.deleteRecursively()
         server?.stop()
         server = null
+    }
+
+    @Test
+    fun stalledLoopbackSourceAdvancesWithoutAMedia3ErrorAndTheReplacementRenders() {
+        val srv = requireNotNull(server)
+        // This is a valid MP4. Bytes keep arriving faster than the socket read timeout, but
+        // nowhere near fast enough to prepare the movie during the 60-second buffering grace.
+        srv.registerBehavior(
+            "/a-stall.mp4",
+            LocalRangeMediaServer.RouteBehavior.ServeFile(healthyFile, perChunkDelayMs = 1_500, chunkBytes = 1),
+        )
+        srv.registerFile("/b-play.mp4", healthyFile)
+        val feed =
+            File(fixtureDir, "stalled.csv").apply {
+                writeText("${srv.urlFor("/a-stall.mp4")},A Stall\n${srv.urlFor("/b-play.mp4")},B Play\n")
+            }
+        srv.registerFile("/stalled.csv", feed)
+        prefs.edit(commit = true) { putString("source_mode", "mixed") }
+        YouTubeVideoPrefs.enabled = false
+        GeneralPrefs.shuffleVideos = false
+        GeneralPrefs.loopUntilSkipped = false
+        GeneralPrefs.maxVideoLength = "0"
+        CustomFeedPrefs.enabled = true
+        CustomFeedPrefs.urls = srv.urlFor("/stalled.csv")
+        CustomFeedPrefs.urlsCache = CustomFeedPrefs.urls
+        ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+            ScreenControllerProbe.waitFor(scenario, description = "stalled source actively buffering") {
+                it.uri.endsWith("/a-stall.mp4") && it.playWhenReady && it.playbackState == Player.STATE_BUFFERING &&
+                    srv.recordedRequests().any { request -> request.path == "/a-stall.mp4" }
+            }
+            val controller = ScreenControllerProbe.controller(scenario)
+            lateinit var first: VideoPlayerView
+            var transportError: PlaybackException? = null
+            scenario.onActivity {
+                first = ScreenControllerProbe.getField(controller, "videoPlayer")
+                requireNotNull(first.player).addListener(
+                    object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            transportError = error
+                        }
+                    },
+                )
+            }
+            ScreenControllerProbe.waitFor(
+                scenario,
+                timeoutMs = 95_000,
+                description = "stalled player replaced and healthy local frames advancing",
+            ) {
+                it.uri.endsWith("/b-play.mp4") && it.isRenderingVideo && it.currentPositionMs >= 300L
+            }
+            scenario.onActivity {
+                check(transportError == null) { "Recovered from a transport error instead of a stall: ${transportError?.errorCodeName}" }
+                assertTrue(
+                    "The stalled player must be released",
+                    ScreenControllerProbe.getField<Boolean>(first, "isDestroyed") && first.player == null,
+                )
+            }
+        }
     }
 
     @Test

@@ -96,6 +96,7 @@ class ScreenController(
     private var isStopped = false
     private val playbackSession = PlaybackSession(SystemClock::elapsedRealtime)
     private val decoderFailureTracker = DecoderFailureTracker()
+    private val stallFailureTracker = ConsecutivePlaybackFailures(3)
 
     private var nowPlayingService: NowPlayingService? = null
     private var sonosService: SonosService? = null
@@ -1432,6 +1433,7 @@ class ScreenController(
     fun skipItem(previous: Boolean = false) {
         if (isStopped) return
         decoderFailureTracker.reset()
+        stallFailureTracker.reset()
         explicitSkip = true
         previousItem = previous
         fadeOutCurrentItem()
@@ -1661,10 +1663,20 @@ class ScreenController(
         }
     }
 
-    private fun handleError(isDecoderFailure: Boolean = false) {
+    private fun handleError(
+        isDecoderFailure: Boolean = false,
+        stalled: Boolean = false,
+    ) {
         if (isStopped || blackOutMode) return
         playbackSession.failure()
 
+        if (stalled && stallFailureTracker.recordFailure()) {
+            Timber.w("Stopping playback after consecutive stalls without progress")
+            videoPlayer.stop()
+            videoViewBinding.root.visibility = View.INVISIBLE
+            showLoadingError(overrideMessage = resources.getString(R.string.loading_error_stalled))
+            return
+        }
         if (isDecoderFailure) {
             if (decoderFailureTracker.recordFailure()) {
                 Timber.e("Stopping playback after consecutive hardware decoder failures")
@@ -1802,6 +1814,14 @@ class ScreenController(
         }
     }
 
+    override fun onVideoStalled() {
+        if (PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) handleError(stalled = true)
+    }
+
+    override fun onVideoPositionAdvanced() {
+        stallFailureTracker.reset()
+    }
+
     override fun onVideoError(isDecoderFailure: Boolean) {
         // A late error from a video must not skip the photo that replaced it.
         if (!PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
@@ -1821,6 +1841,7 @@ class ScreenController(
 
     override fun onImageFinished() {
         if (currentMedia?.type != AerialMediaType.IMAGE) return
+        stallFailureTracker.reset()
         fadeOutCurrentItem()
     }
 

@@ -111,7 +111,25 @@ class VideoPlayerView
         private val refreshRateHelper by lazy { RefreshRateHelper(context) }
         private val mainScopeJob = SupervisorJob()
         private val mainScope = CoroutineScope(Dispatchers.Main + mainScopeJob)
-        private val watchdog = PlaybackWatchdog(mainScope, renderedFrames = ::renderedFrames)
+        private val watchdog =
+            PlaybackWatchdog(
+                mainScope,
+                renderedFrames = ::renderedFrames,
+                positionMs = { if (watchdogActive(exoPlayer)) exoPlayer.currentPosition else null },
+                onStalled = {
+                    Timber.w("Playback position stalled; moving to the next item")
+                    // Use the ordinary failure path, not a decoder or YouTube-specific error.
+                    stop()
+                    listener?.onVideoStalled()
+                },
+                onProgress = { listener?.onVideoPositionAdvanced() },
+            )
+
+        @OptIn(UnstableApi::class)
+        private fun watchdogActive(player: Player): Boolean =
+            sourceInstalled && startRequested && !isDestroyed && !state.finishSignalled && player.playWhenReady &&
+                player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                (player.isPlaying || player.playbackState == Player.STATE_BUFFERING)
 
         @OptIn(UnstableApi::class)
         private fun renderedFrames(): Int? {
@@ -500,7 +518,7 @@ class VideoPlayerView
         }
 
         fun suspendPlayback(skipped: Boolean = false) {
-            watchdog.reset()
+            watchdog.reset(if (sourceInstalled && state.rendered) exoPlayer.currentPosition else null)
             startRequested = false
             sourceInstalled = false
             state.pendingApprovedSeekJob?.cancel()
@@ -535,14 +553,22 @@ class VideoPlayerView
             events: Player.Events,
         ) {
             if (player !== exoPlayer) return
-            if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) watchdog.reset()
+            val discontinuity = events.contains(Player.EVENT_POSITION_DISCONTINUITY)
+            if (discontinuity) watchdog.reset() // A seek is not evidence of playback.
+            val finished = state.finishSignalled || player.playbackState == Player.STATE_ENDED
             watchdog.update(
-                active =
-                    sourceInstalled && startRequested && !isDestroyed && player.playWhenReady &&
-                        player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                active = watchdogActive(player),
                 buffering = player.playbackState == Player.STATE_BUFFERING,
                 playing = player.isPlaying,
                 rendered = state.rendered,
+                finalRenderedPosition =
+                    if (!discontinuity && finished && sourceInstalled &&
+                        state.rendered
+                    ) {
+                        player.currentPosition
+                    } else {
+                        null
+                    },
             )
         }
 
@@ -1376,6 +1402,10 @@ class VideoPlayerView
             fun onVideoAlmostFinished()
 
             fun onVideoError(isDecoderFailure: Boolean = false)
+
+            fun onVideoStalled() = onVideoError()
+
+            fun onVideoPositionAdvanced() {}
 
             fun onApprovedFootageExhausted() {
                 onVideoError()
