@@ -13,7 +13,7 @@ import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.SMBClient
-import com.hierynomus.smbj.session.Session
+import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.share.DiskShare
 import com.neilturner.aerialviews.BuildConfig
 import com.neilturner.aerialviews.data.network.SambaHelper
@@ -37,6 +37,7 @@ import timber.log.Timber
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.EnumSet
+import java.util.concurrent.CancellationException
 
 internal object ImagePlayerHelper {
     val logger: Logger? = if (BuildConfig.DEBUG) DebugLogger() else null
@@ -284,41 +285,38 @@ internal object ImagePlayerHelper {
             null
         }
 
-    fun streamFromSambaFile(uri: Uri): InputStream? {
+    fun streamFromSambaFile(
+        uri: Uri,
+        createClient: (SmbConfig) -> SMBClient = ::SMBClient,
+    ): InputStream? {
         val startTime = System.currentTimeMillis()
         val (hostName, shareName, path, userName, password, domainName, config) = parseSambaParams(uri)
-        val smbClient = SMBClient(config)
         return try {
-            val (session, share) = connectSamba(smbClient, hostName, shareName, userName, password, domainName)
-            val openStartTime = System.currentTimeMillis()
-            val file =
-                share.openFile(
-                    path,
-                    EnumSet.of(AccessMask.GENERIC_READ),
-                    null,
-                    EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
-                    SMB2CreateDisposition.FILE_OPEN,
-                    null,
-                )
-            Timber.d(
-                "SAMBA: Opened file in ${System.currentTimeMillis() - openStartTime}ms. Total setup time: ${System.currentTimeMillis() - startTime}ms",
-            )
-            object : FilterInputStream(file.inputStream) {
-                override fun close() {
-                    try {
-                        super.close()
-                        file.close()
-                        share.close()
-                        session.close()
-                    } catch (ex: Exception) {
-                        Timber.e(ex, "Error closing SMB resources: ${ex.message}")
-                    }
-                }
+            SambaImageResources.open {
+                // SMBClient owns its connections, including any reopened for guest authentication.
+                val smbClient = own(createClient(config))
+                val (_, authenticated) = SambaHelper.connectAndAuthenticate(smbClient, hostName, userName, password, domainName)
+                val session = own(authenticated)
+                val share = own(session.connectShare(shareName)) as DiskShare
+                val file =
+                    own(
+                        share.openFile(
+                            path,
+                            EnumSet.of(AccessMask.GENERIC_READ),
+                            null,
+                            EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+                            SMB2CreateDisposition.FILE_OPEN,
+                            null,
+                        ),
+                    )
+                Timber.d("SAMBA: Opened image in ${System.currentTimeMillis() - startTime}ms")
+                file.inputStream
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (ex: Exception) {
             Timber.e(ex, "Exception while opening Samba file: ${ex.message}")
             FirebaseHelper.crashlyticsException(ex)
-            smbClient.close()
             null
         }
     }
@@ -348,30 +346,6 @@ internal object ImagePlayerHelper {
         val (shareName, path) = SambaHelper.parseShareAndPathName(uri)
         val config = SambaHelper.buildSmbConfig(useEncryption, smbDialects)
         return SambaParams(hostName, shareName, path, userName, password, domainName, config)
-    }
-
-    private fun connectSamba(
-        smbClient: SMBClient,
-        hostName: String,
-        shareName: String,
-        userName: String,
-        password: String,
-        domainName: String,
-    ): Pair<Session, DiskShare> {
-        val connectStartTime = System.currentTimeMillis()
-        val initialConnection = smbClient.connect(hostName)
-        val (connection, session) =
-            SambaHelper.authenticate(
-                smbClient = smbClient,
-                connection = initialConnection,
-                hostName = hostName,
-                userName = userName,
-                password = password,
-                domainName = domainName,
-            )
-        val share = session.connectShare(shareName) as DiskShare
-        Timber.d("SAMBA: Connected and authenticated in ${System.currentTimeMillis() - connectStartTime}ms")
-        return Pair(session, share)
     }
 
     fun streamFromMedia(
