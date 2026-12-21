@@ -102,7 +102,8 @@ class ExternalWallpaperGrantTest {
                     app.revokeUriPermission(movie, read)
                     assertEquals("denied", probe("allowed", "read", uri).getString("status"))
                     val requests = server.recordedRequests()
-                    assertTrue(requests.isNotEmpty() && requests.all { it.path == "/fixture.mov" && it.rangeHeader?.startsWith("bytes=") == true })
+                    assertTrue(requests.isNotEmpty())
+                    assertTrue(requests.all { it.path == "/fixture.mov" && it.rangeHeader?.startsWith("bytes=") == true })
                     Log.i("ProjectivyGrantTest", "app=${Process.myUid()} allowed=$allowedUid denied=$otherUid seek=$offset recovered=true")
                 } finally {
                     provider.testCalls = saved

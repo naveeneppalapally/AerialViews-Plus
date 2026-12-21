@@ -339,7 +339,7 @@ dependencies {
     testImplementation(libs.ktor.client.content.negotiation)
     testRuntimeOnly(libs.junit.jupiter.engine)
     if (providers.gradleProperty("projectivyGrantFixtures").orNull == "true") {
-        val client = project(":projectivy-grant-client")
+        val client = rootProject.project(":projectivy-grant-client")
         for (role in listOf("allowed", "other")) {
             val apk = client.layout.buildDirectory.file("outputs/apk/$role/debug/projectivy-grant-client-$role-debug.apk")
             add("androidTestUtil", files(apk).builtBy("${client.path}:assemble${role.replaceFirstChar { it.uppercaseChar() }}Debug"))
