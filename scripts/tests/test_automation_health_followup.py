@@ -64,7 +64,9 @@ def unlinked_ci(checker, *, run_id=700, attempt=1, linked=None, result="failure"
     # CI and PR share one API workflow ID; the fixture routes both filters to
     # the same local list, and the actual checker filters by event.
     checker.api.specs[CI].append(r)
-    checker.api.jobs_by_run[(run_id, attempt)] = [executed_job(r, CI_JOB, result=result)]
+    job = executed_job(r, CI_JOB, result=result)
+    r["run_started_at"] = job["started_at"]
+    checker.api.jobs_by_run[(run_id, attempt)] = [job]
     return r
 
 
@@ -208,6 +210,7 @@ class ReviewRegressions(LocalState):
             prior["updated_at"] = iso_time(now - timedelta(minutes=10))
             api.specs[TV_SMOKE].append(prior)
             job = executed_job(prior, "tv-smoke", result=result)
+            prior["run_started_at"] = job["started_at"]
             api.jobs_by_run[(79, day + 1)] = [job]
             if day == 2:
                 api.artifacts_by_run[79] = [result_artifact(prior, "tv-smoke", api.raw,

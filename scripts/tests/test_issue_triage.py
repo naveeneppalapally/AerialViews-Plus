@@ -14,7 +14,7 @@ from scripts.automation_health_evidence import API, API_PATH, GitHub, Invalid, U
 
 
 def issue(n=1, title="First report", body=None, day=1):
-    return dict(number=n, title=title, body=body, state="open",
+    return dict(number=n, title=title, body=body, state="open", comments=0,
                 created_at=f"2026-12-{day:02}T00:00:00Z", updated_at=f"2026-12-{day:02}T01:00:00Z",
                 repository_url=API + API_PATH, html_url=f"{triage.WEB}/{n}")
 

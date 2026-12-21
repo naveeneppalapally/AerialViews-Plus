@@ -216,8 +216,51 @@ class HealthTests(unittest.TestCase):
     def test_successful_ci_and_unexpected_required_skip(self):
         for conclusion, expected in (("success", "HEALTHY"), ("skipped", "FAILED")):
             with self.subTest(conclusion=conclusion):
-                fake = MockGitHub({CI: [api_run()]}, jobs=[{"name": "Format, Catalog & Unit Tests", "conclusion": conclusion}])
+                run = api_run()
+                fake = MockGitHub({CI: [run]}, jobs=[executed_job(run, CI_JOB, result=conclusion)])
                 self.assertEqual(Checker(fake, NOW).row(CI, "Format, Catalog & Unit Tests").status, expected)
+
+    def test_successful_job_from_wrong_run_never_proves_recovery(self):
+        from scripts.automation_health import HEARTBEAT_JOB, OPTIONAL, STATS_JOB, STATS_STEP
+        for spec, name in ((CI, CI_JOB), (PR, CI_JOB), (CI, "catalog"), (STATS, STATS_JOB),
+                           (TV_SMOKE, "tv-smoke"), (TV_SOAK, "tv-soak"), (OPTIONAL, HEARTBEAT_JOB)):
+            with self.subTest(component=name, workflow=spec.key):
+                r = api_run(event=spec.event or "push")
+                core = "catalog" == name
+                job = executed_job(r, CI_JOB if core else name)
+                names = ((CATALOG_STEP,) if core else
+                         (STATS_STEP, "Commit stats only if apkDownloads or byRelease changed") if spec == STATS else ())
+                for step_name in names:
+                    job["steps"].append({"name": step_name, "status":"completed", "conclusion":"success",
+                                         "started_at":job["started_at"], "completed_at":job["started_at"]})
+                raw = archive(make_xml([SOAK]) if spec == TV_SOAK else make_xml())
+                artifact = result_artifact(r, name, raw, created_at=job["completed_at"])
+                def observe():
+                    gh = MockGitHub({spec:[r]}, jobs=[job], artifacts=[artifact], raw=raw, stats=stats_data())
+                    c = Checker(gh, NOW)
+                    proof = c.apk_stats if spec == STATS else (lambda run, j: c.tv(run, j, spec)) if spec in (TV_SMOKE, TV_SOAK) else None
+                    return c.catalog_row().status if core else c.row(spec, name, evidence=proof).status
+                self.assertEqual(observe(), "HEALTHY")
+                job["run_id"] += 1
+                self.assertEqual(observe(), "UNKNOWN")
+
+    def test_stats_incomplete_measurement_or_persistence_step_cannot_recover(self):
+        from scripts.automation_health import STATS_JOB, STATS_STEP
+        r = api_run(event="schedule")
+        for which in (0, 1):
+            for status in (None, "in_progress"):
+                with self.subTest(which=which, status=status):
+                    job = executed_job(r, STATS_JOB)
+                    job["steps"] = [dict(name=name, status="completed", conclusion="success",
+                                         started_at=job["started_at"], completed_at=job["started_at"])
+                                    for name in (STATS_STEP, "Commit stats only if apkDownloads or byRelease changed")]
+                    c = Checker(MockGitHub({STATS:[r]}, jobs=[job], stats=stats_data()), NOW)
+                    self.assertEqual(c.row(STATS, STATS_JOB, evidence=c.apk_stats).status, "HEALTHY")
+                    if status is None:
+                        job["steps"][which].pop("status")
+                    else:
+                        job["steps"][which]["status"] = status
+                    self.assertEqual(c.row(STATS, STATS_JOB, evidence=c.apk_stats).status, "UNKNOWN")
 
     def test_github_api_unavailable_is_unknown_not_outage(self):
         c = Checker(MockGitHub(failure=True), NOW)
@@ -267,9 +310,10 @@ class HealthTests(unittest.TestCase):
 
     def test_scheduled_stats_missing_and_unchanged_fresh(self):
         r = api_run(event="schedule")
-        steps = [{"name": n, "conclusion": "success", "completed_at": r["updated_at"]} for n in
+        steps = [{"name": n, "status": "completed", "conclusion": "success", "started_at": r["created_at"],
+                  "completed_at": r["created_at"]} for n in
           ("Compute paginated APK-only download totals and skip unchanged counts", "Commit stats only if apkDownloads or byRelease changed")]
-        jobs = [{"name":"Count APK Release Downloads","conclusion":"success","steps":steps}]
+        jobs = [executed_job(r, "Count APK Release Downloads", steps=steps)]
         for data, expect in ((None, "FAILED"), (stats_data(), "HEALTHY")):
             fake = MockGitHub({STATS: [r]}, jobs=jobs, stats=data)
             c = Checker(fake, NOW)
@@ -326,7 +370,7 @@ def executed_job(run, name, *, result="success", steps=()):
     # Model a later attempt deliberately far enough from the previous upload to disambiguate.
     start += timedelta(minutes=10 * (run["run_attempt"] - 1))
     return dict(name=name, status="completed", conclusion=result, id=580,
-                run_id=run["id"], run_attempt=run["run_attempt"], head_sha=run["head_sha"],
+                run_id=run["id"], run_attempt=run["run_attempt"], head_sha=run["head_sha"], head_branch=run["head_branch"],
                 started_at=time_text(start), completed_at=time_text(start + timedelta(minutes=2)), steps=list(steps))
 
 
@@ -596,7 +640,7 @@ class IndependentReviewRegressions(unittest.TestCase):
                 for i, outcome in enumerate(("skipped", "skipped", "success")):
                     run = api_run(id=810+i, age=4-i)
                     steps = [] if missing and i < 2 else [
-                        dict(name=CATALOG_STEP, status="completed", conclusion=outcome, completed_at=run["updated_at"])]
+                        dict(name=CATALOG_STEP, status="completed", conclusion=outcome, started_at=run["created_at"], completed_at=run["created_at"])]
                     job = executed_job(run, CI_JOB, steps=steps)
                     api = ScopedGitHub({CI: [run]}, jobs_by_run={(run["id"], 1): [job]})
                     report = Checker(api, NOW).report()
@@ -679,7 +723,7 @@ class IndependentReviewRegressions(unittest.TestCase):
     def test_catalog_pass_independent_of_failed_termux_job(self):
         main = api_run(id=621,result="failure")
         ci_job = executed_job(main,"Format, Catalog & Unit Tests", steps=[
-            {"name":CATALOG_STEP,"status":"completed","conclusion":"success","completed_at":main["updated_at"]}])
+            {"name":CATALOG_STEP,"status":"completed","conclusion":"success","started_at":main["created_at"],"completed_at":main["created_at"]}])
         termux_job = executed_job(main,"Prepare verified Termux ZIP / Build and verify monitor and curation bundle",
                                   result="failure")
         fake = ScopedGitHub({CI:[main],TERMUX:[]},jobs_by_run={(621,1):[ci_job,termux_job]})
@@ -699,7 +743,8 @@ class IndependentReviewRegressions(unittest.TestCase):
                                     artifacts_by_run={12345:[stale]},raw=raw)
                 c = Checker(fake,NOW)
                 row = c.row(spec,jobname,evidence=lambda run, job:c.tv(run,job,spec))
-                self.assertEqual(row.status,"FAILED")
+                self.assertEqual(row.status,"UNKNOWN")  # stale metadata is not an observed test failure
+                self.assertTrue(c.incomplete)
                 self.assertEqual(fake.downloads,[])
 
     def test_second_attempt_success_alone_does_not_prove_original_failure(self):
@@ -848,11 +893,11 @@ class AdditionalReviewBoundaries(unittest.TestCase):
         r["run_started_at"], r["updated_at"] = job["started_at"], job["completed_at"]
         a = result_artifact(r,"tv-smoke",raw,created_at=job["completed_at"])
         variants = (
-            ("wrong job attempt",job | {"run_attempt":1},[a],(),"FAILED"),
-            ("exact start ambiguous",job,[a | {"created_at":job["started_at"]}],(),"FAILED"),
-            ("post-job",job,[a | {"created_at":time_text(NOW)}],(),"FAILED"),
-            ("missing creation",job,[a | {"created_at":None}],(),"FAILED"),
-            ("duplicate name",job,[a,a | {"id":556}],(),"FAILED"),
+            ("wrong job attempt",job | {"run_attempt":1},[a],(),"UNKNOWN"),
+            ("exact start ambiguous",job,[a | {"created_at":job["started_at"]}],(),"UNKNOWN"),
+            ("post-job",job,[a | {"created_at":time_text(NOW)}],(),"UNKNOWN"),
+            ("missing creation",job,[a | {"created_at":None}],(),"UNKNOWN"),
+            ("duplicate name",job,[a,a | {"id":556}],(),"UNKNOWN"),
             ("artifact page incomplete",job,[a],(("artifacts",12345),),"UNKNOWN"),
             ("expired artifact",job,[a | {"expired":True}],(),"UNKNOWN"),
         )
@@ -867,7 +912,7 @@ class AdditionalReviewBoundaries(unittest.TestCase):
 
     def test_catalog_outcomes_distinguish_fail_skip_missing_and_unavailable(self):
         r = api_run(id=737)
-        base = {"name":CATALOG_STEP,"status":"completed","completed_at":r["updated_at"]}
+        base = {"name":CATALOG_STEP,"status":"completed","started_at":r["created_at"],"completed_at":r["created_at"]}
         variants = (
             ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"success"}])],"HEALTHY"),
             ([executed_job(r,CI_JOB,steps=[base | {"conclusion":"failure"}])],"FAILED"),
