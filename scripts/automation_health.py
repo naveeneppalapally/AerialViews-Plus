@@ -338,7 +338,9 @@ class Checker:
         if spec.key in self.histories:
             return self.histories[spec.key]
         data = self.api.json(spec.api)
-        if not isinstance(data, dict) or data.get("id") != (spec.workflow_id or DEFINITIONS[spec.file]) or data.get("path") != f".github/workflows/{spec.file}":
+        workflow_id = spec.workflow_id or DEFINITIONS[spec.file]
+        workflow_path = f".github/workflows/{spec.file}"
+        if not isinstance(data, dict) or data.get("id") != workflow_id or data.get("path") != workflow_path:
             raise Unavailable("Unexpected workflow identity")
         state = data.get("state")
         if state in ("disabled_manually", "disabled_inactivity", "disabled_fork"):
@@ -370,6 +372,15 @@ class Checker:
                     continue  # No backfill before enrollment.
             if spec == CI and r.event not in ("push", "workflow_dispatch"):
                 continue
+            if spec in (CI, TERMUX):
+                # The verified endpoint supplies identity, but conflicting run metadata invalidates it.
+                run_workflow_id = raw.get("workflow_id", workflow_id)
+                repo = raw.get("repository", {"id": REPO_ID})
+                repo_id = repo.get("id") if isinstance(repo, dict) else None
+                if (not positive_id(run_workflow_id) or run_workflow_id != workflow_id
+                        or raw.get("path", workflow_path) != workflow_path
+                        or not positive_id(repo_id) or repo_id != REPO_ID):
+                    raise Unavailable("Workflow run identity conflicts with its verified history")
             if r.updated > self.now + timedelta(minutes=10) or r.updated < r.started:
                 raise Unavailable("Unexpected future or inconsistent run timestamps")
             if r.id in parsed:
@@ -776,17 +787,28 @@ class Checker:
 
     def _bundle_evidence(self, run, job):
         self._require_bundle_job(run, job)
-        for name in (TERMUX_PROOF_STEP, "Upload only the verified bundle"):
-            steps = job_steps(job, name)
-            if len(steps) != 1 or steps[0].get("status", "completed") != "completed":
-                raise Unavailable("Missing or ambiguous preparation step evidence")
-            outcome = steps[0].get("conclusion")
-            if outcome in FAILURES | {"skipped"}:
-                return "FAILED", "Bundle's offline verification or artifact upload step did not succeed."
-            if outcome != "success":
-                raise Unavailable("Preparation step outcome could not be verified")
-        a = self.artifact(run, f"termux-update-bundle-{run.sha}-{run.attempt}",
-                          retention=TERMUX_RETENTION, strict_owner=True)
+        if not positive_id(job.get("id")) or job.get("head_branch", run.branch) != run.branch:
+            raise Unavailable("Preparation job ID or branch could not be verified")
+        if run.attempt > 1 and run.attempt_started is None:
+            raise Unavailable("Preparation rerun has no verified start time")
+        try:
+            window = self.attempt_window(run, job)
+            if window[1] > self.now:
+                raise Unavailable("Preparation job completion is in the future")
+            for name in (TERMUX_PROOF_STEP, "Upload only the verified bundle"):
+                steps = job_steps(job, name)
+                if len(steps) != 1 or steps[0].get("status") != "completed":
+                    raise Unavailable("Missing or ambiguous preparation step evidence")
+                outcome = steps[0].get("conclusion")
+                if outcome in FAILURES | {"skipped"}:
+                    return "FAILED", "Bundle's offline verification or artifact upload step did not succeed."
+                if outcome != "success":
+                    raise Unavailable("Preparation step outcome could not be verified")
+            a = self.artifact(run, f"termux-update-bundle-{run.sha}-{run.attempt}",
+                              window=window, retention=TERMUX_RETENTION, strict_owner=True)
+        except Invalid as exc:
+            # A contradictory job window or artifact record is not a confirmed preparation failure.
+            raise Unavailable("Preparation job or artifact metadata could not be verified") from exc
         if not isinstance(a.get("digest"), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", a["digest"]):
             raise Invalid("Bundle metadata lacks an exact-content digest")
         return "HEALTHY", "Offline verification job and this attempt's bundle metadata verified. Publication and signing remain outside the checker."

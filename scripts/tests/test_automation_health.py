@@ -22,6 +22,8 @@ from scripts.automation_health import (
 from scripts.automation_health_evidence import (
     API_PATH, REPO_ID, SOAK, GitHub, Invalid, Missing, Unavailable, failure_cause, stats_evidence, tv_evidence,
 )
+from scripts.automation_health_checkpoint import FileCheckpoint, initialize_file
+from scripts.automation_health_delivery import SENT
 from scripts.automation_health_state import Ledger
 from scripts.verify_connected_test_results import DEFAULT_REQUIRED_CLASSES
 
@@ -286,9 +288,8 @@ class HealthTests(unittest.TestCase):
 
     def test_intentional_publication_skip_not_an_outage(self):
         run = api_run()
-        build = executed_job(run, TERMUX_JOB, steps=[
-            {"name": step, "conclusion": "success"} for step in (TERMUX_PROOF_STEP, "Upload only the verified bundle")])
-        a = {"name":f"termux-update-bundle-{SHA}-1","expired":False,"id":42,"size_in_bytes":17000,"digest":"sha256:"+SHA.ljust(64,"b"),
+        build = executed_job(run, TERMUX_JOB, steps=bundle_steps())
+        a = {"name":f"termux-update-bundle-{SHA}-1","expired":False,"created_at":build["completed_at"],"id":42,"size_in_bytes":17000,"digest":"sha256:"+SHA.ljust(64,"b"),
              "workflow_run":{"id":12345,"repository_id":REPO_ID,"head_repository_id":REPO_ID,
                              "head_sha":SHA,"head_branch":run["head_branch"]}}
         mock=MockGitHub({CI:[run],TERMUX:[]},jobs=[build,{"name":"Publish only the verified signed Termux bundle","conclusion":"skipped"}],artifacts=[a])
@@ -327,6 +328,11 @@ def executed_job(run, name, *, result="success", steps=()):
     return dict(name=name, status="completed", conclusion=result, id=580,
                 run_id=run["id"], run_attempt=run["run_attempt"], head_sha=run["head_sha"],
                 started_at=time_text(start), completed_at=time_text(start + timedelta(minutes=2)), steps=list(steps))
+
+
+def bundle_steps():
+    return [{"name": name, "status": "completed", "conclusion": "success"}
+            for name in (TERMUX_PROOF_STEP, "Upload only the verified bundle")]
 
 
 def result_artifact(run, name, raw, *, created_at=None):
@@ -373,6 +379,141 @@ class ScopedGitHub(MockGitHub):
         if "/issues?" in path:
             return self.issues, True
         return super().pages(path, field, **kwargs)
+
+
+class TermuxRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.run_data = api_run(id=1, age=1, attempt=2)
+        self.good = executed_job(self.run_data, TERMUX_JOB, steps=bundle_steps())
+        self.run_data.update(run_started_at=self.good["started_at"], updated_at=self.good["completed_at"])
+        self.archive = result_artifact(self.run_data, f"termux-update-bundle-{SHA}-2", b"verified",
+                                       created_at=self.good["completed_at"])
+
+    def check_case(self, label, *, source=CI, run=None, job=None, artifact=None, partial=(), expected="UNKNOWN"):
+        failure = api_run(id=804, age=3, result="failure")
+        verified_run, verified_job = self.run_data, self.good
+        if source == TERMUX:
+            verified_run = self.run_data | {"event": TERMUX.event}
+            verified_job = self.good | {"name": TERMUX_STANDALONE_JOB}
+        messages = []
+
+        def deliver(message):
+            messages.append(message.severity)
+            return SENT
+
+        with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
+            state = Path(temp) / "state"
+            namespace = "a" * 16
+            initialize_file(state, namespace)
+
+            def observe(record, prep, artifacts, when, incomplete=()):
+                key = record["id"], record["run_attempt"]
+                spec = TERMUX if record["event"] == TERMUX.event else CI
+                api = ScopedGitHub({CI: [], TERMUX: []} | {spec: [record]}, jobs_by_run={key: [prep]},
+                                   artifacts_by_run={record["id"]: artifacts}, incomplete=incomplete)
+                checker = Checker(api, when)
+                row = checker.termux()
+                # Reopen the durable checkpoint for each independent observation.
+                ledger = Ledger(Path(temp) / "worker", ("email",), checkpoint=FileCheckpoint(state, namespace))
+                plan = ledger.observe([asdict(row)], now=when, complete=not checker.incomplete)
+                if plan["observation_complete"]:
+                    ledger.drain_providers({"email": deliver}, now=when)
+                return row.status, checker.incomplete, plan["open_incidents"], plan["recovered_this_observation"]
+
+            self.assertEqual(observe(failure, executed_job(failure, TERMUX_JOB, result="failure"), [], NOW),
+                             ("FAILED", False, 1, []))
+            self.assertEqual(messages, ["WARNING"])
+            actual = observe(run or verified_run, job or verified_job, [artifact or self.archive],
+                             NOW + timedelta(hours=18), partial)
+            if expected == "HEALTHY":
+                self.assertEqual(actual, ("HEALTHY", False, 0, ["termux"]))
+            else:
+                self.assertEqual(actual, (expected, expected == "UNKNOWN", 1, []))
+                self.assertEqual(messages, ["WARNING"])
+                self.assertEqual(observe(verified_run, verified_job, [self.archive], NOW + timedelta(hours=19)),
+                                 ("HEALTHY", False, 0, ["termux"]))
+            self.assertEqual(observe(verified_run, verified_job, [self.archive], NOW + timedelta(hours=38)),
+                             ("HEALTHY", False, 0, []))
+            self.assertEqual(messages, ["WARNING", "RECOVERY"])
+
+    def test_termux_recovers_only_from_an_exact_completed_job_and_bundle(self):
+        for label, change, partial in (
+            ("wrong run", {"run_id": 2}, ()), ("wrong attempt", {"run_attempt": 1}, ()),
+            ("wrong SHA", {"head_sha": "b" * 40}, ()), ("not completed", {"status": "in_progress"}, ()),
+            ("missing ID", {"run_id": None}, ()), ("boolean ID", {"run_id": True}, ()),
+            ("null job ID", {"id": None}, ()), ("boolean job ID", {"id": True}, ()),
+            ("wrong job branch", {"head_branch": "other"}, ()),
+            ("noninteger attempt", {"run_attempt": 1.0}, ()), ("wrong name", {"name": CI_JOB}, ()),
+            ("missing required step", {"steps": self.good["steps"][:1]}, ()),
+            ("duplicate required step", {"steps": self.good["steps"] * 2}, ()),
+            ("wrong job reporting failure", {"run_id": 2, "conclusion": "failure"}, ()),
+            ("partial jobs", {}, ((self.run_data["id"], 2),)),
+        ):
+            self.check_case(label, job=self.good | change, partial=partial)
+        self.check_case("absent job ID", job={k: v for k, v in self.good.items() if k != "id"})
+        for label, change in (
+            ("bundle wrong run", {"id": 2}), ("bundle boolean ID", {"id": True}),
+            ("bundle noninteger ID", {"id": 1.0}), ("bundle wrong repo", {"repository_id": 11}),
+            ("bundle noninteger repo", {"repository_id": float(REPO_ID)}),
+            ("bundle wrong head repo", {"head_repository_id": 11}),
+            ("bundle missing head repo", {"head_repository_id": None}),
+            ("bundle wrong branch", {"head_branch": "other"}), ("bundle wrong SHA", {"head_sha": "b" * 40}),
+        ):
+            self.check_case(label, artifact=self.archive | {"workflow_run": self.archive["workflow_run"] | change})
+
+    def test_run_metadata_must_not_contradict_verified_workflow_history(self):
+        for spec in (CI, TERMUX):
+            identity = {"workflow_id": DEFINITIONS[spec.file], "path": f".github/workflows/{spec.file}",
+                        "repository": {"id": REPO_ID}}
+            run = self.run_data | {"event": TERMUX.event if spec == TERMUX else "push"} | identity
+            self.check_case(f"{spec.file}: matching identity", source=spec, run=run, expected="HEALTHY")
+            for change in (
+                {"workflow_id": DEFINITIONS[TV_SMOKE.file]}, {"workflow_id": float(identity["workflow_id"])},
+                {"path": f".github/workflows/{TV_SMOKE.file}"}, {"repository": {"id": REPO_ID + 1}},
+                {"repository": {"id": float(REPO_ID)}}, {"repository": None},
+            ):
+                self.check_case(f"{spec.file}: {change}", source=spec, run=run | change)
+
+    def test_artifact_creation_belongs_to_this_job(self):
+        start = datetime.fromisoformat(self.good["started_at"])
+        end = datetime.fromisoformat(self.good["completed_at"])
+        for label, stamp in (
+            ("before start", start - timedelta(seconds=1)), ("same start second is ambiguous", start),
+            ("after completion", end + timedelta(microseconds=1)), ("future", NOW + timedelta(days=2)),
+            ("previous attempt", datetime.fromisoformat(self.run_data["created_at"])),
+        ):
+            self.check_case(label, artifact=self.archive | {"created_at": time_text(stamp)})
+        for label, data in (("missing", {}), ("null", {"created_at": None}), ("malformed", {"created_at": "today"})):
+            self.check_case(label, artifact={k: v for k, v in self.archive.items() if k != "created_at"} | data)
+        for stamp in (start + timedelta(seconds=1), end):
+            self.check_case("valid upload " + time_text(stamp), artifact=self.archive | {"created_at": time_text(stamp)},
+                            expected="HEALTHY")
+
+    def test_job_window_is_proven_for_the_current_attempt(self):
+        for field in ("started_at", "completed_at"):
+            self.check_case("missing " + field, job={k: v for k, v in self.good.items() if k != field})
+            self.check_case("malformed " + field, job=self.good | {field: "yesterday"})
+        self.check_case("completion before start", job=self.good | {"completed_at": self.run_data["created_at"]})
+        self.check_case("job predates rerun", job=self.good | {"started_at": self.run_data["created_at"]})
+        self.check_case("job finishes after workflow", job=self.good | {"completed_at": time_text(NOW)})
+        self.check_case("rerun lacks its own start", run={k: v for k, v in self.run_data.items() if k != "run_started_at"})
+        during_check = NOW + timedelta(hours=18)
+        future = time_text(during_check + timedelta(seconds=2))
+        self.check_case("job finishes after observation", run=self.run_data | {"updated_at": future},
+                        job=self.good | {"completed_at": future}, artifact=self.archive | {"created_at": future})
+
+    def test_required_steps_have_explicit_terminal_evidence(self):
+        for index, step in enumerate(self.good["steps"]):
+            for label, field, value, expected in (
+                ("missing status", "status", ..., "UNKNOWN"), ("null status", "status", None, "UNKNOWN"),
+                ("unfinished", "status", "in_progress", "UNKNOWN"), ("missing conclusion", "conclusion", ..., "UNKNOWN"),
+                ("failed", "conclusion", "failure", "FAILED"), ("skipped", "conclusion", "skipped", "FAILED"),
+            ):
+                steps = list(self.good["steps"])
+                steps[index] = {k: v for k, v in step.items() if k != field}
+                if value is not ...:
+                    steps[index][field] = value
+                self.check_case(f"{step['name']}: {label}", job=self.good | {"steps": steps}, expected=expected)
 
 
 class IndependentReviewRegressions(unittest.TestCase):
@@ -523,63 +664,13 @@ class IndependentReviewRegressions(unittest.TestCase):
                                           artifacts_by_run={582:[artifact]}, raw=raw), NOW)
             self.assertEqual(ledger.observe(after.report()["rows"], now=NOW)["recovered_this_observation"], [])
 
-    def test_termux_recovers_only_from_an_exact_completed_job_and_bundle(self):
-        failed = api_run(id=804, age=3, result="failure")
-        newer = api_run(id=1, age=1)
-        steps = [{"name": name, "conclusion": "success"} for name in
-                 (TERMUX_PROOF_STEP, "Upload only the verified bundle")]
-        good = executed_job(newer, TERMUX_JOB, steps=steps)
-        archive = result_artifact(newer, f"termux-update-bundle-{SHA}-1", b"verified")
-
-        def observe(ledger, run, job, when, *, artifact=archive, partial=()):
-            key = (run["id"], run["run_attempt"])
-            api = ScopedGitHub({CI: [run], TERMUX: []}, jobs_by_run={key: [job]},
-                               artifacts_by_run={newer["id"]: [artifact]}, incomplete=partial)
-            checker = Checker(api, when)
-            row = checker.termux()
-            result = ledger.observe([asdict(row)], now=when, complete=not checker.incomplete)
-            return row.status, checker.incomplete, result["open_incidents"], result["recovered_this_observation"]
-
-        def assert_unverified(label, *, job=good, artifact=archive, partial=()):
-            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
-                ledger = Ledger(temp)
-                self.assertEqual(observe(ledger, failed, executed_job(failed, TERMUX_JOB, result="failure"), NOW),
-                                 ("FAILED", False, 1, []))
-                self.assertEqual(observe(ledger, newer, job, NOW + timedelta(minutes=1),
-                                         artifact=artifact, partial=partial), ("UNKNOWN", True, 1, []))
-                self.assertEqual(observe(Ledger(temp), newer, good, NOW + timedelta(minutes=2)),
-                                 ("HEALTHY", False, 0, ["termux"]))
-
-        for label, change, partial in (
-            ("wrong run", {"run_id": 2}, ()), ("wrong attempt", {"run_attempt": 2}, ()),
-            ("wrong SHA", {"head_sha": "b" * 40}, ()), ("not completed", {"status": "in_progress"}, ()),
-            ("missing ID", {"run_id": None}, ()), ("boolean ID", {"run_id": True}, ()),
-            ("noninteger attempt", {"run_attempt": 1.0}, ()), ("wrong name", {"name": CI_JOB}, ()),
-            ("missing required step", {"steps": steps[:1]}, ()),
-            ("duplicate required step", {"steps": [*steps, steps[0]]}, ()),
-            ("wrong job reporting failure", {"run_id": 2, "conclusion": "failure"}, ()),
-            ("partial jobs", {}, ((newer["id"], 1),)),
-        ):
-            assert_unverified(label, job=good | change, partial=partial)
-        for label, change in (
-            ("bundle wrong run", {"id": 2}), ("bundle boolean ID", {"id": True}),
-            ("bundle noninteger ID", {"id": 1.0}), ("bundle wrong repo", {"repository_id": 11}),
-            ("bundle noninteger repo", {"repository_id": float(REPO_ID)}),
-            ("bundle wrong head repo", {"head_repository_id": 11}),
-            ("bundle missing head repo", {"head_repository_id": None}),
-            ("bundle wrong branch", {"head_branch": "other"}), ("bundle wrong SHA", {"head_sha": "b" * 40}),
-        ):
-            assert_unverified(label, artifact=archive | {"workflow_run": archive["workflow_run"] | change})
-
     def test_older_manual_termux_success_cannot_hide_new_main_preparation_failure(self):
         main = api_run(id=601, result="failure")
         manual = api_run(id=602,event="workflow_dispatch",age=3)
-        manual_job = executed_job(manual, "Build and verify monitor and curation bundle", steps=[
-            dict(name=x,conclusion="success") for x in ("Smoke-test the unpacked bundle without internet or live state",
-                                                       "Upload only the verified bundle")])
+        manual_job = executed_job(manual, "Build and verify monitor and curation bundle", steps=bundle_steps())
         main_job = executed_job(main,"Prepare verified Termux ZIP / Build and verify monitor and curation bundle",
                                 result="failure")
-        artifact = result_artifact(manual,f"termux-update-bundle-{SHA}-1",b"bundle")
+        artifact = result_artifact(manual,f"termux-update-bundle-{SHA}-1",b"bundle",created_at=manual_job["completed_at"])
         fake = ScopedGitHub({CI:[main],TERMUX:[manual]},jobs_by_run={(601,1):[main_job],(602,1):[manual_job]},
                             artifacts_by_run={602:[artifact]})
         row = Checker(fake,NOW).termux()
@@ -795,8 +886,7 @@ class AdditionalReviewBoundaries(unittest.TestCase):
         def run(source, i, age):
             return api_run(id=i,age=age,event="push" if source == CI else "workflow_dispatch")
         def job(run, name, outcome="success"):
-            return executed_job(run,name,result=outcome,steps=[
-                {"name":step,"conclusion":"success"} for step in (TERMUX_PROOF_STEP,"Upload only the verified bundle")])
+            return executed_job(run,name,result=outcome,steps=bundle_steps())
         for newest, label, latest_outcome, expected in (
             (CI,"newer main pass","success","HEALTHY"),
             (TERMUX,"newer manual pass","success","HEALTHY"),
@@ -821,8 +911,8 @@ class AdditionalReviewBoundaries(unittest.TestCase):
                     jobs[(751,1)] = [executed_job(primary, "Prepare verified Termux ZIP", result="skipped")]
                 else:
                     jobs[(751,1)] = [primary_job,{"name":"Publish only the verified signed Termux bundle","conclusion":"skipped"}]
-                artifact = result_artifact(primary,f"termux-update-bundle-{SHA}-1",raw) | {"expired":latest_outcome=="expired"}
-                second_artifact = result_artifact(secondary,f"termux-update-bundle-{SHA}-1",raw)
+                artifact = result_artifact(primary,f"termux-update-bundle-{SHA}-1",raw,created_at=primary_job["completed_at"]) | {"expired":latest_outcome=="expired"}
+                second_artifact = result_artifact(secondary,f"termux-update-bundle-{SHA}-1",raw,created_at=jobs[(750,1)][0]["completed_at"])
                 fake = ScopedGitHub({newest:[primary],older:[secondary]},jobs_by_run=jobs,
                                     artifacts_by_run={751:[artifact],750:[second_artifact]})
                 row = Checker(fake,NOW).termux()
@@ -896,6 +986,8 @@ class LedgerTests(unittest.TestCase):
             target=Path(tmp)/"fake-deliveries"
             code="""import sys,time
 from pathlib import Path
+from scripts.automation_health_checkpoint import FileCheckpoint, initialize_file
+from scripts.automation_health_delivery import SENT
 from scripts.automation_health_state import Ledger
 def sink(msg):
     time.sleep(.05)
