@@ -166,6 +166,9 @@ class Ledger:
             utc_time(value[0])
             if value[1] is not None:
                 evidence_order(value[1])
+        if "upstream_disabled_at" in d:
+            if UPSTREAM.key not in d["open"] or utc_time(d["upstream_disabled_at"]) > utc_time(d["last"]):
+                raise ValueError("Invalid upstream disablement evidence")
         if d.get("heartbeat_slot") is not None:
             utc_time(d["heartbeat_slot"])
         if d.get("observed_floor") is not None:
@@ -343,6 +346,11 @@ class Ledger:
                         or absence_bound[1] is not None and order[:2] <= evidence_order(absence_bound[1])[:2])):
                 stale.append(key)
                 continue
+            if (key == UPSTREAM.key and recovery and "upstream_disabled_at" in d
+                    and (order is None or order[0] <= utc_time(d["upstream_disabled_at"]))):
+                # Re-enablement can expose old, previously unseen successes. Only a later run proves recovery.
+                waiting.append(key)
+                continue
             usable.append(row)
         return usable, stale, waiting
 
@@ -432,6 +440,9 @@ class Ledger:
                         absent[key] = [row["absent_slot"], d["observed"].get(key)]
                 if order is not None:
                     d["observed"][key] = order
+                elif key == UPSTREAM.key and row.get("upstream_disabled") and is_incident(row):
+                    # Verified workflow state has no run ID; leave the real execution cursor untouched.
+                    d["upstream_disabled_at"] = iso
                 elif row.get("absent_slot") is None and key in d["observed"]:
                     continue
                 if is_incident(row) and key not in d["open"] and not duplicate_run:
@@ -460,6 +471,8 @@ class Ledger:
                 if complete and row["status"] in ("HEALTHY", "RECOVERED") and key in d["open"]:
                     number = d["open"].pop(key)
                     d.get("schedule_absent", {}).pop(key, None)
+                    if key == UPSTREAM.key:
+                        d.pop("upstream_disabled_at", None)
                     original = next((e for e in d["events"] if e["seq"] == number and e["key"] == key and e["kind"] == "open"), None)
                     providers = tuple(original["providers"]) if original else self.providers
                     self._event(d, row, number, "recovery", iso, providers)

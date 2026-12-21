@@ -286,9 +286,9 @@ class FocusedBoundaries(LocalState):
                     c.api.artifacts_by_run[107][0]["workflow_run"]["repository_id"] = 1
                 r = c.termux()
                 expected = {"purged": "HISTORICAL", "current missing": "FAILED", "API failure": "UNKNOWN",
-                            "wrong owner": "FAILED"}
+                            "wrong owner": "UNKNOWN"}
                 self.assertEqual(r.status, expected[mode])
-                self.assertEqual(c.incomplete, mode == "API failure")
+                self.assertEqual(c.incomplete, mode in ("API failure", "wrong owner"))
                 self.assertIn("/runs/107", r.link)
 
     def test_historical_retention_does_not_recover_and_fresh_verified_artifact_does(self):

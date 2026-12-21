@@ -49,13 +49,15 @@ jobs:
 
   weekly:
     name: Verify and retain upstream changes (opt-in)
+    # Actions string comparisons ignore case. The JSON guard rejects noncanonical boolean spellings.
     if: >-
       github.repository == 'naveeneppalapally/AerialViews-Plus' &&
       github.repository_id == '1177138810' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
       github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/upstream-monitor.yml@refs/heads/main' &&
       github.event_name == 'schedule' && github.event.schedule == '35 4 * * 1' &&
-      github.run_attempt == '1' && vars.AVP_UPSTREAM_SCHEDULE_ENABLED == 'true'
+      github.run_attempt == '1' && vars.AVP_UPSTREAM_SCHEDULE_ENABLED == 'true' &&
+      fromJSON(vars.AVP_UPSTREAM_SCHEDULE_ENABLED) == true
     runs-on: ubuntu-latest
     timeout-minutes: 4
     environment: upstream-monitor

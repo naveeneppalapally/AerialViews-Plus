@@ -285,12 +285,13 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(mock.downloads, [API_PATH+"/actions/artifacts/555/zip"])
 
     def test_intentional_publication_skip_not_an_outage(self):
-        build = {"name": "Prepare verified Termux ZIP / Build and verify monitor and curation bundle", "conclusion": "success",
-                 "steps": [{"name": n, "conclusion": "success"} for n in
-                          ("Smoke-test the unpacked bundle without internet or live state","Upload only the verified bundle")]}
+        run = api_run()
+        build = executed_job(run, TERMUX_JOB, steps=[
+            {"name": step, "conclusion": "success"} for step in (TERMUX_PROOF_STEP, "Upload only the verified bundle")])
         a = {"name":f"termux-update-bundle-{SHA}-1","expired":False,"id":42,"size_in_bytes":17000,"digest":"sha256:"+SHA.ljust(64,"b"),
-             "workflow_run":{"id":12345,"repository_id":REPO_ID,"head_sha":SHA}}
-        mock=MockGitHub({CI:[api_run()],TERMUX:[]},jobs=[build,{"name":"Publish only the verified signed Termux bundle","conclusion":"skipped"}],artifacts=[a])
+             "workflow_run":{"id":12345,"repository_id":REPO_ID,"head_repository_id":REPO_ID,
+                             "head_sha":SHA,"head_branch":run["head_branch"]}}
+        mock=MockGitHub({CI:[run],TERMUX:[]},jobs=[build,{"name":"Publish only the verified signed Termux bundle","conclusion":"skipped"}],artifacts=[a])
         self.assertEqual(Checker(mock,NOW).termux().status, "HEALTHY")
         self.assertFalse(mock.downloads)
 
@@ -332,7 +333,7 @@ def result_artifact(run, name, raw, *, created_at=None):
     return {"name":name, "id":555, "expired":False, "size_in_bytes":len(raw),
             "created_at":created_at or run["created_at"], "digest":"sha256:"+hashlib.sha256(raw).hexdigest(),
             "workflow_run":{"id":run["id"],"repository_id":REPO_ID,"head_repository_id":REPO_ID,
-                            "head_sha":run["head_sha"]}}
+                            "head_sha":run["head_sha"],"head_branch":run["head_branch"]}}
 
 
 class ScopedGitHub(MockGitHub):
@@ -521,6 +522,54 @@ class IndependentReviewRegressions(unittest.TestCase):
             after = Checker(ScopedGitHub({TV_SMOKE:[b,a]},jobs_by_run={(582,1):[job]},
                                           artifacts_by_run={582:[artifact]}, raw=raw), NOW)
             self.assertEqual(ledger.observe(after.report()["rows"], now=NOW)["recovered_this_observation"], [])
+
+    def test_termux_recovers_only_from_an_exact_completed_job_and_bundle(self):
+        failed = api_run(id=804, age=3, result="failure")
+        newer = api_run(id=1, age=1)
+        steps = [{"name": name, "conclusion": "success"} for name in
+                 (TERMUX_PROOF_STEP, "Upload only the verified bundle")]
+        good = executed_job(newer, TERMUX_JOB, steps=steps)
+        archive = result_artifact(newer, f"termux-update-bundle-{SHA}-1", b"verified")
+
+        def observe(ledger, run, job, when, *, artifact=archive, partial=()):
+            key = (run["id"], run["run_attempt"])
+            api = ScopedGitHub({CI: [run], TERMUX: []}, jobs_by_run={key: [job]},
+                               artifacts_by_run={newer["id"]: [artifact]}, incomplete=partial)
+            checker = Checker(api, when)
+            row = checker.termux()
+            result = ledger.observe([asdict(row)], now=when, complete=not checker.incomplete)
+            return row.status, checker.incomplete, result["open_incidents"], result["recovered_this_observation"]
+
+        def assert_unverified(label, *, job=good, artifact=archive, partial=()):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp:
+                ledger = Ledger(temp)
+                self.assertEqual(observe(ledger, failed, executed_job(failed, TERMUX_JOB, result="failure"), NOW),
+                                 ("FAILED", False, 1, []))
+                self.assertEqual(observe(ledger, newer, job, NOW + timedelta(minutes=1),
+                                         artifact=artifact, partial=partial), ("UNKNOWN", True, 1, []))
+                self.assertEqual(observe(Ledger(temp), newer, good, NOW + timedelta(minutes=2)),
+                                 ("HEALTHY", False, 0, ["termux"]))
+
+        for label, change, partial in (
+            ("wrong run", {"run_id": 2}, ()), ("wrong attempt", {"run_attempt": 2}, ()),
+            ("wrong SHA", {"head_sha": "b" * 40}, ()), ("not completed", {"status": "in_progress"}, ()),
+            ("missing ID", {"run_id": None}, ()), ("boolean ID", {"run_id": True}, ()),
+            ("noninteger attempt", {"run_attempt": 1.0}, ()), ("wrong name", {"name": CI_JOB}, ()),
+            ("missing required step", {"steps": steps[:1]}, ()),
+            ("duplicate required step", {"steps": [*steps, steps[0]]}, ()),
+            ("wrong job reporting failure", {"run_id": 2, "conclusion": "failure"}, ()),
+            ("partial jobs", {}, ((newer["id"], 1),)),
+        ):
+            assert_unverified(label, job=good | change, partial=partial)
+        for label, change in (
+            ("bundle wrong run", {"id": 2}), ("bundle boolean ID", {"id": True}),
+            ("bundle noninteger ID", {"id": 1.0}), ("bundle wrong repo", {"repository_id": 11}),
+            ("bundle noninteger repo", {"repository_id": float(REPO_ID)}),
+            ("bundle wrong head repo", {"head_repository_id": 11}),
+            ("bundle missing head repo", {"head_repository_id": None}),
+            ("bundle wrong branch", {"head_branch": "other"}), ("bundle wrong SHA", {"head_sha": "b" * 40}),
+        ):
+            assert_unverified(label, artifact=archive | {"workflow_run": archive["workflow_run"] | change})
 
     def test_older_manual_termux_success_cannot_hide_new_main_preparation_failure(self):
         main = api_run(id=601, result="failure")
@@ -769,7 +818,7 @@ class AdditionalReviewBoundaries(unittest.TestCase):
                 if latest_outcome == "queued":
                     primary.update(status="queued",conclusion=None)
                 elif latest_outcome == "skipped":
-                    jobs[(751,1)] = [{"name":"Prepare verified Termux ZIP","conclusion":"skipped"}]
+                    jobs[(751,1)] = [executed_job(primary, "Prepare verified Termux ZIP", result="skipped")]
                 else:
                     jobs[(751,1)] = [primary_job,{"name":"Publish only the verified signed Termux bundle","conclusion":"skipped"}]
                 artifact = result_artifact(primary,f"termux-update-bundle-{SHA}-1",raw) | {"expired":latest_outcome=="expired"}

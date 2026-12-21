@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from scripts.automation_health import Checker, Row, UPSTREAM
+from scripts.automation_health import Checker, Row, UPSTREAM, update_report
 from scripts.automation_health_checkpoint import create_local_checkpoint
 from scripts.automation_health_evidence import GitHub, REPO_ID, Unavailable
 from scripts.automation_health_state import Ledger
@@ -214,6 +214,76 @@ class UpstreamHealthTests(unittest.TestCase):
             self.assertEqual(self.row(a, now=NOW+timedelta(days=8,seconds=1)).absent_slot, stamp(7*86400))
             a.specs[SPEC] = [r | {"conclusion":"failure"}, r | {"event":"workflow_dispatch", "id":RID+8}]
             self.assertEqual(self.row(a).status, "FAILED")
+
+    def test_involuntary_disablement_survives_reenable_restart_and_preexisting_success(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            def run(name, rid, started):
+                directory = root / name
+                directory.mkdir()
+                return fixture(directory, changed=False, run_id=rid, start=started)
+            def observe(api, seconds, *, complete=True):
+                now = NOW + timedelta(seconds=seconds)
+                row = self.row(api, now=now)
+                report = {"rows": [asdict(row)], "metrics": {}, "future_checker_heartbeat_candidate": complete}
+                ledger = Ledger(root / "ledger")  # reload persisted state every time
+                plan = ledger.observe(report["rows"], now=now, complete=complete and row.status != "UNKNOWN")
+                update_report(report, plan)
+                return (report["rows"][0]["status"], plan["open_incidents"], plan["weekly_incidents_opened"],
+                        plan["weekly_incidents_resolved"], report["future_checker_heartbeat_candidate"])
+            old = run("old", RID, NOW)
+            self.assertEqual(observe(old, 60), ("HEALTHY", 0, 0, 0, True))
+            old.states[SPEC.api] = "disabled_inactivity"
+            disabled = self.row(old)
+            self.assertIsNone(disabled.evidence_order)
+            self.assertEqual(disabled.link, UPSTREAM.url)
+            for time in (120, 240):
+                self.assertEqual(observe(old, time), ("FAILED", 1, 1, 0, True))
+            old.states[SPEC.api] = "disabled_manually"
+            self.assertEqual(observe(old, 250), ("DISABLED", 1, 1, 0, True))
+            old.states[SPEC.api] = "active"
+            self.assertEqual(observe(old, 280), ("PENDING", 1, 1, 0, True))
+            # Larger, previously unknown run ID, but initiated before the last confirmed outage.
+            delayed = run("delayed", RID + 1, NOW + timedelta(seconds=180))
+            self.assertEqual(observe(delayed, 290), ("PENDING", 1, 1, 0, True))
+            # Timestamps have one-second precision: an equal start isn't positive recovery evidence.
+            tied = run("tied", RID + 2, NOW + timedelta(seconds=240))
+            self.assertEqual(observe(tied, 300), ("PENDING", 1, 1, 0, True))
+            new = run("new", RID + 3, NOW + timedelta(seconds=320))
+            self.assertEqual(observe(new, 350, complete=False), ("HEALTHY", 1, 1, 0, False))
+            self.assertEqual(observe(new, 360), ("RECOVERED", 0, 1, 1, True))
+            new.states[SPEC.api] = "disabled_fork"
+            self.assertEqual(observe(new, 420), ("FAILED", 1, 2, 1, True))
+            new.states[SPEC.api] = "active"
+            self.assertEqual(observe(new, 440), ("PENDING", 1, 2, 1, True))
+            latest = run("latest", RID + 4, NOW + timedelta(seconds=450))
+            self.assertEqual(observe(latest, 480), ("RECOVERED", 0, 2, 2, True))
+
+    def test_upstream_disablement_is_positive_workflow_metadata_not_an_inferred_missing_run(self):
+        api = MockGitHub([(SPEC, [])])
+        before_first = NOW - timedelta(days=1)
+        self.assertEqual(self.row(api, now=before_first).status, "PENDING")
+        for state, expected in (("disabled_inactivity", "FAILED"), ("disabled_fork", "FAILED"),
+                                ("disabled_manually", "DISABLED"), ("unrecognized", "UNKNOWN")):
+            with self.subTest(state=state), patch.object(api, "pages", side_effect=AssertionError("no run history")):
+                api.states[SPEC.api] = state
+                row = self.row(api, now=before_first)
+                self.assertEqual(row.status, expected)
+                self.assertIsNone(row.evidence_order)
+                self.assertIsNone(row.absent_slot)
+
+    def test_enrolled_schedule_flag_accepts_only_exact_lowercase_true(self):
+        api = MockGitHub([(SPEC, [])])
+        for value, expected in (("true", "PENDING"), ("false", "MANUAL"), ("", "MANUAL"),
+                                ("TRUE", "UNKNOWN"), ("True", "UNKNOWN"), ("FALSE", "UNKNOWN"),
+                                (" true", "UNKNOWN"), ("true ", "UNKNOWN"), (" ", "UNKNOWN"),
+                                ("1", "UNKNOWN"), ("other", "UNKNOWN")):
+            with self.subTest(value=value), patch("scripts.automation_health.scheduled_policy", return_value=True):
+                checker = Checker(api, NOW, upstream_env=ENROLL | {"AVP_UPSTREAM_SCHEDULE_ENABLED": value})
+                with patch.object(api, "json", wraps=api.json) as read:
+                    self.assertEqual(checker.upstream_row().status, expected)
+                self.assertEqual(read.call_count, int(value == "true"))
+                self.assertEqual(checker.incomplete, expected == "UNKNOWN")
 
     def test_throttled_partial_or_disabled_api_cannot_report_recovery_or_missing_run(self):
         with tempfile.TemporaryDirectory() as t:

@@ -128,6 +128,7 @@ class Row:
     required_step_missing: bool = False
     schedule_active: bool | None = None
     absent_slot: str | None = None
+    upstream_disabled: bool = False
 
 
 def is_incident(row):
@@ -144,17 +145,57 @@ def scheduled_policy(file):
         yaml = source.read_text(encoding="utf-8")
     except (UnicodeError, OSError):
         return None
-    start = re.search(r"(?m)^on:[ \t]*(?:#[^\n]*)?\n", yaml)
-    if not start:
+    # Read only our block-style trigger map, not general YAML. Ignore comments, not
+    # unrecognized entries. A duplicate/ambiguous root or event is never proof.
+    lines = (line.rstrip() for line in yaml.splitlines() if line.strip() and not line.lstrip().startswith("#"))
+    key = r"""(['"]?)([a-zA-Z_][\w-]*)\1 *:"""
+    on = None
+    for block in filter(None, re.split(r"(?m)(?=^[^ \t])", "\n".join(lines))):
+        header, *body = block.rstrip("\n").splitlines()
+        root = re.match(key + r"(?= |$)", header)
+        if not root:
+            return None
+        if root[2] == "on":
+            if on is not None:
+                return None
+            on = header[root.end():], body
+    if on is None:
         return None
-    remainder = yaml[start.end():]
-    end = re.search(r"(?m)^\S", remainder)
-    triggers = remainder[:end.start()] if end else remainder
-    schedule = re.search(r"(?m)^  schedule:[ \t]*(?:#[^\n]*)?\n((?:    [^\n]*\n)*)", triggers)
-    if not schedule:
-        return False if "schedule" not in triggers and "workflow_dispatch:" in triggers else None
-    times = re.findall(r"(?m)^    - cron: ['\"]([^'\"]+)['\"][ \t]*$", schedule[1])
-    return True if times == [CRON[file]] else None
+    value, body = on
+    if not body and re.fullmatch(r""" +(['"]?)workflow_dispatch\1(?: +#.*)?""", value):
+        return False
+    if not re.fullmatch(r"(?: +#.*)?", value) or not body:
+        return None
+
+    # Children of non-schedule events (dispatch inputs, stats filters) aren't
+    # triggers. For schedule, require one complete item and no other children.
+    allowed = {"workflow_dispatch", "schedule"}
+    if file == STATS.file:
+        allowed.update(("push", "release"))
+    indent = len(body[0]) - len(body[0].lstrip(" "))
+    events = set()
+    event = None
+    cadence = []
+    for line in body:
+        token = line.lstrip(" ")
+        depth = len(line) - len(token)
+        if not indent or depth < indent or token.startswith("\t"):
+            return None
+        if depth == indent:
+            item = re.fullmatch(key + r"(?: +#.*)?", token)
+            if not item or item[2] not in allowed or item[2] in events:
+                return None
+            event = item[2]
+            events.add(event)
+        elif event == "schedule":
+            cadence.append(token)
+    if "schedule" not in events:
+        return False if "workflow_dispatch" in events else None
+    if file == UPSTREAM.file and "workflow_dispatch" not in events:
+        return None  # Registration must preserve the read-only manual preview.
+    cron = re.escape(CRON[file])
+    approved = rf"""- +(['"]?)cron\1 *: +(['"]?){cron}\2(?: +#.*)?"""
+    return True if len(cadence) == 1 and re.fullmatch(approved, cadence[0]) else None
 
 
 def ist(dt):
@@ -352,7 +393,7 @@ class Checker:
             self.job_cache[key] = rows
         return self.job_cache[key]
 
-    def artifact(self, run, name, *, window=None, retention=None):
+    def artifact(self, run, name, *, window=None, retention=None, strict_owner=False):
         rows, complete = self.api.pages(f"{API_PATH}/actions/runs/{run.id}/artifacts", "artifacts", cap=2)
         if not complete:
             raise Unavailable("Artifact metadata exceeded the bounded observation")
@@ -367,7 +408,13 @@ class Checker:
         if type(a.get("expired")) is not bool or not positive_id(a.get("id")) or not positive_id(a.get("size_in_bytes")):
             raise Invalid("Invalid artifact metadata")
         owner = a.get("workflow_run")
-        if not isinstance(owner, dict) or owner.get("id") != run.id or owner.get("repository_id") != REPO_ID or owner.get("head_sha") != run.sha:
+        bound = isinstance(owner, dict) and (owner.get("id"), owner.get("repository_id"), owner.get("head_sha")) == (
+            run.id, REPO_ID, run.sha)
+        if strict_owner and (not bound or owner.get("head_repository_id") != REPO_ID
+                or owner.get("head_branch") != run.branch
+                or any(not positive_id(owner.get(field)) for field in ("id", "repository_id", "head_repository_id"))):
+            raise Unavailable("Bundle artifact owner could not be verified")
+        if not bound:
             raise Invalid("Artifact is not tied to the expected run and commit")
         if window is not None:
             start, end = window
@@ -480,6 +527,11 @@ class Checker:
                     return replace(base, detail="Schedule differs from reviewed policy; review its expected window.")
             state, runs = self.history(spec)
             if state != "active":
+                if spec.key == UPSTREAM.key and state in ("disabled_inactivity", "disabled_fork"):
+                    # Positive workflow metadata, independent of the first due date or run history.
+                    why = "inactivity" if state == "disabled_inactivity" else "GitHub fork policy"
+                    return replace(base, status="FAILED", upstream_disabled=True, schedule_active=True,
+                                   detail=f"GitHub disabled the enrolled upstream workflow for {why}. Review its enablement.")
                 return replace(base, status="DISABLED", schedule_active=False if spec.key in MONITORED_SCHEDULES else None,
                                detail="GitHub reports this workflow disabled; no outage inferred.")
         except (Unavailable, KeyError, TypeError):
@@ -673,19 +725,22 @@ class Checker:
                 jobname = TERMUX_STANDALONE_JOB if dispatched else TERMUX_JOB
                 try:
                     jobs = self.jobs(run)
+                    names = {jobname} if dispatched else {jobname, "Prepare verified Termux ZIP"}
+                    matches = [job for job in jobs if job.get("name") in names]
+                    if len(matches) > 1:
+                        raise Unavailable("Ambiguous Termux preparation job")
+                    job = matches[0] if matches else {}
+                    if job.get("conclusion") in FAILURES | {"skipped"}:
+                        self._require_bundle_job(run, job)
                 except (Unavailable, TypeError, KeyError):
                     if dispatched and run.status == "completed" and run.result in FAILURES:
                         self.incomplete = True
                         return replace(base, status="FAILED", detail="Standalone preparation failed; job details are unavailable.")
                     raise
-                names = {jobname} if dispatched else {jobname, "Prepare verified Termux ZIP"}
-                matches = [job for job in jobs if job.get("name") in names]
-                if len(matches) > 1:
-                    raise Unavailable("Ambiguous Termux preparation job")
-                job = matches[0] if matches else {}
                 if not dispatched and not matches and run.status == "completed":
                     primary = exactly_one(jobs, CI_JOB)
                     if primary and primary.get("conclusion") in FAILURES | {"skipped"}:
+                        self._require_bundle_job(run, primary)
                         continue  # This failed CI attempt never reached bundle preparation.
                 conclusion = job.get("conclusion")
                 if conclusion == "skipped" or dispatched and run.result == "skipped":
@@ -712,15 +767,26 @@ class Checker:
             self.incomplete = True
             return replace(base, status="UNKNOWN", detail="Cannot verify current preparation. Skipped signed publication is not an outage.")
 
+    @staticmethod
+    def _require_bundle_job(run, job):
+        if (not positive_id(job.get("run_id")) or not positive_id(job.get("run_attempt"))
+                or (job["run_id"], job["run_attempt"], job.get("head_sha"), job.get("status"))
+                != (run.id, run.attempt, run.sha, "completed")):
+            raise Unavailable("Preparation job identity or terminal status could not be verified")
+
     def _bundle_evidence(self, run, job):
-        if not succeeded_step(job, TERMUX_PROOF_STEP) or not succeeded_step(job, "Upload only the verified bundle"):
-            return "FAILED", "Bundle's offline verification or artifact upload step did not succeed."
-        # Purged metadata is only benign when the exact attempt's upload is known and
-        # the explicit seven-day artifact retention (not merely run age) has elapsed.
-        bound = (job.get("run_id"), job.get("run_attempt"), job.get("head_sha"), job.get("status")) == (
-            run.id, run.attempt, run.sha, "completed")
+        self._require_bundle_job(run, job)
+        for name in (TERMUX_PROOF_STEP, "Upload only the verified bundle"):
+            steps = job_steps(job, name)
+            if len(steps) != 1 or steps[0].get("status", "completed") != "completed":
+                raise Unavailable("Missing or ambiguous preparation step evidence")
+            outcome = steps[0].get("conclusion")
+            if outcome in FAILURES | {"skipped"}:
+                return "FAILED", "Bundle's offline verification or artifact upload step did not succeed."
+            if outcome != "success":
+                raise Unavailable("Preparation step outcome could not be verified")
         a = self.artifact(run, f"termux-update-bundle-{run.sha}-{run.attempt}",
-                          retention=TERMUX_RETENTION if bound else None)
+                          retention=TERMUX_RETENTION, strict_owner=True)
         if not isinstance(a.get("digest"), str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", a["digest"]):
             raise Invalid("Bundle metadata lacks an exact-content digest")
         return "HEALTHY", "Offline verification job and this attempt's bundle metadata verified. Publication and signing remain outside the checker."
@@ -771,8 +837,13 @@ class Checker:
         setting = self.upstream_env.get("AVP_UPSTREAM_HEALTH_ENROLLMENT", "")
         if not setting:
             return base  # No new checkpoint fields or API requests before enrollment.
-        if self.upstream_env.get("AVP_UPSTREAM_SCHEDULE_ENABLED") != "true":
-            return replace(base, schedule_active=False)
+        switch = self.upstream_env.get("AVP_UPSTREAM_SCHEDULE_ENABLED", "")
+        if switch in ("", "false"):
+            return replace(base, schedule_active=False, detail="Upstream schedule monitoring is " +
+                           ("not configured." if not switch else "intentionally disabled."))
+        if switch != "true":
+            self.incomplete = True
+            return replace(base, status="UNKNOWN", detail="Invalid upstream schedule flag; use exact lowercase true or false.")
         try:
             workflow_id, day = setting.split("@")
             if not re.fullmatch(r"[1-9][0-9]{0,15}", workflow_id) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
@@ -864,7 +935,9 @@ def update_report(report, plan):
             row["retry_advice"] = None
         elif row["key"] in plan["waiting_schedule_scopes"]:
             row["status"] = "PENDING"
-            row["detail"] = "No absence inferred until the first expected slot after the observed re-enablement."
+            row["detail"] = ("Awaiting a verified scheduled comparison started after the last observed workflow disablement."
+                             if row["key"] == UPSTREAM.key and row.get("evidence_order") and not row.get("absent_slot")
+                             else "No absence inferred until the first expected slot after the observed re-enablement.")
         elif row["key"] in plan["recovered_this_observation"]:
             row["status"] = "RECOVERED"
         elif not plan["observation_complete"] and row["status"] == "RECOVERED":

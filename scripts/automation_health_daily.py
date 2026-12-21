@@ -121,6 +121,15 @@ def switch(env, key):
     return value == "true"
 
 
+def email_switch(env, key):
+    # An invalid opt-in is not permission for email or retries.
+    try:
+        return switch(env, key)
+    except ValueError:
+        print(f"::warning::Invalid {key}; use lowercase true or false. Treating this switch as off.")
+        return False
+
+
 def optional_heartbeat(env):
     """A bad optional adapter must not gate evidence collection, storage or SMTP."""
     if env["GITHUB_EVENT_NAME"] == "schedule":
@@ -149,26 +158,34 @@ def main(argv=None, *, env=None):
         checkpoint = PrivateGitHubCheckpoint(env["AVP_HEALTH_STATE_REPO"], int(env["AVP_HEALTH_STATE_REPO_ID"]),
                                                env["AVP_HEALTH_STATE_NAMESPACE"], env["AVP_HEALTH_STATE_TOKEN"])
         providers = {}
-        if switch(env, "AVP_HEALTH_EMAIL_ENABLED"):
-            providers["email"] = SMTPProvider(env["AVP_HEALTH_SMTP_HOST"], 587, env["AVP_HEALTH_SMTP_FROM"],
-                                               env["AVP_HEALTH_SMTP_TO"], env["AVP_HEALTH_SMTP_USER"],
-                                               env["AVP_HEALTH_SMTP_PASSWORD"])
+        intended = ("email",) if email_switch(env, "AVP_HEALTH_EMAIL_ENABLED") else ()
+        if intended:
+            try:
+                providers["email"] = SMTPProvider(env["AVP_HEALTH_SMTP_HOST"], 587, env["AVP_HEALTH_SMTP_FROM"],
+                                                  env["AVP_HEALTH_SMTP_TO"], env["AVP_HEALTH_SMTP_USER"],
+                                                  env["AVP_HEALTH_SMTP_PASSWORD"])
+            except Exception:
+                # Keep the provider intent in the ledger, but never reserve without an adapter.
+                print("::warning::Check the protected SMTP settings. Email delivery is unavailable for this run.")
         if env.get("AVP_HEALTH_MODE") == "test-email":
+            if "email" not in providers:
+                print("SMTP test not attempted: enable email and verify its protected configuration.", file=sys.stderr)
+                return 1
             return send_test(checkpoint, providers["email"], datetime.now(timezone.utc), env["GITHUB_RUN_ID"])
         heartbeat, policy = optional_heartbeat(env)
         if not env.get("GH_TOKEN"):
             raise ValueError("Expected read-only Actions token")
         # No ephemeral fallback, even if the state file is missing or credentials expire.
-        ledger = Ledger(opts.scratch_dir, tuple(providers), checkpoint=checkpoint)
+        ledger = Ledger(opts.scratch_dir, intended, checkpoint=checkpoint)
         checker = Checker(GitHub(env["GH_TOKEN"]), upstream_env=env)
         weekly = switch(env, "AVP_HEALTH_WEEKLY_ENABLED") and checker.now.astimezone(IST).weekday() == 0
         state = Ledger._validate(checkpoint.load())
-        retry_delivery = switch(env, "AVP_HEALTH_EMAIL_RETRY_ENABLED")
+        retry_delivery = email_switch(env, "AVP_HEALTH_EMAIL_RETRY_ENABLED")
         if already_complete(state, checker.now):
             slot = policy.slot(checker.now) if policy else None
             claimed = state.get("heartbeat_slot")
             needs_ping = slot is not None and (not claimed or utc_time(claimed) < slot)
-            needs_email = (env["GITHUB_EVENT_NAME"] == "schedule"
+            needs_email = ("email" in providers and env["GITHUB_EVENT_NAME"] == "schedule"
                            and ledger.has_unattempted_delivery(state, now=checker.now))
             if not needs_ping and not needs_email:
                 print("Daily checkpoint already complete. Skipping duplicate observation and delivery.")

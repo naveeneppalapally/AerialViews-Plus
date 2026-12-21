@@ -392,6 +392,16 @@ class EntryPoints(unittest.TestCase):
                     self.assertEqual(main(["prepare", "--directory", "/unused"], env=env), 1)
             remote.assert_not_called()
 
+    def test_scheduled_workflow_and_writer_reject_noncanonical_enable_values(self):
+        # Actions string equality is case-insensitive. JSON boolean literals are not.
+        workflow = (Path(__file__).resolve().parents[2] / WORKFLOW).read_text()
+        predicate = workflow.split("\n  weekly:\n")[1].split("runs-on:")[0]
+        flag = "vars.AVP_UPSTREAM_SCHEDULE_ENABLED"
+        self.assertIn(f"{flag} == 'true' && fromJSON({flag}) == true", " ".join(predicate.split()))
+        for value in ("true", "TRUE", "True", "false", "", " ", "true ", " true", "1", "yes", "unexpected"):
+            with self.subTest(value=value):
+                self.assertEqual(scheduled(self.trusted_environment() | {"AVP_UPSTREAM_SCHEDULE_ENABLED": value}), value == "true")
+
     def test_workflow_has_no_cron_or_pr_trigger_and_writes_only_after_retaining_report(self):
         top = Path(__file__).resolve().parents[2]
         workflow = (top / WORKFLOW).read_text()

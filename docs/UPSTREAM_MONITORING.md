@@ -97,7 +97,14 @@ for GitHub scheduling delays, fixed to Monday rather than the previous run's sta
 daily check after Tuesday 04:35 UTC can report a missing run. A delayed checker further delays
 detection. GitHub does not expose the original nominal slot for a run delayed a whole week.
 Manual previews, issue-triage previews and pre-enrollment history cannot establish success or recovery.
-Empty enrollment, a missing cron, or a deliberately disabled workflow does not open or close incidents.
+Empty enrollment, a missing cron, or deliberate opt-out does not open or close incidents.
+Only the exact lowercase `true` opts in. With enrollment present, a nonempty invalid switch is
+incomplete; it is not a pause. A verified GitHub inactivity or fork-policy disablement of an
+enabled, enrolled schedule opens one tracked incident even before its first due date. It has no
+synthetic run ID. A manual GitHub disable is shown separately, and neither it nor re-enablement
+clears an existing incident. Recovery requires a fully verified scheduled run started after the
+last observation of involuntary disablement. Confirmed disablement does not by itself invalidate
+an otherwise complete checker heartbeat.
 
 The checker verifies the pinned workflow ID and path, repository, event, branch, SHA and exact
 attempt. Its attempt-scoped job must finish the trusted comparison, upload one bounded Markdown

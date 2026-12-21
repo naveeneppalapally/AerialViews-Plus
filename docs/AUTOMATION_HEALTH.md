@@ -70,7 +70,10 @@ same run, hence the selected examples distinguish failed attempts from failed la
   successful build/upload evidence. TV expiry requires matching attempt metadata and an elapsed
   recorded expiry; disappearance without that proof is not inferred to be expiry. Current missing
   or invalid artifacts and API failures retain their strict checks. Termux prep uses the newest
-  applicable main push or manual preparation, not the newest successful artifact. The catalog check tracks the combined extractor, Python tests and
+  applicable main push or manual preparation, not the newest successful artifact. Recovery also
+  requires a completed preparation job bound to that exact run, attempt and commit. Unbound job
+  evidence is incomplete, not proof of a new failure or a recovery. The catalog check tracks the
+  combined extractor, Python tests and
   catalog validation step independently of downstream jobs. If the CI job passes with that step
   missing or skipped, the report flags it for owner review and opens an incident. An earlier job
   failure that prevents validation does not open a second incident for the absent step. A failed
@@ -215,7 +218,11 @@ An enabled, trusted-main scheduled run:
    A timeout after submission or a crash after reservation is uncertain and is never automatically
    resent. Only definite failed deliveries can be retried, with a separate opt-in and at most
    three attempts. A recovery is not sent for an unseen failure or a superseded incident. Enabling
-   a provider does not backfill incidents recorded while that provider was off.
+   a provider does not backfill incidents recorded while that provider was off. If enabled SMTP
+   cannot initialize, the checker warns without exposing settings. It continues the observation and
+   checkpoint, and can send an independent heartbeat after verifying both. Email remains enabled
+   for recording pending events, but no delivery is claimed until the adapter works and fresh
+   evidence shows the event is still eligible. A test-email invocation still requires a valid adapter.
 5. If heartbeat is separately enabled, claims the current daily slot and sends one empty success
    POST after the complete report and relevant private state are saved. HTTP 200 alone does not
    confirm a Healthchecks.io receipt. A report can find an unhealthy automation and still verify
