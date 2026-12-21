@@ -76,6 +76,10 @@ class Incomplete(ValueError):
     """A redacted reason why comparison or checkpoint advancement must stop."""
 
 
+def category_tags(subject):
+    return tuple(tag for tag, rule in CATEGORIES if re.search(rule, subject, re.I))
+
+
 def commit_sha(value):
     if not isinstance(value, str) or not SHA.fullmatch(value):
         raise Incomplete("Expected a complete 40-character upstream commit SHA.")
@@ -219,8 +223,7 @@ class Upstream:
                 if not isinstance(message, str):
                     raise Incomplete("Missing upstream commit subject.")
                 subject = shown(message.partition("\n")[0][:512])
-                tags = tuple(tag for tag, rule in CATEGORIES if re.search(rule, subject, re.I))
-                items.append(Commit(sha, subject, tags))
+                items.append(Commit(sha, subject, category_tags(subject)))
             if len(items) == total:
                 break
         if total != len(items) or head not in seen:
@@ -233,6 +236,35 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+PATH_NOTE = "Net diff paths are not per-commit evidence and may omit intermediate edits that cancel out."
+REVIEW_HEADING = "## Review guidance (heuristic)"
+REVIEW_NOTE = "These are screening hints, not proven conflicts or compatibility. Review the selected diffs and run fork tests."
+NO_AREA = "- No named fork area matched the net paths. This does not establish compatibility."
+DISPOSITIONS = (
+    "- Docs-only net changes are reasonable to defer if no content is needed.",
+    "- Consider deferring documentation-only or version-only changes after confirming their diffs. Do not import upstream version numbers.",
+    "- No clearly ignorable change was identified from this evidence.",
+)
+COMMIT_HEADING = "## Upstream commits (subjects and heuristic categories)"
+COMMIT_NOTE = "The commit IDs and links are verified. The subjects are upstream text, shown in inert form."
+MATCH_NOTE = "Matching files means identical Git object, mode and deletion results at the fork tip, not semantic compatibility."
+HISTORY_NOTE = ("History links show the same SHA or exact before/after file changes in the last 128 fork commits. "
+                "No exact match is not proof that an adapted fix is absent.")
+TABLE = ["| Commit | Upstream subject | Heuristic categories | Fork evidence / changed paths |", "|---|---|---|---|"]
+COLLAPSE_AFTER = 15
+END_MARKER = b"<!-- avp-weekly-complete-v1 "
+
+
+def complete_footer(body):
+    return END_MARKER + digest(body).encode("ascii") + b" -->\n"
+
+
+def categories_cell(categories):
+    hint = ("Inspect first" if any(tag in categories for tag in ("Security", "Bug fixes", "Android TV compatibility"))
+            else "Defer" if tuple(categories) == ("Docs / low priority",) else "Normal")
+    return f"{hint}: {', '.join(categories) or 'Unclassified'}"
+
+
 def render(delta, tracked, findings=None):
     pair = f"{WEB}/compare/{delta.base}...{delta.head}"
     lines = ["# AerialViews+ upstream review", "", f"Upstream: \x60{UPSTREAM}:{BRANCH}\x60",
@@ -242,7 +274,7 @@ def render(delta, tracked, findings=None):
         return "\n".join(lines + ["", "No upstream changes. Nothing to review or advance.", ""])
     common = tracked.intersection(delta.paths)
     lines += [f"{len(common)} changed or renamed path names also exist in the trusted fork checkout.",
-              "Net diff paths are not per-commit evidence and may omit intermediate edits that cancel out.", ""]
+              PATH_NOTE, ""]
     impacts = [(name, why, sorted(p for p in delta.paths if re.search(rule, p, re.I)))
                for name, rule, why in AREAS]
     hits = [(name, why, paths) for name, why, paths in impacts if paths]
@@ -252,30 +284,26 @@ def render(delta, tracked, findings=None):
     docs_only = bool(delta.paths) and all(p.lower().endswith((".md", ".rst")) or p.lower().startswith("docs/")
                                          for p in delta.paths)
     priority = "High" if high else "Low" if docs_only and not hits else "Review"
-    lines += ["## Review guidance (heuristic)", "", f"**Priority: {priority}.**",
-              "These are screening hints, not proven conflicts or compatibility. Review the selected diffs and run fork tests."]
+    lines += [REVIEW_HEADING, "", f"**Priority: {priority}.**", REVIEW_NOTE]
     for name, why, matches in hits:
         examples = ", ".join(f"\x60{shown(p)}\x60" for p in matches[:2])
         lines.append(f"- **{name}:** {why} {len(matches)} matching path(s), e.g. {examples}.")
     if not hits:
-        lines.append("- No named fork area matched the net paths. This does not establish compatibility.")
+        lines.append(NO_AREA)
     if docs_only and not high:
-        lines.append("- Docs-only net changes are reasonable to defer if no content is needed.")
+        lines.append(DISPOSITIONS[0])
     elif any("Docs / low priority" in c.tags for c in delta.commits):
-        lines.append("- Consider deferring documentation-only or version-only changes after confirming their diffs. Do not import upstream version numbers.")
+        lines.append(DISPOSITIONS[1])
     else:
-        lines.append("- No clearly ignorable change was identified from this evidence.")
-    lines += ["", "## Upstream commits (subjects and heuristic categories)", "",
-              "The commit IDs and links are verified. The subjects are upstream text, shown in inert form."]
+        lines.append(DISPOSITIONS[2])
+    lines += ["", COMMIT_HEADING, "", COMMIT_NOTE]
     if findings:
         matches = sum(f.status == "Resulting files match fork tip" for f in findings.values())
         lines += [f"**Fork triage:** {matches} commit result(s) already match the tip; {len(findings) - matches} need review.",
-                  "Matching files means identical Git object, mode and deletion results at the fork tip, not semantic compatibility.",
-                  "History links show the same SHA or exact before/after file changes in the last 128 fork commits. "
-                  "No exact match is not proof that an adapted fix is absent."]
-    if len(delta.commits) > 15:
+                  MATCH_NOTE, HISTORY_NOTE]
+    if len(delta.commits) > COLLAPSE_AFTER:
         lines += ["", "<details>", f"<summary>All {len(delta.commits)} observed commits</summary>", ""]
-    lines += ["", "| Commit | Upstream subject | Heuristic categories | Fork evidence / changed paths |", "|---|---|---|---|"]
+    lines += ["", *TABLE]
     for c in delta.commits:
         categories = list(c.tags)
         comparison = "Not assessed"
@@ -290,11 +318,8 @@ def render(delta, tracked, findings=None):
             link = (f" ([fork {finding.fork_commit[:10]}](https://github.com/{REPO}/commit/{finding.fork_commit}))"
                     if finding.fork_commit else "")
             comparison = f"{finding.status}{link}" + (f": {paths}" if paths else "")
-        hint = ("Inspect first" if any(tag in categories for tag in ("Security", "Bug fixes", "Android TV compatibility"))
-                else "Defer" if categories == ["Docs / low priority"] else "Normal")
-        tags = ", ".join(categories) or "Unclassified"
-        lines.append(f"| [{c.sha[:10]}]({WEB}/commit/{c.sha}) | \x60{c.subject}\x60 | {hint}: {tags} | {comparison} |")
-    if len(delta.commits) > 15:
+        lines.append(f"| [{c.sha[:10]}]({WEB}/commit/{c.sha}) | \x60{c.subject}\x60 | {categories_cell(categories)} | {comparison} |")
+    if len(delta.commits) > COLLAPSE_AFTER:
         lines += ["", "</details>"]
     return "\n".join(lines + [""])
 
@@ -329,7 +354,7 @@ def checked_cursor(store):
     return data
 
 
-def prepare(api, directory, *, base=None, store=None, run_id=None, inventory=None):
+def prepare(api, directory, *, base=None, store=None, run_id=None, fork_sha=None, inventory=None):
     """All evidence and report generation must succeed before an advancement can be staged."""
     directory = Path(directory)
     directory.mkdir(mode=0o700)  # Never reuse a staging directory or stale advancement plan.
@@ -342,6 +367,13 @@ def prepare(api, directory, *, base=None, store=None, run_id=None, inventory=Non
     if set(findings) != {c.sha for c in delta.commits}:
         raise Incomplete("Fork evidence does not cover the verified upstream commits.")
     report = render(delta, tracked, findings).encode("utf-8")
+    if fork_sha is not None:
+        # Only the protected first scheduled attempt supplies this public provenance.
+        # The digest covers these bytes too when the cursor is advanced.
+        if store is None or not positive_id(run_id):
+            raise Incomplete("Scheduled report has no verified run.")
+        report = f"<!-- avp-weekly-v1 {run_id} 1 {commit_sha(fork_sha)} -->\n".encode() + report
+        report += complete_footer(report)
     atomic_private(directory / REPORT_FILE, report)
     if store is not None and delta.commits:
         plan = {"prior": store.head, "base": delta.base, "head": delta.head, "run": run_id, "sha256": digest(report)}
@@ -409,7 +441,7 @@ def main(argv=None, *, env=None):
             store = RemoteCursor(env["AVP_UPSTREAM_STATE_REPO"], int(env["AVP_UPSTREAM_STATE_REPO_ID"]),
                                  env["AVP_UPSTREAM_STATE_NAMESPACE"], env["AVP_UPSTREAM_STATE_TOKEN"])
             if args.mode == "prepare":
-                prepare(Upstream(), args.directory, store=store, run_id=run_id)
+                prepare(Upstream(), args.directory, store=store, run_id=run_id, fork_sha=commit_sha(env["GITHUB_SHA"]))
             else:
                 advance(Upstream(), args.directory, store, run_id=run_id,
                         artifact_id=int(env["AVP_UPSTREAM_ARTIFACT_ID"]), now=datetime.now(timezone.utc))

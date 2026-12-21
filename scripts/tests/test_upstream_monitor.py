@@ -356,7 +356,7 @@ class EntryPoints(unittest.TestCase):
         return {"GITHUB_REPOSITORY": "naveeneppalapally/AerialViews-Plus", "GITHUB_REPOSITORY_ID": "1177138810",
                    "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
                    "GITHUB_WORKFLOW_REF": f"naveeneppalapally/AerialViews-Plus/{WORKFLOW}@refs/heads/main",
-                   "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ATTEMPT": "1", "AVP_UPSTREAM_SCHEDULE": CRON,
+                   "GITHUB_EVENT_NAME": "schedule", "GITHUB_SHA": BASE, "GITHUB_RUN_ATTEMPT": "1", "AVP_UPSTREAM_SCHEDULE": CRON,
                    "AVP_UPSTREAM_SCHEDULE_ENABLED": "true"}
 
     def test_scheduled_cli_waits_for_report_receipt_before_saving(self):

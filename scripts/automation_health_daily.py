@@ -160,7 +160,7 @@ def main(argv=None, *, env=None):
             raise ValueError("Expected read-only Actions token")
         # No ephemeral fallback, even if the state file is missing or credentials expire.
         ledger = Ledger(opts.scratch_dir, tuple(providers), checkpoint=checkpoint)
-        checker = Checker(GitHub(env["GH_TOKEN"]))
+        checker = Checker(GitHub(env["GH_TOKEN"]), upstream_env=env)
         weekly = switch(env, "AVP_HEALTH_WEEKLY_ENABLED") and checker.now.astimezone(IST).weekday() == 0
         state = Ledger._validate(checkpoint.load())
         retry_delivery = switch(env, "AVP_HEALTH_EMAIL_RETRY_ENABLED")

@@ -84,6 +84,7 @@ class Spec:
     timeout: int = 60  # minute warning, including runner queue time
     gap: timedelta | None = None
     first_due: str | None = None
+    workflow_id: int | None = None  # Supplied only after owner enrollment of an optional workflow.
 
     @property
     def url(self):
@@ -91,7 +92,7 @@ class Spec:
 
     @property
     def api(self):
-        return f"{API_PATH}/actions/workflows/{DEFINITIONS[self.file]}"
+        return f"{API_PATH}/actions/workflows/{self.workflow_id or DEFINITIONS[self.file]}"
 
 
 CI = Spec("ci_main", "Main CI", "ci.yml", branch="main", timeout=60)
@@ -103,7 +104,9 @@ STATS = Spec("apk_stats", "APK download statistics", "apk-downloads.yml", "sched
              timedelta(hours=12), "2026-12-13T18:15:00Z")
 TERMUX = Spec("termux", "Termux bundle preparation", "termux-update-bundle.yml", "workflow_dispatch", "main", 30)
 OPTIONAL = Spec("phone_heartbeat", "Optional phone heartbeat", "monitor-heartbeat.yml", "schedule", "main")
-MONITORED_SCHEDULES = {STATS.key: (timedelta(hours=6), timedelta(hours=6)),
+UPSTREAM = Spec("weekly_upstream", "Weekly upstream review", "upstream-monitor.yml", "schedule", "main", 45)
+CRON[UPSTREAM.file] = "35 4 * * 1"
+MONITORED_SCHEDULES = {UPSTREAM.key: (timedelta(days=7), timedelta(hours=24)),STATS.key: (timedelta(hours=6), timedelta(hours=6)),
                       TV_SOAK.key: (timedelta(days=7), timedelta(hours=24))}
 BUILD = Spec("release_build", "Signed release candidate (owner only)", "build.yml", "workflow_dispatch", "main")
 PROMOTE = Spec("release_promote", "Release promotion (owner only)", "promote-release.yml", "workflow_dispatch", "main")
@@ -237,17 +240,17 @@ def schedule_due(spec, now):
 
 def base_status(spec, run, now):
     if run is None:
-        if spec.first_due and now > utc_time(spec.first_due) + timedelta(hours=24 if spec.key == "tv_soak" else 6):
+        if spec.first_due and schedule_due(spec, now) is not None:
             return "STALE", "No expected scheduled execution was observed."
         if spec.first_due:
             return "PENDING", "First scheduled window has not elapsed; no run to verify yet."
         return "MANUAL", "No run in the observed event-driven or manual scope; no missing schedule declared."
-    if spec == TV_SOAK:
+    if spec.key in (TV_SOAK.key, UPSTREAM.key):
         # During grace, the previous Sunday still counts. A delayed start
         # never shifts the next deadline.
         required = schedule_due(spec, now)
         if required is not None and run.started < required:
-            return "STALE", "Sunday's scheduled soak is overdue after its 24-hour grace period."
+            return "STALE", ("Sunday's scheduled soak" if spec == TV_SOAK else "Monday's upstream comparison") + " is overdue after its 24-hour grace period."
     if spec.gap and now - run.started > spec.gap:
         return "STALE", "Expected scheduled execution is overdue; manual runs cannot substitute."
     if run.status != "completed":
@@ -279,7 +282,8 @@ def retry_advice(spec, run, cause):
 
 
 class Checker:
-    def __init__(self, api, now=None):
+    def __init__(self, api, now=None, *, upstream_env=None):
+        self.upstream_env = upstream_env or {}
         self.api = api
         self.now = now or datetime.now(timezone.utc)
         self.week = self.now - timedelta(days=7)
@@ -293,7 +297,7 @@ class Checker:
         if spec.key in self.histories:
             return self.histories[spec.key]
         data = self.api.json(spec.api)
-        if not isinstance(data, dict) or data.get("id") != DEFINITIONS[spec.file] or data.get("path") != f".github/workflows/{spec.file}":
+        if not isinstance(data, dict) or data.get("id") != (spec.workflow_id or DEFINITIONS[spec.file]) or data.get("path") != f".github/workflows/{spec.file}":
             raise Unavailable("Unexpected workflow identity")
         state = data.get("state")
         if state in ("disabled_manually", "disabled_inactivity", "disabled_fork"):
@@ -311,8 +315,18 @@ class Checker:
         parsed = {}
         for raw in rows:
             r = from_api(raw)
+            if spec.key == UPSTREAM.key and r is None:
+                raise Unavailable("Unexpected repository in scheduled upstream history")
             if not r or spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
                 continue
+            if spec.key == UPSTREAM.key:
+                # The enrollment pins the workflow object (not just its display name).
+                if (raw.get("workflow_id") != spec.workflow_id
+                        or raw.get("path") != ".github/workflows/" + spec.file
+                        or not isinstance(raw.get("repository"), dict) or raw["repository"].get("id") != REPO_ID):
+                    raise Unavailable("Unexpected scheduled upstream run identity")
+                if r.started < utc_time(spec.first_due):
+                    continue  # No backfill before enrollment.
             if spec == CI and r.event not in ("push", "workflow_dispatch"):
                 continue
             if r.updated > self.now + timedelta(minutes=10) or r.updated < r.started:
@@ -358,10 +372,10 @@ class Checker:
         if window is not None:
             start, end = window
             if owner.get("head_repository_id") != REPO_ID or not start < utc_time(a.get("created_at")) <= end:
-                raise Invalid("TV artifact was not created during this attempt's verified job window")
+                raise Invalid("Artifact was not created during this attempt's verified job window")
         if a["expired"]:
             expired = retention is not None and self.now >= run.updated + retention
-            if window is not None and a.get("expires_at"):
+            if retention is None and window is not None and a.get("expires_at"):
                 # TV retains artifacts under repo policy; don't guess expiry if GitHub purged
                 # the metadata or an artifact claims to have expired while still current.
                 expiry = utc_time(a["expires_at"])
@@ -371,22 +385,30 @@ class Checker:
             raise Unavailable("Current artifact was unexpectedly reported expired")
         return a
 
-    def tv(self, run, job, spec):
+    def attempt_window(self, run, job):
         if (job.get("run_id"), job.get("run_attempt"), job.get("head_sha"), job.get("status")) != (
                 run.id, run.attempt, run.sha, "completed"):
-            raise Invalid("TV job identity is not tied to the expected run, commit and attempt")
+            raise Invalid("Job identity is not tied to the expected run, commit and attempt")
         start, end = utc_time(job.get("started_at")), utc_time(job.get("completed_at"))
         if not (run.attempt_started or run.started) <= start < end <= run.updated:
-            raise Invalid("TV job timestamps do not match the current attempt window")
-        a = self.artifact(run, spec.key.replace("_", "-"), window=(start, end))
-        if a["size_in_bytes"] > ARTIFACT_LIMIT:
-            raise Unavailable("TV artifact too large for safe inspection")
+            raise Invalid("Job timestamps do not match the current attempt window")
+        return start, end
+
+    def artifact_bytes(self, a, limit):
+        if a["size_in_bytes"] > limit:
+            raise Unavailable("Artifact too large for safe inspection")
         digest = a.get("digest")
         if not isinstance(digest, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
             raise Unavailable("Artifact has no verifiable checksum")
-        raw = self.api.download(f"{API_PATH}/actions/artifacts/{a['id']}/zip", ARTIFACT_LIMIT)
+        raw = self.api.download(f"{API_PATH}/actions/artifacts/{a['id']}/zip", limit)
         if len(raw) != a["size_in_bytes"] or hashlib.sha256(raw).hexdigest() != digest[7:]:
-            raise Invalid("TV artifact digest or size did not verify")
+            raise Invalid("Artifact digest or size did not verify")
+        return raw
+
+    def tv(self, run, job, spec):
+        window = self.attempt_window(run, job)
+        a = self.artifact(run, spec.key.replace("_", "-"), window=window)
+        raw = self.artifact_bytes(a, ARTIFACT_LIMIT)
         result = tv_evidence(raw, soak=spec == TV_SOAK)
         self.tv_results[run.link] = {"executed": result.executed, "failures": result.failures, "skipped": result.skipped}
         if result.failures or result.skipped:
@@ -719,6 +741,55 @@ class Checker:
             pass  # Optional evidence; never grant issues:write or infer a failure.
         return base
 
+    def upstream_proof(self, run, job):
+        from scripts.upstream_health_evidence import ADVANCE, COMPARE, REPORT_LIMIT, UPLOAD, scheduled_report_count
+
+        if run.attempt != 1:
+            raise Invalid("Scheduled comparison permits only the original attempt.")
+        start, end = self.attempt_window(run, job)
+        compared, uploaded = succeeded_step(job, COMPARE), succeeded_step(job, UPLOAD)
+        final = exactly_one(job.get("steps", []), ADVANCE)
+        if not compared or not uploaded or not final:
+            raise Invalid("Upstream comparison, retention or checkpoint step is missing.")
+        first, last = utc_time(uploaded.get("started_at")), utc_time(uploaded.get("completed_at"))
+        if not start <= utc_time(compared.get("started_at")) <= utc_time(compared.get("completed_at")) <= first <= last <= end:
+            raise Invalid("Upstream evidence steps do not belong to this comparison window.")
+        a = self.artifact(run, "avp-upstream-review", window=(start, end), retention=timedelta(days=14))
+        if not first <= utc_time(a.get("created_at")) <= last:
+            raise Invalid("Upstream report was not created by the verified retention step.")
+        count = scheduled_report_count(self.artifact_bytes(a, REPORT_LIMIT), run.id, run.sha)
+        if not count and final.get("conclusion") == "skipped":
+            return "HEALTHY", "Verified scheduled report: no new commits; no cursor change required."
+        if (count and final.get("conclusion") == "success"
+                and last <= utc_time(final.get("started_at")) <= utc_time(final.get("completed_at")) <= end):
+            return "HEALTHY", f"Verified scheduled report: {count} upstream commits retained; cursor step succeeded."
+        raise Invalid("Upstream checkpoint step does not match the retained comparison result.")
+
+    def upstream_row(self):
+        base = Row(UPSTREAM.key, UPSTREAM.title, "MANUAL", "Upstream schedule monitoring is not enrolled.",
+                   UPSTREAM.url, track=False)
+        setting = self.upstream_env.get("AVP_UPSTREAM_HEALTH_ENROLLMENT", "")
+        if not setting:
+            return base  # No new checkpoint fields or API requests before enrollment.
+        if self.upstream_env.get("AVP_UPSTREAM_SCHEDULE_ENABLED") != "true":
+            return replace(base, schedule_active=False)
+        try:
+            workflow_id, day = setting.split("@")
+            if not re.fullmatch(r"[1-9][0-9]{0,15}", workflow_id) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+                raise ValueError
+            first = day + "T04:35:00Z"
+            if not positive_id(int(workflow_id)) or utc_time(first).weekday() != 0:
+                raise ValueError
+        except (Invalid, ValueError):
+            return replace(base, status="UNKNOWN", detail="Review the upstream workflow ID and first Monday UTC enrollment.")
+        from scripts.upstream_health_evidence import JOB
+        spec = replace(UPSTREAM, workflow_id=int(workflow_id), first_due=first)
+        row = self.row(spec, JOB, evidence=self.upstream_proof)
+        if row.status == "UNKNOWN":
+            self.incomplete = True  # Enrolled scope, not a successful complete observation.
+            return replace(row, track=False)
+        return row
+
     def report(self, *, open_unlinked=()):
         rows = [
             self.row(CI, CI_JOB),
@@ -729,7 +800,7 @@ class Checker:
             self.row(TV_SOAK, "tv-soak", evidence=lambda run, job: self.tv(run, job, TV_SOAK)),
             self.row(STATS, STATS_JOB, evidence=self.apk_stats),
             self.termux(), self.renovate(), self.row(OPTIONAL, HEARTBEAT_JOB),
-            self.row(BUILD, manual=True), self.row(PROMOTE, manual=True),
+            self.row(BUILD, manual=True), self.row(PROMOTE, manual=True), self.upstream_row(),
         ]
         history = {r.id: r for state, runs in self.histories.values() for r in runs if self.week <= r.started <= self.now}
         metrics = {
@@ -814,7 +885,7 @@ def main(argv=None):
     if not opts.live:
         parser.error("--live is required for this entry point; run deterministic fixtures with unittest")
     from scripts.automation_health_state import Ledger
-    audit = Checker(GitHub(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    audit = Checker(GitHub(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")), upstream_env=os.environ)
     ledger = Ledger(opts.state_dir)
     report = audit.report(open_unlinked=ledger.open_unlinked())
     plan = ledger.observe(report["rows"], now=audit.now, complete=not report["bounded_observation_incomplete"])

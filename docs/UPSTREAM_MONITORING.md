@@ -1,8 +1,8 @@
 # Weekly upstream review
 
 This is a separate, report-only monitor for [theothernt/AerialViews](https://github.com/theothernt/AerialViews),
-not an update bot. The draft adds **no cron**. It does not modify, share a checkpoint with, or
-depend on the existing 09:00 IST Automation Health Report, either heartbeat, PR #15, or the Vivo.
+not an update bot. The draft adds **no cron**. It does not depend on or share credentials with the existing 09:00 IST Automation Health Report.
+The checker can later monitor this workflow via public Actions evidence only; both heartbeats, PR #15 and the Vivo stay separate.
 Renovate still tracks dependencies separately. Nothing here merges, cherry-picks, patches code,
 starts YouTube extraction, opens an issue, or sends email or pings.
 
@@ -69,10 +69,10 @@ no workflows, so its token cannot write to either public main or the daily incid
 No repository, token, environment, or variable was created for this draft.
 
 The weekly job generates complete Markdown and stages its digest, run ID, and previous blob
-SHA. It writes the summary, then uploads **only** the sanitized Markdown when there are
-changes. The final step requires a successful upload and report artifact ID, unchanged state,
+SHA. It writes the summary, then uploads **only** the sanitized Markdown for every eligible scheduled comparison,
+including a small no-change receipt. A run/attempt/fork-SHA header binds the bytes to the producer. The final step requires a successful upload and report artifact ID, unchanged state,
 matching staged report bytes, and the same upstream head. It then stores the receipt and new SHA
-atomically. A no-change run leaves one short summary and does not upload or write state.
+atomically. A no-change run retains its short report but does not write state.
 Incomplete evidence, failed render/upload, deleted branch, rate limit, missing/corrupt state,
 or a conflict does not advance the cursor. If the report was retained but its checkpoint write
 failed, the same named SHA range can appear again; a repeat is safer than skipping unseen changes.
@@ -91,14 +91,31 @@ no Actions jobs.
 
 ### Integration with Phase 4/5
 
-Do not add this draft to the daily checker's required scopes or heartbeat dependencies.
-No new commits is a normal success, not missing work. Skipped previews, throttling,
-owner-disabled scheduling, or delayed weekly runs are not daily outages. A rewrite is a
-report item, not an app failure. After several verified scheduled runs, a separate optional
-row could track only the upstream workflow's expected scheduled attempts with a known first
-due date and an explicit grace window (e.g. 24 hours). It should ignore manual/skipped runs,
-distinguish disabled/unknown evidence from a genuine miss, and not block daily completion,
-heartbeat or email unless separately reviewed and approved.
+A separate, opt-in row in the existing checker tracks only scheduled, protected-main comparisons
+after a declared first Monday at **04:35 UTC / 10:05 IST**. Each slot has **24 hours** of grace
+for GitHub scheduling delays, fixed to Monday rather than the previous run's start. The first
+daily check after Tuesday 04:35 UTC can report a missing run. A delayed checker further delays
+detection. GitHub does not expose the original nominal slot for a run delayed a whole week.
+Manual previews, issue-triage previews and pre-enrollment history cannot establish success or recovery.
+Empty enrollment, a missing cron, or a deliberately disabled workflow does not open or close incidents.
+
+The checker verifies the pinned workflow ID and path, repository, event, branch, SHA and exact
+attempt. Its attempt-scoped job must finish the trusted comparison, upload one bounded Markdown
+artifact in the correct step window and, for changes, finish the durable cursor step *after* retention.
+Its size and GitHub digest must match the archive. The scheduled report must also end in the
+producer's content checksum; its headings, complete commit rows, fork-match totals and optional
+collapsible table must agree. A cutoff after a genuine commit link cannot prove recovery.
+These checks validate the trusted producer's output, not the truth of upstream commit subjects.
+No-change means an equal range plus an explicit skipped cursor step, not just a green workflow.
+Reports past retention never prove recovery. The checker trusts the protected producer and the
+outcome of its checked write; it never opens the private cursor to double-check it. A retained
+report without a successful checkpoint write is not success. A rate-limited or partial Actions
+response is unknown, not an absence or recovery. Until explicitly enrolled, this scope has no effect on overall completeness, delivery or the
+heartbeat. With the schedule switch explicitly enabled, a nonempty malformed enrollment (including
+a non-Monday date) is incomplete, not a harmless opt-out. Such configuration and unavailable/partial evidence follow the normal checker
+policy: preserve existing incidents, record other confirmed failures, withhold recoveries, external
+delivery and the success heartbeat until a complete observation. A confirmed weekly failure uses the
+existing ledger, deduplication and grouped failure/recovery notifications. No upstream-specific mailer.
 
 ### Owner activation and emergency shutdown
 
@@ -136,10 +153,38 @@ heartbeat or email unless separately reviewed and approved.
    ~~~
    Check that the first scheduled run's real report and private receipt agree. If there are
    no new upstream commits, check that the no-change summary leaves the cursor untouched.
-   Do not add email or pings.
-5. To stop, unset the variable or set it to `false`, cancel any in-flight upstream job, and
-   remove the cron in a reviewed change. Leave the 09:00 IST job and its state unchanged.
+   Do not add email or pings. When the first real scheduled artifact and the matching checkpoint
+   (or the no-change skip) have been independently checked, the owner may separately enroll the
+   health row. From an existing read-only session (or a public GET), obtain the actual workflow ID:
+   ~~~sh
+   gh api repos/naveeneppalapally/AerialViews-Plus/actions/workflows/upstream-monitor.yml \
+     --jq '{id, path, state}'
+   ~~~
+   Check `path == ".github/workflows/upstream-monitor.yml"` and `state == "active"`. Do not
+   guess the ID before merge. Set the **repository** variable `AVP_UPSTREAM_HEALTH_ENROLLMENT`
+   to `<that numeric ID>@YYYY-MM-DD` (the first approved Monday UTC, preferably the next one).
+   Leave it empty until approved; use a new future Monday when re-enrolling, not an old date to
+   backfill notifications. The existing `automation-health` environment uses its original
+   Actions:read and Contents:read token, **not** the upstream writer or a new private token.
+   Run the default read-only Automation Health Report mode to inspect the row before relying
+   on it. No separate monitoring schedule or new delivery provider is needed.
+   [GitHub workflow lookup and permissions](https://docs.github.com/en/rest/actions/workflows#get-a-workflow).
+5. To stop upstream operations, set `AVP_UPSTREAM_SCHEDULE_ENABLED=false`, cancel any in-flight upstream job, and
+   remove the upstream cron in a reviewed change. To stop watching only this workflow, clear
+   `AVP_UPSTREAM_HEALTH_ENROLLMENT`. Neither action fabricates recovery or deletes any open
+   incident. Leave the 09:00 IST job and its state unchanged.
    For missing/corrupt state, restore the newest verified private checkpoint from history;
    do not bootstrap to mask missing history. For a verified rewrite, branch change, or
    over-cap range, review the intervening changes manually before approving a new pinned
    branch or baseline, and preserve the previous private state as an audit copy.
+
+**Budget:** Disabled, the integration makes no new Actions API calls and starts no runner.
+After approval the weekly job is still capped at four minutes; one small 14-day artifact per
+successful scheduled execution (including no changes). The existing daily job reads roughly
+5 additional API responses on an ordinary complete observation (workflow, runs, jobs, artifact
+metadata, ZIP); partial results and the existing daily API/runtime budgets still apply. Budget
+an estimated 1–3 minutes/month extra *inside* existing daily jobs for normal API latency, not a
+second daily workflow or a measured guarantee. Verify actual runner duration after activation.
+Keep the private repository for the **upstream cursor** separate: a separate file in the daily
+private repository would still grant its token repository-wide Contents:write. The existing
+private **incident ledger** requires no new token, file or repository for the upstream incident row.

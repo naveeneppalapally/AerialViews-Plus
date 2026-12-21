@@ -165,9 +165,12 @@ class GitHub:
             if field is not None:
                 rows_page = data.get(field) if isinstance(data, dict) else None
                 reported = data.get("total_count") if isinstance(data, dict) else None
-                if reported is not None:
-                    if type(reported) is not int or reported < 0:
-                        raise Unavailable("Unexpected GitHub page count")
+                # Actions object envelopes require a nonnegative integer total on *each*
+                # page. Keep usable rows (e.g. a confirmed failure), never infer absence or
+                # recovery from a short malformed page. Plain issue arrays have no count.
+                if type(reported) is not int or reported < 0:
+                    consistent = False
+                else:
                     consistent &= total is None or total == reported
                     total = reported
             else:
