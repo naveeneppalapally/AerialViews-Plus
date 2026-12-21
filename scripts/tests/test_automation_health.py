@@ -244,6 +244,38 @@ class HealthTests(unittest.TestCase):
                 job["run_id"] += 1
                 self.assertEqual(observe(), "UNKNOWN")
 
+    def test_unverifiable_newer_main_owner_does_not_make_older_success_actionable(self):
+        failed = api_run(id=100, result="failure", age=4)
+        older_green = api_run(id=101, age=3)
+        newer = api_run(id=102, result="failure", age=2)
+        verified = api_run(id=103, age=1)
+        def observe(path, when, runs, jobs):
+            checker = Checker(MockGitHub({CI: runs}, jobs=jobs), when)
+            row = checker.row(CI, CI_JOB)
+            checkpoint = Ledger(path)
+            plan = checkpoint.observe([asdict(row)], now=when, complete=not checker.incomplete)
+            return row.status, plan["open_incidents"], plan["recovered_this_observation"]
+        for owner in (None, {}, {"id": float(REPO_ID)}):
+            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as directory:
+                when = NOW - timedelta(minutes=15)
+                self.assertEqual(observe(directory, when, [failed], []), ("FAILED", 1, []))
+                unknown = newer | {"head_repository": owner}
+                job = executed_job(older_green, CI_JOB)
+                self.assertEqual(observe(directory, when + timedelta(minutes=1), [unknown, older_green, failed], [job]),
+                                 ("UNKNOWN", 1, []))
+                self.assertEqual(observe(directory, NOW, [verified, failed], [executed_job(verified, CI_JOB)]),
+                                 ("HEALTHY", 0, [CI.key]))
+                self.assertEqual(observe(directory, NOW + timedelta(minutes=1), [verified], [executed_job(verified, CI_JOB)]),
+                                 ("HEALTHY", 0, []))
+
+        # Positive foreign identity, a different branch, or a PR event are not evidence
+        # about our protected main push history and must not block an otherwise valid run.
+        for excluded in (newer | {"head_repository": {"id": 999}}, newer | {"head_repository": None, "head_branch":"feature"},
+                         newer | {"head_repository": None, "event":"pull_request"}):
+            checker = Checker(MockGitHub({CI: [excluded, verified]}, jobs=[executed_job(verified, CI_JOB)]), NOW)
+            self.assertEqual(checker.row(CI, CI_JOB).status, "HEALTHY")
+            self.assertFalse(checker.incomplete)
+
     def test_stats_incomplete_measurement_or_persistence_step_cannot_recover(self):
         from scripts.automation_health import STATS_JOB, STATS_STEP
         r = api_run(event="schedule")

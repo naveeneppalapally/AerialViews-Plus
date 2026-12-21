@@ -380,9 +380,18 @@ class Checker:
         parsed = {}
         for raw in rows:
             r = from_api(raw)
-            if spec.key == UPSTREAM.key and r is None:
-                raise Unavailable("Unexpected repository in scheduled upstream history")
-            if not r or spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
+            if not r:
+                if spec.key == UPSTREAM.key:
+                    raise Unavailable("Unexpected repository in scheduled upstream history")
+                # A verified foreign fork is out of scope. An otherwise eligible main run
+                # with an unknown owner is not: older green evidence cannot replace it.
+                owner = raw.get("head_repository")
+                if (spec.branch == "main" and raw.get("head_branch") == "main"
+                        and (raw.get("event") == spec.event if spec.event else raw.get("event") in ("push", "workflow_dispatch"))
+                        and not (isinstance(owner, dict) and positive_id(owner.get("id")))):
+                    complete = False
+                continue
+            if spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
                 continue
             if spec.key == UPSTREAM.key:
                 # The enrollment pins the workflow object (not just its display name).
