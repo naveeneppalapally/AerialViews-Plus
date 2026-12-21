@@ -6,37 +6,57 @@ import androidx.core.net.toUri
 import com.neilturner.aerialviews.models.enums.NCMemoriesImageType
 import com.neilturner.aerialviews.models.enums.NCMemoriesVideoType
 import com.neilturner.aerialviews.models.prefs.NCMemoriesUrlPrefs
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 class NCMemoriesUrlBuilder(
     private val server: String,
     private val prefs: NCMemoriesUrlPrefs,
+    private val screenWidth: Int = Resources.getSystem().displayMetrics.widthPixels,
+    private val screenHeight: Int = Resources.getSystem().displayMetrics.heightPixels,
     private val uriFactory: (String) -> Uri = { it.toUri() },
 ) {
-    private val screenWidth = Resources.getSystem().displayMetrics.widthPixels
-    private val screenHeight = Resources.getSystem().displayMetrics.heightPixels
-
     fun getImageUri(
         fileId: Int,
         isVideo: Boolean,
         etag: String,
-    ): Uri {
-        val fileIdString = fileId.toString()
-        val url: String =
-            if (isVideo) {
-                if (prefs.videoType == NCMemoriesVideoType.TRANSCODED) {
-                    val client = "aerialviews"
-                    val filename = "index.m3u8"
-                    "$server/apps/memories/api/video/transcode/$client/$fileIdString/$filename"
-                } else {
-                    "$server/apps/memories/api/stream/$fileId"
-                }
-            } else {
-                if (prefs.imageType == NCMemoriesImageType.ORIGINAL) {
-                    "$server/apps/memories/api/image/decodable/$fileId?etag=$etag"
-                } else {
-                    "$server/apps/memories/api/image/preview/$fileId?x=$screenWidth&y=$screenHeight"
-                }
+    ): Uri = uriFactory(mediaUrl(fileId, isVideo, etag).toString())
+
+    internal fun mediaUrl(
+        fileId: Int,
+        isVideo: Boolean,
+        etag: String,
+    ): HttpUrl {
+        // Authentication belongs to the transport, never to a cached media URI.
+        val url =
+            server
+                .toHttpUrl()
+                .newBuilder()
+                .username("")
+                .password("")
+                .fragment(null)
+        when {
+            isVideo && prefs.videoType == NCMemoriesVideoType.TRANSCODED -> {
+                url.addPathSegments("apps/memories/api/video/transcode/aerialviews/$fileId/index.m3u8")
             }
-        return uriFactory(url)
+
+            isVideo -> {
+                url.addPathSegments("apps/memories/api/stream/$fileId")
+            }
+
+            prefs.imageType == NCMemoriesImageType.ORIGINAL -> {
+                url.addPathSegments("apps/memories/api/image/decodable/$fileId").setQueryParameter("etag", etag)
+            }
+
+            else -> {
+                // Let the app choose fit/crop instead of asking Memories for an already cropped bitmap.
+                url
+                    .addPathSegments("apps/memories/api/image/preview/$fileId")
+                    .setQueryParameter("x", screenWidth.toString())
+                    .setQueryParameter("y", screenHeight.toString())
+                    .setQueryParameter("a", "1")
+            }
+        }
+        return url.build()
     }
 }

@@ -40,12 +40,24 @@ STOP = set("a an the it is on in and for from my does not with app tv youtube br
 NON_REPORT = re.compile(
     r"^(?:what (?:does\b.{0,50}\bmean|is (?!caus|wrong\b)|are (?!caus)|causes\b|can cause\b)|(?:how|where) (?:do|can|should) (?:i|we) "
     r"(?:report|enable|configure|find|view|change|collect)\b|how (?:does|do|would)\b.{0,55}\b(?:handle|detect|work|respond to)\b|(?:can|could|would) you (?:add|support|explain)\b|"
-    r"(?:please (?:add|support)|feature request)\b|(?:does|can) .{0,30}\bsupport\b)", re.I)
+    r"(?:can|should|may) (?:i|we) (?:enable|configure|collect|report|disable)\b|(?:please (?:add|support)|feature request)\b|(?:does|can) .{0,30}\bsupport\b)", re.I)
 FAILURE = re.compile(
     r"\b(?:403|429|errors?|fail(?:ed|s|ing|ures?)?|crash\w*|anrs?|buffering|stutter\w*|freez\w*|froz\w*|"
     r"black screen|not responding|not installed|not working|stopped (?:working|displaying|playing)|bot challenge|"
     r"sign in to confirm|(?:wallpaper|screen) (?:is |stays )?(?:blank|black)|"
     r"(?:cannot|can't|won't|unable to) (?:(?:i|we|youtube|the) )?(?:extraction )?(?:start|play|load|install|update))\b", re.I)
+PLAYBACK_FAILURE = re.compile(
+    r"\b(?:stopped (?:displaying|showing|playing) (?:any )?(?:videos?|films?|movies?)|"
+    r"(?:videos?|media|films?|movies?) (?:(?:are |is |do |does )?not|(?:are|is|do|does)n't) (?:playing|play|loading|load)|"
+    r"(?:stuck on|(?:shows?|see)(?: only)?) (?:a |the )?(?:loading (?:spinner|screen)|rotating circle))\b", re.I)
+NEGATED_SYMPTOM = r"(?:black screens?|crash(?:es)?|errors?|buffering|stuttering|freezing|failures?|anrs?)"
+NEGATED = re.compile(
+    r"\b(?:no(?: (?:more|further|longer))?|without|(?:not|never) (?:had|seen|experienced|seeing|experiencing)) "
+    rf"(?:(?:a|any) )?{NEGATED_SYMPTOM}(?: (?:or|and) {NEGATED_SYMPTOM})*\b", re.I)
+SETTINGS_ROUTE = re.compile(r"\bsettings\s*(?:>|→|/)\s*[\w -]{1,45}\s*(?:>|→|/)\s*\w", re.I)
+WORKAROUND = re.compile(
+    r"\b(?:deselected|disabled|turned off|switched (?:off|to)|unselected)\b[^.!?\n]{0,110}"
+    r"\b(?:back|again|works?|resumed|restored|returned)\b", re.I)
 # Labels describe reported symptoms, not diagnoses. Use only fixed text in the report.
 SYMPTOMS = {
     "HTTP 403; cause unknown": r"(?<![#\w])403\b",
@@ -70,7 +82,7 @@ SUSPECTED_EGRESS = re.compile(r"\b(?:egress ip|(?:cloud|datacenter) ip) (?:block
 
 def observed_text(content):
     clauses = re.split(r"[\n;.!?]+|\b(?:but|because|however|yet)\b", content, flags=re.I)
-    return "\n".join(clause for clause in clauses if not NON_REPORT.match(clause.strip()))
+    return "\n".join(NEGATED.sub(" ", clause) for clause in clauses if not NON_REPORT.match(clause.strip()))
 
 
 def field_value(body, names):
@@ -92,13 +104,19 @@ def inspect(issue):
     prose = re.sub(r"(?m)^[ \t]*\*\*[^*\n]{1,100}\*\*|^[ \t]*#{1,6} [^\n]+", " ", prose)
     title = issue["title"]
     content = (title + "\n" + prose).replace("’", "'")
-    categories = [key for key, pattern in RULES.items() if re.search(pattern, content, re.I)]
+    topics = NEGATED.sub(" ", content)
+    categories = [key for key, pattern in RULES.items() if re.search(pattern, topics, re.I)]
     # Keep blank feature/question template headings useful without classifying their boilerplate.
     if "**Describe the feature:**" in body and "feature-request" not in categories:
         categories.append("feature-request")
     if "**Your question:**" in body and "question" not in categories:
         categories.append("question")
     reported = observed_text(content)
+    playback_failure = bool(PLAYBACK_FAILURE.search(reported))
+    if playback_failure and "playback-quality" not in categories:
+        categories.append("playback-quality")
+    if "question" in categories and (playback_failure or FAILURE.search(reported)):
+        categories.remove("question")
     youtube_topic = "youtube-report" in categories or "youtube-extraction" in categories
     symptoms = [label for label, pattern in SYMPTOMS.items()
                 if youtube_topic and re.search(pattern, reported, re.I)]
@@ -120,7 +138,8 @@ def inspect(issue):
             present.add("app version")
         if re.search(r"\b(?:chromecast with google tv|dune hd (?:premier|pro|homatics)|(?:nvidia )?shield (?:tv|pro)|fire tv (?:stick|cube))\b", content, re.I):
             present.add("TV/device model")
-        if re.search(r"(?m)^[ \t]*1[.)] \S[^\n]*\n[ \t]*2[.)] \S", prose):
+        if (re.search(r"(?m)^[ \t]*1[.)] \S[^\n]*\n[ \t]*2[.)] \S", prose)
+                or SETTINGS_ROUTE.search(prose) or playback_failure and WORKAROUND.search(prose)):
             present.add("steps to reproduce")
         missing = [key for key in FIELDS if key not in present]
     words = set(re.findall(r"[a-z0-9]{2,}", title.lower())) - STOP
@@ -154,7 +173,36 @@ def snapshot(rows):
                 and author.get("id") == 29139614):
             continue  # Administrative tracker; other issues from the bot remain eligible.
         issues[n] = {key: row[key] for key in ("title", "body", "created_at", "updated_at")}
+        count = row.get("comments")
+        issues[n]["comments"] = count if type(count) is int and count >= 0 else None
     return issues
+
+
+def discussion(api, number, count):
+    # Read bounded metadata only, never display or act on comment bodies. A maintainer
+    # reply is a cue to read the thread, not proof of a diagnosis or resolution.
+    if not (type(count) is int and 0 <= count < 20) or api.remaining <= 4:
+        return None
+    if not count:
+        return []
+    path = f"{API_PATH}/issues/{number}"
+    try:
+        rows, complete = api.pages(path + "/comments", count=20, cap=1)
+    except (Invalid, Unavailable):
+        return None
+    if not complete or len(rows) != count:
+        return None
+    seen, maintainers = set(), []
+    for row in rows:
+        cid = row.get("id")
+        if (not positive_id(cid) or cid in seen or row.get("issue_url") != API + path
+                or row.get("html_url") != f"{WEB}/{number}#issuecomment-{cid}"
+                or not isinstance(row.get("author_association"), str)):
+            return None
+        seen.add(cid)
+        if row["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR"):
+            maintainers.append(cid)
+    return maintainers[-1:]
 
 
 def collect(api):
@@ -165,8 +213,11 @@ def collect(api):
             raise Unavailable("incomplete pagination")
         return snapshot(rows)
     first = read()
+    notes = {n: discussion(api, n, r["comments"]) for n, r in first.items() if r["comments"] != 0}
     if first != read():
         raise Unavailable("open issues changed during scan")
+    for n, note in notes.items():
+        first[n]["maintainer_notes"] = note
     return first
 
 
@@ -183,7 +234,12 @@ def render(issues, *, fixture=False):
                    and len(words & tokens) / len(words | tokens) >= 0.7][:3]
         prior[n] = (set(tags) - {"needs-manual-review", "feature-request", "question"}, words, context)
         lines.append(f"- [#{n}]({WEB}/{n}): {', '.join(tags)}")
-        if missing:
+        notes = issues[n].get("maintainer_notes", [] if issues[n].get("comments") == 0 else None)
+        if notes is None:
+            lines.append("  - Discussion incomplete: review manually before requesting diagnostics.")
+        elif notes:
+            lines.append(f"  - Existing [maintainer response]({WEB}/{n}#issuecomment-{notes[0]}): review before requesting diagnostics.")
+        elif missing:
             lines.append("  - Missing or unclear: " + ", ".join(missing) + ".")
         if matches:
             lines.append("  - Possible related open reports (compare manually): " + ", ".join(f"#{i}" for i in matches))

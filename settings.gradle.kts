@@ -34,3 +34,9 @@ include(":baselineprofile")
 include(":microbenchmark")
 include(":youtube-core")
 include(":yt-health-harness")
+
+// Standalone helper APKs exist only for the opt-in emulator test; never app dependencies.
+if (providers.gradleProperty("projectivyGrantFixtures").orNull == "true") {
+    include(":projectivy-grant-client")
+    project(":projectivy-grant-client").projectDir = file("app/src/projectivyGrantFixture/client")
+}

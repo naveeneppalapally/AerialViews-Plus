@@ -345,6 +345,10 @@ object VideoPlayerHelper {
                 .createMediaSource(mediaItem)
         }
 
+        AerialMediaSource.HLS -> {
+            HlsMediaSource.Factory(DefaultDataSource.Factory(context)).createMediaSource(mediaItem)
+        }
+
         AerialMediaSource.RTSP -> {
             RtspMediaSource
                 .Factory()
@@ -387,9 +391,12 @@ object VideoPlayerHelper {
 
         else -> {
             val dataSourceFactory = DefaultDataSource.Factory(context)
-            ProgressiveMediaSource
-                .Factory(dataSourceFactory)
-                .createMediaSource(mediaItem)
+            val path = mediaItem.localConfiguration?.uri?.lastPathSegment
+            if (source == AerialMediaSource.CUSTOM && path?.endsWith(".m3u8", ignoreCase = true) == true) {
+                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+            } else {
+                ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+            }
         }
     }
 
@@ -457,6 +464,9 @@ object VideoPlayerHelper {
         if (media.metadata.approvedSegmentId.isNotBlank()) {
             return Pair(0L, media.metadata.approvedEndMs - media.metadata.approvedStartMs)
         }
+        // This is an elapsed playback budget, never a position in the sliding timeline.
+        if (usePlayerDuration && hasSlidingWindow(player, media)) return 0L to liveSkipLimitMs(prefs)
+
         val type = media.source
         val metadataDurationMs =
             media.metadata.exif.durationSeconds
@@ -481,7 +491,8 @@ object VideoPlayerHelper {
         val curatedStartMs = (media.metadata.startTimeSeconds * 1000L).coerceAtLeast(0L)
         val curatedEndMs =
             if (media.metadata.endTimeSeconds > 0) {
-                (media.metadata.endTimeSeconds * 1000L).coerceAtMost(effectiveDuration)
+                val explicitEnd = media.metadata.endTimeSeconds * 1000L
+                if (effectiveDuration > 0L) explicitEnd.coerceAtMost(effectiveDuration) else explicitEnd
             } else {
                 effectiveDuration
             }
@@ -555,6 +566,28 @@ object VideoPlayerHelper {
         Timber.i("Calculating normal video type...")
         return Pair(if (isCurated) curatedStartMs else 0L, if (isCurated) curatedEndMs else effectiveDuration)
     }
+
+    internal fun liveSkipLimitMs(prefs: GeneralPrefs): Long {
+        val seconds = prefs.maxVideoLength.toLongOrNull() ?: return 0
+        if (prefs.limitLongerVideos != LimitLongerVideos.LIMIT || seconds !in 10L..Long.MAX_VALUE / 1000L) return 0L
+        return seconds * 1000L
+    }
+
+    // The current live DVR window is not the end of the program. A finite HLS playlist
+    // (EXT-X-ENDLIST) is a normal clip. Keep approved/YouTube and RTSP policy independent.
+    internal fun hasSlidingWindow(
+        player: ExoPlayer,
+        media: AerialMedia?,
+    ): Boolean =
+        when (media?.source) {
+            AerialMediaSource.HLS, AerialMediaSource.CUSTOM, AerialMediaSource.NCMEMORIES -> {
+                media.metadata.approvedSegmentId.isBlank() && player.isCurrentMediaItemLive && player.isCurrentMediaItemDynamic
+            }
+
+            else -> {
+                false
+            }
+        }
 
     private fun resolvePlaybackPolicy(
         mediaSource: AerialMediaSource,

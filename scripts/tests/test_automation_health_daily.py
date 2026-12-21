@@ -356,11 +356,12 @@ def complete_checker(*, now=NOW, result="success", malformed=False, partial=Fals
     main_run["created_at"], main_run["updated_at"] = smoke["created_at"], smoke["updated_at"]
     specs[CI] = [main_run]
     cat_result = {"name": CATALOG_STEP, "status": "completed", "conclusion": result,
-                  "started_at": main_run["created_at"], "completed_at": main_run["updated_at"]}
+                  "started_at": main_run["created_at"], "completed_at": main_run["created_at"]}
     stats = api_run(id=84, event="schedule")
     stats["created_at"], stats["updated_at"] = smoke["created_at"], smoke["updated_at"]
     specs[STATS] = [stats]
-    stats_steps = [{"name": name, "conclusion": "success", "completed_at": stats["updated_at"]}
+    stats_steps = [{"name": name, "status": "completed", "conclusion": "success",
+                    "started_at": stats["created_at"], "completed_at": stats["created_at"]}
                    for name in (STATS_STEP, "Commit stats only if apkDownloads or byRelease changed")]
     gh = ScopedGitHub(specs, jobs_by_run={(81, 1): [executed_job(smoke, "tv-smoke")],
                                            (83, 1): [executed_job(main_run, CI_JOB, result=result, steps=[cat_result])],

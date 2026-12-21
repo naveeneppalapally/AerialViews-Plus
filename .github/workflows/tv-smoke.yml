@@ -68,8 +68,9 @@ jobs:
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
-            ./gradlew --no-daemon :app:connectedGithubDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.notClass=com.neilturner.aerialviews.ui.core.YouTubeStreamingSmokeTest,com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest,com.neilturner.aerialviews.services.projectivy.WallpaperProviderServiceRebootPersistenceTest" || touch /tmp/test-failed
+            ./gradlew --no-daemon -PprojectivyGrantFixtures=true :app:connectedGithubDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.notClass=com.neilturner.aerialviews.ui.core.YouTubeStreamingSmokeTest,com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest,com.neilturner.aerialviews.services.projectivy.WallpaperProviderServiceRebootPersistenceTest" || touch /tmp/test-failed
             python3 scripts/verify_connected_test_results.py --results-dir app/build/outputs/androidTest-results/connected || touch /tmp/test-failed
+            python3 scripts/verify_connected_test_results.py --require-class com.neilturner.aerialviews.services.projectivy.ExternalWallpaperGrantTest || touch /tmp/test-failed
             if grep -R -Fq --include='logcat-*.txt' 'NewPipeHelper.extractPlaybackStreams(' app/build/outputs/androidTest-results/connected; then echo "Unexpected production YouTube extractor in offline instrumentation"; touch /tmp/test-failed; fi
             adb exec-out screencap -p > /tmp/tv-frame.png || true
             adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/logcat.txt || true

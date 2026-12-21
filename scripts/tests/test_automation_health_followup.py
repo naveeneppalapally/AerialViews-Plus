@@ -64,7 +64,9 @@ def unlinked_ci(checker, *, run_id=700, attempt=1, linked=None, result="failure"
     # CI and PR share one API workflow ID; the fixture routes both filters to
     # the same local list, and the actual checker filters by event.
     checker.api.specs[CI].append(r)
-    checker.api.jobs_by_run[(run_id, attempt)] = [executed_job(r, CI_JOB, result=result)]
+    job = executed_job(r, CI_JOB, result=result)
+    r["run_started_at"] = job["started_at"]
+    checker.api.jobs_by_run[(run_id, attempt)] = [job]
     return r
 
 
@@ -111,6 +113,30 @@ class ReviewRegressions(LocalState):
         self.daily(c, sender=sender)  # Latest Sunday's genuinely fresh JUnit evidence.
         self.assertNotIn("tv_soak", self.payload()["open"])
         self.assertTrue(sender.call_args.args[0].is_recovery)
+
+    def test_wrong_branch_in_scheduled_history_cannot_close_stats_or_soak(self):
+        mail, pulse = Mock(return_value=SENT), Mock(return_value=True)
+        first = datetime(2026, 12, 20, 8, 5, tzinfo=timezone.utc)
+        keys = {STATS.key, TV_SOAK.key}
+        for week in range(4):
+            checker = operating_checker(first + week * 7 * DAY)
+            for spec in (STATS, TV_SOAK):
+                observed = checker.api.specs[spec][0]
+                if week == 0:
+                    observed["conclusion"] = "failure"
+                elif week in (1, 2):
+                    # Both endpoints filter for branch=main&event=schedule. An actual
+                    # manual preview is out of scope; a newer scheduled contradiction isn't.
+                    extra = dict(observed, id=observed["id"] + 81, head_branch="other", conclusion="failure",
+                                 event="schedule" if week == 1 else "workflow_dispatch")
+                    checker.api.specs[spec].insert(0, stamp(extra, checker.now - timedelta(minutes=22)))
+            outcome, *_ = self.daily(checker, sender=mail, ping=pulse)
+            self.assertEqual(outcome["monitoring_complete"], week != 1)
+            self.assertEqual(set(self.payload()["open"]) & keys, keys if week < 2 else set())
+            # Both failures group into one delivery, as do the subsequent genuine recoveries.
+            self.assertEqual((mail.call_count, pulse.call_count), ((1, 1), (1, 1), (2, 2), (2, 3))[week])
+        for key in keys:
+            self.assertEqual([e["kind"] for e in self.payload()["events"] if e["key"] == key], ["open", "recovery"])
 
     def test_one_stale_scope_cannot_close_another_scope(self):
         seed = self.ledger("email")
@@ -208,6 +234,7 @@ class ReviewRegressions(LocalState):
             prior["updated_at"] = iso_time(now - timedelta(minutes=10))
             api.specs[TV_SMOKE].append(prior)
             job = executed_job(prior, "tv-smoke", result=result)
+            prior["run_started_at"] = job["started_at"]
             api.jobs_by_run[(79, day + 1)] = [job]
             if day == 2:
                 api.artifacts_by_run[79] = [result_artifact(prior, "tv-smoke", api.raw,

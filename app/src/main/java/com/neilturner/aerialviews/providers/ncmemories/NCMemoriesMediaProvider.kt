@@ -21,7 +21,8 @@ class NCMemoriesMediaProvider(
     override val enabled: Boolean
         get() = prefs.enabled
 
-    override fun settingsHash(): String = prefs.settingsHash()
+    // Refresh previously cached media URLs once, and only when this source is in use.
+    override fun settingsHash(): String = if (enabled) "media-url-v2:${prefs.settingsHash()}" else prefs.settingsHash()
 
     private val serverUrl by lazy { UrlParser.parseServerUrl(prefs.url) }
     private val urlBuilder by lazy { NCMemoriesUrlBuilder(serverUrl, prefs) }

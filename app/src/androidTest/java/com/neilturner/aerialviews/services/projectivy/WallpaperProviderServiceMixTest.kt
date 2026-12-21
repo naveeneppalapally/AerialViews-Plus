@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.SharedPreferences
 import android.graphics.SurfaceTexture
+import android.net.Uri
 import android.os.IBinder
 import android.os.SystemClock
 import android.view.Surface
@@ -195,7 +196,7 @@ class WallpaperProviderServiceMixTest {
         )
         assertTrue(
             "Expected only Apple URIs when YouTube is not selected",
-            wallpapers.none { it.uri.contains("googlevideo.com") || it.uri.contains("youtube.com") },
+            wallpapers.all { isAppleWallpaperUri(it.uri) },
         )
     }
 
@@ -220,7 +221,7 @@ class WallpaperProviderServiceMixTest {
 
         assertTrue("Expected YouTube in multi-source mix: $served", served.any(::isYouTubeWallpaperUri))
         assertTrue("Expected Local fixture in multi-source mix: $served", served.any { it.contains("local-aerial") })
-        assertTrue("Expected Apple in multi-source mix: $served", served.any { it.contains("apple.com") })
+        assertTrue("Expected Apple in multi-source mix: $served", served.any(::isAppleWallpaperUri))
     }
 
     @Test
@@ -240,6 +241,7 @@ class WallpaperProviderServiceMixTest {
         val wallpapers = service.getWallpapers(Event.TimeElapsed)
 
         assertFalse("Expected Apple wallpapers when Local folder is empty", wallpapers.isEmpty())
+        assertTrue("Fallback entries must be readable Apple movie URIs", wallpapers.all { isAppleWallpaperUri(it.uri) })
         assertFalse("Disabled YouTube source must stay disabled", YouTubeVideoPrefs.enabled)
         assertFalse("Disabled Amazon source must stay disabled", ProjectivyPrefs.hasProvider("AMAZON"))
 
@@ -344,7 +346,7 @@ class WallpaperProviderServiceMixTest {
         assertFalse("Expected Apple fallback when YouTube is temporarily unavailable", fallbackWallpapers.isEmpty())
         assertTrue(
             "Expected Apple wallpapers during YouTube cooldown: ${fallbackWallpapers.map { it.uri }}",
-            fallbackWallpapers.all { !isYouTubeWallpaperUri(it.uri) },
+            fallbackWallpapers.all { isAppleWallpaperUri(it.uri) },
         )
         assertTrue(
             "YouTube provider selection must remain enabled in prefs during transient fallback",
@@ -385,7 +387,7 @@ class WallpaperProviderServiceMixTest {
         assertTrue("Expected AAC audio selection to be verified during recovery", aacSelectionVerified.get())
         assertTrue(
             "Expected recovered YouTube wallpaper to serve Projectivy MPD content URI, got ${activeYtWallpaper.uri}",
-            activeYtWallpaper.uri.startsWith("content://"),
+            Uri.parse(activeYtWallpaper.uri).authority == "${context.packageName}.projectivy.mpd",
         )
 
         val mpdXml =
@@ -496,7 +498,7 @@ class WallpaperProviderServiceMixTest {
                 "Projectivy did not serve the direct loopback fixture"
             }
         val mpdUri =
-            checkNotNull(uris.firstOrNull { it.startsWith("content://") }) {
+            checkNotNull(uris.firstOrNull { Uri.parse(it).authority == "${context.packageName}.projectivy.mpd" }) {
                 "Projectivy did not serve the generated MPD fixture"
             }
         assertEquals("Projectivy extraction should use only the two installed fixture IDs", setOf(directId, dashId), requestedIds.toSet())
@@ -539,6 +541,15 @@ class WallpaperProviderServiceMixTest {
             ),
         durationMs = 4_000L,
     )
+
+    private fun isAppleWallpaperUri(raw: String): Boolean {
+        val uri = Uri.parse(raw)
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            uri.scheme == "content" && uri.authority == "${context.packageName}.projectivy.apple"
+        } else {
+            uri.scheme == "https" && uri.host == "sylvan.apple.com"
+        }
+    }
 
     private fun isYouTubeWallpaperUri(uri: String): Boolean =
         uri.contains("googlevideo.com") ||

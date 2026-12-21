@@ -217,6 +217,40 @@ class FailureRecoveryIntegrationTest {
     }
 
     @Test
+    fun shortFiniteClipFinishingDuringInitialFadeAdvancesToTheNextRealVideo() {
+        val srv = requireNotNull(server)
+        val tiny =
+            LocalRangeMediaServer.copyTestAsset(
+                InstrumentationRegistry.getInstrumentation().context,
+                fixtureDir,
+                "fixture-very-short.mp4",
+            )
+        srv.registerFile("/a-short.mp4", tiny)
+        srv.registerFile("/b-next.mp4", healthyFile)
+        val feed =
+            File(fixtureDir, "short.csv").apply {
+                writeText("${srv.urlFor("/a-short.mp4")},A Short\n${srv.urlFor("/b-next.mp4")},B Next\n")
+            }
+        srv.registerFile("/short.csv", feed)
+        prefs.edit(commit = true) { putString("source_mode", "mixed") }
+        YouTubeVideoPrefs.enabled = false
+        GeneralPrefs.shuffleVideos = false
+        GeneralPrefs.loopUntilSkipped = false
+        GeneralPrefs.loopShortVideos = false
+        GeneralPrefs.maxVideoLength = "0"
+        GeneralPrefs.mediaFadeInDuration = "1500"
+        CustomFeedPrefs.enabled = true
+        CustomFeedPrefs.urls = srv.urlFor("/short.csv")
+        CustomFeedPrefs.urlsCache = CustomFeedPrefs.urls
+        ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+            ScreenControllerProbe.waitFor(scenario, description = "second local clip renders after short clip") {
+                it.uri.endsWith("/b-next.mp4") && it.isRenderingVideo && it.currentPositionMs > 200 &&
+                    srv.recordedRequests().any { request -> request.path == "/a-short.mp4" }
+            }
+        }
+    }
+
+    @Test
     fun mixedModeFallsBackToCustomSourceDuringOutageAndRestoresYouTubeOnRecovery() {
         val srv = requireNotNull(server)
         srv.registerFile("/fallback-a.mp4", healthyFile)
