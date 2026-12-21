@@ -33,11 +33,28 @@ object NetworkHelper {
      * Get network capabilities for the active network.
      * Returns null if no active network or capabilities cannot be determined.
      */
+    fun getActiveNetworkCapabilities(context: Context): NetworkCapabilities? =
+        readActiveNetwork(context).capabilities
+
+    private data class NetworkReading(
+        val capabilities: NetworkCapabilities? = null,
+        val unavailableLabel: String = "Unknown",
+    )
+
     @Suppress("DEPRECATION")
-    fun getActiveNetworkCapabilities(context: Context): NetworkCapabilities? {
-        val connectivityManager = getConnectivityManager(context) ?: return null
-        val network = connectivityManager.activeNetwork ?: return null
-        return connectivityManager.getNetworkCapabilities(network)
+    private fun readActiveNetwork(context: Context): NetworkReading {
+        return try {
+            val connectivityManager = getConnectivityManager(context) ?: return NetworkReading()
+            val network = connectivityManager.activeNetwork ?: return NetworkReading(unavailableLabel = "Disconnected")
+            NetworkReading(connectivityManager.getNetworkCapabilities(network))
+        } catch (_: SecurityException) {
+            // Some TV ROMs deny this platform query. This does not grant network access.
+            NetworkReading(unavailableLabel = "Restricted")
+        } catch (_: IllegalStateException) {
+            NetworkReading()
+        } catch (_: UnsupportedOperationException) {
+            NetworkReading()
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -65,7 +82,8 @@ object NetworkHelper {
     fun isOnWifi(context: Context): Boolean = isOnWifiOrEthernet(context)
 
     fun getNetworkType(context: Context): String {
-        val capabilities = getActiveNetworkCapabilities(context) ?: return "Disconnected"
+        val reading = readActiveNetwork(context)
+        val capabilities = reading.capabilities ?: return reading.unavailableLabel
         return when {
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
