@@ -9,7 +9,6 @@ import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** A descriptor has one streaming range response, reused for sequential player reads. Cancellation can race a read. */
@@ -17,16 +16,20 @@ internal class AppleWallpaperReader(
     private val url: HttpUrl,
     private val calls: Call.Factory,
 ) : Closeable {
+    private enum class State { IDLE, IN_USE, CLOSED }
+
     private var total = -1L
     private var next = -1L
     private var endExclusive = -1L
     private var strongTag: String? = null
-    private val closed = AtomicBoolean()
+
+    private val state = AtomicReference(State.IDLE)
     private val current = AtomicReference<Call?>()
     private val response = AtomicReference<Response?>()
 
-    fun size(): Long {
-        ensureOpen()
+    fun size(): Long = withBody { contentSize() }
+
+    private fun contentSize(): Long {
         if (total < 0L) openAt(0L)
         return total
     }
@@ -35,11 +38,16 @@ internal class AppleWallpaperReader(
         offset: Long,
         size: Int,
         data: ByteArray,
+    ): Int = withBody { readBytes(offset, size, data) }
+
+    private fun readBytes(
+        offset: Long,
+        size: Int,
+        data: ByteArray,
     ): Int {
         if (offset < 0 || size !in 0..data.size) throw IOException("Invalid read range")
-        ensureOpen()
         if (size == 0) return 0
-        val wanted = minOf(size.toLong(), (size() - offset).coerceAtLeast(0L)).toInt()
+        val wanted = minOf(size.toLong(), (contentSize() - offset).coerceAtLeast(0L)).toInt()
         var copied = 0
         try {
             while (copied < wanted) {
@@ -109,8 +117,19 @@ internal class AppleWallpaperReader(
         }
     }
 
+    // Only the operation that owns the response may read or close its Okio source.
+    private inline fun <T> withBody(operation: () -> T): T =
+        synchronized(this) {
+            if (!state.compareAndSet(State.IDLE, State.IN_USE)) throw IOException("Apple wallpaper descriptor closed")
+            try {
+                operation()
+            } finally {
+                if (!state.compareAndSet(State.IN_USE, State.IDLE)) discard()
+            }
+        }
+
     private fun ensureOpen() {
-        if (closed.get()) throw IOException("Apple wallpaper descriptor closed")
+        if (state.get() == State.CLOSED) throw IOException("Apple wallpaper descriptor closed")
     }
 
     private fun discard() {
@@ -119,8 +138,12 @@ internal class AppleWallpaperReader(
     }
 
     override fun close() {
-        closed.set(true)
-        discard()
+        // Interrupt the socket immediately, but let an active operation close its own body.
+        when (state.getAndSet(State.CLOSED)) {
+            State.IN_USE -> current.get()?.cancel()
+            State.IDLE -> discard()
+            else -> Unit
+        }
     }
 
     companion object {
