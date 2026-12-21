@@ -28,7 +28,10 @@ import com.neilturner.aerialviews.ui.screensaver.TestActivity
 import com.neilturner.aerialviews.utils.PlaybackMetrics
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -93,7 +96,14 @@ class FailureRecoveryIntegrationTest {
             "/a-stall.mp4",
             LocalRangeMediaServer.RouteBehavior.ServeFile(healthyFile, perChunkDelayMs = 1_500, chunkBytes = 1),
         )
-        srv.registerFile("/b-play.mp4", healthyFile)
+        // Long enough that a natural ENDED event cannot masquerade as, or interrupt, the recovery checks.
+        val replacementFile =
+            LocalRangeMediaServer.copyTestAsset(
+                testContext = InstrumentationRegistry.getInstrumentation().context,
+                targetDir = fixtureDir,
+                assetName = "curation-boundary-fixture.mp4",
+            )
+        srv.registerFile("/b-play.mp4", replacementFile)
         val feed =
             File(fixtureDir, "stalled.csv").apply {
                 writeText("${srv.urlFor("/a-stall.mp4")},A Stall\n${srv.urlFor("/b-play.mp4")},B Play\n")
@@ -107,6 +117,7 @@ class FailureRecoveryIntegrationTest {
         CustomFeedPrefs.enabled = true
         CustomFeedPrefs.urls = srv.urlFor("/stalled.csv")
         CustomFeedPrefs.urlsCache = CustomFeedPrefs.urls
+        val before = PlaybackMetrics.process.totals
         ActivityScenario.launch(TestActivity::class.java).use { scenario ->
             ScreenControllerProbe.waitFor(scenario, description = "stalled source actively buffering") {
                 it.uri.endsWith("/a-stall.mp4") && it.playWhenReady && it.playbackState == Player.STATE_BUFFERING &&
@@ -132,12 +143,30 @@ class FailureRecoveryIntegrationTest {
             ) {
                 it.uri.endsWith("/b-play.mp4") && it.isRenderingVideo && it.currentPositionMs >= 300L
             }
+            lateinit var replacement: VideoPlayerView
             scenario.onActivity {
+                replacement = ScreenControllerProbe.getField(controller, "videoPlayer")
+                assertNotSame(first, replacement)
                 check(transportError == null) { "Recovered from a transport error instead of a stall: ${transportError?.errorCodeName}" }
                 assertTrue(
                     "The stalled player must be released",
                     ScreenControllerProbe.getField<Boolean>(first, "isDestroyed") && first.player == null,
                 )
+                controller.togglePause()
+            }
+            val paused =
+                ScreenControllerProbe.waitFor(scenario, description = "replacement paused") {
+                    it.uri.endsWith("/b-play.mp4") && it.isPaused && !it.playWhenReady
+                }
+            scenario.onActivity { controller.togglePause() }
+            ScreenControllerProbe.waitFor(scenario, description = "replacement resumes and advances on the same source") {
+                it.uri.endsWith("/b-play.mp4") && it.isRenderingVideo && it.currentPositionMs >= paused.currentPositionMs + 500
+            }
+            scenario.onActivity {
+                assertSame(replacement, ScreenControllerProbe.getField<VideoPlayerView>(controller, "videoPlayer"))
+                val after = PlaybackMetrics.process.totals
+                assertEquals("Only the stalled source should fail", before.failures + 1, after.failures)
+                assertEquals("Only the first frame of the replacement should recover", before.recoveries + 1, after.recoveries)
             }
         }
     }
