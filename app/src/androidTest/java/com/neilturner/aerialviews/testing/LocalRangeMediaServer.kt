@@ -24,6 +24,7 @@ class LocalRangeMediaServer {
             val contentType: String = contentTypeFor(file.name),
             val initialDelayMs: Long = 0L,
             val perChunkDelayMs: Long = 0L,
+            val chunkBytes: Int = 16 * 1024,
         ) : RouteBehavior
 
         data class HttpError(
@@ -50,6 +51,11 @@ class LocalRangeMediaServer {
             val seekErrorCode: Int = 500,
             val contentType: String = contentTypeFor(file.name),
             val initialChunkDelayMs: Long = 150L,
+        ) : RouteBehavior
+
+        // Resolve each request against the live fixture clock, independent of polls or retries.
+        data class LivePlaylist(
+            val current: () -> ServeFile?,
         ) : RouteBehavior
 
         data class Sequence(
@@ -214,6 +220,7 @@ class LocalRangeMediaServer {
                     contentType = behavior.contentType,
                     maxBytes = Long.MAX_VALUE,
                     perChunkDelayMs = behavior.perChunkDelayMs,
+                    chunkBytes = behavior.chunkBytes,
                 )
             }
 
@@ -291,6 +298,15 @@ class LocalRangeMediaServer {
                 }
             }
 
+            is RouteBehavior.LivePlaylist -> {
+                val playlist = behavior.current()
+                if (playlist == null) {
+                    writeHttpError(socket, method, 410, "Fixture expired", emptyMap(), "")
+                } else {
+                    dispatchBehavior(socket, method, rangeHeader, playlist)
+                }
+            }
+
             is RouteBehavior.Sequence -> {
                 dispatchBehavior(socket, method, rangeHeader, behavior.fallback)
             }
@@ -330,7 +346,9 @@ class LocalRangeMediaServer {
         contentType: String,
         maxBytes: Long,
         perChunkDelayMs: Long,
+        chunkBytes: Int = 16 * 1024,
     ) {
+        require(chunkBytes in 1..(16 * 1024))
         val fileLength = file.length()
         if (fileLength <= 0L) {
             writeHttpError(socket, method, 404, "Not Found", emptyMap(), "")
@@ -384,7 +402,7 @@ class LocalRangeMediaServer {
         if (method != "HEAD" && contentLength > 0L) {
             RandomAccessFile(file, "r").use { raf ->
                 raf.seek(start)
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(chunkBytes)
                 var remaining = minOf(contentLength, maxBytes)
                 while (remaining > 0L) {
                     val toRead = minOf(buf.size.toLong(), remaining).toInt()

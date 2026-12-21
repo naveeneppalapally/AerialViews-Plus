@@ -7,21 +7,8 @@ import androidx.media3.common.PlaybackException
  * surface a clear message instead of spinning indefinitely or invalidating healthy stream URLs.
  */
 internal class DecoderFailureTracker(
-    private val maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
-) {
-    private var consecutiveFailures = 0
-
-    fun recordFailure(): Boolean {
-        consecutiveFailures += 1
-        return consecutiveFailures >= maxConsecutiveFailures
-    }
-
-    fun reset() {
-        consecutiveFailures = 0
-    }
-
-    fun currentCount(): Int = consecutiveFailures
-
+    maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
+) : ConsecutivePlaybackFailures(maxConsecutiveFailures) {
     companion object {
         const val DEFAULT_MAX_CONSECUTIVE_FAILURES = 3
 

@@ -1,8 +1,11 @@
 package com.neilturner.aerialviews.services.projectivy
 
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -14,8 +17,10 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class AppleWallpaperReaderTest {
     private lateinit var server: MockWebServer
@@ -140,6 +145,55 @@ internal class AppleWallpaperReaderTest {
             assertThrows(IOException::class.java) { reader.size() }
             assertEquals(1, server.requestCount)
         } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cancellationDoesNotCloseTheBodyWhileAnotherThreadIsReadingIt() {
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val closes = AtomicInteger()
+        val client =
+            AppleWallpaperReader.client
+                .newBuilder()
+                .addInterceptor { chain ->
+                    val response = chain.proceed(chain.request())
+                    val body = response.body
+                    val source =
+                        object : ForwardingSource(body.source()) {
+                            override fun read(
+                                sink: Buffer,
+                                byteCount: Long,
+                            ): Long {
+                                entered.countDown()
+                                check(resume.await(5, TimeUnit.SECONDS))
+                                return super.read(sink, byteCount)
+                            }
+
+                            override fun close() {
+                                closes.incrementAndGet()
+                                super.close()
+                            }
+                        }
+                    response.newBuilder().body(source.buffer().asResponseBody(body.contentType(), body.contentLength())).build()
+                }.build()
+        reader = AppleWallpaperReader(server.url("/fixture.mov"), client)
+        server.enqueue(partial("bytes 0-2/3", "abc"))
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val reading = worker.submit<Throwable?> { runCatching { reader.read(0, 3, ByteArray(3)) }.exceptionOrNull() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            reader.close()
+            reader.close()
+            assertEquals(0, closes.get(), "The active read still owns the response body")
+            resume.countDown()
+            assertTrue(reading.get(5, TimeUnit.SECONDS) is IOException)
+            assertEquals(1, closes.get())
+            assertThrows(IOException::class.java) { reader.read(0, 1, ByteArray(1)) }
+            assertEquals(1, server.requestCount)
+        } finally {
+            resume.countDown()
             worker.shutdownNow()
         }
     }
