@@ -36,18 +36,26 @@ class NCMemoriesUrlBuilder(
                 .password("")
                 .fragment(null)
         when {
-            isVideo && prefs.videoType == NCMemoriesVideoType.TRANSCODED ->
+            isVideo && prefs.videoType == NCMemoriesVideoType.TRANSCODED -> {
                 url.addPathSegments("apps/memories/api/video/transcode/aerialviews/$fileId/index.m3u8")
-            isVideo -> url.addPathSegments("apps/memories/api/stream/$fileId")
-            prefs.imageType == NCMemoriesImageType.ORIGINAL ->
+            }
+
+            isVideo -> {
+                url.addPathSegments("apps/memories/api/stream/$fileId")
+            }
+
+            prefs.imageType == NCMemoriesImageType.ORIGINAL -> {
                 url.addPathSegments("apps/memories/api/image/decodable/$fileId").setQueryParameter("etag", etag)
-            else ->
+            }
+
+            else -> {
                 // Let the app choose fit/crop instead of asking Memories for an already cropped bitmap.
                 url
                     .addPathSegments("apps/memories/api/image/preview/$fileId")
                     .setQueryParameter("x", screenWidth.toString())
                     .setQueryParameter("y", screenHeight.toString())
                     .setQueryParameter("a", "1")
+            }
         }
         return url.build()
     }
