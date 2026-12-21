@@ -9,13 +9,13 @@ from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from scripts.automation_health import CI, CI_JOB, PR, STATS, TERMUX, TERMUX_PROOF_STEP, TERMUX_STANDALONE_JOB, TV_SMOKE, TV_SOAK
+from scripts.automation_health import CI, CI_JOB, PR, STATS, TERMUX, TERMUX_STANDALONE_JOB, TV_SMOKE, TV_SOAK
 from scripts.automation_health_checkpoint import CheckpointError, FileCheckpoint
 from scripts.automation_health_daily import run
 from scripts.automation_health_delivery import FAILED, SENT
 from scripts.automation_health_evidence import SOAK, Unavailable
 from scripts.automation_health_state import iso_time
-from scripts.tests.test_automation_health import api_run, archive, executed_job, make_xml, pull_run, result_artifact
+from scripts.tests.test_automation_health import api_run, archive, bundle_steps, executed_job, make_xml, pull_run, result_artifact
 from scripts.tests.test_automation_health_daily import LATER, NAMESPACE, NOW, LocalState, complete_checker, row
 
 DAY = timedelta(days=1)
@@ -28,8 +28,7 @@ def stamp(record, when):
 
 def historical_prep(checker, *, mode="expired", started=None):
     r = stamp(api_run(id=107, event="workflow_dispatch"), started or checker.now - 8 * DAY)
-    steps = [{"name": name, "conclusion": "success"} for name in (TERMUX_PROOF_STEP, "Upload only the verified bundle")]
-    job = executed_job(r, TERMUX_STANDALONE_JOB, steps=steps)
+    job = executed_job(r, TERMUX_STANDALONE_JOB, steps=bundle_steps())
     artifact = result_artifact(r, f"termux-update-bundle-{r['head_sha']}-1", b"fixture",
                                created_at=job["completed_at"])
     artifact.update(expired=mode == "expired", expires_at=iso_time(datetime.fromisoformat(job["completed_at"]) + 7 * DAY))
@@ -286,9 +285,9 @@ class FocusedBoundaries(LocalState):
                     c.api.artifacts_by_run[107][0]["workflow_run"]["repository_id"] = 1
                 r = c.termux()
                 expected = {"purged": "HISTORICAL", "current missing": "FAILED", "API failure": "UNKNOWN",
-                            "wrong owner": "FAILED"}
+                            "wrong owner": "UNKNOWN"}
                 self.assertEqual(r.status, expected[mode])
-                self.assertEqual(c.incomplete, mode == "API failure")
+                self.assertEqual(c.incomplete, mode in ("API failure", "wrong owner"))
                 self.assertIn("/runs/107", r.link)
 
     def test_historical_retention_does_not_recover_and_fresh_verified_artifact_does(self):

@@ -1,6 +1,6 @@
 """Offline Phase 5 checkpoint, delivery and scheduled monitoring fault injection."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import BytesIO, StringIO
 import base64
@@ -541,7 +541,8 @@ class ScheduledTests(LocalState):
         self.assertNotIn(STATE_TOKEN, report)
 
     def invoke_slot(self, api, start, pulse, *, fallback=False, mode=None, partial=False,
-                    mail=None, finish=None, result="success", overrides=None, heartbeat_factory=None, malformed=False):
+                    mail=None, finish=None, result="success", overrides=None, heartbeat_factory=None, malformed=False,
+                    real_smtp=False):
         """Run the real hosted entry point with fresh runner storage and offline transports."""
         env = self.trusted() | {"AVP_HEALTH_STATE_REPO": STATE_REPO, "AVP_HEALTH_STATE_REPO_ID": str(STATE_ID),
                                 "AVP_HEALTH_STATE_NAMESPACE": NAMESPACE, "AVP_HEALTH_STATE_TOKEN": STATE_TOKEN,
@@ -570,7 +571,7 @@ class ScheduledTests(LocalState):
               patch("scripts.automation_health_daily.Checker", side_effect=lambda transport, **kw: Checker(transport, start, **kw)),
               patch("scripts.automation_health_daily.datetime") as wall,
               patch("scripts.automation_health_daily.HealthchecksProvider", side_effect=heartbeat_factory or fixture_heartbeat),
-              patch("scripts.automation_health_daily.SMTPProvider", return_value=mail)):
+              (nullcontext() if real_smtp else patch("scripts.automation_health_daily.SMTPProvider", return_value=mail))):
             wall.now.return_value = finish or start + timedelta(seconds=10)
             rc = main(["--scratch-dir", str(runner / "scratch"), "--output-dir", str(runner / "out")], env=env)
         return rc, (runner / "out" / "automation-health.md").exists()
@@ -727,6 +728,121 @@ class ScheduledTests(LocalState):
                 mail.assert_called_once()
                 self.assertEqual(len(accepted), int(submitted))
                 pulse.assert_called_once()
+
+    def smtp_slot(self, api, start, pulse, *, settings=None, **kwargs):
+        # Do not replace SMTPProvider: its production config validator is under test.
+        env = {"AVP_HEALTH_EMAIL_ENABLED": "true", "AVP_HEALTH_SMTP_HOST": "smtp.example.invalid",
+               "AVP_HEALTH_SMTP_FROM": "sender@example.invalid", "AVP_HEALTH_SMTP_TO": "owner@example.invalid",
+               "AVP_HEALTH_SMTP_USER": "user", "AVP_HEALTH_SMTP_PASSWORD": RED_FLAG}
+        return self.invoke_slot(api, start, pulse, overrides=env | (settings or {}), real_smtp=True, **kwargs)
+
+    def test_bad_smtp_keeps_unattempted_intent_and_heartbeat_then_repairs_once(self):
+        for fallback, bad in ((False, {"AVP_HEALTH_SMTP_HOST": "/" + RED_FLAG}),
+                              (True, {"AVP_HEALTH_SMTP_PASSWORD": None})):
+            with self.subTest(fallback=fallback), patch("smtplib.SMTP") as transport:
+                api, pulse, logs = PrivateAPI(), Mock(return_value=True), StringIO()
+                transport.return_value.send_message.return_value = {}
+                with redirect_stdout(logs), redirect_stderr(logs):
+                    self.assertEqual(self.smtp_slot(api, NOW, pulse, fallback=fallback, result="failure", settings=bad),
+                                     (0, True))
+                self.assertIn("::warning::", logs.getvalue())
+                self.assertNotIn(RED_FLAG, logs.getvalue() + api.raw.decode())
+                state, _ = decode(api.raw, NAMESPACE)
+                self.assertTrue(state["last_complete"])
+                self.assertEqual(set(state["open"]), {"ci_main", "catalog"})
+                self.assertEqual([e["providers"]["email"] for e in state["events"]],
+                                 [{"sent": False, "failed": 0}] * 2)
+                self.assertNotIn("delivery_last", state)
+                transport.assert_not_called()
+                pulse.assert_called_once()
+                later = NOW + timedelta(hours=1)
+                self.assertEqual(self.smtp_slot(api, later, pulse, fallback=True, result="failure"), (0, True))
+                self.assertEqual(self.smtp_slot(api, later + timedelta(minutes=1), pulse, fallback=True, result="failure"),
+                                 (0, False))
+                self.assertEqual(self.smtp_slot(api, LATER, pulse), (0, True))
+                self.assertEqual([str(c.args[0]["Subject"]) for c in transport.return_value.send_message.call_args_list],
+                                 ["AerialViews+ — Automation Failure", "AerialViews+ — Automation Recovered"])
+                self.assertEqual(pulse.call_count, 2)
+
+    def test_repaired_smtp_requires_fresh_complete_retry_and_no_mail_for_unseen_failure(self):
+        api, pulse = PrivateAPI(), Mock(return_value=True)
+        with patch("smtplib.SMTP") as transport:
+            bad = {"AVP_HEALTH_SMTP_HOST": "/bad"}
+            self.assertEqual(self.smtp_slot(api, NOW, pulse, settings=bad, result="failure"), (0, True))
+            self.assertEqual(self.smtp_slot(api, NOW+timedelta(hours=1), pulse, fallback=True, partial=True), (1, True))
+            self.assertFalse(decode(api.raw, NAMESPACE)[0]["last_complete"])
+            self.assertEqual(set(decode(api.raw, NAMESPACE)[0]["open"]), {"ci_main", "catalog"})
+            self.assertEqual(self.smtp_slot(api, NOW+timedelta(hours=2), pulse, fallback=True), (0, True))
+            state, _ = decode(api.raw, NAMESPACE)
+            self.assertEqual(state["open"], {})
+            self.assertTrue(all(e["providers"]["email"].get("suppressed") for e in state["events"]))
+            self.assertEqual(len(state["events"]), 4)
+            transport.assert_not_called()
+            pulse.assert_called_once()
+
+    def test_smtp_outage_cannot_change_reserved_uncertain_or_acknowledged_receipt(self):
+        for outcome in ("reserved", "uncertain", "sent"):
+            with self.subTest(outcome=outcome), patch("smtplib.SMTP") as transport:
+                api, pulse = PrivateAPI(), Mock(return_value=True)
+                submit = transport.return_value.send_message
+                # Simulate process death before DATA or lost acknowledgement after DATA.
+                if outcome == "reserved":
+                    transport.side_effect = SystemExit("fixture")
+                    with self.assertRaises(SystemExit):
+                        self.smtp_slot(api, NOW, pulse, result="failure")
+                    transport.side_effect = None
+                else:
+                    submit.side_effect = TimeoutError() if outcome == "uncertain" else None
+                    submit.return_value = {}
+                    self.assertEqual(self.smtp_slot(api, NOW, pulse, result="failure"), (0, True))
+                def receipts():
+                    return [e["providers"]["email"] for e in decode(api.raw, NAMESPACE)[0]["events"] if e["kind"] == "open"]
+                original = receipts()
+                self.assertEqual(len(original), 2)
+                self.assertTrue(all(r["sent"] if outcome == "sent" else r.get("claimed") for r in original))
+                transport.reset_mock()
+                submit.side_effect = None
+                submit.return_value = {}
+                self.assertEqual(self.smtp_slot(api, LATER, pulse, settings={"AVP_HEALTH_SMTP_HOST": "/bad"}), (0, True))
+                transport.assert_not_called()
+                self.assertEqual(receipts(), original)
+                # Keep this slot before Monday's independent TV-soak grace deadline.
+                self.assertEqual(self.smtp_slot(api, LATER+timedelta(minutes=1), pulse, fallback=True),
+                                 (0, outcome == "sent"))
+                self.assertEqual(receipts(), original)
+                self.assertEqual(submit.call_count, int(outcome == "sent"))
+                if outcome == "sent":
+                    self.assertEqual(str(submit.call_args.args[0]["Subject"]), "AerialViews+ — Automation Recovered")
+
+    def test_invalid_email_or_retry_switch_isolated_and_fails_closed(self):
+        for key in ("AVP_HEALTH_EMAIL_ENABLED", "AVP_HEALTH_EMAIL_RETRY_ENABLED"):
+            with self.subTest(key=key), patch("smtplib.SMTP") as transport:
+                api, pulse, logs = PrivateAPI(), Mock(return_value=True), StringIO()
+                # Initial delivery rejected definitively. A malformed retry flag is not opt-in.
+                transport.return_value.send_message.return_value = {"fixture": (550, b"no")}
+                with redirect_stdout(logs), redirect_stderr(logs):
+                    self.assertEqual(self.smtp_slot(api, NOW, pulse, settings={key: RED_FLAG}, result="failure"), (0, True))
+                    self.assertEqual(self.smtp_slot(api, LATER, pulse, settings={key: RED_FLAG}, result="failure"), (0, True))
+                self.assertEqual(transport.call_count, int(key == "AVP_HEALTH_EMAIL_RETRY_ENABLED"))
+                self.assertEqual(pulse.call_count, 2)
+                self.assertIn("::warning::", logs.getvalue())
+                self.assertNotIn(RED_FLAG, logs.getvalue() + api.raw.decode())
+
+    def test_smtp_opt_out_withholds_intent_and_invalid_test_mode_fails_without_claim(self):
+        api, pulse, logs = PrivateAPI(), Mock(return_value=True), StringIO()
+        with patch("smtplib.SMTP") as transport, redirect_stdout(logs), redirect_stderr(logs):
+            self.assertEqual(self.smtp_slot(api, NOW, pulse, settings={"AVP_HEALTH_EMAIL_ENABLED": "false"},
+                                            result="failure"), (0, True))
+            state, revision = decode(api.raw, NAMESPACE)
+            self.assertTrue(state["events"])
+            self.assertTrue(all(e["providers"] == {} for e in state["events"]))
+            self.assertEqual(self.smtp_slot(api, NOW+timedelta(minutes=1), pulse, mode="test-email",
+                                           settings={"GITHUB_RUN_ID": "7", "AVP_HEALTH_SMTP_HOST": "/" + RED_FLAG}),
+                             (1, False))
+            self.assertEqual(decode(api.raw, NAMESPACE), (state, revision))
+            self.assertIn("SMTP", logs.getvalue())
+            self.assertNotIn(RED_FLAG, logs.getvalue())
+            transport.assert_not_called()
 
     def test_invalid_optional_heartbeat_still_persists_and_delivers_without_secret_disclosure(self):
         cases = (("AVP_HEALTH_HEARTBEAT_URL", None), ("AVP_HEALTH_HEARTBEAT_URL", RED_FLAG),
