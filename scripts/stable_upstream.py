@@ -125,6 +125,8 @@ def observe(api, previous=None, *, now=None):
         integrated, reviewed = previous["last_integrated_id"], previous["last_reviewed_id"]
         if any(n is not None and (not positive_id(n) or n not in old_ids) for n in (integrated, reviewed)):
             raise Incomplete("Review or integration cursor is not a verified previous release.")
+        if integrated is not None and reviewed is None:
+            raise Incomplete("An integrated release requires a verified review cursor.")
         new_ids = [r["id"] for r in observed if r["id"] not in old_ids]
     return dict(upstream_id=UPSTREAM_ID, development_sha=dev, observed=observed, observation_digest=inventory_digest(dev, observed),
                 latest_observed_stable=observed[-1], new_release_ids=new_ids, last_reviewed_id=reviewed,

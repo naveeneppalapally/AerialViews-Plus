@@ -278,6 +278,16 @@ def job_steps(job, name):
     return [step for step in steps if isinstance(step, dict) and step.get("name") == name] if isinstance(steps, list) else []
 
 
+def require_run_routes(data, workflow_id):
+    # The numeric IDs are checked by the caller. Missing optional labels/URLs are
+    # normal; supplied ones must agree. Never dereference a response-provided URL.
+    expected = f"{API}{API_PATH}/actions/workflows/{workflow_id}"
+    if (data.get("workflow_url", expected) != expected
+            or any(isinstance(repo, dict) and repo.get("full_name", REPO) != REPO
+                   for repo in (data.get("repository"), data.get("head_repository")))):
+        raise Unavailable("Contradictory workflow or repository identity")
+
+
 def require_job(run, job):
     """Bind a completed job to the verified Actions run, not merely its display name."""
     job_id = job.get("id")
@@ -288,6 +298,7 @@ def require_job(run, job):
     # These links are not fetched; if supplied they must identify the same repository and job.
     urls = {"url": {f"{API}{API_PATH}/actions/jobs/{job_id}"},
             "run_url": {f"{API}{API_PATH}/actions/runs/{run.id}"},
+            "check_run_url": {f"{API}{API_PATH}/check-runs/{job_id}"},
             "html_url": {f"{run.link}/job/{job_id}", f"{WEB}/runs/{job_id}"}}
     if any(key in job and job[key] not in expected for key, expected in urls.items()):
         raise Unavailable("Contradictory job URL")
@@ -423,8 +434,17 @@ class Checker:
                     if spec == TERMUX or (spec == CI and raw.get("event") != "workflow_dispatch"):
                         self.unbound_preparations.append(when)
                 continue
-            if spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
+            if spec.key == UPSTREAM.key:
+                if r.event == "workflow_dispatch":
+                    continue  # A manual preview cannot prove or disprove scheduled progress.
+                if r.event != spec.event or r.branch != spec.branch:
+                    # A contradictory row from the filtered endpoint cannot turn an
+                    # earlier success into evidence that the latest schedule recovered.
+                    unbound.append((r.started, None))
+                    continue
+            elif spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
                 continue
+            require_run_routes(raw, workflow_id)
             if spec.key == UPSTREAM.key:
                 # The enrollment pins the workflow object (not just its display name).
                 if (not positive_id(raw.get("workflow_id")) or raw.get("workflow_id") != spec.workflow_id
@@ -489,6 +509,9 @@ class Checker:
         a = matches[0]
         if type(a.get("expired")) is not bool or not positive_id(a.get("id")) or not positive_id(a.get("size_in_bytes")):
             raise Invalid("Invalid artifact metadata")
+        expected = f"{API}{API_PATH}/actions/artifacts/{a['id']}"
+        if a.get("url", expected) != expected or a.get("archive_download_url", expected + "/zip") != expected + "/zip":
+            raise Unavailable("Contradictory artifact URL")
         owner = a.get("workflow_run")
         bound = isinstance(owner, dict) and (owner.get("id"), owner.get("repository_id"), owner.get("head_sha")) == (
             run.id, REPO_ID, run.sha)
@@ -605,6 +628,7 @@ class Checker:
             if (not isinstance(raw, dict) or raw.get("workflow_id") != DEFINITIONS[spec.file]
                     or not isinstance(raw.get("repository"), dict) or raw["repository"].get("id") != REPO_ID):
                 return False
+            require_run_routes(raw, DEFINITIONS[spec.file])
             prior = from_api(raw)
             return (prior is not None and (prior.id, prior.attempt, prior.sha, prior.event, prior.branch, prior.started)
                     == (run.id, run.attempt - 1, run.sha, run.event, run.branch, run.started)

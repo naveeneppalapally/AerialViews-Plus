@@ -90,6 +90,13 @@ class StableTests(unittest.TestCase):
         self.assertEqual(later["last_reviewed_id"],11)
         self.assertEqual(observe(rows,later,tagmap=tags)["new_release_ids"], [])
 
+    def test_integrated_cursor_cannot_exist_without_review(self):
+        rows = [release(11, "1.9")]
+        previous = observe(rows)
+        with self.assertRaises(Incomplete):
+            observe(rows, dict(previous, last_integrated_id=11))
+        self.assertIsNone(observe(rows, dict(previous, last_reviewed_id=11))["last_integrated_id"])
+
     def test_changed_deleted_replaced_tag_and_release_alias_are_not_advancement(self):
         rows = [release(11,"1.9"),release(12,"2.0")]
         prev=observe(rows)

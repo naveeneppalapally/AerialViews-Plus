@@ -50,6 +50,17 @@ class TriagePreviewTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertIn(category, triage.inspect(issue(title=title))[0])
 
+    def test_questions_with_observed_playback_symptoms_and_negated_setup_control(self):
+        for title in ("My Apple videos don't play. How do I fix it?",
+                      "Why do Apple videos show only a loading spinner?"):
+            with self.subTest(title=title):
+                tags, missing, *_ = triage.inspect(issue(title=title))
+                self.assertIn("playback-quality", tags)
+                self.assertNotIn("question", tags)
+                self.assertIn("steps to reproduce", missing)
+        tags, missing, *_ = triage.inspect(issue(title="No black screen or buffering. How do I enable Apple videos?"))
+        self.assertEqual((tags, missing), (["question"], []))
+
     def test_diagnostics_distinguish_supplied_fields_and_templates(self):
         body = ("**Device:** Shield Pro\n**Android Version:**\n12\n**App Version:** [check Settings → About]\n"
                 "**Steps to reproduce:**\n**What happened:**\nBuffering when playback begins.")

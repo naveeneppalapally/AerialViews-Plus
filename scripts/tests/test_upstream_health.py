@@ -105,7 +105,14 @@ class UpstreamHealthTests(unittest.TestCase):
             api = fixture(folder, changed=changed, run_id=rid, start=at)
             if failure:
                 api.specs[SPEC][0]["conclusion"] = "failure"
-            if corrupt:
+            if corrupt == "newer scheduled branch":
+                # The queried branch is main. A newer contradictory failure must not
+                # silently disappear and let the apparently-good older result recover.
+                newer = time_text(at + timedelta(seconds=30))
+                api.specs[SPEC].insert(0, dict(api.specs[SPEC][0], id=rid+100, head_branch="other",
+                                               conclusion="failure", created_at=newer,
+                                               run_started_at=newer, updated_at=newer))
+            elif corrupt:
                 corrupt(api.job_data[0], api.artifacts[0], api.specs[SPEC][0])
             when = at + timedelta(minutes=2)
             checker = complete_checker(now=when, upstream_env=ENROLL)
@@ -124,7 +131,15 @@ class UpstreamHealthTests(unittest.TestCase):
             events = [e["kind"] for e in state["events"] if e["key"] == UPSTREAM.key]
             return outcome["monitoring_complete"], UPSTREAM.key in state["open"], events
 
-        cases = {}
+        cases = {
+            "newer contradictory scheduled branch": "newer scheduled branch",
+            "wrong run repository name": lambda j, a, r: r["repository"].update(full_name="other/repository"),
+            "wrong head repository name": lambda j, a, r: r["head_repository"].update(full_name="other/repository"),
+            "wrong run workflow URL": lambda j, a, r: r.update(workflow_url=f"{API}{SPEC.api}1"),
+            "wrong job check URL": lambda j, a, r: j.update(check_run_url=f"{API}{API_PATH}/check-runs/71"),
+            "wrong artifact URL": lambda j, a, r: a.update(url=f"{API}{API_PATH}/actions/artifacts/63"),
+            "wrong artifact archive URL": lambda j, a, r: a.update(archive_download_url=f"{API}{API_PATH}/actions/artifacts/63/zip"),
+        }
         for index, name in enumerate((COMPARE, UPLOAD, ADVANCE)):
             cases[name + ": absent status"] = lambda j, a, r, i=index: j["steps"][i].pop("status")
             cases[name + ": running"] = lambda j, a, r, i=index: j["steps"][i].update(status="in_progress")

@@ -48,12 +48,12 @@ FAILURE = re.compile(
     r"(?:cannot|can't|won't|unable to) (?:(?:i|we|youtube|the) )?(?:extraction )?(?:start|play|load|install|update))\b", re.I)
 PLAYBACK_FAILURE = re.compile(
     r"\b(?:stopped (?:displaying|showing|playing) (?:any )?(?:videos?|films?|movies?)|"
-    r"(?:videos?|media|films?|movies?) (?:are |is |do |does )?not (?:playing|play|loading|load)|"
-    r"(?:stuck on|shows? (?:only )?|see (?:only )?) (?:a |the )?(?:loading (?:spinner|screen)|rotating circle))\b", re.I)
+    r"(?:videos?|media|films?|movies?) (?:(?:are |is |do |does )?not|(?:are|is|do|does)n't) (?:playing|play|loading|load)|"
+    r"(?:stuck on|(?:shows?|see)(?: only)?) (?:a |the )?(?:loading (?:spinner|screen)|rotating circle))\b", re.I)
+NEGATED_SYMPTOM = r"(?:black screens?|crash(?:es)?|errors?|buffering|stuttering|freezing|failures?|anrs?)"
 NEGATED = re.compile(
     r"\b(?:no(?: (?:more|further|longer))?|without|(?:not|never) (?:had|seen|experienced|seeing|experiencing)) "
-    r"(?:(?:a|any) )?(?:crash(?:es)?|errors?|buffering|stuttering|freezing|failures?|anrs?)"
-    r"(?: (?:or|and) (?:crashes|errors|buffering|stuttering|freezing|failures|anrs))?\b", re.I)
+    rf"(?:(?:a|any) )?{NEGATED_SYMPTOM}(?: (?:or|and) {NEGATED_SYMPTOM})*\b", re.I)
 SETTINGS_ROUTE = re.compile(r"\bsettings\s*(?:>|→|/)\s*[\w -]{1,45}\s*(?:>|→|/)\s*\w", re.I)
 WORKAROUND = re.compile(
     r"\b(?:deselected|disabled|turned off|switched (?:off|to)|unselected)\b[^.!?\n]{0,110}"
@@ -104,7 +104,8 @@ def inspect(issue):
     prose = re.sub(r"(?m)^[ \t]*\*\*[^*\n]{1,100}\*\*|^[ \t]*#{1,6} [^\n]+", " ", prose)
     title = issue["title"]
     content = (title + "\n" + prose).replace("’", "'")
-    categories = [key for key, pattern in RULES.items() if re.search(pattern, content, re.I)]
+    topics = NEGATED.sub(" ", content)
+    categories = [key for key, pattern in RULES.items() if re.search(pattern, topics, re.I)]
     # Keep blank feature/question template headings useful without classifying their boilerplate.
     if "**Describe the feature:**" in body and "feature-request" not in categories:
         categories.append("feature-request")
