@@ -434,15 +434,15 @@ class Checker:
                     if spec == TERMUX or (spec == CI and raw.get("event") != "workflow_dispatch"):
                         self.unbound_preparations.append(when)
                 continue
-            if spec.key == UPSTREAM.key:
-                if r.event == "workflow_dispatch":
-                    continue  # A manual preview cannot prove or disprove scheduled progress.
-                if r.event != spec.event or r.branch != spec.branch:
-                    # A contradictory row from the filtered endpoint cannot turn an
-                    # earlier success into evidence that the latest schedule recovered.
+            if spec.event and r.event != spec.event:
+                if spec.key == UPSTREAM.key and r.event != "workflow_dispatch":
+                    unbound.append((r.started, None))  # Neither approved upstream trigger.
+                continue  # Manual previews never prove or disprove scheduled progress.
+            if spec.branch and r.branch != spec.branch:
+                if spec.key in MONITORED_SCHEDULES:
+                    # A scheduled run contradicting the main-filtered response can
+                    # veto an older success, but cannot prove failure or recovery.
                     unbound.append((r.started, None))
-                    continue
-            elif spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
                 continue
             require_run_routes(raw, workflow_id)
             if spec.key == UPSTREAM.key:
