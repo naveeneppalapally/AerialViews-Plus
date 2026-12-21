@@ -95,10 +95,14 @@ class VideoPlayerView
         }
 
         private var listener: OnVideoPlayerEventListener? = null
-        private var almostFinishedRunnable =
-            Runnable {
-                listener?.onVideoAlmostFinished()
-            }
+        private var almostFinishedRunnable = Runnable {}
+
+        private fun signalFinished() {
+            if (!sourceInstalled || isDestroyed || state.finishSignalled) return
+            state.finishSignalled = true
+            listener?.onVideoAlmostFinished()
+        }
+
         private val approvedPollRunnable = Runnable { if (!isDestroyed) setupAlmostFinishedRunnable() }
         private var canChangePlaybackSpeedRunnable = Runnable { this.canChangePlaybackSpeed = true }
         private var pendingErrorIsDecoderFailure = false
@@ -556,9 +560,24 @@ class VideoPlayerView
 
                 Player.STATE_ENDED -> {
                     Timber.i("Playback ended...")
-                    if (player?.repeatMode == Player.REPEAT_MODE_OFF && !state.finishSignalled) {
-                        state.finishSignalled = true
-                        listener?.onVideoAlmostFinished()
+                    if (exoPlayer.playbackState != Player.STATE_ENDED || exoPlayer.repeatMode != Player.REPEAT_MODE_OFF) return
+                    if (VideoPlayerHelper.hasSlidingWindow(exoPlayer, state.currentMedia)) {
+                        // A still-moving window has no program end. Rejoin its default live
+                        // position once without reloading the item or fading the screen. If it
+                        // immediately ends again, use the existing controlled failure path.
+                        if (startRequested && exoPlayer.playWhenReady) {
+                            if (state.liveEdgeRetried) {
+                                if (!state.finishSignalled) {
+                                    state.finishSignalled = true
+                                    post(onErrorRunnable)
+                                }
+                            } else {
+                                state.liveEdgeRetried = true
+                                exoPlayer.seekToDefaultPosition()
+                            }
+                        }
+                    } else {
+                        signalFinished()
                     }
                 }
 
@@ -566,6 +585,7 @@ class VideoPlayerView
 
                 Player.STATE_BUFFERING -> {
                     Timber.i("Buffering...")
+                    removeCallbacks(almostFinishedRunnable)
                     state.progressBarStarted = false
                     if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.PAUSE))
                 }
@@ -592,7 +612,8 @@ class VideoPlayerView
                 // Dynamically set repeat mode based on whether it's a short video that should loop
                 val maxVideoLength = GeneralPrefs.maxVideoLength.toLong() * 1000
                 val isLengthLimited = maxVideoLength >= 10000
-                val isShortVideo = exoPlayer.duration in 1..<maxVideoLength
+                val isShortVideo =
+                    !VideoPlayerHelper.hasSlidingWindow(exoPlayer, currentMedia) && exoPlayer.duration in 1..<maxVideoLength
                 val isCuratedWithTrims =
                     currentMedia?.source == AerialMediaSource.YOUTUBE &&
                         ((currentMedia.metadata.startTimeSeconds > 0) || (currentMedia.metadata.endTimeSeconds > 0))
@@ -1203,13 +1224,11 @@ class VideoPlayerView
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
 
-            if (state.startPosition <= 0 && state.endPosition <= 0 && state.type != AerialMediaSource.RTSP) {
-                if (GeneralPrefs.loopUntilSkipped) {
-                    Timber.i("The video will only finish when skipped manually")
-                } else {
-                    postDelayed(almostFinishedRunnable, 2 * 1000)
-                    if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
-                }
+            if (!sourceInstalled || state.finishSignalled) return
+            // An unknown duration (or a moving live window) is not an end signal. A real
+            // STATE_ENDED still advances finite clips, even if they never published a duration.
+            if (state.endPosition <= state.startPosition || VideoPlayerHelper.hasSlidingWindow(exoPlayer, state.currentMedia)) {
+                if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
                 return
             }
 
@@ -1246,10 +1265,7 @@ class VideoPlayerView
                     historyWriter.record(id, position)
                 }
                 if (exoPlayer.isPlaying && remaining <= GeneralPrefs.mediaFadeOutDuration.toLong()) {
-                    if (!state.finishSignalled) {
-                        state.finishSignalled = true
-                        listener?.onVideoAlmostFinished()
-                    }
+                    signalFinished()
                 } else {
                     postDelayed(approvedPollRunnable, 250)
                 }
@@ -1297,12 +1313,15 @@ class VideoPlayerView
                 state.type == AerialMediaSource.YOUTUBE &&
                     ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
 
-            if ((GeneralPrefs.loopUntilSkipped && !isCuratedWithEndTime) ||
-                (state.type == AerialMediaSource.RTSP && state.endPosition == 0L)
-            ) {
+            if (GeneralPrefs.loopUntilSkipped && !isCuratedWithEndTime) {
                 Timber.i("The video will only finish when skipped manually")
             } else {
                 Timber.i("Video will finish in: ${delay.milliseconds}")
+                val selected = state
+                almostFinishedRunnable =
+                    Runnable {
+                        if (state === selected && exoPlayer.isPlaying) signalFinished()
+                    }
                 postDelayed(almostFinishedRunnable, delay)
             }
         }
@@ -1413,6 +1432,7 @@ data class VideoState(
     var historyClosed: Boolean = false,
     var armed: Boolean = false,
     var finishSignalled: Boolean = false,
+    var liveEdgeRetried: Boolean = false,
     var rendered: Boolean = false,
     var lastHistoryPositionMs: Long = -1,
     var type: AerialMediaSource = AerialMediaSource.UNKNOWN,

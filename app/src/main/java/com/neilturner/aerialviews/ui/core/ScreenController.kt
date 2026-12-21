@@ -137,6 +137,7 @@ class ScreenController(
     private var lastTinyPlaylistPrebuildAt = 0L
     private val metadataJobs = mutableMapOf<OverlayType, Job>()
     private var currentMedia: AerialMedia? = null
+    private var pendingVideoFinish = false
     private var preloadedNextMedia: AerialMedia? = null
     private var preloadedNextSourceUri: String? = null
     private var pendingPlaylist: MediaPlaylist? = null
@@ -523,6 +524,7 @@ class ScreenController(
         if (mediaToLoad.source == AerialMediaSource.YOUTUBE) {
             youtubeUnavailableNotified = false
         }
+        pendingVideoFinish = false
         currentMedia = mediaToLoad
         overlayStateStore.resetForNextMedia()
 
@@ -1007,6 +1009,7 @@ class ScreenController(
 
         // Fade out LoadingView
         // Video should be playing underneath
+        val fadingIn = currentMedia
         loadingView.animate().cancel()
         loadingView
             .animate()
@@ -1014,9 +1017,14 @@ class ScreenController(
             .setStartDelay(startDelay)
             .setDuration(mediaFadeIn)
             .withEndAction {
+                if (isStopped || blackOutMode || currentMedia !== fadingIn) return@withEndAction
                 loadingView.alpha = 0f
                 loadingView.visibility = View.INVISIBLE
                 canSkip = true
+                if (pendingVideoFinish) {
+                    pendingVideoFinish = false
+                    fadeOutCurrentItem()
+                }
             }.start()
     }
 
@@ -1460,6 +1468,7 @@ class ScreenController(
         playbackSession.reset()
         blackOutMode = true
         blackOutSource = source
+        pendingVideoFinish = false
         sleepTimerJob?.cancel()
         canSkip = false
 
@@ -1746,8 +1755,10 @@ class ScreenController(
 
     override fun onVideoAlmostFinished() {
         // A video can still report a finish after the screen has moved on to a photo.
-        if (!PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
-        fadeOutCurrentItem()
+        if (isStopped || blackOutMode || !PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) return
+        // The clip can really end during the loading fade, before skipping is allowed. Carry
+        // that one signal into the fade completion instead of dropping it or restarting playback.
+        if (canSkip) fadeOutCurrentItem() else pendingVideoFinish = true
     }
 
     override fun onVideoRetry() {
