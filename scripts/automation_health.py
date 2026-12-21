@@ -202,14 +202,15 @@ def ist(dt):
     return dt.astimezone(IST).strftime("%Y-%m-%d %H:%M IST")
 
 
-def verified_pr(data, branch, sha):
+def verified_pr(data, branch, sha, *, hold_only=False):
     links = data.get("pull_requests")
     if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
         return None
     pr = links[0]
     head, base = pr.get("head"), pr.get("base")
     if (positive_id(pr.get("number")) and isinstance(head, dict) and isinstance(base, dict)
-            and all(isinstance(x.get("repo"), dict) and x["repo"].get("id") == REPO_ID for x in (head, base))
+            and all(isinstance(x.get("repo"), dict) and x["repo"].get("id") == REPO_ID
+                    and (hold_only or positive_id(x["repo"]["id"])) for x in (head, base))
             and head.get("ref") == branch and head.get("sha") == sha):
         return pr["number"]
     return None
@@ -237,7 +238,7 @@ def unknown_owner_scope(spec, raw):
     if spec in (PR, TV_SMOKE) and event != "workflow_dispatch" and isinstance(links, list) and len(links) == 1:
         head = links[0].get("head") if isinstance(links[0], dict) else None
         if isinstance(head, dict):
-            pr = verified_pr(raw, head.get("ref"), head.get("sha"))
+            pr = verified_pr(raw, head.get("ref"), head.get("sha"), hold_only=True)
             return pr is not None, pr
     return False, None
 

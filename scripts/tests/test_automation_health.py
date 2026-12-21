@@ -304,6 +304,23 @@ class HealthTests(unittest.TestCase):
                                  ("HEALTHY", 0, ["ci_pr_901" if spec == PR else "tv_smoke_pr_901"]))
                 self.assertEqual(check([newer, fixed, fail], NOW), ("HEALTHY", 0, []))
 
+    def test_fractional_nested_repository_ids_cannot_prove_pr_recovery(self):
+        for side in ("head", "base"):
+            with self.subTest(side=side), tempfile.TemporaryDirectory() as directory:
+                failed = pull_run(209, id=300, result="failure", age=3)
+                green = pull_run(209, id=301, age=2)
+                def observe(runs, now):
+                    gh = ScopedGitHub({PR:runs}, jobs_by_run={(301,1):[executed_job(green, CI_JOB)]})
+                    c = Checker(gh, now)
+                    rows = c.scoped_rows(PR, CI_JOB)
+                    plan = Ledger(directory).observe([asdict(r) for r in rows], now=now, complete=not c.incomplete)
+                    return plan["open_incidents"], plan["recovered_this_observation"]
+                self.assertEqual(observe([failed], NOW - timedelta(minutes=2)), (1, []))
+                green["pull_requests"][0][side]["repo"]["id"] = float(REPO_ID)
+                self.assertEqual(observe([green, failed], NOW - timedelta(minutes=1)), (1, []))
+                green["pull_requests"][0][side]["repo"]["id"] = REPO_ID
+                self.assertEqual(observe([green, failed], NOW), (0, ["ci_pr_209"]))
+
     def test_stats_incomplete_measurement_or_persistence_step_cannot_recover(self):
         from scripts.automation_health import STATS_JOB, STATS_STEP
         r = api_run(event="schedule")
