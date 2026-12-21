@@ -95,23 +95,60 @@ class VideoPlayerView
         }
 
         private var listener: OnVideoPlayerEventListener? = null
-        private var almostFinishedRunnable =
-            Runnable {
-                listener?.onVideoAlmostFinished()
-            }
+        private var almostFinishedRunnable = Runnable {}
+
+        private fun signalFinished() {
+            if (!sourceInstalled || isDestroyed || state.finishSignalled) return
+            state.finishSignalled = true
+            listener?.onVideoAlmostFinished()
+        }
+
         private val approvedPollRunnable = Runnable { if (!isDestroyed) setupAlmostFinishedRunnable() }
         private var canChangePlaybackSpeedRunnable = Runnable { this.canChangePlaybackSpeed = true }
-        private var pendingErrorIsDecoderFailure = false
-        private var onErrorRunnable =
-            Runnable {
-                val decoderFailure = pendingErrorIsDecoderFailure
-                pendingErrorIsDecoderFailure = false
-                listener?.onVideoError(decoderFailure)
-            }
+        private var onErrorRunnable: Runnable? = null
+
+        // Claim the terminal event before queuing delivery. A delayed error, timer and
+        // Media3's ENDED may race during a fade; only the first belongs to this item.
+        private fun postTerminalError(
+            selected: VideoState,
+            decoderFailure: Boolean = false,
+        ) {
+            if (isDestroyed || state !== selected || selected.finishSignalled) return
+            selected.finishSignalled = true
+            val delivery =
+                object : Runnable {
+                    override fun run() {
+                        if (state !== selected || onErrorRunnable !== this || isDestroyed) return
+                        onErrorRunnable = null
+                        listener?.onVideoError(decoderFailure)
+                    }
+                }
+            onErrorRunnable = delivery
+            post(delivery)
+        }
+
         private val refreshRateHelper by lazy { RefreshRateHelper(context) }
         private val mainScopeJob = SupervisorJob()
         private val mainScope = CoroutineScope(Dispatchers.Main + mainScopeJob)
-        private val watchdog = PlaybackWatchdog(mainScope, renderedFrames = ::renderedFrames)
+        private val watchdog =
+            PlaybackWatchdog(
+                mainScope,
+                renderedFrames = ::renderedFrames,
+                positionMs = { if (watchdogActive(exoPlayer)) exoPlayer.currentPosition else null },
+                onStalled = {
+                    Timber.w("Playback position stalled; moving to the next item")
+                    // Use the ordinary failure path, not a decoder or YouTube-specific error.
+                    stop()
+                    listener?.onVideoStalled()
+                },
+                onProgress = { listener?.onVideoPositionAdvanced() },
+            )
+
+        @OptIn(UnstableApi::class)
+        private fun watchdogActive(player: Player): Boolean =
+            sourceInstalled && startRequested && !isDestroyed && !state.finishSignalled && player.playWhenReady &&
+                player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                (player.isPlaying || player.playbackState == Player.STATE_BUFFERING)
 
         @OptIn(UnstableApi::class)
         private fun renderedFrames(): Int? {
@@ -251,8 +288,8 @@ class VideoPlayerView
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
             removeCallbacks(canChangePlaybackSpeedRunnable)
-            removeCallbacks(onErrorRunnable)
-            pendingErrorIsDecoderFailure = false
+            onErrorRunnable?.let { removeCallbacks(it) }
+            onErrorRunnable = null
             state.currentMedia = null
             cancelVolumeFade()
             listener = null
@@ -314,7 +351,7 @@ class VideoPlayerView
                             throw exception
                         } catch (exception: Exception) {
                             Timber.e(exception, "Failed to resolve playable media for ${media.uri}")
-                            post(onErrorRunnable)
+                            postTerminalError(selectedState)
                             return@launch
                         }
 
@@ -383,7 +420,7 @@ class VideoPlayerView
                             playableMedia.source,
                             playableMedia.metadata.approvedSegmentId,
                         )
-                        post(onErrorRunnable)
+                        postTerminalError(selectedState)
                     }
                 }
         }
@@ -500,14 +537,15 @@ class VideoPlayerView
         }
 
         fun suspendPlayback(skipped: Boolean = false) {
-            watchdog.reset()
+            watchdog.reset(if (sourceInstalled && state.rendered) exoPlayer.currentPosition else null)
             startRequested = false
             sourceInstalled = false
+            state.finishSignalled = true
             state.pendingApprovedSeekJob?.cancel()
             state.pendingApprovedSeekJob = null
             state.resumeAfterApprovedSeek = null
-            removeCallbacks(onErrorRunnable)
-            pendingErrorIsDecoderFailure = false
+            onErrorRunnable?.let { removeCallbacks(it) }
+            onErrorRunnable = null
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
             exoPlayer.playWhenReady = false
@@ -535,14 +573,22 @@ class VideoPlayerView
             events: Player.Events,
         ) {
             if (player !== exoPlayer) return
-            if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) watchdog.reset()
+            val discontinuity = events.contains(Player.EVENT_POSITION_DISCONTINUITY)
+            if (discontinuity) watchdog.reset() // A seek is not evidence of playback.
+            val finished = state.finishSignalled || player.playbackState == Player.STATE_ENDED
             watchdog.update(
-                active =
-                    sourceInstalled && startRequested && !isDestroyed && player.playWhenReady &&
-                        player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                active = watchdogActive(player),
                 buffering = player.playbackState == Player.STATE_BUFFERING,
                 playing = player.isPlaying,
                 rendered = state.rendered,
+                finalRenderedPosition =
+                    if (!discontinuity && finished && sourceInstalled &&
+                        state.rendered
+                    ) {
+                        player.currentPosition
+                    } else {
+                        null
+                    },
             )
         }
 
@@ -556,9 +602,21 @@ class VideoPlayerView
 
                 Player.STATE_ENDED -> {
                     Timber.i("Playback ended...")
-                    if (player?.repeatMode == Player.REPEAT_MODE_OFF && !state.finishSignalled) {
-                        state.finishSignalled = true
-                        listener?.onVideoAlmostFinished()
+                    if (exoPlayer.playbackState != Player.STATE_ENDED || exoPlayer.repeatMode != Player.REPEAT_MODE_OFF) return
+                    if (VideoPlayerHelper.hasSlidingWindow(exoPlayer, state.currentMedia)) {
+                        // A still-moving window has no program end. Rejoin its default live
+                        // position once without reloading the item or fading the screen. If it
+                        // immediately ends again, use the existing controlled failure path.
+                        if (startRequested && exoPlayer.playWhenReady) {
+                            if (state.liveEdgeRetried) {
+                                postTerminalError(state)
+                            } else {
+                                state.liveEdgeRetried = true
+                                exoPlayer.seekToDefaultPosition()
+                            }
+                        }
+                    } else {
+                        signalFinished()
                     }
                 }
 
@@ -566,6 +624,7 @@ class VideoPlayerView
 
                 Player.STATE_BUFFERING -> {
                     Timber.i("Buffering...")
+                    removeCallbacks(almostFinishedRunnable)
                     state.progressBarStarted = false
                     if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.PAUSE))
                 }
@@ -592,7 +651,8 @@ class VideoPlayerView
                 // Dynamically set repeat mode based on whether it's a short video that should loop
                 val maxVideoLength = GeneralPrefs.maxVideoLength.toLong() * 1000
                 val isLengthLimited = maxVideoLength >= 10000
-                val isShortVideo = exoPlayer.duration in 1..<maxVideoLength
+                val isShortVideo =
+                    !VideoPlayerHelper.hasSlidingWindow(exoPlayer, currentMedia) && exoPlayer.duration in 1..<maxVideoLength
                 val isCuratedWithTrims =
                     currentMedia?.source == AerialMediaSource.YOUTUBE &&
                         ((currentMedia.metadata.startTimeSeconds > 0) || (currentMedia.metadata.endTimeSeconds > 0))
@@ -627,7 +687,10 @@ class VideoPlayerView
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying && sourceInstalled && exoPlayer.playbackState == Player.STATE_READY) {
+            if (!isPlaying) {
+                state.livePlayedMs(SystemClock.uptimeMillis(), playing = false)
+                removeCallbacks(almostFinishedRunnable)
+            } else if (sourceInstalled && exoPlayer.playbackState == Player.STATE_READY) {
                 handlePlayerReadyAndPlaying()
             }
         }
@@ -690,6 +753,7 @@ class VideoPlayerView
 
         override fun onPlayerError(error: PlaybackException) {
             super.onPlayerError(error)
+            if (!sourceInstalled || isDestroyed || state.finishSignalled) return
             watchdog.reset()
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
@@ -745,8 +809,7 @@ class VideoPlayerView
                     YouTubeThrottling.noteVideoPlaybackFailure(videoKey)
                 }
             }
-            pendingErrorIsDecoderFailure = decoderFailure
-            post(onErrorRunnable)
+            postTerminalError(captured, decoderFailure)
         }
 
         /**
@@ -792,7 +855,7 @@ class VideoPlayerView
                     if (state !== failedState || isDestroyed) return@launch
                     if (resolved == null) {
                         PlaybackIssue.YOUTUBE_RESOLUTION.report()
-                        post(onErrorRunnable)
+                        postTerminalError(failedState)
                         return@launch
                     }
                     setVideo(
@@ -1118,7 +1181,7 @@ class VideoPlayerView
                         } catch (_: Exception) {
                             if (state === captured) {
                                 captured.resumeAfterApprovedSeek = null
-                                post(onErrorRunnable)
+                                postTerminalError(captured)
                             }
                             return@launch
                         }
@@ -1203,13 +1266,32 @@ class VideoPlayerView
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
 
-            if (state.startPosition <= 0 && state.endPosition <= 0 && state.type != AerialMediaSource.RTSP) {
-                if (GeneralPrefs.loopUntilSkipped) {
-                    Timber.i("The video will only finish when skipped manually")
-                } else {
-                    postDelayed(almostFinishedRunnable, 2 * 1000)
-                    if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
+            if (!sourceInstalled || state.finishSignalled) return
+            if (VideoPlayerHelper.hasSlidingWindow(exoPlayer, state.currentMedia)) state.useLiveBudget = true
+            if (state.useLiveBudget) {
+                // Keep the same budget if ENDLIST arrives; the real ENDED can still finish first.
+                // The DVR position can already exceed the cap at the first frame and can
+                // move backwards on playlist refresh. Count only active playback of this item.
+                if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
+                val selected = state
+                val limit = VideoPlayerHelper.liveSkipLimitMs(GeneralPrefs)
+                val played = selected.livePlayedMs(SystemClock.uptimeMillis(), exoPlayer.isPlaying)
+                if (limit > 0 && !GeneralPrefs.loopUntilSkipped && exoPlayer.isPlaying) {
+                    if (played >= limit) {
+                        signalFinished()
+                    } else {
+                        almostFinishedRunnable =
+                            Runnable {
+                                if (state === selected && exoPlayer.isPlaying) setupAlmostFinishedRunnable()
+                            }
+                        postDelayed(almostFinishedRunnable, limit - played)
+                    }
                 }
+                return
+            }
+            // A real ENDED still advances finite clips that never published a duration.
+            if (state.endPosition <= state.startPosition) {
+                if (progressBar) GlobalBus.post(ProgressBarEvent(ProgressState.RESET))
                 return
             }
 
@@ -1246,10 +1328,7 @@ class VideoPlayerView
                     historyWriter.record(id, position)
                 }
                 if (exoPlayer.isPlaying && remaining <= GeneralPrefs.mediaFadeOutDuration.toLong()) {
-                    if (!state.finishSignalled) {
-                        state.finishSignalled = true
-                        listener?.onVideoAlmostFinished()
-                    }
+                    signalFinished()
                 } else {
                     postDelayed(approvedPollRunnable, 250)
                 }
@@ -1297,12 +1376,15 @@ class VideoPlayerView
                 state.type == AerialMediaSource.YOUTUBE &&
                     ((state.currentMedia?.metadata?.endTimeSeconds ?: 0) > 0)
 
-            if ((GeneralPrefs.loopUntilSkipped && !isCuratedWithEndTime) ||
-                (state.type == AerialMediaSource.RTSP && state.endPosition == 0L)
-            ) {
+            if (GeneralPrefs.loopUntilSkipped && !isCuratedWithEndTime) {
                 Timber.i("The video will only finish when skipped manually")
             } else {
                 Timber.i("Video will finish in: ${delay.milliseconds}")
+                val selected = state
+                almostFinishedRunnable =
+                    Runnable {
+                        if (state === selected && exoPlayer.isPlaying) signalFinished()
+                    }
                 postDelayed(almostFinishedRunnable, delay)
             }
         }
@@ -1377,6 +1459,10 @@ class VideoPlayerView
 
             fun onVideoError(isDecoderFailure: Boolean = false)
 
+            fun onVideoStalled() = onVideoError()
+
+            fun onVideoPositionAdvanced() {}
+
             fun onApprovedFootageExhausted() {
                 onVideoError()
             }
@@ -1413,6 +1499,8 @@ data class VideoState(
     var historyClosed: Boolean = false,
     var armed: Boolean = false,
     var finishSignalled: Boolean = false,
+    var liveEdgeRetried: Boolean = false,
+    var useLiveBudget: Boolean = false,
     var rendered: Boolean = false,
     var lastHistoryPositionMs: Long = -1,
     var type: AerialMediaSource = AerialMediaSource.UNKNOWN,
@@ -1424,4 +1512,16 @@ data class VideoState(
     var progressBarStarted: Boolean = false,
     var pendingApprovedSeekJob: Job? = null,
     var resumeAfterApprovedSeek: Boolean? = null,
-)
+) {
+    private var playedMs = 0L
+    private var playingSinceMs: Long? = null
+
+    internal fun livePlayedMs(
+        nowMs: Long,
+        playing: Boolean,
+    ): Long {
+        playingSinceMs?.let { playedMs += nowMs - it }
+        playingSinceMs = if (playing) nowMs else null
+        return playedMs
+    }
+}

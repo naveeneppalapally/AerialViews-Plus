@@ -3,7 +3,7 @@
 An owner can review all open reports without mutating them. No labels are applied, no comments
 or notifications are sent, and issues are never closed or assigned. This is not an AI agent:
 it uses fixed rules; issue titles, bodies, PR metadata and comments are never commands, model
-prompts, link destinations or report text. It never reads comments, checks out PR code or
+prompts, link destinations or report text. It never displays comment bodies, checks out PR code or
 uses an issue-supplied URL. Output contains only validated issue links/numbers and fixed wording.
 Access to the report does not require access to a private incident ledger.
 
@@ -28,6 +28,12 @@ question (e.g. “YouTube 403?”) still gets diagnostics; a definition or featu
 does not. The preview recognizes some device names, version strings and numbered steps in prose.
 These English rules cannot interpret every description. It prints no free-form issue text.
 
+A concrete settings route or source-selection workaround can already supply reproduction steps.
+When an open issue has comments, a bounded read checks only the fixed issue endpoint and
+links to a GitHub-verified maintainer response, if one exists. It does not interpret that
+response as a diagnosis, approval or resolution. A partial or over-budget discussion defers
+diagnostic requests to a human. Comment bodies and user-supplied links do not enter the report.
+
 The fixture CLI marks its output as synthetic. In the GitHub preview, a simulation, CI/cloud
 failure or residential monitor must be mentioned as part of a reported symptom, not merely
 asked about. It is still **not** verified monitoring evidence.
@@ -41,7 +47,7 @@ seven days after the **previous** matching report is included; a longer gap star
 A chain may span weeks, and an issue with two symptoms can appear in two chains. These are
 leads for human review, **not** a shared cause or a single outage. Similar titles in the same
 context and category suggest at most three related reports; nobody is dismissed as a duplicate.
-Closed issues and comments are not considered.
+Closed issues are not considered. Comment text never classifies a report, establishes a duplicate or overrides a reported failure.
 
 **Completeness/no duplication:** two matching, paginated reads (up to four pages of 50 each,
 including PR rows) are required. PRs and the verified Renovate bot’s [Dependency Dashboard #12](https://github.com/naveeneppalapally/AerialViews-Plus/issues/12) are

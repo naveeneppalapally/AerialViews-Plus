@@ -132,7 +132,8 @@ class Upstream:
         self.remaining = 12
 
     def get(self, path):
-        if path not in ("", f"/branches/{BRANCH}") and not COMPARE_PATH.fullmatch(path):
+        release_page = re.fullmatch(r"/releases\?per_page=100&page=[1-4]", path)
+        if path not in ("", f"/branches/{BRANCH}") and not COMPARE_PATH.fullmatch(path) and not release_page:
             raise Incomplete("Unexpected upstream API route.")
         budget = self.deadline - self.clock()
         if budget <= 0 or self.remaining <= 0:
@@ -148,6 +149,11 @@ class Upstream:
                 if res.status != 200 or len(raw) > BODY_LIMIT:
                     raise Incomplete("Unexpected or oversized upstream API response.")
                 data = json.loads(raw)
+                if release_page:
+                    if not isinstance(data, list) or len(data) > 100:
+                        raise Incomplete("Invalid release page.")
+                    # Construct the next fixed URL ourselves, never follow a Link URL.
+                    return data, bool(re.search(r'\brel="next"', res.headers.get("Link", "")))
                 if not isinstance(data, dict):
                     raise Incomplete("Unexpected upstream API response shape.")
                 return data

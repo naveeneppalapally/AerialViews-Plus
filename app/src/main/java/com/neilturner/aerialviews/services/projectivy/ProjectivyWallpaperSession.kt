@@ -2,6 +2,7 @@ package com.neilturner.aerialviews.services.projectivy
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.preference.PreferenceManager
 import com.neilturner.aerialviews.R
@@ -1304,6 +1305,10 @@ internal class ProjectivyWallpaperSession private constructor(
         val rawUri = media.uri.toString()
         if (rawUri.startsWith("content://", ignoreCase = true)) {
             return rawUri
+        }
+        if (media.type == AerialMediaType.VIDEO && media.source == AerialMediaSource.APPLE) {
+            return AppleWallpaperAsset.wallpaper(rawUri, "${appContext.packageName}.projectivy.apple", Build.VERSION.SDK_INT >= 26)
+                ?: rawUri
         }
         val isYouTubeVideo = media.type == AerialMediaType.VIDEO && media.source == AerialMediaSource.YOUTUBE
         if (!isYouTubeVideo) {

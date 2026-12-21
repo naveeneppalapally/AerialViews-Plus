@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only the explicitly opted-in, testOnly githubDebug target uses this name. -->
+    <string-array name="projectivy_launcher_packages" translatable="false">
+        <item>com.naveen.avtest.client.allowed</item>
+    </string-array>
+</resources>

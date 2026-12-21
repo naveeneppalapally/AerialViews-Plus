@@ -12,7 +12,7 @@ import re
 from zoneinfo import ZoneInfo
 
 from scripts.automation_health_evidence import (
-    API_PATH, ARTIFACT_LIMIT, GET_LIMIT, REPO, REPO_ID, GitHub, Invalid, Missing, Unavailable,
+    API, API_PATH, ARTIFACT_LIMIT, GET_LIMIT, REPO, REPO_ID, GitHub, Invalid, Missing, Unavailable,
     failure_cause, positive_id, stats_evidence, tv_evidence, utc_time,
 )
 
@@ -202,22 +202,51 @@ def ist(dt):
     return dt.astimezone(IST).strftime("%Y-%m-%d %H:%M IST")
 
 
-def verified_pr(data, branch, sha):
+def verified_pr(data, branch, sha, *, hold_only=False):
     links = data.get("pull_requests")
     if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
         return None
     pr = links[0]
     head, base = pr.get("head"), pr.get("base")
     if (positive_id(pr.get("number")) and isinstance(head, dict) and isinstance(base, dict)
-            and all(isinstance(x.get("repo"), dict) and x["repo"].get("id") == REPO_ID for x in (head, base))
+            and all(isinstance(x.get("repo"), dict) and x["repo"].get("id") == REPO_ID
+                    and (hold_only or positive_id(x["repo"]["id"])) for x in (head, base))
             and head.get("ref") == branch and head.get("sha") == sha):
         return pr["number"]
     return None
 
 
+def unknown_owner_scope(spec, raw):
+    """Can this row affect a monitored main history or a verified PR scope? Never infer a PR from a ref."""
+    owner, branch, event = raw.get("head_repository"), raw.get("head_branch"), raw.get("event")
+    if isinstance(owner, dict) and positive_id(owner.get("id")):
+        return False, None  # from_api already excluded this positively identified foreign fork.
+    # Unknown/empty/malformed fields are not affirmative proof of a different trigger.
+    repo_events = ("push", "pull_request", "schedule", "workflow_dispatch", "release", "workflow_run", "merge_group",
+                   "workflow_call", "pull_request_target")
+    allowed = (spec.event,) if spec.event else ("push", "workflow_dispatch") if spec == CI else ("pull_request", "workflow_dispatch")
+    if event in repo_events and event not in allowed:
+        return False, None
+    if spec.branch == "main":
+        # Recognize ordinary distinct branch names; ambiguous text cannot prove exclusion.
+        other = (isinstance(branch, str) and branch != "main" and len(branch) <= 255
+                 and re.fullmatch(r"(?!.*\.lock(?:/|$))[-\w]+(?:[./][-\w]+)*", branch))
+        return not other, None
+    # Use the nested association only to hold a possibly affected PR, never as
+    # execution proof. Broken top-level ref/SHA fields must not erase that scope.
+    links = raw.get("pull_requests")
+    if spec in (PR, TV_SMOKE) and event != "workflow_dispatch" and isinstance(links, list) and len(links) == 1:
+        head = links[0].get("head") if isinstance(links[0], dict) else None
+        if isinstance(head, dict):
+            pr = verified_pr(raw, head.get("ref"), head.get("sha"), hold_only=True)
+            return pr is not None, pr
+    return False, None
+
+
 def from_api(data):
     """Ignore foreign forks and never use user-supplied URLs."""
-    if not isinstance(data.get("head_repository"), dict) or data["head_repository"].get("id") != REPO_ID:
+    if (not isinstance(data.get("head_repository"), dict) or not positive_id(data["head_repository"].get("id"))
+            or data["head_repository"]["id"] != REPO_ID):
         return None
     run_id, attempt, sha, branch = (data.get(k) for k in ("id", "run_attempt", "head_sha", "head_branch"))
     status, event, result = (data.get(k) for k in ("status", "event", "conclusion"))
@@ -249,9 +278,40 @@ def job_steps(job, name):
     return [step for step in steps if isinstance(step, dict) and step.get("name") == name] if isinstance(steps, list) else []
 
 
-def succeeded_step(job, name):
+def require_run_routes(data, workflow_id):
+    # The numeric IDs are checked by the caller. Missing optional labels/URLs are
+    # normal; supplied ones must agree. Never dereference a response-provided URL.
+    expected = f"{API}{API_PATH}/actions/workflows/{workflow_id}"
+    if (data.get("workflow_url", expected) != expected
+            or any(isinstance(repo, dict) and repo.get("full_name", REPO) != REPO
+                   for repo in (data.get("repository"), data.get("head_repository")))):
+        raise Unavailable("Contradictory workflow or repository identity")
+
+
+def require_job(run, job):
+    """Bind a completed job to the verified Actions run, not merely its display name."""
+    job_id = job.get("id")
+    if (not all(positive_id(job.get(key)) for key in ("id", "run_id", "run_attempt"))
+            or (job["run_id"], job["run_attempt"], job.get("head_sha"), job.get("head_branch"), job.get("status"))
+            != (run.id, run.attempt, run.sha, run.branch, "completed")):
+        raise Unavailable("Job identity or terminal status could not be verified")
+    # These links are not fetched; if supplied they must identify the same repository and job.
+    urls = {"url": {f"{API}{API_PATH}/actions/jobs/{job_id}"},
+            "run_url": {f"{API}{API_PATH}/actions/runs/{run.id}"},
+            "check_run_url": {f"{API}{API_PATH}/check-runs/{job_id}"},
+            "html_url": {f"{run.link}/job/{job_id}", f"{WEB}/runs/{job_id}"}}
+    if any(key in job and job[key] not in expected for key, expected in urls.items()):
+        raise Unavailable("Contradictory job URL")
+
+
+def completed_step(job, name):
     matches = job_steps(job, name)
-    return matches[0] if len(matches) == 1 and matches[0].get("conclusion") == "success" else None
+    if len(matches) != 1 or matches[0].get("status") != "completed":
+        raise Unavailable("Missing or ambiguous completed step")
+    step = matches[0]
+    if step.get("conclusion") not in FAILURES | {"skipped", "success"}:
+        raise Unavailable("Unverified step conclusion")
+    return step
 
 
 def for_run(row, run):
@@ -332,6 +392,7 @@ class Checker:
         self.job_cache = {}
         self.tv_results = {}
         self.partial_histories = set()
+        self.unbound_preparations = []
         self.incomplete = False
 
     def history(self, spec):
@@ -340,7 +401,8 @@ class Checker:
         data = self.api.json(spec.api)
         workflow_id = spec.workflow_id or DEFINITIONS[spec.file]
         workflow_path = f".github/workflows/{spec.file}"
-        if not isinstance(data, dict) or data.get("id") != workflow_id or data.get("path") != workflow_path:
+        if (not isinstance(data, dict) or not positive_id(data.get("id"))
+                or data["id"] != workflow_id or data.get("path") != workflow_path):
             raise Unavailable("Unexpected workflow identity")
         state = data.get("state")
         if state in ("disabled_manually", "disabled_inactivity", "disabled_fork"):
@@ -356,23 +418,45 @@ class Checker:
         except (Invalid, KeyError):
             raise Unavailable("Unexpected workflow history timestamps") from None
         parsed = {}
+        unbound = []
         for raw in rows:
             r = from_api(raw)
-            if spec.key == UPSTREAM.key and r is None:
-                raise Unavailable("Unexpected repository in scheduled upstream history")
-            if not r or spec.branch and r.branch != spec.branch or spec.event and r.event != spec.event:
+            if not r:
+                if spec.key == UPSTREAM.key:
+                    raise Unavailable("Unexpected repository in scheduled upstream history")
+                possible, pr = unknown_owner_scope(spec, raw)
+                if possible:
+                    try:
+                        when = utc_time(raw.get("created_at"))
+                    except Invalid:
+                        when = None  # No trusted chronological order.
+                    unbound.append((when, pr))
+                    if spec == TERMUX or (spec == CI and raw.get("event") != "workflow_dispatch"):
+                        self.unbound_preparations.append(when)
                 continue
+            if spec.event and r.event != spec.event:
+                if spec.key == UPSTREAM.key and r.event != "workflow_dispatch":
+                    unbound.append((r.started, None))  # Neither approved upstream trigger.
+                continue  # Manual previews never prove or disprove scheduled progress.
+            if spec.branch and r.branch != spec.branch:
+                if spec.key in MONITORED_SCHEDULES:
+                    # A scheduled run contradicting the main-filtered response can
+                    # veto an older success, but cannot prove failure or recovery.
+                    unbound.append((r.started, None))
+                continue
+            require_run_routes(raw, workflow_id)
             if spec.key == UPSTREAM.key:
                 # The enrollment pins the workflow object (not just its display name).
-                if (raw.get("workflow_id") != spec.workflow_id
+                if (not positive_id(raw.get("workflow_id")) or raw.get("workflow_id") != spec.workflow_id
                         or raw.get("path") != ".github/workflows/" + spec.file
-                        or not isinstance(raw.get("repository"), dict) or raw["repository"].get("id") != REPO_ID):
+                        or not isinstance(raw.get("repository"), dict) or not positive_id(raw["repository"].get("id"))
+                        or raw["repository"]["id"] != REPO_ID):
                     raise Unavailable("Unexpected scheduled upstream run identity")
                 if r.started < utc_time(spec.first_due):
                     continue  # No backfill before enrollment.
             if spec == CI and r.event not in ("push", "workflow_dispatch"):
                 continue
-            if spec in (CI, TERMUX):
+            if spec.key != UPSTREAM.key:
                 # The verified endpoint supplies identity, but conflicting run metadata invalidates it.
                 run_workflow_id = raw.get("workflow_id", workflow_id)
                 repo = raw.get("repository", {"id": REPO_ID})
@@ -387,6 +471,13 @@ class Checker:
                 complete = False  # Pagination moved during collection; don't claim a recovery.
             parsed.setdefault(r.id, r)
         runs = sorted(parsed.values(), key=lambda x: x.order, reverse=True)
+        # An old uncertain row does not poison the history once a genuinely newer
+        # settled run is verified in the same protected-main or linked-PR scope.
+        for when, pr in unbound:
+            if when is None or not any(r.started > when and (pr is None or r.pr == pr)
+                                       and r.status == "completed" and r.result in CONFIRMED_FAILURES | {"success"} for r in runs):
+                complete = False
+                break
         if not complete:
             self.incomplete = True
             self.partial_histories.add(spec.key)
@@ -418,13 +509,17 @@ class Checker:
         a = matches[0]
         if type(a.get("expired")) is not bool or not positive_id(a.get("id")) or not positive_id(a.get("size_in_bytes")):
             raise Invalid("Invalid artifact metadata")
+        expected = f"{API}{API_PATH}/actions/artifacts/{a['id']}"
+        if a.get("url", expected) != expected or a.get("archive_download_url", expected + "/zip") != expected + "/zip":
+            raise Unavailable("Contradictory artifact URL")
         owner = a.get("workflow_run")
         bound = isinstance(owner, dict) and (owner.get("id"), owner.get("repository_id"), owner.get("head_sha")) == (
             run.id, REPO_ID, run.sha)
         if strict_owner and (not bound or owner.get("head_repository_id") != REPO_ID
                 or owner.get("head_branch") != run.branch
+                or ("run_attempt" in owner and (not positive_id(owner["run_attempt"]) or owner["run_attempt"] != run.attempt))
                 or any(not positive_id(owner.get(field)) for field in ("id", "repository_id", "head_repository_id"))):
-            raise Unavailable("Bundle artifact owner could not be verified")
+            raise Unavailable("Artifact owner could not be verified")
         if not bound:
             raise Invalid("Artifact is not tied to the expected run and commit")
         if window is not None:
@@ -452,6 +547,15 @@ class Checker:
             raise Invalid("Job timestamps do not match the current attempt window")
         return start, end
 
+    def verified_window(self, run, job):
+        try:
+            window = self.attempt_window(run, job)
+        except Invalid as exc:
+            raise Unavailable("Job timestamps do not establish the current attempt") from exc
+        if window[1] > self.now or (run.attempt > 1 and run.attempt_started is None):
+            raise Unavailable("Job timestamp or rerun start could not be verified")
+        return window
+
     def artifact_bytes(self, a, limit):
         if a["size_in_bytes"] > limit:
             raise Unavailable("Artifact too large for safe inspection")
@@ -464,8 +568,10 @@ class Checker:
         return raw
 
     def tv(self, run, job, spec):
-        window = self.attempt_window(run, job)
-        a = self.artifact(run, spec.key.replace("_", "-"), window=window)
+        try:
+            a = self.artifact(run, spec.key.replace("_", "-"), window=self.verified_window(run, job), strict_owner=True)
+        except Invalid as exc:
+            raise Unavailable("TV artifact provenance could not be verified") from exc
         raw = self.artifact_bytes(a, ARTIFACT_LIMIT)
         result = tv_evidence(raw, soak=spec == TV_SOAK)
         self.tv_results[run.link] = {"executed": result.executed, "failures": result.failures, "skipped": result.skipped}
@@ -474,13 +580,18 @@ class Checker:
         return "HEALTHY", f"Valid deterministic TV JUnit evidence: {result.summary}."
 
     def apk_stats(self, run, job):
-        observed_step = succeeded_step(job, "Compute paginated APK-only download totals and skip unchanged counts")
-        uploaded = succeeded_step(job, "Commit stats only if apkDownloads or byRelease changed")
-        if not observed_step or not uploaded:
+        observed = completed_step(job, STATS_STEP)
+        persisted = completed_step(job, "Commit stats only if apkDownloads or byRelease changed")
+        if observed["conclusion"] != "success" or persisted["conclusion"] != "success":
             return "FAILED", "Stats observation or persistence step did not run successfully."
-        finished = utc_time(observed_step.get("completed_at"))
-        if not run.started <= finished <= self.now + timedelta(minutes=5):
-            raise Invalid("Stats observation timestamp does not match its run window")
+        start, end = self.verified_window(run, job)
+        try:
+            finished = utc_time(observed.get("completed_at"))
+            if not (start <= utc_time(observed.get("started_at")) <= finished <= utc_time(persisted.get("started_at"))
+                    <= utc_time(persisted.get("completed_at")) <= end):
+                raise Unavailable("Invalid statistics step execution window")
+        except Invalid as exc:
+            raise Unavailable("Missing statistics step timestamps") from exc
         if self.now - finished > (STATS.gap or timedelta()):
             return "STALE", "The latest verified stats observation is too old."
         total, changed = stats_evidence(self.api.json(f"{API_PATH}/contents/apk-downloads.json?ref=stats", missing=True), self.now)
@@ -517,6 +628,7 @@ class Checker:
             if (not isinstance(raw, dict) or raw.get("workflow_id") != DEFINITIONS[spec.file]
                     or not isinstance(raw.get("repository"), dict) or raw["repository"].get("id") != REPO_ID):
                 return False
+            require_run_routes(raw, DEFINITIONS[spec.file])
             prior = from_api(raw)
             return (prior is not None and (prior.id, prior.attempt, prior.sha, prior.event, prior.branch, prior.started)
                     == (run.id, run.attempt - 1, run.sha, run.event, run.branch, run.started)
@@ -587,6 +699,14 @@ class Checker:
         try:
             if status == "HEALTHY" and jobname:
                 job = exactly_one(self.jobs(run), jobname)
+                if job:
+                    require_job(run, job)
+                    if job.get("conclusion") not in FAILURES | {"skipped", "success"}:
+                        raise Unavailable("Unverified required job conclusion")
+                    if job["conclusion"] == "success":
+                        self.verified_window(run, job)
+                elif spec.key == UPSTREAM.key:
+                    raise Unavailable("Scheduled comparison job was absent or ambiguous")
                 if not job or job.get("conclusion") != "success":
                     status, detail = "FAILED", "Required job missing, skipped, or did not succeed."
                 elif evidence:
@@ -644,7 +764,8 @@ class Checker:
                 r.event == "pull_request" and r.branch == scope[0].branch and r.order > scope[0].order for r in unlinked
             ):
                 row = replace(row, status="UNKNOWN", detail="Newer PR run on this ref has no verified PR identity.")
-            if row.status in ("PENDING", "WARNING", "UNKNOWN"):
+            if (row.status in ("PENDING", "WARNING", "UNKNOWN")
+                    and not (spec.key in self.partial_histories and scope[0].status == "completed" and scope[0].result == "success")):
                 # Stop at a later success. Pending or incomplete evidence can neither
                 # close an open incident nor resurrect one that was already resolved.
                 prior = next((r for r in scope[1:] if r.status == "completed"
@@ -692,6 +813,10 @@ class Checker:
             matches = [job for job in self.jobs(run) if job.get("name") == CI_JOB]
             if len(matches) > 1:
                 raise Unavailable("Ambiguous catalog job evidence")
+            if matches:
+                if run.status != "completed" and matches[0].get("status") != "completed":
+                    return replace(base, status="PENDING", detail="The current catalog job has not completed.")
+                require_job(run, matches[0])
             steps = job_steps(matches[0], CATALOG_STEP) if matches else []
             if len(steps) > 1:
                 raise Unavailable("Ambiguous catalog step evidence")
@@ -705,8 +830,9 @@ class Checker:
             outcome = steps[0].get("conclusion")
             if outcome == "success":
                 completed = utc_time(steps[0].get("completed_at"))
+                start, end = self.verified_window(run, matches[0])
                 if (CI.key in self.partial_histories or steps[0].get("status") != "completed"
-                        or not (run.attempt_started or run.started) <= completed <= run.updated):
+                        or not start <= utc_time(steps[0].get("started_at")) <= completed <= end):
                     raise Unavailable("Unverified catalog evidence")
                 return replace(base, status="HEALTHY", detail="Required dynamic catalog validation step succeeded.",
                                last_success_ist=ist(completed))
@@ -763,11 +889,12 @@ class Checker:
                     return replace(base, status=status, detail="Newer Termux preparation is not complete; older success does not substitute.")
                 if job.get("name") != jobname or conclusion != "success":
                     raise Unavailable("No conclusive preparation job evidence")
-                if self.partial_histories.intersection((CI.key, TERMUX.key)):
+                if (self.partial_histories.intersection((CI.key, TERMUX.key))
+                        or any(when is None or run.started <= when for when in self.unbound_preparations)):
                     raise Unavailable("Incomplete Termux preparation history")
                 status, detail = self._bundle_evidence(run, job)
                 return replace(base, status=status, detail=detail, last_success_ist=ist(run.updated) if status == "HEALTHY" else None)
-            if self.partial_histories.intersection((CI.key, TERMUX.key)):
+            if self.partial_histories.intersection((CI.key, TERMUX.key)) or self.unbound_preparations:
                 raise Unavailable("Incomplete Termux preparation history")
             return replace(base, link=TERMUX.url, evidence_order=None)
         except HistoricalArtifact as exc:
@@ -786,24 +913,13 @@ class Checker:
             raise Unavailable("Preparation job identity or terminal status could not be verified")
 
     def _bundle_evidence(self, run, job):
-        self._require_bundle_job(run, job)
-        if not positive_id(job.get("id")) or job.get("head_branch", run.branch) != run.branch:
-            raise Unavailable("Preparation job ID or branch could not be verified")
-        if run.attempt > 1 and run.attempt_started is None:
-            raise Unavailable("Preparation rerun has no verified start time")
+        require_job(run, job)
         try:
-            window = self.attempt_window(run, job)
-            if window[1] > self.now:
-                raise Unavailable("Preparation job completion is in the future")
+            window = self.verified_window(run, job)
             for name in (TERMUX_PROOF_STEP, "Upload only the verified bundle"):
-                steps = job_steps(job, name)
-                if len(steps) != 1 or steps[0].get("status") != "completed":
-                    raise Unavailable("Missing or ambiguous preparation step evidence")
-                outcome = steps[0].get("conclusion")
+                outcome = completed_step(job, name)["conclusion"]
                 if outcome in FAILURES | {"skipped"}:
                     return "FAILED", "Bundle's offline verification or artifact upload step did not succeed."
-                if outcome != "success":
-                    raise Unavailable("Preparation step outcome could not be verified")
             a = self.artifact(run, f"termux-update-bundle-{run.sha}-{run.attempt}",
                               window=window, retention=TERMUX_RETENTION, strict_owner=True)
         except Invalid as exc:
@@ -833,23 +949,30 @@ class Checker:
         from scripts.upstream_health_evidence import ADVANCE, COMPARE, REPORT_LIMIT, UPLOAD, scheduled_report_count
 
         if run.attempt != 1:
-            raise Invalid("Scheduled comparison permits only the original attempt.")
-        start, end = self.attempt_window(run, job)
-        compared, uploaded = succeeded_step(job, COMPARE), succeeded_step(job, UPLOAD)
-        final = exactly_one(job.get("steps", []), ADVANCE)
-        if not compared or not uploaded or not final:
-            raise Invalid("Upstream comparison, retention or checkpoint step is missing.")
-        first, last = utc_time(uploaded.get("started_at")), utc_time(uploaded.get("completed_at"))
-        if not start <= utc_time(compared.get("started_at")) <= utc_time(compared.get("completed_at")) <= first <= last <= end:
-            raise Invalid("Upstream evidence steps do not belong to this comparison window.")
-        a = self.artifact(run, "avp-upstream-review", window=(start, end), retention=timedelta(days=14))
-        if not first <= utc_time(a.get("created_at")) <= last:
-            raise Invalid("Upstream report was not created by the verified retention step.")
+            raise Unavailable("Only the original scheduled comparison attempt is eligible.")
+        compared, uploaded, final = (completed_step(job, name) for name in (COMPARE, UPLOAD, ADVANCE))
+        # Contradictory API metadata is incomplete evidence, not a proven operational failure.
+        try:
+            start, end = self.verified_window(run, job)
+            first, last = utc_time(uploaded.get("started_at")), utc_time(uploaded.get("completed_at"))
+            if not (start <= utc_time(compared.get("started_at")) <= utc_time(compared.get("completed_at"))
+                    <= first <= last <= end):
+                raise Unavailable("Invalid comparison or retention step window")
+            if (final["conclusion"] != "skipped" or final.get("started_at") is not None
+                    or final.get("completed_at") is not None):
+                if not last <= utc_time(final.get("started_at")) <= utc_time(final.get("completed_at")) <= end:
+                    raise Unavailable("Invalid checkpoint step window")
+            if compared["conclusion"] != "success" or uploaded["conclusion"] != "success":
+                return "FAILED", "Comparison or report retention did not succeed."
+            a = self.artifact(run, "avp-upstream-review", window=(start, end), retention=timedelta(days=14), strict_owner=True)
+            if not first <= utc_time(a.get("created_at")) <= last:
+                raise Unavailable("Artifact was not created during report retention")
+        except Invalid as exc:
+            raise Unavailable("Upstream job or artifact metadata could not be verified") from exc
         count = scheduled_report_count(self.artifact_bytes(a, REPORT_LIMIT), run.id, run.sha)
-        if not count and final.get("conclusion") == "skipped":
+        if not count and final["conclusion"] == "skipped":
             return "HEALTHY", "Verified scheduled report: no new commits; no cursor change required."
-        if (count and final.get("conclusion") == "success"
-                and last <= utc_time(final.get("started_at")) <= utc_time(final.get("completed_at")) <= end):
+        if count and final["conclusion"] == "success":
             return "HEALTHY", f"Verified scheduled report: {count} upstream commits retained; cursor step succeeded."
         raise Invalid("Upstream checkpoint step does not match the retained comparison result.")
 

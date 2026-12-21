@@ -121,6 +121,15 @@ android {
         }
     }
 
+    if (providers.gradleProperty("projectivyGrantFixtures").orNull == "true") {
+        // Do not replace a real launcher package on the emulator or change any release variant.
+        sourceSets.maybeCreate("githubDebug").apply {
+            res.directories.add("src/projectivyGrantFixture/res")
+            manifest.srcFile("src/projectivyGrantFixture/AndroidManifest.xml")
+        }
+        sourceSets.maybeCreate("androidTestGithub").kotlin.directories.add("src/projectivyGrantFixture/androidTest")
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -329,6 +338,13 @@ dependencies {
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     testRuntimeOnly(libs.junit.jupiter.engine)
+    if (providers.gradleProperty("projectivyGrantFixtures").orNull == "true") {
+        val client = rootProject.project(":projectivy-grant-client")
+        for (role in listOf("allowed", "other")) {
+            val apk = client.layout.buildDirectory.file("outputs/apk/$role/debug/projectivy-grant-client-$role-debug.apk")
+            add("androidTestUtil", files(apk).builtBy("${client.path}:assemble${role.replaceFirstChar { it.uppercaseChar() }}Debug"))
+        }
+    }
     androidTestImplementation(libs.runner)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.espresso.core)

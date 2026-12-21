@@ -24,6 +24,7 @@ class LocalRangeMediaServer {
             val contentType: String = contentTypeFor(file.name),
             val initialDelayMs: Long = 0L,
             val perChunkDelayMs: Long = 0L,
+            val chunkBytes: Int = 16 * 1024,
         ) : RouteBehavior
 
         data class HttpError(
@@ -214,6 +215,7 @@ class LocalRangeMediaServer {
                     contentType = behavior.contentType,
                     maxBytes = Long.MAX_VALUE,
                     perChunkDelayMs = behavior.perChunkDelayMs,
+                    chunkBytes = behavior.chunkBytes,
                 )
             }
 
@@ -330,7 +332,9 @@ class LocalRangeMediaServer {
         contentType: String,
         maxBytes: Long,
         perChunkDelayMs: Long,
+        chunkBytes: Int = 16 * 1024,
     ) {
+        require(chunkBytes in 1..(16 * 1024))
         val fileLength = file.length()
         if (fileLength <= 0L) {
             writeHttpError(socket, method, 404, "Not Found", emptyMap(), "")
@@ -384,7 +388,7 @@ class LocalRangeMediaServer {
         if (method != "HEAD" && contentLength > 0L) {
             RandomAccessFile(file, "r").use { raf ->
                 raf.seek(start)
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(chunkBytes)
                 var remaining = minOf(contentLength, maxBytes)
                 while (remaining > 0L) {
                     val toRead = minOf(buf.size.toLong(), remaining).toInt()
