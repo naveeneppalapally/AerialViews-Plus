@@ -53,6 +53,11 @@ class LocalRangeMediaServer {
             val initialChunkDelayMs: Long = 150L,
         ) : RouteBehavior
 
+        // Resolve each request against the live fixture clock, independent of polls or retries.
+        data class LivePlaylist(
+            val current: () -> ServeFile?,
+        ) : RouteBehavior
+
         data class Sequence(
             val steps: List<RouteBehavior>,
             val fallback: RouteBehavior = steps.last(),
@@ -290,6 +295,15 @@ class LocalRangeMediaServer {
                         maxBytes = 49_152L,
                         perChunkDelayMs = behavior.initialChunkDelayMs,
                     )
+                }
+            }
+
+            is RouteBehavior.LivePlaylist -> {
+                val playlist = behavior.current()
+                if (playlist == null) {
+                    writeHttpError(socket, method, 410, "Fixture expired", emptyMap(), "")
+                } else {
+                    dispatchBehavior(socket, method, rangeHeader, playlist)
                 }
             }
 

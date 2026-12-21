@@ -6,9 +6,11 @@ import android.util.AttributeSet
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -130,6 +132,10 @@ class VideoPlayerView
         private val refreshRateHelper by lazy { RefreshRateHelper(context) }
         private val mainScopeJob = SupervisorJob()
         private val mainScope = CoroutineScope(Dispatchers.Main + mainScopeJob)
+
+        @OptIn(UnstableApi::class)
+        private val watchdogPeriod = Timeline.Period()
+        private var watchdogPeriodUid: Any? = null
         private val watchdog =
             PlaybackWatchdog(
                 mainScope,
@@ -142,6 +148,8 @@ class VideoPlayerView
                     listener?.onVideoStalled()
                 },
                 onProgress = { listener?.onVideoPositionAdvanced() },
+                isDynamicLive = ::hasSlidingWindow,
+                livePeriodPositionMs = ::livePeriodPositionMs,
             )
 
         @OptIn(UnstableApi::class)
@@ -150,9 +158,33 @@ class VideoPlayerView
                 player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
                 (player.isPlaying || player.playbackState == Player.STATE_BUFFERING)
 
+        private fun hasSlidingWindow() = VideoPlayerHelper.hasSlidingWindow(exoPlayer, state.currentMedia)
+
+        // Media3 currentPosition is window-relative. Remove the period's offset in
+        // that same window, so a manifest refresh alone is not evidence of playback.
+        @OptIn(UnstableApi::class)
+        private fun livePeriodPositionMs(): Long? {
+            val timeline = exoPlayer.currentTimeline
+            val index = exoPlayer.currentPeriodIndex
+            if (index !in 0 until timeline.periodCount) return null
+            timeline.getPeriod(index, watchdogPeriod, true)
+            val previousUid = watchdogPeriodUid
+            watchdogPeriodUid = watchdogPeriod.uid
+            if (previousUid != null && previousUid != watchdogPeriodUid) return null
+            val offset = watchdogPeriod.positionInWindowMs
+            return if (offset == C.TIME_UNSET) null else exoPlayer.currentPosition - offset
+        }
+
         @OptIn(UnstableApi::class)
         private fun renderedFrames(): Int? {
-            if (!sourceInstalled || !exoPlayer.isPlaying || exoPlayer.videoFormat == null) return null
+            if (!sourceInstalled || !exoPlayer.isPlaying) return null
+            val format = exoPlayer.videoFormat ?: return null
+            if (hasSlidingWindow()) {
+                val fps = format.frameRate * exoPlayer.playbackParameters.speed
+                // Sparse video can legitimately hold a frame. Tunneling may not expose
+                // renderer output counts. Use the period clock for either, not wall time.
+                if (exoPlayer.isTunnelingEnabled || (fps > 0f && fps < 1f)) return null
+            }
             val counters = exoPlayer.videoDecoderCounters ?: return null
             counters.ensureUpdated()
             return counters.renderedOutputBufferCount

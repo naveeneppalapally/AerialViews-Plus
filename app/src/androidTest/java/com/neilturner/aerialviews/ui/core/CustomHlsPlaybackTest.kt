@@ -2,11 +2,13 @@ package com.neilturner.aerialviews.ui.core
 
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
@@ -27,6 +29,7 @@ import com.neilturner.aerialviews.utils.PlaybackMetrics
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -207,10 +210,7 @@ class CustomHlsPlaybackTest {
 
     // Each playlist reload drops a segment and adds a new one. Repeated local fMP4 bytes
     // restart at timestamp zero, so assign a matching discontinuity sequence to each window.
-    private fun withLivePlaylist(
-        maxSeconds: String,
-        verify: (ActivityScenario<TestActivity>, ScreenController, AtomicInteger) -> Unit,
-    ) {
+    private fun registerFourSecondWindows() {
         val manifests =
             (0..12).map { first ->
                 val text =
@@ -231,6 +231,53 @@ class CustomHlsPlaybackTest {
                 LocalRangeMediaServer.RouteBehavior.ServeFile(manifest, "application/vnd.apple.mpegurl")
             }
         server.registerBehavior("/a-live.m3u8", LocalRangeMediaServer.RouteBehavior.Sequence(manifests))
+    }
+
+    // Real contiguous H.264 samples with unique decode times, not a repeated fragment.
+    // The server exposes a 35 s window (20 s default position, 15 s live offset).
+    // Advance one 5 s segment by monotonic time, never by HTTP request count.
+    private fun registerFiveSecondWindows() {
+        val assets = instrumentation.context.assets
+        val index = assets.open("live5s/all.m3u8").bufferedReader().use { it.readLines() }
+        val init = index.single { it.startsWith("#EXT-X-MAP:") }
+        val ranges = index.filter { it.startsWith("#EXT-X-BYTERANGE:") }
+        require(index.count { it == "#EXTINF:5.000000," } == ranges.size)
+        val media = LocalRangeMediaServer.copyTestAsset(instrumentation.context, directory, "live5s/clip.m4s", "five-second.mp4")
+        server.registerFile("/clip.m4s", media, "video/mp4")
+        val windows =
+            ranges.windowed(7).mapIndexed { first, segments ->
+                val playlist =
+                    buildString {
+                        appendLine("#EXTM3U")
+                        appendLine("#EXT-X-VERSION:7")
+                        appendLine("#EXT-X-TARGETDURATION:5")
+                        appendLine("#EXT-X-MEDIA-SEQUENCE:$first")
+                        appendLine("#EXT-X-INDEPENDENT-SEGMENTS")
+                        appendLine(init)
+                        segments.forEachIndexed { offset, range ->
+                            appendLine("#EXTINF:5.0,")
+                            appendLine(range)
+                            appendLine("clip.m4s?sequence=${first + offset}")
+                        }
+                    }
+                val file = File(directory, "five-$first.m3u8").apply { writeText(playlist) }
+                LocalRangeMediaServer.RouteBehavior.ServeFile(file, "application/vnd.apple.mpegurl")
+            }
+        val epoch = SystemClock.elapsedRealtime()
+        server.registerBehavior(
+            "/a-live.m3u8",
+            LocalRangeMediaServer.RouteBehavior.LivePlaylist {
+                windows.getOrNull(((SystemClock.elapsedRealtime() - epoch) / 5_000L).toInt())
+            },
+        )
+    }
+
+    private fun withLivePlaylist(
+        maxSeconds: String,
+        registerWindows: () -> Unit = ::registerFourSecondWindows,
+        verify: (ActivityScenario<TestActivity>, ScreenController, AtomicInteger) -> Unit,
+    ) {
+        registerWindows()
         val csv =
             File(directory, "sources.csv").apply {
                 writeText("${server.urlFor("/a-live.m3u8")},A Live\n${server.urlFor("/control.mp4")},B Finite\n")
@@ -325,6 +372,92 @@ class CustomHlsPlaybackTest {
             val live = ScreenControllerProbe.capture(scenario)
             assertTrue(live.uri.endsWith("/a-live.m3u8") && live.isRenderingVideo)
             assertEquals(0, finishes.get())
+        }
+    }
+
+    @Test
+    fun fiveSecondSlidingLiveWindowKeepsRenderingOnSamePlayerForSixtyActiveSeconds() {
+        withLivePlaylist("0", ::registerFiveSecondWindows) { scenario, controller, finishes ->
+            val viewed =
+                object : Player.Listener {
+                    var completedMs = 0L
+                    var playingSince: Long? = null
+
+                    fun activeMs(): Long = completedMs + (playingSince?.let { SystemClock.elapsedRealtime() - it } ?: 0L)
+
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        completedMs = activeMs()
+                        playingSince = if (isPlaying) SystemClock.elapsedRealtime() else null
+                    }
+                }
+
+            fun currentPlayer() = ScreenControllerProbe.getField<VideoPlayerView>(controller, "videoPlayer").player as ExoPlayer
+
+            lateinit var original: ExoPlayer
+            val start = ScreenControllerProbe.capture(scenario)
+
+            fun segments() = server.recordedRequests().filter { it.path == "/clip.m4s" && it.query.startsWith("sequence=") }
+
+            fun newest(): Int = segments().maxOf { it.query.substringAfter('=').toInt() }
+            val startSequence = newest()
+            val samples = mutableListOf<String>()
+            val window = Timeline.Window()
+
+            fun windowStartMs() = original.currentTimeline.getWindow(original.currentMediaItemIndex, window).positionInFirstPeriodMs
+
+            var initialWindowMs = 0L
+            var windowMs = 0L
+            var previousFrames = start.renderedFrames
+            var lastSlot = 0
+            var activeMs = 0L
+            scenario.onActivity {
+                original = currentPlayer()
+                initialWindowMs = windowStartMs()
+                viewed.onIsPlayingChanged(original.isPlaying)
+                original.addListener(viewed)
+            }
+            try {
+                val end =
+                    ScreenControllerProbe.waitFor(
+                        scenario,
+                        timeoutMs = 90_000L,
+                        pollIntervalMs = 500L,
+                        description = "60 s of active sliding HLS",
+                    ) { live ->
+                        scenario.onActivity {
+                            assertSame("Stall recovery silently replaced the player", original, currentPlayer())
+                            assertTrue(original.isCurrentMediaItemLive && original.isCurrentMediaItemDynamic)
+                            activeMs = viewed.activeMs()
+                            windowMs = windowStartMs()
+                        }
+                        assertEquals("Screensaver switched items", start.uri, live.uri)
+                        val slot = (activeMs / 15_000L).toInt()
+                        if (slot > lastSlot) {
+                            assertTrue("Decoder stopped producing frames", live.renderedFrames > previousFrames)
+                            samples += "$activeMs:$windowMs:${live.currentPositionMs}:${live.renderedFrames}"
+                            previousFrames = live.renderedFrames
+                            lastSlot = slot
+                        }
+                        activeMs >= 60_000L && live.isRenderingVideo
+                    }
+                val finalSequence = newest()
+                val windowAdvanceMs = windowMs - initialWindowMs
+                assertTrue(
+                    "Media3 window did not slide in 5 s increments: $windowAdvanceMs",
+                    windowAdvanceMs >= 55_000L && windowAdvanceMs % 5_000L == 0L,
+                )
+                assertTrue("Window stopped publishing fresh segments", finalSequence - startSequence >= 11)
+                assertTrue("Did not read distinct real byte ranges", segments().mapNotNull { it.rangeHeader }.distinct().size >= 12)
+                assertTrue("Decoder did not sustain playback", end.renderedFrames - start.renderedFrames >= 120)
+                assertEquals("Unexpected automatic finish", 0, finishes.get())
+                assertTrue("Fallback MP4 was read", server.recordedRequests().none { it.path == "/control.mp4" })
+                Log.i(
+                    "LiveWindowProof",
+                    "5s HLS sequence=$startSequence..$finalSequence active:window:relative:frames=$samples singlePlayer=true",
+                )
+            } finally {
+                scenario.onActivity { original.removeListener(viewed) }
+            }
         }
     }
 

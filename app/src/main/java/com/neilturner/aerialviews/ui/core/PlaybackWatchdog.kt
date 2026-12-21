@@ -16,11 +16,15 @@ internal class PlaybackWatchdog(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val onStalled: () -> Unit = {},
     private val onProgress: () -> Unit = {},
+    private val isDynamicLive: () -> Boolean = { false },
+    private val livePeriodPositionMs: () -> Long? = { null },
 ) {
     private var pending: PlaybackIssue? = null
     private var timer: Job? = null
     private var lastPosition: Long? = null
-    private var lastProgressAt = 0L
+    private var lastProgressAt: Long? = null
+    private var sampledLive = false
+    private var sampledFrames: Int? = null
     private var bufferedSinceProgress = false
     private var recovered = false
 
@@ -46,40 +50,35 @@ internal class PlaybackWatchdog(
         if (pending == next || recovered) return
         timer?.cancel()
         pending = next
+        sampledFrames = null
         timer =
             scope.launch {
-                var previousFrames = if (next == PlaybackIssue.FROZEN_VIDEO) renderedFrames?.invoke() else null
                 var elapsedMs = 0L
                 var reported = false
                 while (isActive) {
-                    if (positionMs != null && stalled(positionMs(), next)) {
+                    val previousFrames = sampledFrames
+                    val frames = if (next == PlaybackIssue.FROZEN_VIDEO) renderedFrames?.invoke() else null
+                    sampledFrames = frames
+                    if (!reported && elapsedMs > 0L) {
+                        val due =
+                            when (next) {
+                                PlaybackIssue.BUFFERING_30S -> elapsedMs >= 30_000L
+                                PlaybackIssue.FROZEN_VIDEO -> frames != null && frames == previousFrames && (frames > 0 || !isDynamicLive())
+                                else -> true
+                            }
+                        if (due) {
+                            report(next)
+                            reported = true
+                            if (positionMs == null) return@launch
+                        }
+                    }
+                    if (positionMs != null && stalled(positionMs(), next, frames, previousFrames)) {
                         recovered = true
                         onStalled()
                         return@launch
                     }
                     delay(15_000L)
                     elapsedMs += 15_000L
-                    if (reported) continue
-                    val due =
-                        when (next) {
-                            PlaybackIssue.BUFFERING_30S -> {
-                                elapsedMs >= 30_000L
-                            }
-
-                            PlaybackIssue.FROZEN_VIDEO -> {
-                                val current = renderedFrames?.invoke()
-                                (current != null && current == previousFrames).also { previousFrames = current }
-                            }
-
-                            else -> {
-                                true
-                            }
-                        }
-                    if (due) {
-                        report(next)
-                        reported = true
-                        if (positionMs == null) return@launch
-                    }
                 }
             }
     }
@@ -87,37 +86,89 @@ internal class PlaybackWatchdog(
     // Keep the same progress deadline across READY/BUFFERING oscillation. Buffering gets a
     // longer grace so a transient load retry is not mistaken for decoder failure.
     private fun stalled(
-        position: Long?,
+        windowPosition: Long?,
         mode: PlaybackIssue,
+        frames: Int?,
+        previousFrames: Int?,
     ): Boolean {
+        val live = isDynamicLive()
         val buffering = mode == PlaybackIssue.BUFFERING_30S
-        if (position == null || position < 0) {
+        // A moving DVR window can repeatedly put a playing decoder at the very same
+        // relative position, or rebase that position while the decoder is frozen.
+        val position = if (live) livePeriodPositionMs()?.takeIf { it >= 0 } else windowPosition
+        if (windowPosition == null || windowPosition < 0 ||
+            (live && mode == PlaybackIssue.FROZEN_VIDEO && position == null && (frames == null || frames <= 0))
+        ) {
             lastPosition = null
+            lastProgressAt = null
             return false
         }
+        val previous = lastPosition.takeIf { live == sampledLive }
+        val since = lastProgressAt.takeIf { live == sampledLive }
+        val playheadAdvanced = advanced(previous, position, live)
+        val progressed =
+            if (live) {
+                mode == PlaybackIssue.FROZEN_VIDEO && liveAdvanced(previousFrames, frames, playheadAdvanced)
+            } else {
+                playheadAdvanced
+            }
+        sampledLive = live
+        lastPosition = if (live && previous != null && position != null && !playheadAdvanced) previous else position
         val now = nowMs()
-        if (position != lastPosition) {
-            if (mode == PlaybackIssue.FROZEN_VIDEO) noteForwardProgress(position)
-            lastPosition = position
+        if (since == null || progressed || (!live && position != previous)) {
+            if (since != null && mode == PlaybackIssue.FROZEN_VIDEO && progressed) onProgress()
             lastProgressAt = now
             bufferedSinceProgress = buffering
             return false
         }
         bufferedSinceProgress = bufferedSinceProgress || buffering
-        return now - lastProgressAt >= if (bufferedSinceProgress) 60_000L else 30_000L
+        return now - since >= if (bufferedSinceProgress) 60_000L else 30_000L
     }
 
-    private fun noteForwardProgress(position: Long) {
-        if (!recovered && lastPosition?.let { position > it } == true) onProgress()
-    }
+    // A ticking audio/media clock can't prove that an established video renderer is
+    // still delivering output. For renderers without usable counters, use media time.
+    private fun liveAdvanced(
+        previousFrames: Int?,
+        frames: Int?,
+        playheadAdvanced: Boolean,
+    ): Boolean =
+        if (previousFrames != null && frames != null && frames > 0 && frames >= previousFrames) {
+            frames > previousFrames
+        } else {
+            // Missing counters, tunneling, or the first sample after a decoder change.
+            playheadAdvanced
+        }
+
+    // Period and window times are rounded independently to milliseconds.
+    private fun advanced(
+        previous: Long?,
+        current: Long?,
+        live: Boolean,
+    ): Boolean = previous != null && current != null && current - previous > (if (live) 1L else 0L)
 
     fun reset(finalRenderedPosition: Long? = null) {
-        // A healthy short clip may end between two periodic samples.
-        if (finalRenderedPosition != null) noteForwardProgress(finalRenderedPosition)
+        // A healthy short clip may end between samples. Never compare a final raw
+        // DVR offset with a sampled period position or credit a seek as progress.
+        if (finalRenderedPosition != null && lastProgressAt != null && !recovered && sampledLive == isDynamicLive()) {
+            val end = if (sampledLive) livePeriodPositionMs() else finalRenderedPosition
+            val moved = advanced(lastPosition, end, sampledLive)
+            val finalProgress =
+                if (sampledLive) {
+                    val frames = renderedFrames?.invoke()
+                    // Playback stopping can itself make the decoder counters disappear.
+                    val last = sampledFrames
+                    if (last != null && last > 0) frames != null && frames > last else moved
+                } else {
+                    moved
+                }
+            if (finalProgress) onProgress()
+        }
         timer?.cancel()
         timer = null
         pending = null
         lastPosition = null
+        lastProgressAt = null
+        sampledFrames = null
         recovered = false
     }
 }
