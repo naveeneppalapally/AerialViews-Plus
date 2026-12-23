@@ -4,15 +4,25 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.google.services)
+    alias(libs.plugins.google.services) apply false
     alias(libs.plugins.kotlin.parcelize)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.android.junit5)
-    alias(libs.plugins.firebase.crashlytics)
+    alias(libs.plugins.firebase.crashlytics) apply false
     alias(libs.plugins.firebase.perf)
     alias(libs.plugins.spotless)
     alias(libs.plugins.baselineprofile)
+}
+
+// Only the candidate build supplies the commit and the variant-specific Firebase config.
+val diagnosticsCommit = providers.gradleProperty("officialDiagnosticsCommit").orNull
+if (diagnosticsCommit != null) {
+    require(diagnosticsCommit.matches(Regex("[0-9a-f]{40}")) && file("src/githubRelease/google-services.json").isFile) {
+        "Official diagnostics require a full Git SHA and githubRelease Firebase configuration"
+    }
+    pluginManager.apply("com.google.gms.google-services")
+    pluginManager.apply("com.google.firebase.crashlytics")
 }
 
 android {
@@ -73,6 +83,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        val signer = versionProps.getProperty("expectedSignerSha256")
+        require(signer.matches(Regex("[0-9a-f]{64}"))) { "Invalid official signing certificate fingerprint" }
+        buildConfigField("String", "OFFICIAL_SIGNER", "\"$signer\"")
+        buildConfigField("String", "DIAGNOSTICS_COMMIT", "\"${diagnosticsCommit.orEmpty()}\"")
         manifestPlaceholders["analyticsCollectionEnabled"] = false
         manifestPlaceholders["crashlyticsCollectionEnabled"] = false
         manifestPlaceholders["performanceCollectionEnabled"] = false
@@ -160,9 +174,9 @@ android {
 
             buildConfigField("String", "OPEN_WEATHER", "\"$openWeatherRelease\"")
 
-            manifestPlaceholders["analyticsCollectionEnabled"] = true
-            manifestPlaceholders["crashlyticsCollectionEnabled"] = true
-            manifestPlaceholders["performanceCollectionEnabled"] = true
+            extensions.configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
+                setInstrumentationEnabled(diagnosticsCommit != null)
+            }
         }
     }
 

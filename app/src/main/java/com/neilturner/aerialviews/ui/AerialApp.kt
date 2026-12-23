@@ -23,6 +23,7 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.ui.helpers.DeviceHelper
 import com.neilturner.aerialviews.utils.AppUpdateHelper
 import com.neilturner.aerialviews.utils.DreamTiming
+import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.LogcatCapture
 import com.neilturner.aerialviews.utils.PlaybackIssue
 import timber.log.Timber
@@ -48,6 +49,7 @@ class AerialApp : Application() {
         DreamTiming.mark("app.create")
         super.onCreate()
         configureLogging()
+        FirebaseHelper.initialize(this)
 
         if (GeneralPrefs.enableLogCapture) {
             LogcatCapture.start(applicationContext)

@@ -84,6 +84,53 @@ jobs:
             fi
           done
 
+      - name: Prepare official Firebase configuration before version allocation
+        env:
+          AVP_FIREBASE_JSON: ${{ secrets.AVP_FIREBASE_JSON }}
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          # Public Android registration in protected main (99480d0), not an API key.
+          official_id = "1:345244107980:android:6b11e7ae600321ea31ee69"
+          def unique_fields(pairs):
+              fields = dict(pairs)
+              if len(fields) != len(pairs):
+                  raise ValueError()
+              return fields
+          try:
+              config = json.loads(os.environ["AVP_FIREBASE_JSON"], object_pairs_hook=unique_fields)
+              project = config["project_info"]
+              number = official_id.split(":")[1]
+              if (project["project_id"] != "aerialviews-plus" or project["project_number"] != number
+                      or not isinstance(config["client"], list)):
+                  raise ValueError()
+              clients, ids = {}, set()
+              for client in config["client"]:
+                  info = client["client_info"]
+                  package = info["android_client_info"]["package_name"]
+                  app_id = info["mobilesdk_app_id"]
+                  if (not isinstance(package, str) or not package.strip()
+                          or not re.fullmatch(rf"1:{number}:android:[0-9a-f]+", app_id)
+                          or package in clients or app_id in ids):
+                      raise ValueError()
+                  clients[package] = client
+                  ids.add(app_id)
+              selected = clients["com.naveen.aerialviewsplus"]
+              keys = selected["api_key"]
+              if (selected["client_info"]["mobilesdk_app_id"] != official_id
+                      or not isinstance(keys, list) or len(keys) != 1
+                      or not isinstance(keys[0]["current_key"], str) or not keys[0]["current_key"].strip()):
+                  raise ValueError()
+              payload = json.dumps(config, allow_nan=False)
+          except (ValueError, TypeError, KeyError, IndexError):
+              raise SystemExit("Missing or invalid AVP_FIREBASE_JSON for the official Android app")
+          path = pathlib.Path("app/src/githubRelease/google-services.json")
+          path.parent.mkdir(parents=True, exist_ok=True)
+          with path.open("x") as out:
+              out.write(payload)
+          PY
+
       - name: Validate release inputs, concurrency, baseline, and compute monotonic versionCode
         id: plan
         env:
@@ -177,6 +224,7 @@ jobs:
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
         run: |
           ./gradlew --no-daemon :app:assembleGithubRelease \
+            -PofficialDiagnosticsCommit="$GITHUB_SHA" \
             -PversionName="$VERSION" \
             -PversionCode="$VERSION_CODE"
 
