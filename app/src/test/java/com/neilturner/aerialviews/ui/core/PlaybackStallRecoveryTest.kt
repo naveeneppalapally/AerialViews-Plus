@@ -131,6 +131,34 @@ class PlaybackStallRecoveryTest {
         }
 
     @Test
+    fun `short clip confirms advancing terminal decoder counter after isPlaying stops but never a frozen or missing counter`() =
+        runTest {
+            for (terminal in listOf(96, 1, null)) {
+                var playing = true
+                val metrics = PlaybackMetrics()
+                val session = PlaybackSession({ testScheduler.currentTime }, metrics) {}
+                val monitor =
+                    PlaybackWatchdog(
+                        this,
+                        renderedFrames = { if (playing) 1 else null },
+                        terminalRenderedFrames = { terminal },
+                        positionMs = { 0L },
+                        report = {},
+                        onRenderProgress = session::progressed,
+                    )
+                session.failure()
+                session.firstFrame()
+                monitor.update(active = true, buffering = false, playing = true, rendered = true)
+                runCurrent()
+                advanceTimeBy(4_000)
+                playing = false
+                assertEquals(0L, metrics.totals.recoveries)
+                repeat(2) { monitor.reset(finalRenderedPosition = 4_000L) }
+                assertEquals(if (terminal == 96) 1L else 0L, metrics.totals.recoveries)
+            }
+        }
+
+    @Test
     fun `frozen position triggers the normal error path once even if frames keep arriving`() =
         runTest {
             val p = Playback(this)

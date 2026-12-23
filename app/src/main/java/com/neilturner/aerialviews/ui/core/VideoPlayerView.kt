@@ -149,7 +149,8 @@ class VideoPlayerView
         private val watchdog =
             PlaybackWatchdog(
                 mainScope,
-                renderedFrames = ::renderedFrames,
+                renderedFrames = { if (exoPlayer.isPlaying) renderedFrames() else null },
+                terminalRenderedFrames = ::renderedFrames,
                 report = { issue -> issue.report(*(qualityObserver?.fields() ?: emptyArray())) },
                 positionMs = { if (watchdogActive(exoPlayer)) exoPlayer.currentPosition else null },
                 onStalled = {
@@ -192,9 +193,9 @@ class VideoPlayerView
 
         @OptIn(UnstableApi::class)
         private fun renderedFrames(): Int? {
-            if (!sourceInstalled || !exoPlayer.isPlaying) return null
-            val format = exoPlayer.videoFormat ?: return null
+            if (!sourceInstalled) return null
             if (hasSlidingWindow()) {
+                val format = exoPlayer.videoFormat ?: return null
                 val fps = format.frameRate * exoPlayer.playbackParameters.speed
                 // Sparse video can legitimately hold a frame. Tunneling may not expose
                 // renderer output counts. Use the period clock for either, not wall time.

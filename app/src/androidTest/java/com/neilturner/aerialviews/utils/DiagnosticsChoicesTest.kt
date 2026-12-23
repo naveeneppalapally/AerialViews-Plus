@@ -9,9 +9,9 @@ import org.junit.Test
 class DiagnosticsChoicesTest {
     @Test
     fun savedChoiceOverridesReleaseDefaultButNeverOptsInToUsageOnUpgrade() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("diagnostics_choices_fixture", Context.MODE_PRIVATE)
-        prefs.edit().clear().commit()
+        assertTrue(prefs.edit().clear().commit())
         try {
             val normal = DiagnosticsChoices(prefs, true)
             assertTrue(normal.read(DiagnosticsSettings.CRASH))
@@ -22,7 +22,7 @@ class DiagnosticsChoicesTest {
             assertTrue(strict.set(DiagnosticsSettings.CRASH, true))
             assertTrue(strict.set(DiagnosticsSettings.USAGE, true))
             assertTrue(DiagnosticsChoices(prefs, false).read(DiagnosticsSettings.USAGE))
-            normal.set(DiagnosticsSettings.CRASH, false)
+            assertTrue(normal.set(DiagnosticsSettings.CRASH, false))
             val upgrade = DiagnosticsChoices(prefs, true)
             assertFalse(upgrade.read(DiagnosticsSettings.CRASH))
             assertFalse(upgrade.read(DiagnosticsSettings.USAGE))
@@ -30,21 +30,21 @@ class DiagnosticsChoicesTest {
             assertFalse(upgrade.canOpenSdk(usageRequested = false))
             upgrade.confirmUsageDisabled()
             assertTrue(DiagnosticsChoices(prefs, true).canOpenSdk(usageRequested = false))
-            prefs.edit().putString(DiagnosticsSettings.CRASH, "invalid").commit()
+            assertTrue(prefs.edit().putString(DiagnosticsSettings.CRASH, "invalid").commit())
             assertFalse(upgrade.read(DiagnosticsSettings.CRASH))
         } finally {
-            prefs.edit().clear().commit()
+            assertTrue(prefs.edit().clear().commit())
         }
     }
 
     @Test
     fun failedOptInRetryCannotMakeAnInterruptedRevocationLookSafe() {
-        val context = InstrumentationRegistry.getInstrumentation().context
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("diagnostics_choices_retry_fixture", Context.MODE_PRIVATE)
-        prefs.edit().clear().commit()
+        assertTrue(prefs.edit().clear().commit())
         try {
             val choices = DiagnosticsChoices(prefs, true)
-            choices.set(DiagnosticsSettings.USAGE, true)
+            assertTrue(choices.set(DiagnosticsSettings.USAGE, true))
             val gate = DiagnosticsGate()
             var fail = true
             val backend =
@@ -60,11 +60,11 @@ class DiagnosticsChoicesTest {
             assertFalse(choices.canOpenSdk(false))
             fail = false
             DiagnosticsGate().update(true, true, true) { backend } // subsequent process succeeds, without a settings edit
-            choices.set(DiagnosticsSettings.USAGE, false) // process dies before applying the SDK revocation
+            assertTrue(choices.set(DiagnosticsSettings.USAGE, false)) // process dies before applying the SDK revocation
             val restart = DiagnosticsChoices(prefs, true)
             assertFalse(restart.canOpenSdk(restart.read(DiagnosticsSettings.USAGE)))
         } finally {
-            prefs.edit().clear().commit()
+            assertTrue(prefs.edit().clear().commit())
         }
     }
 }

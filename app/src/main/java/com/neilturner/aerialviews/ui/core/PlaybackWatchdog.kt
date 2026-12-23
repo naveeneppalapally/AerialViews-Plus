@@ -19,6 +19,8 @@ internal class PlaybackWatchdog(
     private val isDynamicLive: () -> Boolean = { false },
     private val livePeriodPositionMs: () -> Long? = { null },
     private val onRenderProgress: () -> Unit = {},
+    // ENDED makes isPlaying false before teardown, but Media3 may still expose the final counter.
+    private val terminalRenderedFrames: (() -> Int?)? = renderedFrames,
 ) {
     private var pending: PlaybackIssue? = null
     private var timer: Job? = null
@@ -174,7 +176,11 @@ internal class PlaybackWatchdog(
                 }
             if (finalProgress) {
                 onProgress()
-                if (pending == PlaybackIssue.FROZEN_VIDEO && consistentVideoOutput(sampledFrames, frames)) onRenderProgress()
+                if (pending == PlaybackIssue.FROZEN_VIDEO &&
+                    consistentVideoOutput(sampledFrames, frames ?: terminalRenderedFrames?.invoke())
+                ) {
+                    onRenderProgress()
+                }
             }
         }
         timer?.cancel()

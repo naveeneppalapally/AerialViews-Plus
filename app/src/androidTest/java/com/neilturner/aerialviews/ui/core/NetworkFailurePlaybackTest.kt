@@ -143,6 +143,31 @@ class NetworkFailurePlaybackTest {
     }
 
     @Test
+    fun rateLimitedMediaRequestReportsObserved429AndRendersFallback() {
+        val srv = requireNotNull(server)
+        srv.registerBehavior("/limited.mp4", LocalRangeMediaServer.RouteBehavior.HttpError(429, "Too Many Requests"))
+        srv.registerFile("/next.mp4", healthyFile)
+        val routes = mapOf("netrate0001" to srv.urlFor("/limited.mp4"), "netwell0001" to srv.urlFor("/next.mp4"))
+        installDeterministicCatalog(routes.keys.toList(), routes)
+
+        // New reporter/budget: this genuine Media3 request must not be suppressed by the 403
+        // exercised in the independent mixed-status scenario.
+        val events = CopyOnWriteArrayList<PlaybackDiagnostic>()
+        PlaybackIssue.recordForTest(events::add).use {
+            ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+                ScreenControllerProbe.waitFor(scenario, description = "429 is contained and the next video renders") {
+                    it.videoId == "netwell0001" && it.isRenderingVideo
+                }
+            }
+        }
+        assertTrue(srv.recordedRequests().any { it.path == "/limited.mp4" })
+        val event = events.single { it.issue == PlaybackIssue.VIDEO_PLAYBACK }
+        assertEquals("HTTP_429", event.fields[DiagnosticField.HTTP_STATUS])
+        assertEquals("HTTP_429", event.fields[DiagnosticField.REASON])
+        assertEquals("VIDEO_REQUEST", event.fields[DiagnosticField.STAGE])
+    }
+
+    @Test
     fun corruptPayloadTruncatedStreamAndConnectionRefusedSkipToHealthyVideo() {
         val srv = requireNotNull(server)
         srv.registerBehavior("/corrupt.mp4", LocalRangeMediaServer.RouteBehavior.CorruptPayload())

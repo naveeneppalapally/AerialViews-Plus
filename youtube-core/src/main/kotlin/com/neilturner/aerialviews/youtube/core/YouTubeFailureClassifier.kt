@@ -3,8 +3,8 @@ package com.neilturner.aerialviews.youtube.core
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
-import org.schabi.newpipe.extractor.exceptions.HttpResponseException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.HttpResponseException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
@@ -217,11 +217,20 @@ object YouTubeFailureClassifier {
             }
         }
         type.filterIsInstance<ContentNotAvailableException>().firstOrNull()?.let {
-            return classifyContentNotAvailableMessage(it.message.orEmpty().take(1024).lowercase(Locale.US))
+            return classifyContentNotAvailableMessage(
+                it.message
+                    .orEmpty()
+                    .take(1024)
+                    .lowercase(Locale.US),
+            )
         }
         type.filterIsInstance<ParsingException>().firstOrNull()?.let {
             // An extractor parser symptom, not proof that YouTube deployed a change.
-            val message = it.message.orEmpty().take(1024).lowercase(Locale.US)
+            val message =
+                it.message
+                    .orEmpty()
+                    .take(1024)
+                    .lowercase(Locale.US)
             if ("missing player response" in message || "invalid innertube response" in message) {
                 return YouTubeFailureCategory.YOUTUBE_API_CHANGE
             }
