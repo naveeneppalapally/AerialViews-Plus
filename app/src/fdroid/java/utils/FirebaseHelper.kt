@@ -3,6 +3,8 @@ package com.neilturner.aerialviews.utils
 import android.os.Bundle
 
 object FirebaseHelper {
+    internal val acceptsPlaybackIssues: Boolean get() = false
+
     internal fun initialize(context: android.content.Context) = Unit
 
     internal fun recordPlaybackIssue(diagnostic: PlaybackDiagnostic) = Unit

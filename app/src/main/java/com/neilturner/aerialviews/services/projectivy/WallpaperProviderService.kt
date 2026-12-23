@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
 import android.os.Process
+import com.neilturner.aerialviews.utils.DiagnosticField
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import tv.projectivy.plugin.wallpaperprovider.api.Event
 import tv.projectivy.plugin.wallpaperprovider.api.IWallpaperProviderService
 import tv.projectivy.plugin.wallpaperprovider.api.Wallpaper
@@ -58,7 +60,13 @@ class WallpaperProviderService : Service() {
                     val trusted = ProjectivyYouTubeRotationWorker.launcherPackages(this@WallpaperProviderService)
                     val launchers = packages.filter { it in trusted }
                     return wallpapers.filter { wallpaper ->
-                        !wallpaper.uri.startsWith(prefix) || launchers.any { grantMovie(Uri.parse(wallpaper.uri), it, caller) }
+                        !wallpaper.uri.startsWith(prefix) ||
+                            launchers.any { grantMovie(Uri.parse(wallpaper.uri), it, caller) }.also { granted ->
+                                // Unknown callers are intentionally excluded; absence of a grant is not itself a failure.
+                                if (!granted && launchers.isNotEmpty()) {
+                                    PlaybackIssue.PROJECTIVY_DELIVERY.report(DiagnosticField.REASON to WallpaperReason.URI_GRANT_FAILED)
+                                }
+                            }
                     }
                 } finally {
                     Binder.restoreCallingIdentity(token)

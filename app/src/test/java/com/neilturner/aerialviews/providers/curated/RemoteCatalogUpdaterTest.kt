@@ -169,7 +169,7 @@ class RemoteCatalogUpdaterTest {
             try {
                 val baseUrl = "https://example.invalid/catalog/"
                 val goodBundle = createBundle("EColTNIbOko", "Good Snapshot")
-                var reports = 0
+                val reports = mutableListOf<Pair<CatalogFailure, CatalogFallback>>()
                 var activeResponses = goodBundle.asUrlMap(baseUrl)
                 var now = 1_000_000L
                 val prefs = LocalTestSharedPreferences()
@@ -180,7 +180,7 @@ class RemoteCatalogUpdaterTest {
                         prefs = prefs,
                         baseUrlProvider = { baseUrl },
                         fetcher = { url, _, _ -> activeResponses[url] ?: CatalogFetchResponse(500) },
-                        reportFailure = { reports++ },
+                        reportFailure = { reason, retained -> reports += reason to retained },
                         clockMs = { now },
                     )
 
@@ -209,9 +209,12 @@ class RemoteCatalogUpdaterTest {
                     }
                 val httpErrResult = updater.sync(force = true)
                 assertTrue(httpErrResult is CatalogSyncResult.Failed)
-                assertEquals(3, reports)
+                assertEquals(3, reports.size)
                 assertEquals(CatalogSyncResult.SkippedRateLimited, updater.syncIfDue())
-                assertEquals(3, reports)
+                assertEquals(3, reports.size)
+
+                assertEquals(listOf(CatalogFailure.CHECKSUM, CatalogFailure.VALIDATION, CatalogFailure.FETCH), reports.map { it.first })
+                assertTrue(reports.all { it.second == CatalogFallback.LAST_KNOWN_GOOD_RETAINED })
 
                 // Previous working snapshot must still be intact and readable!
                 val installedDir = File(filesDir, "youtube_catalog")

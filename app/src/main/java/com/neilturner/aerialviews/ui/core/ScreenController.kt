@@ -64,6 +64,7 @@ import com.neilturner.aerialviews.ui.overlays.state.OverlayUiState
 import com.neilturner.aerialviews.utils.DreamTiming
 import com.neilturner.aerialviews.utils.PlaybackIssue
 import com.neilturner.aerialviews.utils.PlaybackSession
+import com.neilturner.aerialviews.utils.RecoveryAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,6 +95,7 @@ class ScreenController(
     private var overlayHelper: OverlayHelper
     private val resources by lazy { context.resources }
     private var isStopped = false
+    private var videoGeneration = 0
     private val playbackSession = PlaybackSession(SystemClock::elapsedRealtime)
     private val decoderFailureTracker = DecoderFailureTracker()
     private val stallFailureTracker = ConsecutivePlaybackFailures(3)
@@ -1440,6 +1442,7 @@ class ScreenController(
 
     fun skipItem(previous: Boolean = false) {
         if (isStopped) return
+        playbackSession.reset() // A manual skip is not automatic recovery evidence.
         decoderFailureTracker.reset()
         stallFailureTracker.reset()
         explicitSkip = true
@@ -1672,14 +1675,25 @@ class ScreenController(
         }
     }
 
+    private fun recordPlaybackFailure(
+        action: RecoveryAction,
+        exhausted: Boolean = false,
+    ) {
+        playbackSession.failure(
+            action,
+            exhausted = exhausted,
+            player = videoGeneration,
+            youtube = currentMedia?.let { it.source == AerialMediaSource.YOUTUBE },
+        )
+    }
+
     private fun handleError(
         isDecoderFailure: Boolean = false,
         stalled: Boolean = false,
     ) {
         if (isStopped || blackOutMode) return
-        playbackSession.failure()
-
         if (stalled && stallFailureTracker.recordFailure()) {
+            recordPlaybackFailure(RecoveryAction.STALL_BUDGET_EXHAUSTED, exhausted = true)
             Timber.w("Stopping playback after consecutive stalls without progress")
             videoPlayer.stop()
             videoViewBinding.root.visibility = View.INVISIBLE
@@ -1688,6 +1702,7 @@ class ScreenController(
         }
         if (isDecoderFailure) {
             if (decoderFailureTracker.recordFailure()) {
+                recordPlaybackFailure(RecoveryAction.DECODER_BUDGET_EXHAUSTED, exhausted = true)
                 Timber.e("Stopping playback after consecutive hardware decoder failures")
                 videoPlayer.stop()
                 videoViewBinding.root.visibility = View.INVISIBLE
@@ -1698,6 +1713,7 @@ class ScreenController(
             decoderFailureTracker.reset()
         }
 
+        recordPlaybackFailure(RecoveryAction.RECREATE_AND_ADVANCE_REQUESTED)
         recreateVideoPlayer()
 
         mainScope.launch {
@@ -1738,6 +1754,7 @@ class ScreenController(
         videoViewBinding.root.setBackgroundColor(backgroundVideosColour)
         videoViewBinding.root.visibility = visibility
         videoPlayer = videoViewBinding.videoPlayer
+        videoGeneration++
         videoPlayer.setOnPlayerListener(this)
         videoPlayer.setMuteState(forcedMuteVideo, userMutedVideo)
     }
@@ -1774,11 +1791,17 @@ class ScreenController(
     }
 
     override fun onVideoRetry() {
-        if (!isStopped && !blackOutMode && PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) playbackSession.failure()
+        if (!isStopped && !blackOutMode &&
+            PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)
+        ) {
+            recordPlaybackFailure(RecoveryAction.RETRY_ATTEMPTED)
+        }
     }
 
     override fun onVideoFirstFrame() {
-        if (!isStopped && !blackOutMode && PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) playbackSession.displayed()
+        if (!isStopped && !blackOutMode && PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)) {
+            playbackSession.firstFrame(videoGeneration, currentMedia?.let { it.source == AerialMediaSource.YOUTUBE })
+        }
     }
 
     override fun onVideoPrepared() {
@@ -1831,6 +1854,14 @@ class ScreenController(
 
     override fun onVideoPositionAdvanced() {
         stallFailureTracker.reset()
+    }
+
+    override fun onVideoRenderingAdvanced() {
+        if (!isStopped && !blackOutMode && !isPaused &&
+            PlaybackCallbacks.videoEventAppliesTo(currentMedia?.type)
+        ) {
+            playbackSession.progressed()
+        }
     }
 
     override fun onVideoError(isDecoderFailure: Boolean) {
@@ -1971,7 +2002,7 @@ class ScreenController(
     override fun onImagePrepared() {
         Timber.d("onImagePrepared")
         if (isStopped || blackOutMode || currentMedia?.type != AerialMediaType.IMAGE) return
-        playbackSession.displayed()
+        playbackSession.imageDisplayed()
         currentMedia
             ?.takeIf { it.type == AerialMediaType.IMAGE }
             ?.let { updateMetadataOverlayData(it) }

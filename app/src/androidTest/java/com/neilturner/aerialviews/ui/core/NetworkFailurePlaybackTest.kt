@@ -29,6 +29,9 @@ import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import com.neilturner.aerialviews.ui.screensaver.TestActivity
+import com.neilturner.aerialviews.utils.DiagnosticField
+import com.neilturner.aerialviews.utils.PlaybackDiagnostic
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,6 +43,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,15 +123,23 @@ class NetworkFailurePlaybackTest {
             )
         installDeterministicCatalog(routesByVideo.keys.toList(), routesByVideo)
 
-        ActivityScenario.launch(TestActivity::class.java).use { scenario ->
-            val snapshot =
-                ScreenControllerProbe.waitFor(
-                    scenario = scenario,
-                    timeoutMs = 30_000L,
-                    description = "healthy fallback after 403/404/429/503 errors",
-                ) { it.videoId == "nethealthy1" && it.isRenderingVideo }
-            assertTrue("Expected healthy video to play and render", snapshot.isRenderingVideo)
+        val events = CopyOnWriteArrayList<PlaybackDiagnostic>()
+        PlaybackIssue.recordForTest(events::add).use {
+            ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+                val snapshot =
+                    ScreenControllerProbe.waitFor(
+                        scenario = scenario,
+                        timeoutMs = 30_000L,
+                        description = "healthy fallback after 403/404/429/503 errors",
+                    ) { it.videoId == "nethealthy1" && it.isRenderingVideo }
+                assertTrue("Expected healthy video to play and render", snapshot.isRenderingVideo)
+            }
         }
+        val event = events.first { it.issue == PlaybackIssue.VIDEO_PLAYBACK }
+        assertEquals("HTTP_403", event.fields[DiagnosticField.HTTP_STATUS])
+        assertEquals("HTTP_403", event.fields[DiagnosticField.REASON])
+        assertEquals("VIDEO_REQUEST", event.fields[DiagnosticField.STAGE])
+        assertTrue(event.fields.values.none { value -> value.contains('/') || value.contains("neterr") })
     }
 
     @Test

@@ -15,8 +15,10 @@ import com.neilturner.aerialviews.models.prefs.GeneralPrefs
 import com.neilturner.aerialviews.ui.controls.MenuStateFragment
 import com.neilturner.aerialviews.ui.helpers.DialogHelper
 import com.neilturner.aerialviews.ui.helpers.PermissionHelper
+import com.neilturner.aerialviews.utils.DiagnosticsSettings
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.LogcatCapture
+import com.neilturner.aerialviews.utils.OfficialDiagnostics
 import timber.log.Timber
 
 class AdvancedFragment :
@@ -27,6 +29,24 @@ class AdvancedFragment :
         rootKey: String?,
     ) {
         setPreferencesFromResource(R.xml.settings_advanced, rootKey)
+        val official = OfficialDiagnostics.allowed(requireContext())
+        val master = findPreference<SwitchPreference>(DiagnosticsSettings.CRASH)
+        val usage = findPreference<SwitchPreference>(DiagnosticsSettings.USAGE)
+        for (pref in listOfNotNull(master, usage)) {
+            pref.isVisible = official
+            if (official) {
+                pref.isChecked = DiagnosticsSettings.read(requireContext(), pref.key)
+                pref.setOnPreferenceChangeListener { _, value ->
+                    val saved = DiagnosticsSettings.set(requireContext(), pref.key, value as Boolean)
+                    if (saved && pref == master) {
+                        usage?.isEnabled = value
+                        if (!value) usage?.isChecked = false
+                    }
+                    saved
+                }
+            }
+        }
+        usage?.isEnabled = master?.isChecked == true
     }
 
     override fun onResume() {

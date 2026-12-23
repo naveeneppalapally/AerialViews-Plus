@@ -18,6 +18,7 @@ internal class PlaybackWatchdog(
     private val onProgress: () -> Unit = {},
     private val isDynamicLive: () -> Boolean = { false },
     private val livePeriodPositionMs: () -> Long? = { null },
+    private val onRenderProgress: () -> Unit = {},
 ) {
     private var pending: PlaybackIssue? = null
     private var timer: Job? = null
@@ -116,7 +117,10 @@ internal class PlaybackWatchdog(
         lastPosition = if (live && previous != null && position != null && !playheadAdvanced) previous else position
         val now = nowMs()
         if (since == null || progressed || (!live && position != previous)) {
-            if (since != null && mode == PlaybackIssue.FROZEN_VIDEO && progressed) onProgress()
+            if (since != null && mode == PlaybackIssue.FROZEN_VIDEO && progressed) {
+                onProgress() // Unchanged operational retry-budget behavior.
+                if (consistentVideoOutput(previousFrames, frames)) onRenderProgress()
+            }
             lastProgressAt = now
             bufferedSinceProgress = buffering
             return false
@@ -139,6 +143,13 @@ internal class PlaybackWatchdog(
             playheadAdvanced
         }
 
+    // A moving audio clock with a stationary observed video counter cannot prove video recovery.
+    // Tunneling may provide no counter; then render + verified playhead movement is the best evidence.
+    private fun consistentVideoOutput(
+        before: Int?,
+        after: Int?,
+    ): Boolean = (before == null && after == null) || (before != null && after != null && after > before)
+
     // Period and window times are rounded independently to milliseconds.
     private fun advanced(
         previous: Long?,
@@ -152,16 +163,19 @@ internal class PlaybackWatchdog(
         if (finalRenderedPosition != null && lastProgressAt != null && !recovered && sampledLive == isDynamicLive()) {
             val end = if (sampledLive) livePeriodPositionMs() else finalRenderedPosition
             val moved = advanced(lastPosition, end, sampledLive)
+            val frames = renderedFrames?.invoke()
             val finalProgress =
                 if (sampledLive) {
-                    val frames = renderedFrames?.invoke()
                     // Playback stopping can itself make the decoder counters disappear.
                     val last = sampledFrames
                     if (last != null && last > 0) frames != null && frames > last else moved
                 } else {
                     moved
                 }
-            if (finalProgress) onProgress()
+            if (finalProgress) {
+                onProgress()
+                if (pending == PlaybackIssue.FROZEN_VIDEO && consistentVideoOutput(sampledFrames, frames)) onRenderProgress()
+            }
         }
         timer?.cancel()
         timer = null

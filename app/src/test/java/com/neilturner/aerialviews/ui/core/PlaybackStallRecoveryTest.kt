@@ -1,6 +1,8 @@
 package com.neilturner.aerialviews.ui.core
 
 import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.PlaybackMetrics
+import com.neilturner.aerialviews.utils.PlaybackSession
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -68,6 +70,64 @@ class PlaybackStallRecoveryTest {
             good.reset(position) // Suspend follows ENDED after the loading fade.
             repeat(3) { stallNewPlayer() }
             assertEquals(listOf(false, false, false, false, true), stops)
+        }
+
+    @Test
+    fun `recovery counter uses actual watchdog progress not first frame or player preparation`() =
+        runTest {
+            var position = 0L
+            val metrics = PlaybackMetrics()
+            val session = PlaybackSession({ testScheduler.currentTime }, metrics) {}
+            val monitor = PlaybackWatchdog(this, positionMs = { position }, report = {}, onRenderProgress = session::progressed)
+            session.failure()
+            session.firstFrame()
+            monitor.update(true, false, true, true)
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals(0L, metrics.totals.recoveries)
+            position += 1_000
+            advanceTimeBy(15_000)
+            runCurrent()
+            position += 500
+            monitor.reset(position)
+            assertEquals(1L, metrics.totals.recoveries)
+            assertEquals(30_000L, metrics.totals.recoveryMs)
+        }
+
+    @Test
+    fun `a ticking finite audio clock alongside frozen video never proves recovery including terminal samples`() =
+        runTest {
+            var frames = 1
+            var position = 0L
+            val issues = mutableListOf<PlaybackIssue>()
+            val metrics = PlaybackMetrics()
+            val session = PlaybackSession({ testScheduler.currentTime }, metrics) {}
+            val monitor =
+                PlaybackWatchdog(
+                    this,
+                    renderedFrames = { frames },
+                    report = issues::add,
+                    positionMs = { position },
+                    onRenderProgress = session::progressed,
+                )
+            session.failure()
+            session.firstFrame()
+            monitor.update(true, false, true, true)
+            runCurrent()
+            position += 15_000
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertEquals(listOf(PlaybackIssue.FROZEN_VIDEO), issues)
+            monitor.reset(position + 500)
+            assertEquals(0L, metrics.totals.recoveries)
+            monitor.update(true, false, true, true)
+            runCurrent()
+            frames += 450
+            position += 15_000
+            advanceTimeBy(15_000)
+            runCurrent()
+            monitor.reset(position + 500)
+            assertEquals(1L, metrics.totals.recoveries)
         }
 
     @Test

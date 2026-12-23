@@ -1,5 +1,6 @@
 package com.neilturner.aerialviews.providers.youtube
 
+import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketException
@@ -10,6 +11,7 @@ import javax.net.ssl.SSLException
 class YouTubeExtractionException(
     message: String,
     cause: Throwable? = null,
+    val diagnosticReason: YouTubeFailureCategory? = null,
 ) : Exception(message, cause)
 
 class YouTubeSourceException(
@@ -25,7 +27,8 @@ class YouTubeSourceException(
  */
 class YouTubeBotBlockedException(
     val cooldownMinutes: Long,
-) : Exception("YouTube is temporarily rate-limiting this network; retry in ~$cooldownMinutes min")
+    cause: Throwable? = null,
+) : Exception("YouTube is temporarily rate-limiting this network; retry in ~$cooldownMinutes min", cause)
 
 fun Throwable.isNetworkError(): Boolean {
     var current: Throwable? = this

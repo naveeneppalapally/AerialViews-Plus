@@ -31,7 +31,12 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeFeature
 import com.neilturner.aerialviews.providers.youtube.YouTubeMediaProvider
 import com.neilturner.aerialviews.providers.youtube.YouTubeSourceRepository
 import com.neilturner.aerialviews.providers.youtube.YouTubeThrottling
+import com.neilturner.aerialviews.utils.DeliverySurface
+import com.neilturner.aerialviews.utils.DiagnosticField
+import com.neilturner.aerialviews.utils.DiagnosticValue
 import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.YouTubeDiagnosticStage
+import com.neilturner.aerialviews.utils.reportYouTubeFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -51,6 +56,24 @@ import tv.projectivy.plugin.wallpaperprovider.api.Event
 import tv.projectivy.plugin.wallpaperprovider.api.Wallpaper
 import tv.projectivy.plugin.wallpaperprovider.api.WallpaperDisplayMode
 import tv.projectivy.plugin.wallpaperprovider.api.WallpaperType
+import java.net.SocketTimeoutException
+
+internal enum class WallpaperReason : DiagnosticValue {
+    EMPTY_ELIGIBLE_POOL,
+    NO_PLAYABLE_CANDIDATE,
+    MANIFEST_UNAVAILABLE,
+    EXPIRED_MANIFEST_UNAVAILABLE,
+    MANIFEST_GENERATION_FAILED,
+    URI_GRANT_FAILED,
+}
+
+internal enum class WallpaperFallback : DiagnosticValue {
+    NEXT_CANDIDATE,
+    REPEATED_THEN_FALLBACK,
+    CANDIDATES_EXHAUSTED,
+    REPEATED_AND_EXHAUSTED,
+    DIRECT_STREAM,
+}
 
 /**
  * Process-wide Projectivy wallpaper session holding the candidate pool, prepared
@@ -197,12 +220,15 @@ internal class ProjectivyWallpaperSession private constructor(
                     }
                 }
 
+                var unavailable = WallpaperReason.NO_PLAYABLE_CANDIDATE
                 val resolvedEntry =
                     prepareMutex.withLock {
-                        buildPreparedWallpaperEntry(allowBlockingPoolBuild = true, refreshStalePool = false)
+                        buildPreparedWallpaperEntry(allowBlockingPoolBuild = true, refreshStalePool = false) { unavailable = it }
                     }
                 if (resolvedEntry == null) {
-                    if (selectedProviderKeys().isNotEmpty()) PlaybackIssue.PROJECTIVY_NO_WALLPAPER.report()
+                    if (selectedProviderKeys().isNotEmpty()) {
+                        PlaybackIssue.PROJECTIVY_NO_WALLPAPER.report(DiagnosticField.REASON to unavailable)
+                    }
                     Log.w(LOG_TAG, "No playable Projectivy candidate resolved for $eventLabel")
                     schedulePrepareNextAsync(refreshStalePool = true)
                     return@runBlocking emptyList()
@@ -328,6 +354,7 @@ internal class ProjectivyWallpaperSession private constructor(
     private suspend fun buildPreparedWallpaperEntry(
         allowBlockingPoolBuild: Boolean,
         refreshStalePool: Boolean,
+        onUnavailable: (WallpaperReason) -> Unit = {},
     ): PreparedWallpaperEntry<AerialMedia, Wallpaper>? {
         val targetSignature =
             synchronized(wallpaperCacheLock) {
@@ -340,6 +367,7 @@ internal class ProjectivyWallpaperSession private constructor(
                 refreshIfStale = refreshStalePool,
             )
         if (candidates.isEmpty()) {
+            onUnavailable(WallpaperReason.EMPTY_ELIGIBLE_POOL)
             return null
         }
 
@@ -1087,25 +1115,50 @@ internal class ProjectivyWallpaperSession private constructor(
 
         val repository by lazy { YouTubeFeature.repository(appContext) }
         var youtubeAttempts = 0
+        var failures = 0
+        var lastFailure: Throwable? = null
+
+        fun reportAttempts(fallbackSelected: Boolean) {
+            if (failures == 0) return
+            val fallback =
+                when {
+                    fallbackSelected && failures == 1 -> WallpaperFallback.NEXT_CANDIDATE
+                    fallbackSelected -> WallpaperFallback.REPEATED_THEN_FALLBACK
+                    failures == 1 -> WallpaperFallback.CANDIDATES_EXHAUSTED
+                    else -> WallpaperFallback.REPEATED_AND_EXHAUSTED
+                }
+            reportYouTubeFailure(
+                PlaybackIssue.PROJECTIVY_YOUTUBE_RESOLUTION,
+                lastFailure,
+                surface = DeliverySurface.PROJECTIVY,
+                fallback = fallback,
+            )
+        }
         for ((index, media) in candidates.withIndex()) {
             if (media.source != AerialMediaSource.YOUTUBE || media.type != AerialMediaType.VIDEO) {
+                reportAttempts(true)
                 return index to media
             }
             if (youtubeAttempts >= PROJECTIVY_SYNC_RESOLVE_ATTEMPTS) {
                 continue
             }
             youtubeAttempts += 1
+            var failure: Throwable? = null
             val resolvedPlayback =
                 try {
+                    // Distinguish completed-null (no candidate) from expiration of this scope.
+                    var completed = false
                     withTimeoutOrNull(YOUTUBE_PROJECTIVY_DIRECT_RESOLVE_TIMEOUT_MS) {
                         resolveProjectivyYouTubePlayback(
                             repository = repository,
                             media = media,
-                        )
-                    }
+                            captureFailure = { failure = it },
+                        ).also { completed = true }
+                    }.also { if (!completed) failure = SocketTimeoutException() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
+                    failure = error
                     Timber.w(error, "Failed preparing Projectivy wallpaper candidate")
                     null
                 }
@@ -1116,11 +1169,14 @@ internal class ProjectivyWallpaperSession private constructor(
                     LOG_TAG,
                     "Projectivy resolved YouTube candidate at attempt=$youtubeAttempts (mpd=${preparedMedia.uri.scheme == "content"})",
                 )
+                reportAttempts(true)
                 return index to preparedMedia
             }
-            PlaybackIssue.PROJECTIVY_YOUTUBE_RESOLUTION.report()
+            failures++
+            lastFailure = failure
         }
 
+        reportAttempts(false)
         Log.w(LOG_TAG, "Projectivy exhausted $youtubeAttempts YouTube candidate resolve attempts")
         return null
     }
@@ -1208,12 +1264,13 @@ internal class ProjectivyWallpaperSession private constructor(
     private suspend fun resolveProjectivyYouTubePlayback(
         repository: YouTubeSourceRepository,
         media: AerialMedia,
+        captureFailure: (Throwable) -> Unit,
     ): YouTubeSourceRepository.ProjectivyResolvedPlayback? {
         directNonWatchStreamUrl(media)?.let { directUrl ->
             return YouTubeSourceRepository.ProjectivyResolvedPlayback(streamUrl = directUrl)
         }
         val watchUrl = projectivyYouTubeWatchUrl(media) ?: return null
-        return repository.preloadProjectivyPlayback(watchUrl)
+        return repository.preloadProjectivyPlayback(watchUrl, captureFailure)
     }
 
     private fun applyResolvedProjectivyPlayback(
@@ -1271,6 +1328,11 @@ internal class ProjectivyWallpaperSession private constructor(
                     streamUrl = resolved.streamUrl,
                 )
             }
+            PlaybackIssue.PROJECTIVY_MANIFEST_UNAVAILABLE.report(
+                DiagnosticField.REASON to WallpaperReason.MANIFEST_GENERATION_FAILED,
+                DiagnosticField.STAGE to YouTubeDiagnosticStage.DASH_MANIFEST,
+                DiagnosticField.FALLBACK to WallpaperFallback.DIRECT_STREAM,
+            )
         }
         return media.copy(
             uri = Uri.parse(resolved.streamUrl),

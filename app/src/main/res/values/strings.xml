@@ -1070,4 +1070,8 @@
     <string name="home_update_downloading_pct">%1$d%%</string>
     <string name="home_update_downloaded">Download complete, ready to install</string>
 
+    <string name="diagnostics_toggle_title">Share crash and playback reports</string>
+    <string name="diagnostics_toggle_summary">Send crashes, app hangs and limited playback failure details to the maintainer using Google Firebase. Turning this off stops new playback reports. Restart the app to stop automatic crash collection.</string>
+    <string name="usage_metrics_title">Share usage and performance metrics</string>
+    <string name="usage_metrics_summary">Optionally share settings screen names and app performance with Google Firebase. Off by default; media URLs are not sent in network traces.</string>
 </resources>

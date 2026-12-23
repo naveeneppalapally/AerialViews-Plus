@@ -7,7 +7,9 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import com.neilturner.aerialviews.utils.DiagnosticField
 import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.YouTubeDiagnosticStage
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -75,7 +77,17 @@ class ProjectivyDashContentProvider : ContentProvider() {
                 ?: throw FileNotFoundException("Invalid MPD URI: $uri")
         return ProjectivyDashManifestStore.resolveOrRebuildManifestFile(appContext, fileName)
             ?: run {
-                PlaybackIssue.PROJECTIVY_MANIFEST_UNAVAILABLE.report()
+                val expiresAt = ProjectivyDashManifestBuilder.parseMpdFileName(fileName)?.expiresAtMs ?: 0L
+                val reason =
+                    if (ProjectivyDashManifestStore.isManifestExpired(expiresAt)) {
+                        WallpaperReason.EXPIRED_MANIFEST_UNAVAILABLE
+                    } else {
+                        WallpaperReason.MANIFEST_UNAVAILABLE
+                    }
+                PlaybackIssue.PROJECTIVY_MANIFEST_UNAVAILABLE.report(
+                    DiagnosticField.REASON to reason,
+                    DiagnosticField.STAGE to YouTubeDiagnosticStage.DASH_MANIFEST,
+                )
                 throw FileNotFoundException("MPD manifest unavailable: $fileName")
             }
     }

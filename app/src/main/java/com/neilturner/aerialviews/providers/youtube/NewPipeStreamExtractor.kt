@@ -1,6 +1,7 @@
 package com.neilturner.aerialviews.providers.youtube
 
 import android.content.Context
+import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import timber.log.Timber
@@ -69,7 +70,10 @@ class NewPipeStreamExtractor private constructor(
                         preferManifests,
                     )
                 if (playback.videoUrl.isBlank()) {
-                    throw YouTubeExtractionException("No playable stream found for $videoPageUrl")
+                    throw YouTubeExtractionException(
+                        "No playable stream found for $videoPageUrl",
+                        diagnosticReason = YouTubeFailureCategory.MISSING_SUITABLE_FORMAT,
+                    )
                 }
                 YouTubeThrottling.noteExtractionSuccess(videoPageUrl)
                 return YouTubePlaybackUrls(
