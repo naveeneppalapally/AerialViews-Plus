@@ -84,6 +84,31 @@ jobs:
             fi
           done
 
+      - name: Prepare official Firebase configuration before version allocation
+        env:
+          AVP_FIREBASE_JSON: ${{ secrets.AVP_FIREBASE_JSON }}
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          try:
+              config = json.loads(os.environ["AVP_FIREBASE_JSON"])
+              clients = [c for c in config["client"] if
+                         c["client_info"]["android_client_info"]["package_name"] == "com.naveen.aerialviewsplus"]
+              if (config["project_info"]["project_id"] != "aerialviews-plus" or len(clients) != 1
+                      or not re.fullmatch(r"[1-9][0-9]*", config["project_info"]["project_number"])):
+                  raise ValueError()
+              values = (clients[0]["client_info"]["mobilesdk_app_id"], clients[0]["api_key"][0]["current_key"])
+              if not all(isinstance(value, str) and value.strip() for value in values):
+                  raise ValueError()
+          except (ValueError, TypeError, KeyError, IndexError):
+              raise SystemExit("Missing or invalid AVP_FIREBASE_JSON for the official Android app")
+          path = pathlib.Path("app/src/githubRelease/google-services.json")
+          path.parent.mkdir(parents=True, exist_ok=True)
+          with path.open("x") as out:
+              json.dump(config, out)
+          PY
+
       - name: Validate release inputs, concurrency, baseline, and compute monotonic versionCode
         id: plan
         env:
@@ -177,6 +202,7 @@ jobs:
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
         run: |
           ./gradlew --no-daemon :app:assembleGithubRelease \
+            -PofficialDiagnosticsCommit="$GITHUB_SHA" \
             -PversionName="$VERSION" \
             -PversionCode="$VERSION_CODE"
 
