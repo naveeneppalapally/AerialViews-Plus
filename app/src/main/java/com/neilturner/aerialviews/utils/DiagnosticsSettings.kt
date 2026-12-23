@@ -17,12 +17,15 @@ internal object DiagnosticsSettings {
         key: String,
     ) = store(context).read(key)
 
+    @Synchronized
     fun set(
         context: Context,
         key: String,
         value: Boolean,
     ): Boolean {
         if (!OfficialDiagnostics.allowed(context)) return false
+        // Revoke reportable history before a possibly interrupted disk write or SDK reconfiguration.
+        if (key == CRASH && !value) PlaybackMetrics.reporting.revoke()
         val saved = store(context).set(key, value)
         // SharedPreferences commits update memory even if the disk write fails. Never keep the
         // current process authorized after a failed opt-out, and do not report that it was saved.
@@ -83,8 +86,9 @@ internal interface DiagnosticsBackend {
 /** Only an eligible, permitted process opens the SDK. An opt-out never creates a connection. */
 internal class DiagnosticsGate {
     @Volatile
-    var crashes = false
+    var reportingPeriod: PlaybackMetrics? = null
         private set
+    val crashes: Boolean get() = reportingPeriod != null
     private var usage = false
     private var backend: DiagnosticsBackend? = null
 
@@ -95,14 +99,15 @@ internal class DiagnosticsGate {
         usageOpt: Boolean,
         connect: () -> DiagnosticsBackend?,
     ) {
-        crashes = false
-        usage = false
         val allowed = official && crashOpt
+        if (!allowed) reportingPeriod = null
+        usage = false
         val sink = backend ?: if (allowed) runCatchingSdk(connect)?.also { backend = it } else null
         if (sink == null) return
         if (runCatchingSdk { sink.crashes(allowed) } != null) {
-            crashes = allowed
+            if (allowed && reportingPeriod == null) reportingPeriod = PlaybackMetrics()
         } else {
+            reportingPeriod = null
             runCatchingSdk { sink.crashes(false) }
         }
         val extras = crashes && usageOpt
@@ -114,8 +119,22 @@ internal class DiagnosticsGate {
     }
 
     @Synchronized
+    fun revoke() {
+        reportingPeriod = null
+        usage = false
+    }
+
+    @Synchronized
     fun ifEnabled(record: () -> Unit) {
         if (crashes) runCatchingSdk(record)
+    }
+
+    @Synchronized
+    fun ifCurrent(
+        period: PlaybackMetrics?,
+        record: () -> Unit,
+    ) {
+        if (period != null && period === reportingPeriod) runCatchingSdk(record)
     }
 
     @Synchronized

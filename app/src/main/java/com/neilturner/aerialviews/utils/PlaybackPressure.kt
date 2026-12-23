@@ -12,6 +12,7 @@ internal class PlaybackPressure(
 ) {
     private var playing = 0
     private var firstLow: Long? = null
+    private var lowPeriod: PlaybackMetrics? = null
 
     inner class Owner {
         private var active = false
@@ -28,9 +29,14 @@ internal class PlaybackPressure(
 
     @Suppress("DEPRECATION")
     fun trim(level: Int) {
+        val period = PlaybackIssue.contextPeriod ?: return
         val result =
             synchronized(this) {
                 if (playing == 0) return
+                if (lowPeriod !== period) {
+                    lowPeriod = period
+                    firstLow = null
+                }
                 when (level) {
                     ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
                         val now = nowMs()
@@ -53,11 +59,14 @@ internal class PlaybackPressure(
                     } // UI hidden, background, running-moderate and unknown levels.
                 }
             }
-        result?.let(report)
+        if (result != null) PlaybackIssue.ifCurrentPeriod(period) { report(result) }
     }
 
     fun systemLowMemory() {
-        if (synchronized(this) { playing > 0 }) report(MemoryAdvisory.SYSTEM_LOW_MEMORY)
+        val period = PlaybackIssue.contextPeriod ?: return
+        if (synchronized(this) { playing > 0 }) {
+            PlaybackIssue.ifCurrentPeriod(period) { report(MemoryAdvisory.SYSTEM_LOW_MEMORY) }
+        }
     }
 
     companion object {

@@ -14,7 +14,7 @@ import com.google.firebase.perf.FirebasePerformance
 import com.neilturner.aerialviews.BuildConfig
 
 object FirebaseHelper {
-    private val gate = DiagnosticsGate()
+    private val gate = PlaybackMetrics.reporting
 
     internal val acceptsPlaybackIssues: Boolean get() = BuildConfig.DEBUG || gate.crashes
 
@@ -77,9 +77,9 @@ object FirebaseHelper {
             Log.d("PlaybackDiagnostic", diagnostic.issue.name)
             return
         }
-        gate.ifEnabled {
+        gate.ifCurrent(diagnostic.period) {
             val sdk = Firebase.crashlytics
-            if (!sdk.isCrashlyticsCollectionEnabled) return@ifEnabled
+            if (!sdk.isCrashlyticsCollectionEnabled) return@ifCurrent
             val keys =
                 CustomKeysAndValues
                     .Builder()

@@ -42,6 +42,7 @@ import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.MediaObservation
 import com.neilturner.aerialviews.utils.PlaybackFailureEvidence
 import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.PlaybackMetrics
 import com.neilturner.aerialviews.utils.PlaybackPressure
 import com.neilturner.aerialviews.utils.PlaybackTiming
 import com.neilturner.aerialviews.utils.RecoveryAction
@@ -151,7 +152,7 @@ class VideoPlayerView
                 mainScope,
                 renderedFrames = { if (exoPlayer.isPlaying) renderedFrames() else null },
                 terminalRenderedFrames = ::renderedFrames,
-                report = { issue -> issue.report(*(qualityObserver?.fields() ?: emptyArray())) },
+                report = { issue -> withReportFields { issue.report(*it) } },
                 positionMs = { if (watchdogActive(exoPlayer)) exoPlayer.currentPosition else null },
                 onStalled = {
                     Timber.w("Playback position stalled; moving to the next item")
@@ -272,6 +273,18 @@ class VideoPlayerView
             resizeMode = VideoPlayerHelper.getResizeMode(GeneralPrefs.videoScale)
         }
 
+        // Read bounded item statistics outside the reporting lock; if consent changes before
+        // submission, drop the diagnostic rather than attach stale fields to a new period.
+        private fun withReportFields(
+            period: PlaybackMetrics? = PlaybackIssue.contextPeriod,
+            includeQuality: Boolean = true,
+            report: (Array<Pair<DiagnosticField, Enum<*>>>) -> Unit,
+        ) {
+            if (period == null) return
+            val fields = if (includeQuality) qualityObserver?.fields() ?: emptyArray() else emptyArray()
+            PlaybackIssue.ifCurrentPeriod(period) { report(fields) }
+        }
+
         @OptIn(UnstableApi::class)
         private fun replacePlayer(context: Context) {
             waitingForQualityTimeline = false
@@ -307,7 +320,7 @@ class VideoPlayerView
                                 eventTime.currentMediaPeriodId,
                             )
                         ) {
-                            PlaybackIssue.EXCESSIVE_FRAME_DROPS.report(*(if (currentEvent(eventTime)) fields() else emptyArray()))
+                            withReportFields(includeQuality = currentEvent(eventTime)) { PlaybackIssue.EXCESSIVE_FRAME_DROPS.report(*it) }
                         }
                     }
 
@@ -881,26 +894,29 @@ class VideoPlayerView
             Log.e("VideoPlayerView", "onPlayerError: ${error.errorCodeName}")
 
             val decoderFailure = DecoderFailureTracker.isDecoderError(error.errorCode)
-            val fields =
-                PlaybackFailureEvidence.fields(error, state.currentMedia, state.rendered) + (qualityObserver?.fields() ?: emptyArray())
-            if (!decoderFailure && retryWithoutSeparateAudio(fields)) return
+            val period = PlaybackIssue.contextPeriod
+            val baseFields = PlaybackFailureEvidence.fields(error, state.currentMedia, state.rendered)
+            if (!decoderFailure && retryWithoutSeparateAudio(period, baseFields)) return
 
             val rendererMime = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType
-            when {
-                decoderFailure && rendererMime?.startsWith("audio/") != true -> {
-                    PlaybackIssue.DECODER_FAILURE.reportDecoder(
-                        VideoCodec.fromMime(rendererMime ?: exoPlayer.videoFormat?.sampleMimeType),
-                        *fields,
-                    )
-                }
+            withReportFields(period) { quality ->
+                val fields = baseFields + quality
+                when {
+                    decoderFailure && rendererMime?.startsWith("audio/") != true -> {
+                        PlaybackIssue.DECODER_FAILURE.reportDecoder(
+                            VideoCodec.fromMime(rendererMime ?: exoPlayer.videoFormat?.sampleMimeType),
+                            *fields,
+                        )
+                    }
 
-                decoderFailure || error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> {
-                    PlaybackIssue.AUDIO_OUTPUT.report(*fields)
-                }
+                    decoderFailure || error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> {
+                        PlaybackIssue.AUDIO_OUTPUT.report(*fields)
+                    }
 
-                else -> {
-                    PlaybackIssue.VIDEO_PLAYBACK.report(*fields)
+                    else -> {
+                        PlaybackIssue.VIDEO_PLAYBACK.report(*fields)
+                    }
                 }
             }
             val captured = state
@@ -1003,7 +1019,10 @@ class VideoPlayerView
 
         // A broken audio stream fails the whole merged source, so give the video
         // one more chance on its own rather than skipping it entirely
-        private fun retryWithoutSeparateAudio(fields: Array<Pair<DiagnosticField, Enum<*>>>): Boolean {
+        private fun retryWithoutSeparateAudio(
+            period: PlaybackMetrics?,
+            baseFields: Array<Pair<DiagnosticField, Enum<*>>>,
+        ): Boolean {
             val media = state.currentMedia ?: return false
             val hasSeparateAudio = media.audioUri != null || media.audioStreamUrl.isNotBlank()
             if (separateAudioFailed || !hasSeparateAudio || !GeneralPrefs.playsVideoAudio) {
@@ -1012,7 +1031,13 @@ class VideoPlayerView
 
             Timber.w("Playback failed with a separate audio stream, retrying video only: ${media.audioUri ?: media.audioStreamUrl}")
             listener?.onVideoRetry()
-            PlaybackIssue.SEPARATE_AUDIO_RETRY.report(*fields, DiagnosticField.RECOVERY to RecoveryAction.RETRY_VIDEO_WITHOUT_AUDIO)
+            withReportFields(period) { quality ->
+                PlaybackIssue.SEPARATE_AUDIO_RETRY.report(
+                    *baseFields,
+                    *quality,
+                    DiagnosticField.RECOVERY to RecoveryAction.RETRY_VIDEO_WITHOUT_AUDIO,
+                )
+            }
             separateAudioFailed = true
             state.prepared = false
             state.loopCount = 0

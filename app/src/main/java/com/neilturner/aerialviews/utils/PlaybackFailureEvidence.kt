@@ -7,6 +7,13 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.ClippingMediaSource
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.videos.AerialMedia
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
+import java.util.Locale
 
 internal enum class MediaObservation : DiagnosticValue {
     CLIPPING_FAILURE,
@@ -27,6 +34,13 @@ internal enum class RendererFailure : DiagnosticValue {
 // Local URI equality identifies the failing request; neither the URI nor the exception is sent.
 @OptIn(UnstableApi::class)
 internal object PlaybackFailureEvidence {
+    // IMF-fixdate only. The generic RFC 1123 parser also admits missing weekdays and seconds.
+    private val httpDate =
+        DateTimeFormatter
+            .ofPattern("EEE, dd MMM uuuu HH:mm:ss 'GMT'", Locale.US)
+            .withResolverStyle(ResolverStyle.STRICT)
+            .withZone(ZoneOffset.UTC)
+
     fun fields(
         error: Throwable,
         media: AerialMedia?,
@@ -70,7 +84,51 @@ internal object PlaybackFailureEvidence {
                     fallback
                 } // A failed segment is not automatically a failed manifest or audio request.
             }
-        return YouTubeDiagnosticEvidence.from(error, stage).fields
+        val expired =
+            (stage == YouTubeDiagnosticStage.VIDEO_REQUEST || stage == YouTubeDiagnosticStage.AUDIO_REQUEST) &&
+                http is HttpDataSource.InvalidResponseCodeException &&
+                declaredDeadlinePassed(http)
+        return YouTubeDiagnosticEvidence.from(error, stage, expiredStreamVerified = expired).fields
+    }
+
+    // The rejected, selected rendition carried its own expiry. Room and Projectivy cache TTLs
+    // are our eviction policy, not evidence about the provider. No URL or timestamp leaves here.
+    private fun declaredDeadlinePassed(response: HttpDataSource.InvalidResponseCodeException): Boolean {
+        if (response.responseCode != 403 && response.responseCode != 410) return false
+        val raw = response.dataSpec.uri.toString()
+        if (raw.length > 16_384) return false
+        val url = raw.toHttpUrlOrNull() ?: return false
+        if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.fragment != null || !url.host.endsWith(".googlevideo.com") || url.encodedPath != "/videoplayback"
+        ) {
+            return false
+        }
+        val deadline =
+            url
+                .queryParameterValues("expire")
+                .singleOrNull()
+                ?.takeIf { it.length == 10 && it.first() != '0' && it.all { c -> c in '0'..'9' } }
+                ?.toLongOrNull() ?: return false
+        val signedFields = url.queryParameterValues("sparams").singleOrNull()?.split(',') ?: return false
+        val signatures = url.queryParameterValues("sig") + url.queryParameterValues("signature")
+        if (signedFields.count { it == "expire" } != 1 || signatures.singleOrNull().isNullOrBlank()) return false
+
+        // A bad device clock, stale response, malformed/ambiguous Date or boundary second
+        // cannot establish expiry. The deadline passing does not establish why the CDN refused.
+        val date =
+            response.headerFields.entries
+                .singleOrNull { it.key.equals("Date", ignoreCase = true) }
+                ?.value
+                ?.singleOrNull()
+                ?.takeIf { it.length == 29 } ?: return false
+        val responseTime =
+            try {
+                ZonedDateTime.parse(date, httpDate).toEpochSecond()
+            } catch (_: DateTimeParseException) {
+                return false
+            }
+        val now = System.currentTimeMillis() / 1000
+        return responseTime in (now - 300)..(now + 300) && deadline < minOf(responseTime, now)
     }
 
     // Historical Analytics events can arrive after setMediaSource on the SAME player. In particular

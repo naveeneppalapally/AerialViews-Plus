@@ -49,7 +49,8 @@ internal class YouTubeQualitySession(
     private var lowBand = HeightBand.UNKNOWN
     private var lastRebufferAt = -1L
     private var priorHigh = 0
-    private var measuredRate = 0L
+    private var evidenceSince = initialMs
+    private var lastVideoLoadEnd = -1L
     private var lastTrustedSample = -1L
     private var goodSamples = 0
     private var highSince = -1L
@@ -82,7 +83,7 @@ internal class YouTubeQualitySession(
             rebufferCount = (rebufferCount + 1).coerceAtMost(999)
             rebufferMs = 0
         }
-        if (!playing && play) interruptEpisode()
+        if (play != (wants && playing)) discontinuity(now)
         wanted = wants
         play = wants && playing
         buffering = newBuffer
@@ -91,6 +92,13 @@ internal class YouTubeQualitySession(
     fun firstFrame(now: Long) {
         tick(now)
         if (startupMs < 0) startupMs = wantedMs
+    }
+
+    fun discontinuity(now: Long) {
+        evidenceSince = now
+        bandwidth = 0L
+        lastEstimateMs = -1L
+        interruptEpisode()
     }
 
     fun interruptEpisode() {
@@ -137,39 +145,42 @@ internal class YouTubeQualitySession(
 
     private fun isLow(height: Int) = target > 0 && height > 0 && height * 3L <= target * 2L
 
-    /** Only real, attributable, substantive load samples can sustain a reporting decision.
-     * A singleton bandwidth-meter default, one fast request, or a stale estimate cannot.
-     */
-    fun sample(
+    /** End-to-end throughput for one completed video load, never summed across concurrent
+     * loads. Unattributed traffic is left unknown, not promoted to link capacity. */
+    fun videoLoad(
         now: Long,
-        estimate: Long,
-        loadMs: Int,
+        end: Long,
+        loadMs: Long,
         bytes: Long,
     ): PlaybackIssue? {
         tick(now)
-        if (estimate <= 0 || loadMs < 100 || bytes < 65_536) return null
-        bandwidth = estimate
-        // The meter may start with a device-wide estimate. Also require this load to substantiate headroom.
-        measuredRate = bytes.coerceAtMost(1_000_000_000_000L) * 8_000 / loadMs
-        lastEstimateMs = now
-        if (!play || startupMs < 0 || playingMs < STARTUP_GRACE || input <= 0 ||
+        if (!wanted || end !in evidenceSince..now || now - end > 20_000 || loadMs !in 100..end ||
+            bytes < 65_536 || end - loadMs < maxOf(evidenceSince, lastVideoLoadEnd)
+        ) {
+            return null
+        }
+        lastVideoLoadEnd = end
+        bandwidth = bytes.coerceAtMost(1_000_000_000_000L) * 8_000 / loadMs
+        lastEstimateMs = end
+        val observedPlayingMs = (playingMs - (now - end)).coerceAtLeast(0)
+        if (!play || startupMs < 0 || observedPlayingMs < STARTUP_GRACE || input <= 0 ||
             displayHeight <= 0 || !adaptive || target < 1080 || targetBitrate <= 0
         ) {
             interruptEpisode()
             return null
         }
         // Headroom relative to a known eligible rendition, not a resolution-to-Mbps guess.
-        if (minOf(estimate, measuredRate) < 2L * targetBitrate) {
+        if (bandwidth < 2L * targetBitrate) {
             interruptEpisode()
             return null
         }
-        if (lastTrustedSample >= 0 && now - lastTrustedSample > 20_000) interruptEpisode()
-        if (lastTrustedSample >= 0 && now - lastTrustedSample < 3_000) return null
-        lastTrustedSample = now
+        if (lastTrustedSample >= 0 && end - lastTrustedSample > 20_000) interruptEpisode()
+        if (lastTrustedSample >= 0 && end - lastTrustedSample < 3_000) return null
+        lastTrustedSample = end
         if (input >= target) {
             priorHigh = maxOf(priorHigh, input)
-            if (highSince < 0) highSince = playingMs
-            if (degradedMs > 0 && playingMs - highSince >= 10_000) restored = true
+            if (highSince < 0) highSince = observedPlayingMs
+            if (degradedMs > 0 && observedPlayingMs - highSince >= 10_000) restored = true
             lowSince = -1
             goodSamples = 0
         } else if (isLow(input)) {
@@ -177,11 +188,11 @@ internal class YouTubeQualitySession(
             val band = heightBucket(input)
             if (lowSince < 0 || band != lowBand) {
                 lowBand = band
-                lowSince = playingMs
+                lowSince = observedPlayingMs
                 goodSamples = 0
             }
             goodSamples++
-            val duration = playingMs - lowSince
+            val duration = observedPlayingMs - lowSince
             if (duration >= 30_000 && goodSamples >= 4) {
                 degradedMs = maxOf(degradedMs, duration)
                 lowest = if (lowest == 0) input else minOf(lowest, input)
@@ -211,7 +222,7 @@ internal class YouTubeQualitySession(
         when {
             lastEstimateMs < 0 || now - lastEstimateMs !in 0..20_000 -> LinkEvidence.UNKNOWN
             bitrate > 0 && bandwidth < bitrate -> LinkEvidence.BELOW_INPUT_BITRATE
-            targetBitrate > 0 && minOf(bandwidth, measuredRate) >= 2L * targetBitrate -> LinkEvidence.TARGET_HEADROOM
+            targetBitrate > 0 && bandwidth >= 2L * targetBitrate -> LinkEvidence.TARGET_HEADROOM
             else -> LinkEvidence.INCONCLUSIVE
         }
 

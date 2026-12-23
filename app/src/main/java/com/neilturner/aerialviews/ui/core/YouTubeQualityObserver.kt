@@ -6,6 +6,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
@@ -13,11 +14,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import com.neilturner.aerialviews.data.network.NetworkHelper
 import com.neilturner.aerialviews.models.enums.AerialMediaSource
 import com.neilturner.aerialviews.models.videos.AerialMedia
 import com.neilturner.aerialviews.utils.DiagnosticField
 import com.neilturner.aerialviews.utils.DiagnosticValue
+import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.PlaybackMetrics
 import com.neilturner.aerialviews.utils.VideoCodec
 
 /** Extends the analytics listener already installed by VideoPlayerView; never retains the Player. */
@@ -26,7 +31,13 @@ internal open class YouTubeQualityObserver(
     context: Context,
 ) : AnalyticsListener {
     private val app = context.applicationContext
-    private var session: YouTubeQualitySession? = null
+    private var period: PlaybackMetrics? = null
+    private var active: YouTubeQualitySession? = null
+    private val session: YouTubeQualitySession?
+        get() {
+            if (active != null && period !== PlaybackIssue.contextPeriod) end()
+            return active
+        }
     private var uid: Any? = null
     private val scratch = Timeline.Window()
     private var codec = VideoCodec.OTHER
@@ -34,7 +45,8 @@ internal open class YouTubeQualityObserver(
     private var range = Range.UNKNOWN
 
     fun end() {
-        session = null
+        active = null
+        period = null
         uid = null
         codec = VideoCodec.OTHER
         fps = Fps.UNKNOWN
@@ -49,6 +61,7 @@ internal open class YouTubeQualityObserver(
     ) {
         end()
         if (media.source != AerialMediaSource.YOUTUBE) return
+        period = PlaybackIssue.contextPeriod ?: return
         uid = windowUid(player.currentTimeline, player.currentMediaItemIndex) ?: return
         // Same classification as buildYouTubeMediaSource. Never retain the URI itself.
         val stream =
@@ -58,7 +71,7 @@ internal open class YouTubeQualityObserver(
                 media.uri.toString().let { it.contains("manifest/hls", true) || it.contains(".m3u8", true) } -> QualityStream.HLS
                 else -> QualityStream.DIRECT
             }
-        session = YouTubeQualitySession(QualityRequest.parse(preference), displayHeight, stream, SystemClock.elapsedRealtime())
+        active = YouTubeQualitySession(QualityRequest.parse(preference), displayHeight, stream, SystemClock.elapsedRealtime())
     }
 
     private fun windowUid(
@@ -78,7 +91,7 @@ internal open class YouTubeQualityObserver(
     }
 
     fun currentEvent(e: AnalyticsListener.EventTime): Boolean =
-        uid != null && (e.mediaPeriodId == null || e.mediaPeriodId == e.currentMediaPeriodId) &&
+        session != null && uid != null && (e.mediaPeriodId == null || e.mediaPeriodId == e.currentMediaPeriodId) &&
             windowUid(e.timeline, e.windowIndex) == uid && windowUid(e.currentTimeline, e.currentWindowIndex) == uid
 
     // onEvents coalesces repeated event codes. Account for each actual input format so
@@ -94,12 +107,21 @@ internal open class YouTubeQualityObserver(
         s.format(format.height, format.bitrate)
     }
 
+    override fun onPositionDiscontinuity(
+        eventTime: AnalyticsListener.EventTime,
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int,
+    ) {
+        if (currentEvent(eventTime)) session?.discontinuity(SystemClock.elapsedRealtime())
+    }
+
     override fun onEvents(
         player: Player,
         events: AnalyticsListener.Events,
     ) {
         val s = session ?: return
-        // Bandwidth callbacks are handled individually. Ignore events unrelated to this monitor.
+        // Completed video loads are handled individually. Ignore unrelated events.
         if (!OBSERVED_EVENTS.any(events::contains)) return
         // Read state from the current player, not values on historical renderer callbacks.
         if (player !is ExoPlayer ||
@@ -114,11 +136,6 @@ internal open class YouTubeQualityObserver(
             player.isPlaying,
             player.playbackState == Player.STATE_BUFFERING,
         )
-        if (events.contains(AnalyticsListener.EVENT_POSITION_DISCONTINUITY) &&
-            currentEvent(events.getEventTime(AnalyticsListener.EVENT_POSITION_DISCONTINUITY))
-        ) {
-            s.interruptEpisode()
-        }
         if (events.contains(AnalyticsListener.EVENT_TRACKS_CHANGED) ||
             events.contains(AnalyticsListener.EVENT_VIDEO_INPUT_FORMAT_CHANGED)
         ) {
@@ -190,16 +207,29 @@ internal open class YouTubeQualityObserver(
         s.adaptive = group.isAdaptiveSupported && selected > 1
     }
 
-    override fun onBandwidthEstimate(
+    // The default bandwidth meter broadcasts samples across players and its EventTime is
+    // synthesized by each receiver. Use only this MediaSource's completed network load.
+    override fun onLoadCompleted(
         eventTime: AnalyticsListener.EventTime,
-        totalLoadTimeMs: Int,
-        totalBytesLoaded: Long,
-        bitrateEstimate: Long,
+        loadEventInfo: LoadEventInfo,
+        mediaLoadData: MediaLoadData,
     ) {
         val s = session ?: return
-        // Media3 may associate a bandwidth estimate with a loading (not playing) period.
         if (eventTime.mediaPeriodId == null || !currentEvent(eventTime)) return
-        s.sample(SystemClock.elapsedRealtime(), bitrateEstimate, totalLoadTimeMs, totalBytesLoaded)?.report(*fields())
+        val f = mediaLoadData.trackFormat ?: return
+        if (!isVideoSegment(mediaLoadData.dataType, mediaLoadData.trackType, f.sampleMimeType, f.codecs, loadEventInfo.uri.scheme)) return
+        // A prefetched rendition need not be the one being rendered.
+        if (f.height <= 0 || f.height != s.input || VideoCodec.fromMime(f.sampleMimeType) != codec || codec == VideoCodec.OTHER) return
+        val captured = period
+        val issue =
+            s.videoLoad(
+                SystemClock.elapsedRealtime(),
+                loadEventInfo.elapsedRealtimeMs,
+                loadEventInfo.loadDurationMs,
+                loadEventInfo.bytesLoaded,
+            )
+                ?: return
+        PlaybackIssue.ifCurrentPeriod(captured) { issue.report(*fields()) }
     }
 
     /** Only an issue (not a frame callback) constructs bounded fields or queries transport. */
@@ -259,7 +289,6 @@ internal open class YouTubeQualityObserver(
                 AnalyticsListener.EVENT_TRACKS_CHANGED,
                 AnalyticsListener.EVENT_VIDEO_INPUT_FORMAT_CHANGED,
                 AnalyticsListener.EVENT_RENDERED_FIRST_FRAME,
-                AnalyticsListener.EVENT_POSITION_DISCONTINUITY,
             )
     }
 
@@ -322,3 +351,16 @@ internal open class YouTubeQualityObserver(
         else -> Fraction.AT_LEAST_30_PCT
     }
 }
+
+/** Ambiguous/multiplexed, initialization, manifest, audio and non-network loads prove nothing. */
+@OptIn(UnstableApi::class)
+internal fun isVideoSegment(
+    dataType: Int,
+    trackType: Int,
+    mime: String?,
+    codecs: String?,
+    scheme: String?,
+): Boolean =
+    dataType == C.DATA_TYPE_MEDIA && trackType == C.TRACK_TYPE_VIDEO &&
+        (scheme == "http" || scheme == "https") && mime != null && MimeTypes.isVideo(mime) &&
+        !codecs.isNullOrBlank() && ',' !in codecs && MimeTypes.getMediaMimeType(codecs) == mime

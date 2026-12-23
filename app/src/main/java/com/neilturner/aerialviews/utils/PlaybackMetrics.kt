@@ -48,6 +48,7 @@ internal class PlaybackMetrics {
 
     companion object {
         val process = PlaybackMetrics()
+        val reporting = DiagnosticsGate()
     }
 }
 
@@ -76,12 +77,75 @@ internal data class RecoveryContext(
 // Startup is the first visible frame. Video recovery is a separate fact that also needs progress.
 internal class PlaybackSession(
     private val clock: () -> Long,
-    private val metrics: PlaybackMetrics = PlaybackMetrics.process,
-    private val loop: (RecoveryContext) -> Unit = {
-        PlaybackIssue.FAILURE_LOOP.report(DiagnosticField.RECOVERY to it.action, DiagnosticField.RETRY_COUNT to it.count)
-    },
+    metrics: PlaybackMetrics = PlaybackMetrics.process,
+    loop: ((RecoveryContext) -> Unit)? = null,
 ) {
-    private var start: Long? = clock()
+    private var period = PlaybackIssue.contextPeriod
+    private val start = clock()
+    private val operational = SessionTrace(metrics, start, loop)
+    private var reportable = period?.let { reportingTrace(it, start) }
+
+    private fun reportingTrace(
+        window: PlaybackMetrics,
+        started: Long?,
+    ) = SessionTrace(window, started) { recovery ->
+        PlaybackIssue.ifCurrentPeriod(window) {
+            PlaybackIssue.FAILURE_LOOP.report(
+                DiagnosticField.RECOVERY to recovery.action,
+                DiagnosticField.RETRY_COUNT to recovery.count,
+            )
+        }
+    }
+
+    // Never replay a partial startup, retry streak, frame or pending recovery across consent periods.
+    private inline fun trace(block: (SessionTrace, Long) -> Unit) {
+        synchronized(this) {
+            val current = PlaybackIssue.contextPeriod
+            val now = clock()
+            if (current !== period) {
+                period = current
+                reportable = current?.let { reportingTrace(it, null) }
+            }
+            block(operational, now)
+            reportable?.let { block(it, now) }
+        }
+    }
+
+    fun failure(
+        action: RecoveryAction = RecoveryAction.RETRY_ATTEMPTED,
+        exhausted: Boolean = false,
+        player: Int? = null,
+        youtube: Boolean? = null,
+    ) {
+        trace { t, now -> t.failure(now, action, exhausted, player, youtube) }
+    }
+
+    fun firstFrame(
+        player: Int? = null,
+        youtube: Boolean? = null,
+    ) {
+        trace { t, now -> t.firstFrame(now, player, youtube) }
+    }
+
+    fun progressed() {
+        trace { t, now -> t.progressed(now) }
+    }
+
+    fun imageDisplayed() {
+        trace { t, now ->
+            t.firstFrame(now, null, null)
+            t.reset()
+        }
+    }
+
+    fun reset() = trace { t, _ -> t.reset() }
+}
+
+private class SessionTrace(
+    private val metrics: PlaybackMetrics,
+    private var start: Long?,
+    private val loop: ((RecoveryContext) -> Unit)?,
+) {
     private var firstFailureAt: Long? = null
     private var failures = 0
     private var sawFrame = false
@@ -91,12 +155,12 @@ internal class PlaybackSession(
     private val errors = ArrayDeque<Long>(3)
 
     fun failure(
-        action: RecoveryAction = RecoveryAction.RETRY_ATTEMPTED,
-        exhausted: Boolean = false,
-        player: Int? = null,
-        youtube: Boolean? = null,
+        now: Long,
+        action: RecoveryAction,
+        exhausted: Boolean,
+        player: Int?,
+        youtube: Boolean?,
     ) {
-        val now = clock()
         metrics.failure()
         if (firstFailureAt == null) {
             firstFailureAt = now
@@ -115,13 +179,14 @@ internal class PlaybackSession(
                     2 -> RetryCount.TWO
                     else -> RetryCount.THREE_OR_MORE
                 }
-            loop(RecoveryContext(action, count))
+            loop?.invoke(RecoveryContext(action, count))
         }
     }
 
     fun firstFrame(
-        player: Int? = null,
-        youtube: Boolean? = null,
+        now: Long,
+        player: Int?,
+        youtube: Boolean?,
     ) {
         route =
             when {
@@ -131,20 +196,14 @@ internal class PlaybackSession(
                 else -> ConfirmedRecovery.RECREATED_PLAYER
             }
         sawFrame = true
-        start?.let { metrics.displayed((clock() - it).coerceAtLeast(0), null) }
+        start?.let { metrics.displayed((now - it).coerceAtLeast(0), null) }
         start = null
     }
 
     // Called by the existing watchdog only after verified rendered playback advanced.
-    fun progressed() {
+    fun progressed(now: Long) {
         if (!sawFrame) return
-        firstFailureAt?.let { metrics.displayed(null, (clock() - it).coerceAtLeast(0), route) }
-        reset()
-    }
-
-    // A photo is valid screensaver startup evidence, not evidence of recovered video decoding.
-    fun imageDisplayed() {
-        firstFrame()
+        firstFailureAt?.let { metrics.displayed(null, (now - it).coerceAtLeast(0), route) }
         reset()
     }
 

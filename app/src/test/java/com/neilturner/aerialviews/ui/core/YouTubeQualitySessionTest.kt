@@ -1,5 +1,6 @@
 package com.neilturner.aerialviews.ui.core
 
+import androidx.media3.common.C
 import com.neilturner.aerialviews.utils.PlaybackIssue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -25,11 +26,10 @@ class YouTubeQualitySessionTest {
 
     private fun sample(
         ms: Long = 5_000,
-        bandwidth: Long = 25_000_000L,
         bytes: Long = 2_500_000L,
     ): PlaybackIssue? {
         now += ms
-        return s.sample(now, bandwidth, 1_000, bytes)
+        return s.videoLoad(now, now, 1_000, bytes)
     }
 
     @Test fun sustainedFourKToHdRequiresElapsedTimeAndIndependentLoadEvidence() {
@@ -61,19 +61,69 @@ class YouTubeQualitySessionTest {
         fresh.target = 2160
         fresh.targetBitrate = 8_000_000
         fresh.format(360, 400_000)
-        repeat(30) { assertNull(fresh.sample(now + it * 10_000, 45_000_000, 500, 4_000_000)) }
+        repeat(30) { assertNull(fresh.videoLoad(now + it * 10_000, now + it * 10_000, 500, 4_000_000)) }
     }
 
     @Test fun insufficientUnknownAndStaleBandwidthDoNotDiagnoseQuality() {
         start()
         s.format(720, 2_000_000)
-        repeat(18) { assertNull(sample(bandwidth = 1_000_000)) }
+        repeat(18) { assertNull(sample(bytes = 125_000)) }
         assertEquals(LinkEvidence.BELOW_INPUT_BITRATE, s.networkEvidence(now))
-        repeat(18) { assertNull(sample(bandwidth = -1L)) }
+        repeat(18) { assertNull(sample(bytes = 0L)) }
         assertEquals(LinkEvidence.UNKNOWN, s.networkEvidence(now))
-        repeat(18) { assertNull(sample(bytes = 100_000L)) }
+        repeat(18) { assertNull(sample(bytes = 500_000L)) }
         assertEquals(LinkEvidence.INCONCLUSIVE, s.networkEvidence(now))
         repeat(12) { assertNull(sample(21_000)) } // No continuity from widely separated loads.
+    }
+
+    @Test fun fastAudioMuxedOrUnknownLoadsCannotOutvoteSlowVideo() {
+        start()
+        s.format(1080, 2_000_000)
+        repeat(16) {
+            now += 5_000
+
+            // Use the same track/data/codec filter used by the AnalyticsListener.
+            fun load(
+                track: Int,
+                mime: String?,
+                codecs: String?,
+                bytes: Long,
+            ): PlaybackIssue? =
+                if (isVideoSegment(C.DATA_TYPE_MEDIA, track, mime, codecs, "https")) {
+                    s.videoLoad(now, now, 1_000, bytes)
+                } else {
+                    null
+                }
+            assertNull(load(C.TRACK_TYPE_AUDIO, "audio/mp4a-latm", "mp4a.40.2", 9_000_000))
+            assertNull(load(C.TRACK_TYPE_DEFAULT, "video/avc", "avc1.4d401f", 9_000_000))
+            assertNull(load(C.TRACK_TYPE_VIDEO, "video/avc", "avc1.4d401f,mp4a.40.2", 9_000_000))
+            assertNull(load(C.TRACK_TYPE_VIDEO, "video/avc", null, 9_000_000))
+            assertNull(load(C.TRACK_TYPE_VIDEO, "video/avc", "avc1.4d401f", 125_000))
+            assertEquals(LinkEvidence.BELOW_INPUT_BITRATE, s.networkEvidence(now))
+        }
+        assertFalse(isVideoSegment(C.DATA_TYPE_MANIFEST, C.TRACK_TYPE_VIDEO, "video/avc", "avc1.42e01f", "https"))
+        assertFalse(isVideoSegment(C.DATA_TYPE_MEDIA_INITIALIZATION, C.TRACK_TYPE_VIDEO, "video/avc", "avc1.42e01f", "https"))
+        assertFalse(isVideoSegment(C.DATA_TYPE_MEDIA, C.TRACK_TYPE_VIDEO, "video/avc", "avc1.42e01f", "file"))
+    }
+
+    @Test fun overlappingDuplicateAndPreSeekTransfersCannotSupplyHeadroom() {
+        start()
+        s.format(1080, 2_000_000)
+        repeat(6) { assertNull(sample(bytes = 125_000)) } // genuinely slow video
+        val end = now
+        // Concurrent and duplicated transfers cannot be added to that video interval.
+        repeat(20) { assertNull(s.videoLoad(now, end, 1_000, 9_000_000)) }
+        assertNull(s.videoLoad(now + 300, end + 300, 950, 9_000_000))
+        assertEquals(LinkEvidence.BELOW_INPUT_BITRATE, s.networkEvidence(now + 300))
+        s.discontinuity(now + 500)
+        assertNull(s.videoLoad(now + 1_000, now + 1_000, 1_000, 9_000_000))
+        assertEquals(LinkEvidence.UNKNOWN, s.networkEvidence(now + 1_000))
+        s.state(now + 1_500, false, false, false)
+        assertNull(s.videoLoad(now + 5_000, now + 5_000, 2_000, 9_000_000))
+        s.state(now + 6_000, true, true, false)
+        assertNull(s.videoLoad(now + 7_000, now + 7_000, 2_000, 9_000_000))
+        assertNull(s.videoLoad(now + 60_000, now + 10_000, 1_000, 9_000_000))
+        assertEquals(LinkEvidence.UNKNOWN, s.networkEvidence(now + 60_000))
     }
 
     @Test fun shortOrRepeatedCallbacksDoNotCountAsDistinctPlaybackSamples() {
@@ -156,7 +206,7 @@ class YouTubeQualitySessionTest {
         }
         repeat(10) {
             assertNull(sample())
-            s.interruptEpisode() // seek/discontinuity
+            s.discontinuity(now) // seek/discontinuity
         }
         s.state(now, true, false, true)
         repeat(20) { assertNull(sample()) }

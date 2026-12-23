@@ -1,7 +1,9 @@
 package com.neilturner.aerialviews.utils
 
 import android.content.ComponentCallbacks2
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 @Suppress("DEPRECATION")
@@ -10,6 +12,32 @@ class PlaybackPressureTest {
     private val advisories = mutableListOf<MemoryAdvisory>()
     private val pressure = PlaybackPressure({ now }, advisories::add)
     private val owner = pressure.Owner()
+
+    private val backend =
+        object : DiagnosticsBackend {
+            override fun crashes(enabled: Boolean) = Unit
+
+            override fun usage(enabled: Boolean) = Unit
+        }
+
+    @BeforeEach
+    fun enable() = PlaybackMetrics.reporting.update(true, true, false) { backend }
+
+    @AfterEach
+    fun disable() = PlaybackMetrics.reporting.update(true, false, false) { backend }
+
+    @Test
+    fun `low callbacks must agree within one authorized period`() {
+        owner.playing(true)
+        pressure.trim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        disable()
+        pressure.trim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        enable()
+        pressure.trim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        assertEquals(emptyList<MemoryAdvisory>(), advisories)
+        pressure.trim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        assertEquals(listOf(MemoryAdvisory.REPEATED_RUNNING_LOW), advisories)
+    }
 
     @Test
     fun `ordinary and inactive callbacks do not imply memory failure`() {

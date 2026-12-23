@@ -48,7 +48,16 @@ internal enum class PlaybackIssue {
         fields: Array<out Pair<DiagnosticField, Enum<*>>>,
     ) {
         val local = testReporter
-        if (local != null || FirebaseHelper.acceptsPlaybackIssues) (local ?: reports).record(this, codec, *fields)
+        if (local != null) {
+            local.reporter.record(this, codec, *fields)
+        } else if (BuildConfig.DEBUG && FirebaseHelper.acceptsPlaybackIssues) {
+            reports.record(this, codec, *fields) // Local log only.
+        } else {
+            // Claim the existing rate limit, snapshot counters and submit in the same permission
+            // period. A stale callback must not spend the new period's first eligible occurrence.
+            val period = PlaybackMetrics.reporting.reportingPeriod
+            PlaybackMetrics.reporting.ifCurrent(period) { reports.record(this, codec, *fields) }
+        }
     }
 
     internal val highPriority: Boolean
@@ -65,13 +74,33 @@ internal enum class PlaybackIssue {
         private val reports = IssueReporter(System::nanoTime, FirebaseHelper::recordPlaybackIssue)
 
         @Volatile
-        private var testReporter: IssueReporter? = null
+        private var testReporter: TestSink? = null
+
+        private class TestSink(
+            val reporter: IssueReporter,
+            val period: PlaybackMetrics = PlaybackMetrics(),
+        )
+
+        internal val contextPeriod: PlaybackMetrics?
+            get() = testReporter?.period ?: PlaybackMetrics.reporting.reportingPeriod
+
+        internal fun ifCurrentPeriod(
+            period: PlaybackMetrics?,
+            record: () -> Unit,
+        ) {
+            if (period == null) return
+            if (BuildConfig.DEBUG && testReporter != null) {
+                synchronized(this) { if (testReporter?.period === period) record() }
+            } else {
+                PlaybackMetrics.reporting.ifCurrent(period, record)
+            }
+        }
 
         /** Debug instrumentation only: production call sites, isolated budget, no Firebase sink. */
         @Synchronized
         internal fun recordForTest(sink: (PlaybackDiagnostic) -> Unit): AutoCloseable {
             check(BuildConfig.DEBUG && testReporter == null)
-            val installed = IssueReporter(System::nanoTime, sink)
+            val installed = TestSink(IssueReporter(System::nanoTime, sink))
             testReporter = installed
             return AutoCloseable {
                 synchronized(this) {
@@ -124,8 +153,9 @@ internal enum class DiagnosticField {
 internal class PlaybackDiagnostic(
     val issue: PlaybackIssue,
     val codec: VideoCodec?,
-    val totals: PlaybackTotals = PlaybackMetrics.process.totals,
 ) : Exception(issue.name) {
+    val period = PlaybackIssue.contextPeriod
+    val totals = period?.totals ?: PlaybackTotals()
     var fields: Map<DiagnosticField, String> = emptyMap()
         private set
 
