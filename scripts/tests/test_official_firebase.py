@@ -1,4 +1,5 @@
 """Run the candidate's configuration preflight with synthetic Firebase clients only."""
+import copy
 import json
 from pathlib import Path
 import subprocess
@@ -13,14 +14,19 @@ WORKFLOW = (ROOT / ".github/workflows/build.yml").read_text()
 CONFIG = Path("app/src/githubRelease/google-services.json")
 
 
+# Public Android app-registration identifier from protected main 99480d0. All keys and payloads are fictitious.
+ANDROID_APP_ID = "1:345244107980:android:6b11e7ae600321ea31ee69"
+PROJECT_NUMBER = ANDROID_APP_ID.split(":")[1]
+
+
 class OfficialFirebaseTest(unittest.TestCase):
     def setUp(self):
         self.config = {
-            "project_info": {"project_id": "aerialviews-plus", "project_number": "123456"},
+            "project_info": {"project_id": "aerialviews-plus", "project_number": PROJECT_NUMBER},
             "client": [{
                 "client_info": {
                     "android_client_info": {"package_name": "com.naveen.aerialviewsplus"},
-                    "mobilesdk_app_id": "fixture",
+                    "mobilesdk_app_id": ANDROID_APP_ID,
                 },
                 "api_key": [{"current_key": "dummy-fixture-key"}],
             }],
@@ -64,3 +70,47 @@ class OfficialFirebaseTest(unittest.TestCase):
                     self.config["project_info"]["project_number"] = value
                 self.assertNotEqual(0, self.preflight(json.dumps(self.config), directory))
                 self.assertFalse((Path(directory) / CONFIG).exists())
+
+    def assert_rejected(self, payload):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertNotEqual(0, self.preflight(payload, directory))
+            self.assertFalse((Path(directory) / CONFIG).exists())
+
+    def test_requires_exact_android_registration_not_just_project_and_package(self):
+        number = str(int(PROJECT_NUMBER) + 1)
+        split = ANDROID_APP_ID.split(":")
+        for label, reported_number, app_id in (
+            ("mismatching number", PROJECT_NUMBER, f"1:{number}:android:{split[-1]}"),
+            ("iOS", PROJECT_NUMBER, ANDROID_APP_ID.replace(":android:", ":ios:")),
+            ("other Android app", PROJECT_NUMBER, f"1:{PROJECT_NUMBER}:android:0123456789abcdef"),
+            ("wrong project with consistent number", number, f"1:{number}:android:{split[-1]}"),
+            ("malformed", PROJECT_NUMBER, "not-an-app-id"),
+        ):
+            with self.subTest(case=label):
+                self.config["project_info"]["project_number"] = reported_number
+                self.config["client"][0]["client_info"]["mobilesdk_app_id"] = app_id
+                self.assert_rejected(json.dumps(self.config))
+
+    def test_distinct_sibling_clients_allowed_but_conflicting_registration_rejected(self):
+        sibling = copy.deepcopy(self.config["client"][0])
+        sibling["client_info"]["android_client_info"]["package_name"] += ".debug"
+        sibling["client_info"]["mobilesdk_app_id"] = f"1:{PROJECT_NUMBER}:android:d00d"
+        self.config["client"].insert(0, sibling)
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(0, self.preflight(json.dumps(self.config), directory))
+        sibling["client_info"]["mobilesdk_app_id"] = ANDROID_APP_ID
+        self.assert_rejected(json.dumps(self.config))
+
+    def test_rejects_duplicate_json_fields_even_if_last_value_is_valid(self):
+        value = json.dumps(self.config)
+        for key in ("project_id", "mobilesdk_app_id", "package_name", "current_key"):
+            with self.subTest(field=key):
+                duplicate = value.replace(f'"{key}":', f'"{key}": "conflict", "{key}":', 1)
+                self.assert_rejected(duplicate)
+
+    def test_rejects_ambiguous_or_malformed_key_in_selected_registration(self):
+        for keys in ([{"current_key": "dummy-fixture-key"}, {"current_key": "different-fixture"}],
+                     [], [{"current_key": ""}], [{"current_key": 123}]):
+            with self.subTest(count=len(keys)):
+                self.config["client"][0]["api_key"] = keys
+                self.assert_rejected(json.dumps(self.config))
