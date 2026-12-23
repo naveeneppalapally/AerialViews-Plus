@@ -3,6 +3,8 @@ package com.neilturner.aerialviews.providers.curated
 import android.content.Context
 import android.content.SharedPreferences
 import com.neilturner.aerialviews.models.prefs.YouTubeVideoPrefs
+import com.neilturner.aerialviews.utils.DiagnosticField
+import com.neilturner.aerialviews.utils.DiagnosticValue
 import com.neilturner.aerialviews.utils.PlaybackIssue
 import com.neilturner.aerialviews.utils.getPackageInfoCompat
 import com.neilturner.aerialviews.utils.staleCatalog
@@ -68,6 +70,20 @@ data class CatalogFetchResponse(
     val lastModified: String? = null,
 )
 
+internal enum class CatalogFailure : DiagnosticValue {
+    INVALID_CONFIGURATION,
+    FETCH,
+    INVALID_GENERATION,
+    CHECKSUM,
+    EMPTY_CATALOG,
+    VALIDATION,
+    APPLY,
+}
+
+internal enum class CatalogFallback : DiagnosticValue { LAST_KNOWN_GOOD_RETAINED, UNKNOWN }
+
+private class EmptyCatalog : IllegalArgumentException("Catalog has no entries")
+
 /**
  * Fetches, verifies, stages, and atomically promotes remote YouTube catalog generations
  * into `filesDir/youtube_catalog/`, keeping the previous working snapshot intact on any failure.
@@ -81,7 +97,9 @@ class RemoteCatalogUpdater internal constructor(
     private val minSyncIntervalMs: Long = DEFAULT_MIN_SYNC_INTERVAL_MS,
     private val bundledManifestProvider: () -> ByteArray? = { null },
     private val bundledCatalogProvider: () -> ApprovedCatalog? = { null },
-    private val reportFailure: () -> Unit = PlaybackIssue.CATALOG_UPDATE::report,
+    private val reportFailure: (CatalogFailure, CatalogFallback) -> Unit = { reason, fallback ->
+        PlaybackIssue.CATALOG_UPDATE.report(DiagnosticField.REASON to reason, DiagnosticField.FALLBACK to fallback)
+    },
     private val reportStale: () -> Unit = PlaybackIssue.STALE_CATALOG::report,
     private val beforeStagedValidateForTest: ((File) -> Unit)? = null,
 ) {
@@ -114,14 +132,21 @@ class RemoteCatalogUpdater internal constructor(
     private suspend fun syncLocked(
         minIntervalMs: Long?,
         emitUpdateNotice: Boolean,
-    ): CatalogSyncResult =
-        updateSnapshot(minIntervalMs, emitUpdateNotice).also {
-            if (it is CatalogSyncResult.Failed) reportFailure()
+    ): CatalogSyncResult {
+        var reason = CatalogFailure.INVALID_CONFIGURATION
+        var fallback = CatalogFallback.UNKNOWN
+        val result = updateSnapshot(minIntervalMs, emitUpdateNotice, { reason = it }, { fallback = it })
+        if (result is CatalogSyncResult.Failed) {
+            reportFailure(if (result.cause is EmptyCatalog) CatalogFailure.EMPTY_CATALOG else reason, fallback)
         }
+        return result
+    }
 
     private suspend fun updateSnapshot(
         minIntervalMs: Long?,
         emitUpdateNotice: Boolean,
+        phase: (CatalogFailure) -> Unit,
+        fallback: (CatalogFallback) -> Unit,
     ): CatalogSyncResult {
         val now = clockMs()
         val lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT_MS, 0L)
@@ -151,6 +176,8 @@ class RemoteCatalogUpdater internal constructor(
             } else {
                 null
             }
+        // Only the local generation has both its manifest and retained artifacts verified here.
+        if (localValidManifest != null) fallback(CatalogFallback.LAST_KNOWN_GOOD_RETAINED)
         val effectiveManifest = localValidManifest ?: bundledValidManifest
         var activePublishedMs = effectiveManifest?.publishedAtMs
         val headers =
@@ -166,6 +193,7 @@ class RemoteCatalogUpdater internal constructor(
             }
 
         return try {
+            phase(CatalogFailure.FETCH)
             val manifestResponse = fetcher("${baseUrl}current.json", headers, MAX_MANIFEST_BYTES)
             if (manifestResponse.code == 304 && effectiveManifest != null) {
                 prefs.edit().putLong(KEY_LAST_SUCCESS_MS, now).apply()
@@ -175,10 +203,12 @@ class RemoteCatalogUpdater internal constructor(
                 return CatalogSyncResult.Failed("HTTP ${manifestResponse.code} fetching manifest")
             }
 
+            phase(CatalogFailure.INVALID_GENERATION)
             val manifestBytes = manifestResponse.bytes
             val parsedManifest = parseAndValidateManifest(manifestBytes)
             val superseded = prefs.getStringSet(KEY_SUPERSEDED_GENERATIONS, emptySet()).orEmpty()
             if (parsedManifest.generation in superseded) {
+                Timber.tag(TAG).d("Catalog rollback rejected: superseded generation")
                 prefs
                     .edit()
                     .putLong(KEY_LAST_SUCCESS_MS, now)
@@ -197,6 +227,7 @@ class RemoteCatalogUpdater internal constructor(
             if (bundledValidManifest != null &&
                 (parsedManifest.generation == bundledValidManifest.generation || isOlderPublished)
             ) {
+                if (isOlderPublished) Timber.tag(TAG).d("Catalog rollback rejected: older than bundled generation")
                 val updatedSuperseded =
                     buildSet {
                         addAll(superseded)
@@ -231,6 +262,7 @@ class RemoteCatalogUpdater internal constructor(
             val gzipPath = "generations/${parsedManifest.generation}/catalog.gzip"
             val evidencePath = parsedManifest.evidenceFile
 
+            phase(CatalogFailure.FETCH)
             val catalogResponse = fetcher("$baseUrl$catalogPath", emptyMap(), MAX_ARTIFACT_BYTES)
             if (catalogResponse.code != 200) {
                 return CatalogSyncResult.Failed("HTTP ${catalogResponse.code} fetching catalog.json")
@@ -248,6 +280,7 @@ class RemoteCatalogUpdater internal constructor(
             val gzipBytes = gzipResponse.bytes
             val evidenceBytes = evidenceResponse.bytes
 
+            phase(CatalogFailure.CHECKSUM)
             require(ApprovedCatalog.sha256(catalogBytes) == parsedManifest.generation) {
                 "catalog.json SHA-256 mismatch"
             }
@@ -257,6 +290,7 @@ class RemoteCatalogUpdater internal constructor(
             require(ApprovedCatalog.sha256(evidenceBytes) == parsedManifest.evidenceSha256) {
                 "evidence SHA-256 mismatch"
             }
+            phase(CatalogFailure.VALIDATION)
             val decompressed = GZIPInputStream(gzipBytes.inputStream()).use { it.readBytes() }
             require(decompressed.contentEquals(catalogBytes)) {
                 "catalog.gzip decompression mismatch"
@@ -279,6 +313,7 @@ class RemoteCatalogUpdater internal constructor(
             // Perform all local filesystem staging, on-disk verification, and atomic directory swap
             // strictly inside CATALOG_FILE_LOCK (with zero network I/O held inside the lock) so
             // concurrent catalog readers/recovery never delete an active staging directory.
+            phase(CatalogFailure.APPLY)
             val previousVideoIds =
                 synchronized(CATALOG_FILE_LOCK) {
                     recoverInterruptedBackupLocked(filesDir)
@@ -295,6 +330,8 @@ class RemoteCatalogUpdater internal constructor(
                     checkNotNull(readValidLocalManifest(stagedDir)) {
                         "Staged catalog failed on-disk verification before promotion"
                     }
+                    // A partial disk failure during promotion cannot prove which generation is active.
+                    fallback(CatalogFallback.UNKNOWN)
                     promoteAtomicallyLocked(stagedDir, targetDir, backupDir)
                     activePublishedMs = parsedManifest.publishedAtMs
                     prevIds
@@ -530,6 +567,7 @@ class RemoteCatalogUpdater internal constructor(
             require(gzipSha256.matches(SHA256_REGEX)) { "Invalid gzip_sha256" }
             require(evidenceSha256.matches(SHA256_REGEX)) { "Invalid evidence_sha256" }
             require(evidenceFile == "evidence/$evidenceSha256.json") { "Invalid evidence_file path" }
+            if (entries == 0) throw EmptyCatalog()
             require(entries in 1..MAX_CATALOG_ENTRIES) { "Entries out of bounds: $entries" }
 
             return ManifestSummary(

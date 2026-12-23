@@ -1,6 +1,10 @@
 package com.neilturner.aerialviews.utils
 
+import com.neilturner.aerialviews.BuildConfig
+import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
 import kotlinx.coroutines.CancellationException
+import java.util.Collections
+import java.util.EnumMap
 
 // No free text, IDs, media locations, exception causes or persistent Crashlytics keys.
 internal enum class PlaybackIssue {
@@ -10,6 +14,7 @@ internal enum class PlaybackIssue {
     PROJECTIVY_YOUTUBE_RESOLUTION,
     PROJECTIVY_NO_WALLPAPER,
     PROJECTIVY_MANIFEST_UNAVAILABLE,
+    PROJECTIVY_DELIVERY,
     VIDEO_PREPARATION,
     VIDEO_PLAYBACK,
     DECODER_FAILURE,
@@ -25,22 +30,148 @@ internal enum class PlaybackIssue {
     EXCESSIVE_FRAME_DROPS,
     MEMORY_PRESSURE,
     STALE_CATALOG,
+    QUALITY_DEGRADATION,
+    QUALITY_OSCILLATION,
     ;
 
-    fun report() = reports.record(this)
+    fun report() = record(null, emptyArray())
 
-    fun reportDecoder(codec: VideoCodec) = reports.record(this, codec)
+    fun report(vararg fields: Pair<DiagnosticField, Enum<*>>) = record(null, fields)
+
+    fun reportDecoder(
+        codec: VideoCodec,
+        vararg fields: Pair<DiagnosticField, Enum<*>>,
+    ) = record(codec, fields)
+
+    private fun record(
+        codec: VideoCodec?,
+        fields: Array<out Pair<DiagnosticField, Enum<*>>>,
+    ) {
+        val local = testReporter
+        if (local != null) {
+            local.reporter.record(this, codec, *fields)
+        } else if (BuildConfig.DEBUG && FirebaseHelper.acceptsPlaybackIssues) {
+            reports.record(this, codec, *fields) // Local log only.
+        } else {
+            // Claim the existing rate limit, snapshot counters and submit in the same permission
+            // period. A stale callback must not spend the new period's first eligible occurrence.
+            val period = PlaybackMetrics.reporting.reportingPeriod
+            PlaybackMetrics.reporting.ifCurrent(period) { reports.record(this, codec, *fields) }
+        }
+    }
+
+    internal val highPriority: Boolean
+        get() =
+            when (this) {
+                SCREENSAVER_EMPTY_START, SCREENSAVER_LOADING_60S, YOUTUBE_RESOLUTION, PROJECTIVY_YOUTUBE_RESOLUTION,
+                DECODER_FAILURE, VIDEO_PLAYBACK, FROZEN_VIDEO, FAILURE_LOOP, NO_FIRST_FRAME_15S,
+                -> true
+
+                else -> false
+            }
 
     companion object {
         private val reports = IssueReporter(System::nanoTime, FirebaseHelper::recordPlaybackIssue)
+
+        @Volatile
+        private var testReporter: TestSink? = null
+
+        private class TestSink(
+            val reporter: IssueReporter,
+            val period: PlaybackMetrics = PlaybackMetrics(),
+        )
+
+        internal val contextPeriod: PlaybackMetrics?
+            get() = testReporter?.period ?: PlaybackMetrics.reporting.reportingPeriod
+
+        internal fun ifCurrentPeriod(
+            period: PlaybackMetrics?,
+            record: () -> Unit,
+        ) {
+            if (period == null) return
+            if (BuildConfig.DEBUG && testReporter != null) {
+                synchronized(this) { if (testReporter?.period === period) record() }
+            } else {
+                PlaybackMetrics.reporting.ifCurrent(period, record)
+            }
+        }
+
+        /** Debug instrumentation only: production call sites, isolated budget, no Firebase sink. */
+        @Synchronized
+        internal fun recordForTest(sink: (PlaybackDiagnostic) -> Unit): AutoCloseable {
+            check(BuildConfig.DEBUG && testReporter == null)
+            val installed = TestSink(IssueReporter(System::nanoTime, sink))
+            testReporter = installed
+            return AutoCloseable {
+                synchronized(this) {
+                    if (testReporter === installed) testReporter = null
+                }
+            }
+        }
     }
+}
+
+// Values come only from reviewed source enums. Never serialize toString() or arbitrary strings.
+internal interface DiagnosticValue
+
+internal enum class DiagnosticField {
+    REASON,
+    STAGE,
+    SURFACE,
+    HTTP_STATUS,
+    FALLBACK,
+    RECOVERY,
+    RETRY_COUNT,
+    MEMORY_PRESSURE,
+    RECOVERY_TIME,
+    QUALITY_REQUEST,
+    DISPLAY_HEIGHT,
+    AVAILABLE_HEIGHT,
+    INITIAL_HEIGHT,
+    INPUT_HEIGHT,
+    PREVIOUS_HEIGHT,
+    LOWEST_HEIGHT,
+    CODEC,
+    VIDEO_BITRATE,
+    BANDWIDTH,
+    FRAME_RATE,
+    DYNAMIC_RANGE,
+    STREAM_TYPE,
+    SELECTION_MODE,
+    QUALITY_SWITCHES,
+    DEGRADATION_DURATION,
+    QUALITY_RECOVERY,
+    STARTUP_DURATION,
+    REBUFFER_COUNT,
+    REBUFFER_TOTAL,
+    REBUFFER_LONGEST,
+    REBUFFER_RATIO,
+    NETWORK_TRANSPORT,
+    NETWORK_EVIDENCE,
 }
 
 internal class PlaybackDiagnostic(
     val issue: PlaybackIssue,
     val codec: VideoCodec?,
-    val totals: PlaybackTotals = PlaybackMetrics.process.totals,
-) : Exception(issue.name)
+) : Exception(issue.name) {
+    val period = PlaybackIssue.contextPeriod
+    val totals = period?.totals ?: PlaybackTotals()
+    var fields: Map<DiagnosticField, String> = emptyMap()
+        private set
+
+    internal fun withFields(input: Array<out Pair<DiagnosticField, Enum<*>>>): PlaybackDiagnostic {
+        if (input.isNotEmpty()) {
+            val values = EnumMap<DiagnosticField, String>(DiagnosticField::class.java)
+            for ((field, value) in input) {
+                if (value is DiagnosticValue || value is VideoCodec || value is YouTubeFailureCategory) {
+                    values[field] = value.name
+                }
+            }
+            fields = Collections.unmodifiableMap(values)
+        }
+        return this
+    }
+}
 
 // Crashlytics uses stack frames to group non-fatals. Give each bounded failure
 // its own real creation site and retain the caller stack for investigation.
@@ -72,6 +203,18 @@ private object PlaybackFailures {
 
             PlaybackIssue.PROJECTIVY_MANIFEST_UNAVAILABLE -> {
                 projectivyManifestUnavailable()
+            }
+
+            PlaybackIssue.PROJECTIVY_DELIVERY -> {
+                projectivyDelivery()
+            }
+
+            PlaybackIssue.QUALITY_DEGRADATION -> {
+                qualityDegradation()
+            }
+
+            PlaybackIssue.QUALITY_OSCILLATION -> {
+                qualityOscillation()
             }
 
             PlaybackIssue.VIDEO_PREPARATION -> {
@@ -142,6 +285,12 @@ private object PlaybackFailures {
             }
         }
 
+    private fun projectivyDelivery() = PlaybackDiagnostic(PlaybackIssue.PROJECTIVY_DELIVERY, null)
+
+    private fun qualityDegradation() = PlaybackDiagnostic(PlaybackIssue.QUALITY_DEGRADATION, null)
+
+    private fun qualityOscillation() = PlaybackDiagnostic(PlaybackIssue.QUALITY_OSCILLATION, null)
+
     private fun screensaverEmptyStart() = PlaybackDiagnostic(PlaybackIssue.SCREENSAVER_EMPTY_START, null)
 
     private fun screensaverLoading60S() = PlaybackDiagnostic(PlaybackIssue.SCREENSAVER_LOADING_60S, null)
@@ -201,20 +350,35 @@ internal class IssueReporter(
 ) {
     private val last = mutableMapOf<Pair<PlaybackIssue, VideoCodec?>, Long>()
 
+    private val mediumBurst = ArrayDeque<Long>(2)
+    private var sent = 0
+    private var mediumSent = 0
+
     fun record(
         issue: PlaybackIssue,
         codec: VideoCodec? = null,
+        vararg fields: Pair<DiagnosticField, Enum<*>>,
     ) {
         val key = issue to if (issue == PlaybackIssue.DECODER_FAILURE) (codec ?: VideoCodec.OTHER) else null
         synchronized(last) {
             val now = nowNs()
             val previous = last[key]
             if (previous != null && now - previous < 3_600_000_000_000L) return
+            // Crashlytics retains eight nonfatals per session. Reserve at least half for high priority.
+            if (sent >= 8) return
+            if (!issue.highPriority) {
+                if (mediumSent >= 4) return
+                while (mediumBurst.isNotEmpty() && now - mediumBurst.first() >= 60_000_000_000L) mediumBurst.removeFirst()
+                if (mediumBurst.size >= 2) return
+                mediumBurst.addLast(now)
+                mediumSent++
+            }
+            sent++
             last[key] = now
         }
         // A missing or uninitialized reporting SDK must never interfere with fallback.
         try {
-            send(PlaybackFailures.create(issue, codec))
+            send(PlaybackFailures.create(issue, codec).withFields(fields))
         } catch (_: Exception) {
             // Best effort only.
         }
@@ -222,7 +386,7 @@ internal class IssueReporter(
 }
 
 internal suspend fun <T> resolveYouTube(
-    report: () -> Unit = PlaybackIssue.YOUTUBE_RESOLUTION::report,
+    report: (() -> Unit)? = null,
     resolve: suspend () -> T,
 ): T =
     try {
@@ -230,6 +394,6 @@ internal suspend fun <T> resolveYouTube(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        report()
+        report?.invoke() ?: reportYouTubeFailure(PlaybackIssue.YOUTUBE_RESOLUTION, failure)
         throw failure
     }

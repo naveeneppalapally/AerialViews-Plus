@@ -12,6 +12,7 @@ import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
 import com.neilturner.aerialviews.youtube.core.YouTubeOkHttpDownloader
 import com.neilturner.aerialviews.youtube.core.YouTubeRequestConfig
 import com.neilturner.aerialviews.youtube.core.YouTubeStreamSelectionCore
@@ -201,7 +202,10 @@ object NewPipeHelper {
         val service = NewPipe.getService("YouTube")
         val videoId =
             extractVideoId(videoPageUrl)
-                ?: throw YouTubeExtractionException("Could not extract a video ID from $videoPageUrl")
+                ?: throw YouTubeExtractionException(
+                    "Could not extract a video ID from $videoPageUrl",
+                    diagnosticReason = YouTubeFailureCategory.INVALID_VIDEO_INPUT,
+                )
         val streamExtractor =
             service.getStreamExtractor(
                 LinkHandler(
@@ -213,7 +217,10 @@ object NewPipeHelper {
         streamExtractor.fetchPage()
         val allStreams = streamExtractor.videoStreams + streamExtractor.videoOnlyStreams
         if (!hasPreferredAspectRatioCandidate(allStreams)) {
-            throw YouTubeExtractionException("Rejected non-16:9 YouTube video for $videoPageUrl")
+            throw YouTubeExtractionException(
+                "Rejected non-16:9 YouTube video for $videoPageUrl",
+                diagnosticReason = YouTubeFailureCategory.MISSING_SUITABLE_FORMAT,
+            )
         }
         val profile = buildDevicePlaybackProfile(context)
         val durationMs = streamExtractor.length.takeIf { it > 0L }?.times(1000L) ?: 0L
@@ -237,7 +244,10 @@ object NewPipeHelper {
             supportResolver = profile.supportResolver,
             videoDurationMs = durationMs,
         )?.takeIf { playback -> playback.videoUrl.isNotBlank() }
-            ?: throw YouTubeExtractionException("No playable stream found for $videoPageUrl")
+            ?: throw YouTubeExtractionException(
+                "No playable stream found for $videoPageUrl",
+                diagnosticReason = YouTubeFailureCategory.MISSING_SUITABLE_FORMAT,
+            )
     }
 
     internal fun buildDevicePlaybackProfile(context: Context): YouTubeStreamSelectionCore.DevicePlaybackProfile =

@@ -2,10 +2,15 @@ package com.neilturner.aerialviews.providers.youtube
 
 import android.content.Context
 import android.util.Log
+import com.neilturner.aerialviews.utils.ResponseBucket
+import com.neilturner.aerialviews.utils.YouTubeDiagnosticEvidence
+import com.neilturner.aerialviews.utils.YouTubeDiagnosticStage
+import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -14,6 +19,9 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.HttpResponseException
+import java.net.UnknownHostException
 
 @DisplayName("YouTube Source Repository Tests")
 internal class YouTubeSourceRepositoryTest {
@@ -365,6 +373,87 @@ internal class YouTubeSourceRepositoryTest {
             val cachedFallback = repoWithFresh.preloadProjectivyPlayback("https://www.youtube.com/watch?v=video1")
             assertEquals("https://cdn.example.com/video1.mp4", cachedFallback?.streamUrl)
             assertEquals(1, failingExtractor.calls)
+        }
+
+    @Test
+    fun `foreground resolution keeps real extractor HTTP response without another extraction or leaking its URL`() =
+        runTest {
+            val url = "https://fixture.invalid/watch?v=localtest01"
+            val denied = HttpResponseException(Response(403, "Forbidden", emptyMap(), "", "https://fixture.invalid/private?sig=secret429"))
+            val extractor = mockk<StreamExtractor>()
+            var calls = 0
+            io.mockk.coEvery { extractor.extractPlaybackStreams(any(), any(), any(), any(), any(), any()) } answers {
+                calls++
+                throw denied
+            }
+            val repo =
+                YouTubeSourceRepository(
+                    mockk(),
+                    FakeYouTubeCacheDao(mutableListOf()),
+                    FakeYouTubeWatchHistoryDao(),
+                    freshPrefs(),
+                    extractor,
+                )
+            val caught = runCatching { repo.resolveVideoPlayback(url) }.exceptionOrNull()
+            assertTrue(caught is YouTubeSourceException)
+            val evidence = YouTubeDiagnosticEvidence.from(caught, YouTubeDiagnosticStage.STREAM_EXTRACTION)
+            assertEquals(YouTubeFailureCategory.HTTP_403, evidence.reason)
+            assertEquals(ResponseBucket.HTTP_403, evidence.response)
+            assertEquals(1, calls)
+            assertTrue(evidence.fields.none { it.second.name.contains("secret") || it.second.name.contains("fixture") })
+        }
+
+    @Test
+    fun `invalid input keeps metadata evidence and never calls the extractor`() =
+        runTest {
+            val extractor = mockk<StreamExtractor>()
+            val repo =
+                YouTubeSourceRepository(
+                    mockk(),
+                    FakeYouTubeCacheDao(mutableListOf()),
+                    FakeYouTubeWatchHistoryDao(),
+                    freshPrefs(),
+                    extractor,
+                )
+            val caught = runCatching { repo.resolveVideoPlayback("invalid") }.exceptionOrNull()
+            val evidence = YouTubeDiagnosticEvidence.from(caught, YouTubeDiagnosticStage.STREAM_EXTRACTION)
+            assertEquals(YouTubeFailureCategory.INVALID_VIDEO_INPUT, evidence.reason)
+            assertEquals(YouTubeDiagnosticStage.METADATA_EXTRACTION, evidence.stage)
+            io.mockk.coVerify(exactly = 0) { extractor.extractPlaybackStreams(any(), any(), any(), any(), any(), any()) }
+        }
+
+    @Test
+    fun `wallpaper acquisition preserves nested DNS evidence and does not convert cancellation into a failure`() =
+        runTest {
+            val extractor = mockk<StreamExtractor>()
+            val dns = UnknownHostException("private-host-not-for-report")
+            val url = "https://fixture.invalid/watch?v=localtest01"
+            io.mockk.coEvery { extractor.extractPlaybackStreams(any(), any(), any(), any(), any(), any()) } throws
+                YouTubeSourceException("wrapper", dns)
+            val repo =
+                YouTubeSourceRepository(
+                    mockk(),
+                    FakeYouTubeCacheDao(mutableListOf()),
+                    FakeYouTubeWatchHistoryDao(),
+                    freshPrefs(),
+                    extractor,
+                )
+            var failures = 0
+            val wallpaper =
+                repo.preloadProjectivyPlayback(url) { failure ->
+                    failures++
+                    assertEquals(
+                        YouTubeFailureCategory.DNS_FAILURE,
+                        YouTubeDiagnosticEvidence.from(failure, YouTubeDiagnosticStage.STREAM_EXTRACTION).reason,
+                    )
+                }
+            assertEquals(null, wallpaper)
+            assertEquals(1, failures)
+
+            io.mockk.coEvery { extractor.extractPlaybackStreams(any(), any(), any(), any(), any(), any()) } throws CancellationException()
+            assertTrue(runCatching { repo.preloadProjectivyPlayback(url) { failures++ } }.exceptionOrNull() is CancellationException)
+            assertTrue(runCatching { repo.resolveVideoPlayback(url) }.exceptionOrNull() is CancellationException)
+            assertEquals(1, failures)
         }
 
     private fun streamSignature(quality: String): String =

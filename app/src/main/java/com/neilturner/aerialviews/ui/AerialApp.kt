@@ -25,24 +25,20 @@ import com.neilturner.aerialviews.utils.AppUpdateHelper
 import com.neilturner.aerialviews.utils.DreamTiming
 import com.neilturner.aerialviews.utils.FirebaseHelper
 import com.neilturner.aerialviews.utils.LogcatCapture
-import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.PlaybackPressure
 import timber.log.Timber
 
 class AerialApp : Application() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-        ) {
-            PlaybackIssue.MEMORY_PRESSURE.report()
-        }
+        PlaybackPressure.process.trim(level)
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
-        PlaybackIssue.MEMORY_PRESSURE.report()
+        PlaybackPressure.process.systemLowMemory()
     }
 
     override fun onCreate() {

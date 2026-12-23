@@ -212,7 +212,7 @@
         <!-- Firebase Analytics and Crashlytics options -->
         <meta-data
             android:name="google_analytics_default_allow_analytics_storage"
-            android:value="true" />
+            android:value="false" />
 
         <meta-data
             android:name="google_analytics_default_allow_ad_storage"

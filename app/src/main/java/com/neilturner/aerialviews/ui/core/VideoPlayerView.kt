@@ -36,11 +36,19 @@ import com.neilturner.aerialviews.ui.helpers.PermissionHelper
 import com.neilturner.aerialviews.ui.helpers.RefreshRateHelper
 import com.neilturner.aerialviews.ui.helpers.ToastHelper
 import com.neilturner.aerialviews.ui.helpers.VolumeHelper
+import com.neilturner.aerialviews.utils.DiagnosticField
 import com.neilturner.aerialviews.utils.DreamTiming
 import com.neilturner.aerialviews.utils.FirebaseHelper
+import com.neilturner.aerialviews.utils.MediaObservation
+import com.neilturner.aerialviews.utils.PlaybackFailureEvidence
 import com.neilturner.aerialviews.utils.PlaybackIssue
+import com.neilturner.aerialviews.utils.PlaybackMetrics
+import com.neilturner.aerialviews.utils.PlaybackPressure
 import com.neilturner.aerialviews.utils.PlaybackTiming
+import com.neilturner.aerialviews.utils.RecoveryAction
 import com.neilturner.aerialviews.utils.VideoCodec
+import com.neilturner.aerialviews.utils.YouTubeDiagnosticEvidence
+import com.neilturner.aerialviews.utils.YouTubeDiagnosticStage
 import com.neilturner.aerialviews.utils.excessiveDrops
 import com.neilturner.aerialviews.utils.resolveYouTube
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +76,9 @@ class VideoPlayerView
         Player.Listener {
         private lateinit var exoPlayer: ExoPlayer
         private var state = VideoState()
+        private val memoryOwner = PlaybackPressure.process.Owner()
+        private var waitingForQualityTimeline = false
+        private var qualityObserver: YouTubeQualityObserver? = null
         private val historyWriter by lazy {
             com.neilturner.aerialviews.providers.curated.PlaybackHistoryQueue(
                 CuratedRepository.get(context),
@@ -139,7 +150,9 @@ class VideoPlayerView
         private val watchdog =
             PlaybackWatchdog(
                 mainScope,
-                renderedFrames = ::renderedFrames,
+                renderedFrames = { if (exoPlayer.isPlaying) renderedFrames() else null },
+                terminalRenderedFrames = ::renderedFrames,
+                report = { issue -> withReportFields { issue.report(*it) } },
                 positionMs = { if (watchdogActive(exoPlayer)) exoPlayer.currentPosition else null },
                 onStalled = {
                     Timber.w("Playback position stalled; moving to the next item")
@@ -148,6 +161,10 @@ class VideoPlayerView
                     listener?.onVideoStalled()
                 },
                 onProgress = { listener?.onVideoPositionAdvanced() },
+                onRenderProgress = {
+                    listener?.onVideoRenderingAdvanced()
+                    observeExpectedAudio()
+                },
                 isDynamicLive = ::hasSlidingWindow,
                 livePeriodPositionMs = ::livePeriodPositionMs,
             )
@@ -177,9 +194,9 @@ class VideoPlayerView
 
         @OptIn(UnstableApi::class)
         private fun renderedFrames(): Int? {
-            if (!sourceInstalled || !exoPlayer.isPlaying) return null
-            val format = exoPlayer.videoFormat ?: return null
+            if (!sourceInstalled) return null
             if (hasSlidingWindow()) {
+                val format = exoPlayer.videoFormat ?: return null
                 val fps = format.frameRate * exoPlayer.playbackParameters.speed
                 // Sparse video can legitimately hold a frame. Tunneling may not expose
                 // renderer output counts. Use the period clock for either, not wall time.
@@ -256,8 +273,24 @@ class VideoPlayerView
             resizeMode = VideoPlayerHelper.getResizeMode(GeneralPrefs.videoScale)
         }
 
+        // Read bounded item statistics outside the reporting lock; if consent changes before
+        // submission, drop the diagnostic rather than attach stale fields to a new period.
+        private fun withReportFields(
+            period: PlaybackMetrics? = PlaybackIssue.contextPeriod,
+            includeQuality: Boolean = true,
+            report: (Array<Pair<DiagnosticField, Enum<*>>>) -> Unit,
+        ) {
+            if (period == null) return
+            val fields = if (includeQuality) qualityObserver?.fields() ?: emptyArray() else emptyArray()
+            PlaybackIssue.ifCurrentPeriod(period) { report(fields) }
+        }
+
         @OptIn(UnstableApi::class)
         private fun replacePlayer(context: Context) {
+            waitingForQualityTimeline = false
+            qualityObserver?.end()
+            qualityObserver = null
+            memoryOwner.playing(false)
             if (::exoPlayer.isInitialized) {
                 player = null
                 exoPlayer.setVideoSurface(null)
@@ -268,14 +301,26 @@ class VideoPlayerView
             player = exoPlayer
             player?.addListener(this)
             exoPlayer.addAnalyticsListener(
-                object : AnalyticsListener {
+                object : YouTubeQualityObserver(context.applicationContext) {
                     override fun onDroppedVideoFrames(
                         eventTime: AnalyticsListener.EventTime,
                         droppedFrames: Int,
                         elapsedMs: Long,
                     ) {
-                        if (sourceInstalled && startRequested && exoPlayer.isPlaying && excessiveDrops(droppedFrames, elapsedMs)) {
-                            PlaybackIssue.EXCESSIVE_FRAME_DROPS.report()
+                        if (qualityObserver === this && sourceInstalled && startRequested && exoPlayer.isPlaying &&
+                            excessiveDrops(droppedFrames, elapsedMs) &&
+                            PlaybackFailureEvidence.currentDrop(
+                                eventTime.timeline,
+                                eventTime.currentTimeline,
+                                exoPlayer.currentTimeline,
+                                eventTime.windowIndex,
+                                eventTime.currentWindowIndex,
+                                exoPlayer.currentMediaItemIndex,
+                                eventTime.mediaPeriodId,
+                                eventTime.currentMediaPeriodId,
+                            )
+                        ) {
+                            withReportFields(includeQuality = currentEvent(eventTime)) { PlaybackIssue.EXCESSIVE_FRAME_DROPS.report(*it) }
                         }
                     }
 
@@ -296,7 +341,7 @@ class VideoPlayerView
                     ) {
                         Timber.tag("VideoPlayerView").i("Audio decoder initialized: %s (%dms)", decoderName, initializationDurationMs)
                     }
-                },
+                }.also { qualityObserver = it },
             )
             player?.repeatMode = Player.REPEAT_MODE_OFF
         }
@@ -436,6 +481,7 @@ class VideoPlayerView
                             selectedState.armed = true
                         }
                         sourceInstalled = true
+                        beginQuality(playableMedia)
                         exoPlayer.playWhenReady = startRequested
                         player?.prepare()
                     } catch (exception: kotlinx.coroutines.CancellationException) {
@@ -444,7 +490,11 @@ class VideoPlayerView
                         }
                         throw exception
                     } catch (exception: Exception) {
-                        PlaybackIssue.VIDEO_PREPARATION.report()
+                        if (!isDestroyed && state === selectedState) {
+                            PlaybackIssue.VIDEO_PREPARATION.report(
+                                *PlaybackFailureEvidence.fields(exception, selectedState.currentMedia, rendered = false),
+                            )
+                        }
                         CuratedRepository.get(context).abandon(selectedState.reservationId)
                         Timber.e(
                             exception,
@@ -455,6 +505,37 @@ class VideoPlayerView
                         postTerminalError(selectedState)
                     }
                 }
+        }
+
+        // Use the existing progress evidence; no polling or timers are added. Missing audio is
+        // only meaningful for an enabled external audio stream, never a silent film/live source.
+        @OptIn(UnstableApi::class)
+        private fun observeExpectedAudio() {
+            val media = state.currentMedia ?: return
+            if (state.audioAbsentReported) return
+            val expected =
+                !separateAudioFailed && GeneralPrefs.playsVideoAudio && !isMuted && !forcedMuted &&
+                    !state.finishSignalled && sourceInstalled && startRequested && exoPlayer.isPlaying &&
+                    (media.audioStreamUrl.isNotBlank() || media.audioUri != null) &&
+                    C.TRACK_TYPE_AUDIO !in exoPlayer.trackSelectionParameters.disabledTrackTypes
+            val absent =
+                expected && exoPlayer.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) &&
+                    !exoPlayer.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO) && exoPlayer.audioFormat == null
+            if (absent && state.audioAbsentAtLastProgress) {
+                state.audioAbsentReported = true
+                PlaybackIssue.AUDIO_OUTPUT.report(DiagnosticField.REASON to MediaObservation.EXPECTED_AUDIO_NOT_SELECTED)
+            }
+            state.audioAbsentAtLastProgress = absent
+        }
+
+        @OptIn(UnstableApi::class)
+        private fun beginQuality(media: AerialMedia) {
+            qualityObserver?.end()
+            waitingForQualityTimeline = media.source == AerialMediaSource.YOUTUBE &&
+                (exoPlayer.currentTimeline.isEmpty || exoPlayer.currentMediaItem?.localConfiguration?.uri != media.uri)
+            if (waitingForQualityTimeline || media.source != AerialMediaSource.YOUTUBE) return
+            val installed = if (separateAudioFailed || !GeneralPrefs.playsVideoAudio) media.copy(audioStreamUrl = "") else media
+            qualityObserver?.begin(installed, YouTubeVideoPrefs.quality, display?.mode?.physicalHeight ?: 0, exoPlayer)
         }
 
         val mutedState: Boolean
@@ -541,6 +622,8 @@ class VideoPlayerView
         }
 
         fun pause() {
+            state.audioAbsentAtLastProgress = false
+            memoryOwner.playing(false)
             watchdog.reset()
             checkpoint(discontinuity = true)
             wasPlaying = startRequested
@@ -569,6 +652,9 @@ class VideoPlayerView
         }
 
         fun suspendPlayback(skipped: Boolean = false) {
+            waitingForQualityTimeline = false
+            qualityObserver?.end()
+            memoryOwner.playing(false)
             watchdog.reset(if (sourceInstalled && state.rendered) exoPlayer.currentPosition else null)
             startRequested = false
             sourceInstalled = false
@@ -605,6 +691,9 @@ class VideoPlayerView
             events: Player.Events,
         ) {
             if (player !== exoPlayer) return
+            if (waitingForQualityTimeline && sourceInstalled && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+                state.currentMedia?.let(::beginQuality)
+            }
             val discontinuity = events.contains(Player.EVENT_POSITION_DISCONTINUITY)
             if (discontinuity) watchdog.reset() // A seek is not evidence of playback.
             val finished = state.finishSignalled || player.playbackState == Player.STATE_ENDED
@@ -641,6 +730,7 @@ class VideoPlayerView
                         // immediately ends again, use the existing controlled failure path.
                         if (startRequested && exoPlayer.playWhenReady) {
                             if (state.liveEdgeRetried) {
+                                PlaybackIssue.VIDEO_PLAYBACK.report(DiagnosticField.RECOVERY to RecoveryAction.LIVE_EDGE_RETRY_EXHAUSTED)
                                 postTerminalError(state)
                             } else {
                                 state.liveEdgeRetried = true
@@ -648,6 +738,17 @@ class VideoPlayerView
                             }
                         }
                     } else {
+                        if (!state.finishSignalled && state.rendered &&
+                            state.currentMedia
+                                ?.metadata
+                                ?.approvedSegmentId
+                                ?.isNotBlank() == true &&
+                            PlaybackFailureEvidence.earlyClipEnd(state.endPosition, exoPlayer.duration, exoPlayer.currentPosition)
+                        ) {
+                            PlaybackIssue.VIDEO_PLAYBACK.report(
+                                DiagnosticField.REASON to MediaObservation.CLIPPED_SOURCE_ENDED_BEFORE_EXPECTED,
+                            )
+                        }
                         signalFinished()
                     }
                 }
@@ -719,6 +820,7 @@ class VideoPlayerView
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            memoryOwner.playing(isPlaying && sourceInstalled && startRequested && !isDestroyed && state.rendered)
             if (!isPlaying) {
                 state.livePlayedMs(SystemClock.uptimeMillis(), playing = false)
                 removeCallbacks(almostFinishedRunnable)
@@ -789,28 +891,32 @@ class VideoPlayerView
             watchdog.reset()
             removeCallbacks(almostFinishedRunnable)
             removeCallbacks(approvedPollRunnable)
-            Log.e("VideoPlayerView", "onPlayerError: ${error.errorCodeName} ${error.localizedMessage}", error)
+            Log.e("VideoPlayerView", "onPlayerError: ${error.errorCodeName}")
 
             val decoderFailure = DecoderFailureTracker.isDecoderError(error.errorCode)
-            if (!decoderFailure && retryWithoutSeparateAudio()) return
+            val period = PlaybackIssue.contextPeriod
+            val baseFields = PlaybackFailureEvidence.fields(error, state.currentMedia, state.rendered)
+            if (!decoderFailure && retryWithoutSeparateAudio(period, baseFields)) return
 
-            when {
-                decoderFailure -> {
-                    PlaybackIssue.DECODER_FAILURE.reportDecoder(
-                        VideoCodec.fromMime(
-                            (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType
-                                ?: exoPlayer.videoFormat?.sampleMimeType,
-                        ),
-                    )
-                }
+            val rendererMime = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType
+            withReportFields(period) { quality ->
+                val fields = baseFields + quality
+                when {
+                    decoderFailure && rendererMime?.startsWith("audio/") != true -> {
+                        PlaybackIssue.DECODER_FAILURE.reportDecoder(
+                            VideoCodec.fromMime(rendererMime ?: exoPlayer.videoFormat?.sampleMimeType),
+                            *fields,
+                        )
+                    }
 
-                error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> {
-                    PlaybackIssue.AUDIO_OUTPUT.report()
-                }
+                    decoderFailure || error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> {
+                        PlaybackIssue.AUDIO_OUTPUT.report(*fields)
+                    }
 
-                else -> {
-                    PlaybackIssue.VIDEO_PLAYBACK.report()
+                    else -> {
+                        PlaybackIssue.VIDEO_PLAYBACK.report(*fields)
+                    }
                 }
             }
             val captured = state
@@ -874,19 +980,28 @@ class VideoPlayerView
             val failedState = state
             resolveVideoJob =
                 mainScope.launch {
+                    var refreshFailure: Exception? = null
                     val resolved =
                         withContext(Dispatchers.IO) {
                             withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
-                                runCatching {
+                                try {
                                     YouTubeFeature.repository(context).resolveVideoPlayback(
                                         "https://www.youtube.com/watch?v=$videoId",
                                     )
-                                }.getOrNull()
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    refreshFailure = failure
+                                    null
+                                }
                             }
                         }
                     if (state !== failedState || isDestroyed) return@launch
                     if (resolved == null) {
-                        PlaybackIssue.YOUTUBE_RESOLUTION.report()
+                        PlaybackIssue.YOUTUBE_RESOLUTION.report(
+                            *YouTubeDiagnosticEvidence.from(refreshFailure, YouTubeDiagnosticStage.RETRY).fields,
+                            DiagnosticField.RECOVERY to RecoveryAction.REFRESH_REQUESTED,
+                        )
                         postTerminalError(failedState)
                         return@launch
                     }
@@ -904,7 +1019,10 @@ class VideoPlayerView
 
         // A broken audio stream fails the whole merged source, so give the video
         // one more chance on its own rather than skipping it entirely
-        private fun retryWithoutSeparateAudio(): Boolean {
+        private fun retryWithoutSeparateAudio(
+            period: PlaybackMetrics?,
+            baseFields: Array<Pair<DiagnosticField, Enum<*>>>,
+        ): Boolean {
             val media = state.currentMedia ?: return false
             val hasSeparateAudio = media.audioUri != null || media.audioStreamUrl.isNotBlank()
             if (separateAudioFailed || !hasSeparateAudio || !GeneralPrefs.playsVideoAudio) {
@@ -913,12 +1031,19 @@ class VideoPlayerView
 
             Timber.w("Playback failed with a separate audio stream, retrying video only: ${media.audioUri ?: media.audioStreamUrl}")
             listener?.onVideoRetry()
-            PlaybackIssue.SEPARATE_AUDIO_RETRY.report()
+            withReportFields(period) { quality ->
+                PlaybackIssue.SEPARATE_AUDIO_RETRY.report(
+                    *baseFields,
+                    *quality,
+                    DiagnosticField.RECOVERY to RecoveryAction.RETRY_VIDEO_WITHOUT_AUDIO,
+                )
+            }
             separateAudioFailed = true
             state.prepared = false
             state.loopCount = 0
             VideoPlayerHelper.setupMediaSource(context, exoPlayer, media, includeSeparateAudio = false)
             applyMuteState()
+            beginQuality(media)
             exoPlayer.prepare()
             return true
         }
@@ -1028,6 +1153,7 @@ class VideoPlayerView
                     .recordPlayed(context, media)
             }
             state.rendered = true
+            memoryOwner.playing(exoPlayer.isPlaying && startRequested && !isDestroyed)
             listener?.onVideoFirstFrame()
             if (id.isNotBlank()) {
                 val position = exoPlayer.currentPosition
@@ -1495,6 +1621,8 @@ class VideoPlayerView
 
             fun onVideoPositionAdvanced() {}
 
+            fun onVideoRenderingAdvanced() {}
+
             fun onApprovedFootageExhausted() {
                 onVideoError()
             }
@@ -1534,6 +1662,8 @@ data class VideoState(
     var liveEdgeRetried: Boolean = false,
     var useLiveBudget: Boolean = false,
     var rendered: Boolean = false,
+    var audioAbsentAtLastProgress: Boolean = false,
+    var audioAbsentReported: Boolean = false,
     var lastHistoryPositionMs: Long = -1,
     var type: AerialMediaSource = AerialMediaSource.UNKNOWN,
     var prepared: Boolean = false,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
+import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,30 +53,39 @@ class YouTubeSourceRepository(
             dashMediaSpec = YouTubeDashSpecCodec.decodeOrNull(entry.dashMetadataJson),
         )
 
-    suspend fun preloadVideoPlayback(videoPageUrl: String): YouTubePlaybackUrls? =
+    suspend fun preloadVideoPlayback(videoPageUrl: String): YouTubePlaybackUrls? = preloadVideoPlayback(videoPageUrl) {}
+
+    private suspend fun preloadVideoPlayback(
+        videoPageUrl: String,
+        captureFailure: (Throwable) -> Unit,
+    ): YouTubePlaybackUrls? =
         withContext(Dispatchers.IO) {
             ensureStreamQualitySignatureFresh()
             val entry = cacheDao.getByVideoPageUrl(videoPageUrl)?.takeUnless { it.isBad }
             if (entry == null) {
-                fetchDirectEntry(videoPageUrl)?.let(::entryPlaybackUrls)
+                fetchDirectEntry(videoPageUrl, captureFailure)?.let(::entryPlaybackUrls)
             } else {
-                resolveEntryPlaybackOrNull(entry)
+                resolveEntryPlaybackOrNull(entry, captureFailure)
             }
         }
 
     suspend fun resolveVideoPlayback(videoPageUrl: String): YouTubePlaybackUrls {
+        var cause: Throwable? = null
         val playback =
-            preloadVideoPlayback(videoPageUrl)
+            preloadVideoPlayback(videoPageUrl) { cause = it }
                 ?: throw if (YouTubeThrottling.isBlocked()) {
-                    YouTubeBotBlockedException(YouTubeThrottling.remainingCooldownMinutes())
+                    YouTubeBotBlockedException(YouTubeThrottling.remainingCooldownMinutes(), cause)
                 } else {
-                    YouTubeSourceException("No videos available")
+                    YouTubeSourceException("No videos available", cause)
                 }
         extractVideoId(videoPageUrl)?.let { markAsPlayed(it) }
         return playback
     }
 
-    private suspend fun fetchDirectEntry(videoPageUrl: String): YouTubeCacheEntity? {
+    private suspend fun fetchDirectEntry(
+        videoPageUrl: String,
+        captureFailure: (Throwable) -> Unit,
+    ): YouTubeCacheEntity? {
         // Fail fast while blocked: a network attempt here only burns the
         // resolve timeout and extends the gate.
         if (YouTubeThrottling.isBlocked()) {
@@ -87,7 +97,7 @@ class YouTubeSourceRepository(
                 cachedAt = System.currentTimeMillis(),
                 preferredQuality = preferredQuality(),
             )
-        }.getOrNull()?.also { directEntry ->
+        }.orNullCapturing(captureFailure)?.also { directEntry ->
             // IGNORE preserves the stable categoryKey when this video is
             // already cached; refresh only its stream URL below.
             val inserted = cacheDao.insertIgnore(listOf(directEntry))
@@ -116,7 +126,10 @@ class YouTubeSourceRepository(
 
     suspend fun preloadProjectivyVideoUrl(videoPageUrl: String): String? = preloadProjectivyPlayback(videoPageUrl)?.streamUrl
 
-    suspend fun preloadProjectivyPlayback(videoPageUrl: String): ProjectivyResolvedPlayback? =
+    suspend fun preloadProjectivyPlayback(
+        videoPageUrl: String,
+        captureFailure: (Throwable) -> Unit = {},
+    ): ProjectivyResolvedPlayback? =
         withContext(Dispatchers.IO) {
             ensureStreamQualitySignatureFresh()
             val projectivyQuality = projectivyPlaybackResolutionQuality()
@@ -132,6 +145,7 @@ class YouTubeSourceRepository(
                 resolveProjectivyPlayback(
                     videoPageUrl = videoPageUrl,
                     preferredQuality = projectivyQuality,
+                    captureFailure = captureFailure,
                 )?.also { resolvedPlayback ->
                     val resolvedAudioUrl =
                         resolvedPlayback.dashMediaSpec
@@ -169,7 +183,7 @@ class YouTubeSourceRepository(
                     preferAdaptiveManifests = false,
                     preferManifests = false,
                 )
-            }.getOrNull()
+            }.orNullCapturing(captureFailure)
                 ?.also { directEntry ->
                     if (!isProjectivyStableStreamUrl(directEntry.streamUrl, projectivyQuality, directEntry.dashMetadataJson)) {
                         return@also
@@ -245,14 +259,17 @@ class YouTubeSourceRepository(
         return if (hdr == DEFAULT_HDR_MODE) base else "$base|hdr=$hdr"
     }
 
-    private suspend fun resolveEntryPlaybackOrNull(entry: YouTubeCacheEntity): YouTubePlaybackUrls? =
+    private suspend fun resolveEntryPlaybackOrNull(
+        entry: YouTubeCacheEntity,
+        captureFailure: (Throwable) -> Unit,
+    ): YouTubePlaybackUrls? =
         runCatching { resolveEntryPlayback(entry) }
             .onFailure { exception ->
                 if (exception is CancellationException) {
                     throw exception
                 }
                 markEntryAsBadIfPermanent(entry, exception)
-            }.getOrNull()
+            }.orNullCapturing(captureFailure)
 
     private suspend fun resolveEntryPlayback(entry: YouTubeCacheEntity): YouTubePlaybackUrls {
         // While the bot gate is up, never touch the network: every blocked
@@ -318,6 +335,7 @@ class YouTubeSourceRepository(
     private suspend fun resolveProjectivyPlayback(
         videoPageUrl: String,
         preferredQuality: String = projectivyPlaybackResolutionQuality(),
+        captureFailure: (Throwable) -> Unit,
     ): ProjectivyResolvedPlayback? =
         runCatching {
             val now = System.currentTimeMillis()
@@ -331,13 +349,23 @@ class YouTubeSourceRepository(
                     preferManifests = false,
                 )
             if (!isProjectivyUsableStreamUrl(urls.videoUrl)) {
-                return null
+                throw YouTubeExtractionException(
+                    "No usable wallpaper stream",
+                    diagnosticReason = YouTubeFailureCategory.MISSING_SUITABLE_FORMAT,
+                )
             }
             ProjectivyResolvedPlayback(
                 streamUrl = urls.videoUrl,
                 dashMediaSpec = urls.dashMediaSpec,
                 streamUrlExpiresAt = now + STREAM_URL_TTL_MS,
             )
+        }.orNullCapturing(captureFailure)
+
+    // Capture foreground evidence for the caller, not background prewarming. Never swallow cancellation or JVM errors.
+    private inline fun <T> Result<T>.orNullCapturing(captureFailure: (Throwable) -> Unit): T? =
+        onFailure {
+            if (it is CancellationException || it !is Exception) throw it
+            captureFailure(it)
         }.getOrNull()
 
     /**
@@ -525,7 +553,11 @@ class YouTubeSourceRepository(
         preferAdaptiveManifests: Boolean = false,
         preferManifests: Boolean = true,
     ): YouTubeCacheEntity? {
-        val videoId = extractVideoId(videoPageUrl) ?: return null
+        val videoId =
+            extractVideoId(videoPageUrl) ?: throw YouTubeExtractionException(
+                "Invalid YouTube input",
+                diagnosticReason = YouTubeFailureCategory.INVALID_VIDEO_INPUT,
+            )
         val playbackStreams =
             activeStreamExtractor().extractPlaybackStreams(
                 videoPageUrl,

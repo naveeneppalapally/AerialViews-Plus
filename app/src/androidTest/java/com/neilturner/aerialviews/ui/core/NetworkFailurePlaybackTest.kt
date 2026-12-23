@@ -29,6 +29,9 @@ import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import com.neilturner.aerialviews.ui.screensaver.TestActivity
+import com.neilturner.aerialviews.utils.DiagnosticField
+import com.neilturner.aerialviews.utils.PlaybackDiagnostic
+import com.neilturner.aerialviews.utils.PlaybackIssue
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,6 +43,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,15 +123,48 @@ class NetworkFailurePlaybackTest {
             )
         installDeterministicCatalog(routesByVideo.keys.toList(), routesByVideo)
 
-        ActivityScenario.launch(TestActivity::class.java).use { scenario ->
-            val snapshot =
-                ScreenControllerProbe.waitFor(
-                    scenario = scenario,
-                    timeoutMs = 30_000L,
-                    description = "healthy fallback after 403/404/429/503 errors",
-                ) { it.videoId == "nethealthy1" && it.isRenderingVideo }
-            assertTrue("Expected healthy video to play and render", snapshot.isRenderingVideo)
+        val events = CopyOnWriteArrayList<PlaybackDiagnostic>()
+        PlaybackIssue.recordForTest(events::add).use {
+            ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+                val snapshot =
+                    ScreenControllerProbe.waitFor(
+                        scenario = scenario,
+                        timeoutMs = 30_000L,
+                        description = "healthy fallback after 403/404/429/503 errors",
+                    ) { it.videoId == "nethealthy1" && it.isRenderingVideo }
+                assertTrue("Expected healthy video to play and render", snapshot.isRenderingVideo)
+            }
         }
+        val event = events.first { it.issue == PlaybackIssue.VIDEO_PLAYBACK }
+        assertEquals("HTTP_403", event.fields[DiagnosticField.HTTP_STATUS])
+        assertEquals("HTTP_403", event.fields[DiagnosticField.REASON])
+        assertEquals("VIDEO_REQUEST", event.fields[DiagnosticField.STAGE])
+        assertTrue(event.fields.values.none { value -> value.contains('/') || value.contains("neterr") })
+    }
+
+    @Test
+    fun rateLimitedMediaRequestReportsObserved429AndRendersFallback() {
+        val srv = requireNotNull(server)
+        srv.registerBehavior("/limited.mp4", LocalRangeMediaServer.RouteBehavior.HttpError(429, "Too Many Requests"))
+        srv.registerFile("/next.mp4", healthyFile)
+        val routes = mapOf("netrate0001" to srv.urlFor("/limited.mp4"), "netwell0001" to srv.urlFor("/next.mp4"))
+        installDeterministicCatalog(routes.keys.toList(), routes)
+
+        // New reporter/budget: this genuine Media3 request must not be suppressed by the 403
+        // exercised in the independent mixed-status scenario.
+        val events = CopyOnWriteArrayList<PlaybackDiagnostic>()
+        PlaybackIssue.recordForTest(events::add).use {
+            ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+                ScreenControllerProbe.waitFor(scenario, description = "429 is contained and the next video renders") {
+                    it.videoId == "netwell0001" && it.isRenderingVideo
+                }
+            }
+        }
+        assertTrue(srv.recordedRequests().any { it.path == "/limited.mp4" })
+        val event = events.single { it.issue == PlaybackIssue.VIDEO_PLAYBACK }
+        assertEquals("HTTP_429", event.fields[DiagnosticField.HTTP_STATUS])
+        assertEquals("HTTP_429", event.fields[DiagnosticField.REASON])
+        assertEquals("VIDEO_REQUEST", event.fields[DiagnosticField.STAGE])
     }
 
     @Test

@@ -25,6 +25,7 @@ import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
 import com.neilturner.aerialviews.ui.screensaver.TestActivity
+import com.neilturner.aerialviews.utils.ConfirmedRecovery
 import com.neilturner.aerialviews.utils.PlaybackMetrics
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -159,14 +160,16 @@ class FailureRecoveryIntegrationTest {
                     it.uri.endsWith("/b-play.mp4") && it.isPaused && !it.playWhenReady
                 }
             scenario.onActivity { controller.togglePause() }
-            ScreenControllerProbe.waitFor(scenario, description = "replacement resumes and advances on the same source") {
-                it.uri.endsWith("/b-play.mp4") && it.isRenderingVideo && it.currentPositionMs >= paused.currentPositionMs + 500
+            ScreenControllerProbe.waitFor(scenario, description = "replacement resumes with confirmed frame and playhead progress") {
+                it.uri.endsWith("/b-play.mp4") && it.isRenderingVideo && it.currentPositionMs >= paused.currentPositionMs + 500 &&
+                    it.renderedFrames > paused.renderedFrames && PlaybackMetrics.process.totals.recoveries == before.recoveries + 1
             }
             scenario.onActivity {
                 assertSame(replacement, ScreenControllerProbe.getField<VideoPlayerView>(controller, "videoPlayer"))
                 val after = PlaybackMetrics.process.totals
                 assertEquals("Only the stalled source should fail", before.failures + 1, after.failures)
-                assertEquals("Only the first frame of the replacement should recover", before.recoveries + 1, after.recoveries)
+                assertEquals("Only verified replacement progress should recover", before.recoveries + 1, after.recoveries)
+                assertEquals(ConfirmedRecovery.RECREATED_PLAYER, after.lastRecovery)
             }
         }
     }
@@ -208,9 +211,15 @@ class FailureRecoveryIntegrationTest {
                 "Expected advancing playback position on healthy video",
                 healthyAdvanced.currentPositionMs > healthyStart.currentPositionMs,
             )
+            // This four-second healthy clip can end before the regular watchdog sample. Its real
+            // terminal render counter may establish proof, not simply prepare(), READY, or first frame.
+            ScreenControllerProbe.waitFor(scenario, description = "exactly one confirmed recovery from the real 404") {
+                PlaybackMetrics.process.totals.recoveries == before.recoveries + 1
+            }
             val after = PlaybackMetrics.process.totals
+            assertEquals(ConfirmedRecovery.RECREATED_PLAYER, after.lastRecovery)
             assertTrue("The 404 must reach playback diagnostics", after.failures > before.failures)
-            assertTrue("One recovery after the healthy first frame", after.recoveries == before.recoveries + 1)
+            assertEquals("One recovery after verified rendering and progress", before.recoveries + 1, after.recoveries)
             assertTrue("Count one startup across fallback", after.starts == before.starts + 1)
             assertTrue("Include the time spent on fallback", after.startupMs > before.startupMs)
         }

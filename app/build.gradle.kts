@@ -10,7 +10,7 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.android.junit5)
     alias(libs.plugins.firebase.crashlytics) apply false
-    alias(libs.plugins.firebase.perf)
+    // Do not apply the Performance bytecode plugin: it instruments media/server HTTP requests.
     alias(libs.plugins.spotless)
     alias(libs.plugins.baselineprofile)
 }
@@ -86,6 +86,10 @@ android {
         val signer = versionProps.getProperty("expectedSignerSha256")
         require(signer.matches(Regex("[0-9a-f]{64}"))) { "Invalid official signing certificate fingerprint" }
         buildConfigField("String", "OFFICIAL_SIGNER", "\"$signer\"")
+        // Release policy, not an estimate from locale/IP. Set false wherever prior consent is required.
+        val defaultCrash = providers.gradleProperty("officialCrashDefaultOn").orNull?.toBooleanStrict() ?: true
+        buildConfigField("boolean", "CRASH_DEFAULT_ON", (diagnosticsCommit != null && defaultCrash).toString())
+        buildConfigField("String", "NEWPIPE_VERSION", "\"${libs.versions.newpipe.get()}\"")
         buildConfigField("String", "DIAGNOSTICS_COMMIT", "\"${diagnosticsCommit.orEmpty()}\"")
         manifestPlaceholders["analyticsCollectionEnabled"] = false
         manifestPlaceholders["crashlyticsCollectionEnabled"] = false
@@ -150,13 +154,6 @@ android {
             isDebuggable = true
             isMinifyEnabled = false
             // isPseudoLocalesEnabled = true
-
-            // The performance plugin instruments every OkHttp call in the app, which turns the
-            // unit tests into a minefield of unmocked Android calls. Debug builds do not need
-            // the automatic network metrics, and skipping them also speeds up the build.
-            extensions.configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
-                setInstrumentationEnabled(false)
-            }
         }
         create("nonMinifiedRelease") {
             initWith(getByName("release"))
@@ -173,10 +170,6 @@ android {
             // isDebuggable = true
 
             buildConfigField("String", "OPEN_WEATHER", "\"$openWeatherRelease\"")
-
-            extensions.configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
-                setInstrumentationEnabled(diagnosticsCommit != null)
-            }
         }
     }
 
@@ -260,12 +253,6 @@ android {
         create("fdroid") {
             signingConfig = signingConfigs.getByName("release")
             dimension = "version"
-
-            // The F-Droid flavor leaves the Firebase libraries out (see firebaseFlavors below), so
-            // the performance plugin must not rewrite network calls to classes that aren't there.
-            extensions.configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
-                setInstrumentationEnabled(false)
-            }
         }
     }
 

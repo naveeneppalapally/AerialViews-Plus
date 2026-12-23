@@ -122,6 +122,17 @@
                     app:dependency="enable_log_capture" />
         </PreferenceCategory>
 
+        <SwitchPreference
+            app:key="send_crash_diagnostics"
+            app:persistent="false"
+            app:title="@string/diagnostics_toggle_title"
+            app:summary="@string/diagnostics_toggle_summary" />
+        <SwitchPreference
+            app:key="share_usage_metrics"
+            app:persistent="false"
+            app:title="@string/usage_metrics_title"
+            app:summary="@string/usage_metrics_summary" />
+
         <Preference
             app:key="legal_notices"
             app:title="Legal Notices"

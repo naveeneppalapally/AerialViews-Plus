@@ -16,12 +16,18 @@ class PlaybackMetricsTest {
         session.failure()
         session.failure()
         now += 1200
-        session.displayed()
-        session.displayed()
-        assertEquals(PlaybackTotals(1, 1200, 2, 1), metrics.totals)
+        session.progressed() // A seek/position callback before any frame is not proof.
+        session.firstFrame()
+        session.firstFrame()
+        assertEquals(0L, metrics.totals.recoveries)
+        now += 300
+        session.progressed()
+        session.progressed()
+        assertEquals(PlaybackTotals(1, 1200, 2, 1, 1500), metrics.totals)
+        assertEquals(RecoveryTime.UNDER_10S, metrics.totals.meanRecoveryTime)
         val next = PlaybackSession({ now }, metrics)
         now += 800
-        next.displayed()
+        next.firstFrame()
         assertEquals(1000L, metrics.totals.meanStartupMs)
         assertEquals(2L, metrics.totals.starts)
         assertEquals(1L, metrics.totals.recoveries)
@@ -33,14 +39,16 @@ class PlaybackMetricsTest {
         now += 60_001
         repeat(2) { session.failure() }
         assertEquals(0, loops)
-        session.displayed()
+        session.firstFrame()
+        session.progressed()
         repeat(2) { session.failure() }
         assertEquals(0, loops)
         now += 60_000
         session.failure()
         assertEquals(1, loops)
         session.reset()
-        session.displayed()
+        session.firstFrame()
+        session.progressed()
         assertEquals(1L, metrics.totals.recoveries)
     }
 
@@ -48,8 +56,53 @@ class PlaybackMetricsTest {
     fun `blackout discards a pending startup and recovery`() {
         session.failure()
         session.reset()
-        session.displayed()
+        session.firstFrame()
+        session.progressed()
         assertEquals(PlaybackTotals(failures = 1), metrics.totals)
+    }
+
+    @Test
+    fun `photo first frame and manual reset do not confirm a repaired video`() {
+        session.failure()
+        session.firstFrame()
+        session.imageDisplayed()
+        session.progressed()
+        session.failure()
+        session.reset()
+        session.firstFrame()
+        session.progressed()
+        assertEquals(0L, metrics.totals.recoveries)
+        assertEquals(RecoveryTime.UNKNOWN, metrics.totals.meanRecoveryTime)
+    }
+
+    @Test
+    fun `only actual replacement and source at confirmed progress identify recovery path`() {
+        session.failure(player = 1, youtube = true)
+        session.firstFrame(player = 2, youtube = false)
+        assertEquals(ConfirmedRecovery.UNKNOWN, metrics.totals.lastRecovery)
+        session.progressed()
+        assertEquals(ConfirmedRecovery.NON_YOUTUBE_FALLBACK, metrics.totals.lastRecovery)
+        session.failure(player = 2, youtube = true)
+        session.firstFrame(player = 3, youtube = true)
+        session.progressed()
+        assertEquals(ConfirmedRecovery.RECREATED_PLAYER, metrics.totals.lastRecovery)
+        session.failure(player = 3, youtube = true)
+        session.firstFrame(player = 3, youtube = true)
+        session.progressed()
+        assertEquals(ConfirmedRecovery.IN_PLACE_RETRY, metrics.totals.lastRecovery)
+    }
+
+    @Test
+    fun `exhausted real failure budget records action and bounded retry count even outside burst window`() {
+        val events = mutableListOf<RecoveryContext>()
+        val observed = PlaybackSession({ now }, metrics, events::add)
+        repeat(2) {
+            observed.failure()
+            now += 60_001
+        }
+        observed.failure(RecoveryAction.DECODER_BUDGET_EXHAUSTED, exhausted = true)
+        assertEquals(listOf(RecoveryContext(RecoveryAction.DECODER_BUDGET_EXHAUSTED, RetryCount.THREE_OR_MORE)), events)
+        assertEquals(0L, metrics.totals.recoveries)
     }
 
     @Test

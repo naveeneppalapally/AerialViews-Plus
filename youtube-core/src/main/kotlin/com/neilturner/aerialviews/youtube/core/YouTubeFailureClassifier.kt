@@ -4,6 +4,7 @@ import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.HttpResponseException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
@@ -44,6 +45,9 @@ enum class YouTubeFailureCategory {
     MISSING_SUITABLE_FORMAT,
     INVALID_VIDEO_INPUT,
     MEDIA_DOWNLOAD_FAILURE,
+    TLS_FAILURE,
+    UNKNOWN_EXTRACTION_FAILURE,
+    UNKNOWN_PLAYBACK_FAILURE,
     MONITOR_INFRASTRUCTURE_FAILURE,
 }
 
@@ -182,6 +186,74 @@ object YouTubeFailureClassifier {
         }
 
         return YouTubeFailureCategory.MONITOR_INFRASTRUCTURE_FAILURE
+    }
+
+    /** Foreground evidence only: never infer an HTTP response from digits in URLs,
+     * or a deletion, IP block or expired signature from a bare 403. Existing monitor
+     * classifications and retry/removal policy are independent of app diagnostics.
+     */
+    fun classifyPlaybackFailure(
+        chain: List<Throwable>,
+        httpStatus: Int?,
+        mediaRequest: Boolean,
+        expiredStreamVerified: Boolean,
+    ): YouTubeFailureCategory {
+        val type = chain.take(12)
+        if (type.any { it is SignInConfirmNotBotException }) return YouTubeFailureCategory.BOT_CHALLENGE
+        if (httpStatus == 429) return YouTubeFailureCategory.HTTP_429
+        if (expiredStreamVerified && mediaRequest && httpStatus in setOf(403, 410)) return YouTubeFailureCategory.EXPIRED_STREAM_URL
+        if (httpStatus == 403) return YouTubeFailureCategory.HTTP_403
+        if (httpStatus == 408 || httpStatus == 504) return YouTubeFailureCategory.TIMEOUT
+        for (cause in type) {
+            when (cause) {
+                is ReCaptchaException -> return YouTubeFailureCategory.RATE_LIMITED
+                is AgeRestrictedContentException -> return YouTubeFailureCategory.AGE_RESTRICTION
+                is GeographicRestrictionException -> return YouTubeFailureCategory.REGIONAL_RESTRICTION
+                is PrivateContentException -> return YouTubeFailureCategory.VIDEO_PRIVATE
+                is UnknownHostException -> return YouTubeFailureCategory.DNS_FAILURE
+                is SocketTimeoutException -> return YouTubeFailureCategory.TIMEOUT
+                is SSLException -> return YouTubeFailureCategory.TLS_FAILURE
+                is ConnectException, is NoRouteToHostException, is SocketException -> return YouTubeFailureCategory.NETWORK_OUTAGE
+            }
+        }
+        type.filterIsInstance<ContentNotAvailableException>().firstOrNull()?.let {
+            return classifyContentNotAvailableMessage(
+                it.message
+                    .orEmpty()
+                    .take(1024)
+                    .lowercase(Locale.US),
+            )
+        }
+        type.filterIsInstance<ParsingException>().firstOrNull()?.let {
+            // An extractor parser symptom, not proof that YouTube deployed a change.
+            val message =
+                it.message
+                    .orEmpty()
+                    .take(1024)
+                    .lowercase(Locale.US)
+            if ("missing player response" in message || "invalid innertube response" in message) {
+                return YouTubeFailureCategory.YOUTUBE_API_CHANGE
+            }
+            return YouTubeFailureCategory.NEWPIPE_PARSING_FAILURE
+        }
+        return if (mediaRequest) YouTubeFailureCategory.MEDIA_DOWNLOAD_FAILURE else YouTubeFailureCategory.UNKNOWN_EXTRACTION_FAILURE
+    }
+
+    /** NewPipe v0.27.1 does not expose the integer on HttpResponseException.
+     * Read only the status line in its Response constructor format, not the URL.
+     */
+    fun extractorHttpStatus(chain: List<Throwable>): Int? {
+        for (e in chain.take(12)) {
+            if (e is ReCaptchaException && e.message == "YouTube rate-limited request (HTTP 429)") return 429
+            if (e is HttpResponseException) {
+                val message = e.message ?: continue
+                if (message.startsWith("Error in HTTP Response for ")) {
+                    val line = message.substringAfter("\n\t", "").substringBefore(" - ")
+                    if (line.length == 3) return line.toIntOrNull()?.takeIf { it in 100..599 }
+                }
+            }
+        }
+        return null
     }
 
     fun classifyMediaProbeFailure(
