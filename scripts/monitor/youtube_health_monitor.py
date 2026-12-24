@@ -23,6 +23,7 @@ from typing import Any, Callable
 import urllib.error
 import urllib.request
 
+from scripts.monitor import RATE_LIMIT_CATEGORIES, RATE_LIMIT_INCIDENT
 from scripts.monitor.catalog_queue import (
     RollingCatalogQueue,
     format_iso,
@@ -37,14 +38,10 @@ from scripts.monitor.daily_selector import DailyProbeProfile, select_representat
 class HarnessExecutionError(RuntimeError):
     """Raised when the JVM harness crashes, times out, or emits invalid JSON."""
 
-WIDESPREAD_CATEGORIES = {
+WIDESPREAD_CATEGORIES = RATE_LIMIT_CATEGORIES | {
     "NETWORK_OUTAGE",
     "DNS_FAILURE",
     "TIMEOUT",
-    "RATE_LIMITED",
-    "HTTP_403",
-    "HTTP_429",
-    "BOT_CHALLENGE",
     "NEWPIPE_PARSING_FAILURE",
     "YOUTUBE_API_CHANGE",
 }
@@ -417,8 +414,8 @@ def detect_widespread_incident(
 
     if not internet_ok:
         classification = "LOCAL_INTERNET_OR_DNS_OUTAGE"
-    elif any(c in {"BOT_CHALLENGE", "HTTP_429", "RATE_LIMITED", "HTTP_403"} for c in categories):
-        classification = "YOUTUBE_BOT_OR_RATE_LIMIT"
+    elif RATE_LIMIT_CATEGORIES.intersection(categories):
+        classification = RATE_LIMIT_INCIDENT
     elif ytdlp_diag and ytdlp_diag.get("ok") is True:
         classification = "NEWPIPE_EXTRACTOR_BREAKAGE"
     elif any(c in {"NEWPIPE_PARSING_FAILURE", "YOUTUBE_API_CHANGE"} for c in categories):
@@ -585,8 +582,11 @@ def run_monitoring_cycle(
     connectivity_checker: Callable[[], dict[str, Any]] = check_internet_connectivity,
     ytdlp_diagnostic_fn: Callable[[str], dict[str, Any]] | None = None,
     now: datetime | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Runs daily representative checks, rolling catalog validation, or both."""
+    if run_id is not None and not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise ValueError("Invalid supervisor run ID")
     current_time = now or utc_now()
     ts = format_iso(current_time)
     resolved_catalog_dir = catalog_dir or (repo_root / "app" / "src" / "main" / "assets" / "youtube_catalog")
@@ -798,6 +798,7 @@ def run_monitoring_cycle(
         failed_count = sum(1 for r in sanitized_results if r.get("status") == "FAILED")
 
         report = {
+            **({"run_id": run_id} if run_id else {}),
             "schema_version": 2,
             "timestamp_utc": ts,
             "mode": mode,
@@ -851,6 +852,7 @@ def run_monitoring_cycle(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="AerialViews+ YouTube Health Monitor & Rolling Catalog Validator")
+    parser.add_argument("--run-id", help="Optional supervisor attempt ID (32 lowercase hex digits)")
     parser.add_argument("--mode", choices=["daily", "rolling", "all"], default="all")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--catalog-dir", type=Path, default=None)
@@ -882,6 +884,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     report = run_monitoring_cycle(
         repo_root=args.repo_root,
+        run_id=args.run_id,
         state_dir=args.state_dir,
         mode=args.mode,
         catalog_dir=args.catalog_dir,
