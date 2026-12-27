@@ -1,0 +1,59 @@
+name: TV performance advisory
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: Android TV API (one fenced emulator)
+        required: true
+        type: choice
+        default: '34'
+        options: ['26', '28', '34']
+permissions: {}
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      ADVISORY_API: ${{ inputs.api }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Verify inputs and enable hosted KVM
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          case "$ADVISORY_API" in 26|28|34) ;; *) exit 1;; esac
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Measure selected fixtures on a fenced emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ inputs.api }}
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
+          script: bash scripts/run_tv_advisory.sh
+      - name: Preserve small advisory reports only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tv-advisory-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/tv-advisory/reports/
+          if-no-files-found: error
+          retention-days: 3
+      - if: failure()
+        run: echo 'INCOMPLETE or failed test; inspect this job. No new performance baseline or automation-health conclusion.' >> "$GITHUB_STEP_SUMMARY"

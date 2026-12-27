@@ -3,6 +3,7 @@ package com.neilturner.aerialviews.ui.screensaver
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Debug
+import android.os.Process
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -116,12 +117,15 @@ class LifecycleAndMemoryStabilityTest {
     }
 
     private data class CycleWeakRefs(
+        val launchToObservedFrameMs: Long,
         val controllerRef: WeakReference<Any>,
         val videoPlayerRef: WeakReference<Any>,
         val exoPlayerRef: WeakReference<Any>,
     )
 
     private fun runLaunchStopCycle(cycle: Int): CycleWeakRefs {
+        val startMs = SystemClock.elapsedRealtime()
+        var launchMs = 0L
         var controller: Any? = null
         var videoPlayer: PlayerView? = null
         var exoPlayer: ExoPlayer? = null
@@ -138,6 +142,7 @@ class LifecycleAndMemoryStabilityTest {
                     description = "cycle $cycle rendered playback",
                 ) { it.canSkip && it.isRenderingVideo && it.videoId.isNotBlank() }
             assertTrue("Expected non-zero frame on launch cycle $cycle", snapshot.renderedFrames > 0)
+            launchMs = SystemClock.elapsedRealtime() - startMs
         }
 
         val stoppedController = checkNotNull(controller)
@@ -170,6 +175,7 @@ class LifecycleAndMemoryStabilityTest {
         assertTrue("resolveVideoJob still active after cycle $cycle", resolveJob == null || !resolveJob.isActive)
 
         return CycleWeakRefs(
+            launchToObservedFrameMs = launchMs,
             controllerRef = WeakReference(stoppedController),
             videoPlayerRef = WeakReference(releasedVideoPlayer),
             exoPlayerRef = WeakReference(releasedExoPlayer),
@@ -183,6 +189,8 @@ class LifecycleAndMemoryStabilityTest {
         val baselineHeapKb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024L
         val baselineNativeKb = Debug.getNativeHeapAllocatedSize() / 1024L
 
+        val baselinePss = Debug.getPss()
+        val baselineCpu = Process.getElapsedCpuTime()
         val weakCycles = (0 until 5).map { cycle -> runLaunchStopCycle(cycle) }
 
         Runtime.getRuntime().gc()
@@ -191,6 +199,16 @@ class LifecycleAndMemoryStabilityTest {
         val afterNativeKb = Debug.getNativeHeapAllocatedSize() / 1024L
         val heapDeltaKb = afterHeapKb - baselineHeapKb
         val nativeDeltaKb = afterNativeKb - baselineNativeKb
+
+        val pss = Debug.getPss()
+        if (baselinePss > 0 && pss > 0) {
+            Timber.i(
+                "AVP five cycles: launches=%s pssDelta=%dKiB cpu=%dms",
+                weakCycles.map { it.launchToObservedFrameMs },
+                pss - baselinePss,
+                Process.getElapsedCpuTime() - baselineCpu,
+            )
+        }
 
         val reclaimedControllers = weakCycles.count { it.controllerRef.get() == null }
         val reclaimedPlayers = weakCycles.count { it.videoPlayerRef.get() == null }

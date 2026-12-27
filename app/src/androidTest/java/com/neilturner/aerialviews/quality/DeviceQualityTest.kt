@@ -6,6 +6,7 @@ import android.graphics.SurfaceTexture
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.core.net.toUri
@@ -609,10 +610,22 @@ class DeviceQualityTest {
     }
 
     @Test
-    fun startupLatencyMeasurement() {
+    fun startupLatencyMeasurement() = measureStartup(fixtureUrl)
+
+    @Test
+    fun failedPlaybackCannotProduceStartupMeasurement() {
+        val error =
+            org.junit.Assert.assertThrows(AssertionError::class.java) {
+                measureStartup(checkNotNull(localServer).urlFor("/missing-startup-fixture"))
+            }
+        assertTrue("Expected the player error, not a timeout", error.message.orEmpty().contains("Playback error before startup measurement"))
+    }
+
+    private fun measureStartup(url: String) {
         val player = buildTestPlayer()
         val prepareTimeMs = AtomicLong(0)
         val firstFrameTimeMs = AtomicLong(0)
+        val startupError = AtomicReference<androidx.media3.common.PlaybackException?>()
         val startTimeMs = AtomicLong(0)
         val readyLatch = CountDownLatch(1)
         val firstFrameLatch = CountDownLatch(1)
@@ -631,7 +644,7 @@ class DeviceQualityTest {
                             output: Any,
                             renderTimeMs: Long,
                         ) {
-                            firstFrameTimeMs.set(System.currentTimeMillis())
+                            firstFrameTimeMs.compareAndSet(0, SystemClock.elapsedRealtime())
                             firstFrameLatch.countDown()
                         }
                     },
@@ -641,22 +654,23 @@ class DeviceQualityTest {
                     object : Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             if (playbackState == Player.STATE_READY) {
-                                prepareTimeMs.set(System.currentTimeMillis())
+                                prepareTimeMs.compareAndSet(0, SystemClock.elapsedRealtime())
                                 readyLatch.countDown()
                             }
                         }
 
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            startupError.set(error)
                             readyLatch.countDown()
                             firstFrameLatch.countDown()
                         }
                     },
                 )
 
-                startTimeMs.set(System.currentTimeMillis())
+                startTimeMs.set(SystemClock.elapsedRealtime())
                 player.setMediaItem(
                     androidx.media3.common.MediaItem
-                        .fromUri(fixtureUrl),
+                        .fromUri(url),
                 )
                 player.repeatMode = Player.REPEAT_MODE_ONE
                 player.prepare()
@@ -667,6 +681,8 @@ class DeviceQualityTest {
             val firstFrame = firstFrameLatch.await(PLAYBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             assertTrue("Expected playback ready and first frame within ${PLAYBACK_TIMEOUT_SECONDS}s", ready && firstFrame)
 
+            assertNull("Playback error before startup measurement", startupError.get())
+            assertTrue("Missing ready or render callback", minOf(prepareTimeMs.get(), firstFrameTimeMs.get()) >= startTimeMs.get())
             val timeToReady = prepareTimeMs.get() - startTimeMs.get()
             val timeToFirstFrame = firstFrameTimeMs.get() - startTimeMs.get()
             Log.i(TAG, "Startup latency: timeToReady=${timeToReady}ms timeToFirstFrame=${timeToFirstFrame}ms")
