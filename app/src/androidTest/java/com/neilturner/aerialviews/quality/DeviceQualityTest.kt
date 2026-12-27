@@ -618,7 +618,10 @@ class DeviceQualityTest {
             org.junit.Assert.assertThrows(AssertionError::class.java) {
                 measureStartup(checkNotNull(localServer).urlFor("/missing-startup-fixture"))
             }
-        assertTrue("Expected the player error, not a timeout", error.message.orEmpty().contains("Playback error before startup measurement"))
+        assertTrue(
+            "Expected the player error, not a timeout",
+            error.message.orEmpty().contains("Playback error before startup measurement"),
+        )
     }
 
     private fun measureStartup(url: String) {
