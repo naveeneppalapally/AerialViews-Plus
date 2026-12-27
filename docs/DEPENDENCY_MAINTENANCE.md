@@ -39,3 +39,22 @@ CI, TV and monitoring already pin `actions/checkout` 7.0.1, `setup-python` 7.1.0
 2. Separately, **only with release-owner approval**, review `build.yml` and `promote-release.yml`: move their checkout v4, setup-python v5 and setup-java v4 references, where used, to the exact newer SHAs already tested in normal CI; pin attest v4. Check runner/runtime prerequisites first. Do not dispatch a release to test an upgrade.
 
 No extra scheduled Actions minutes or paid infrastructure. Actual dependency PRs still consume normal CI/TV minutes. Keep bot configuration and Actions upgrades independently reviewable.
+
+### Offline review of a detected NewPipeExtractor release
+
+Renovate remains the only dependency PR creator. Use this on demand for an existing candidate; it does not change the production pin, create a PR, contact YouTube, or enable a job. Requires Python 3.11+, Linux with working Bubblewrap and JDK 21. If network namespaces cannot be created, do not fall back to an unrestricted JVM.
+
+1. In the matching AerialViews+ source tree, save `python3 -m scripts.extractor_maintenance discover > /tmp/extractor-inventory.json`. Inspect the exit status and published release/registry identities. The detector uses all official release pages, not GitHub's optional maintainer-designated latest label. Missing data, moved/inconsistent inputs within the report, and artifact mismatches are not successes. Preserve prior reports and compare the tag/commit and JAR identities on re-review; never accept an unexplained replacement. The offline file is trusted local evidence, not a signed third-party attestation.
+2. Use two disposable checkouts of the **same fork commit** outside the working tree. In the candidate checkout change **only** the `newpipe` version in `gradle/libs.versions.toml` to the exact candidate from that inventory. Inspect the one-line diff; do not apply a dependency PR's code or scripts. Run `./gradlew --offline --max-workers=2 :yt-health-harness:installDist` in each. If an artifact is not cached, ordinary Gradle dependency resolution from configured repositories is necessary first. Do not run any live harness commands.
+3. From the unchanged comparison tool checkout, run the following with local absolute paths. The output directory **must not already exist**:
+
+   ```sh
+   python3 -m scripts.extractor_maintenance compare \
+     --inventory /tmp/extractor-inventory.json --jdk "$JAVA_HOME" \
+     --baseline-libs "$BASE/yt-health-harness/build/install/yt-health-harness/lib" \
+     --candidate-libs "$CANDIDATE/yt-health-harness/build/install/yt-health-harness/lib" \
+     --out "$NEW_LOCAL_REPORT_DIR"
+   ```
+
+   The report verifies each loaded extractor JAR against its published SHA-256 and size, source-compiles the probe against both distributions, and exercises the identical baseline-compiled bytecode and fork core in both isolated JVMs. A missing/incomplete run returns a hold (exit 2); reviews are never retried automatically. JSON contains both direct runtime dependency sets, release commits, JAR sizes/digests, cases and outcomes; Markdown is the short comparison.
+4. **READY FOR OWNER REVIEW is not approval to upgrade.** The player responses, DASH/HLS URLs, errors and codec metadata are synthetic; no media is retrieved. The transport samples do not establish an IP block or a real expired URL. This does not test the entire upstream API, real device/codec support, actual playback or residential compatibility. Use existing app/Android TV tests for segment/Projectivy/decoder behavior, and equivalent minified builds for APK impact. Never infer APK growth from library bytes. Any live acceptance is separate and requires owner permission.
