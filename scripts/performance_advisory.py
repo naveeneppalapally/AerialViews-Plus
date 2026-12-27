@@ -234,7 +234,8 @@ def main():
     provenance = {"source": "owner-supplied revision (not independently verified)"}
     if os.getenv("GITHUB_ACTIONS") == "true":
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-        require(os.getenv("GITHUB_SHA") == head == args.commit and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        require(os.getenv("GITHUB_REPOSITORY") == "naveeneppalapally/AerialViews-Plus"
+                and os.getenv("GITHUB_SHA") == head == args.commit and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
                 and os.getenv("GITHUB_WORKFLOW_REF", "").startswith("naveeneppalapally/AerialViews-Plus/.github/workflows/tv-advisory.yml@")
                 and all(re.fullmatch(r"[1-9][0-9]*", os.getenv(k, "")) for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")),
                 "wrong checkout, workflow, event, run or attempt")
