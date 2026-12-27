@@ -1,0 +1,213 @@
+{
+  "030dcb7495f70a8942891480f07460815d31603b": {
+    "action": "Keep XML; assess each missing user-visible overlay behavior independently.",
+    "classification": "intentionally excluded",
+    "evidence": "The fork intentionally keeps XML overlays. Migration itself is not user-facing parity.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/helpers/OverlayHelper.kt": "f77836f1935dec8f08be62118cad28a935ec32d3",
+      "app/src/test/java/com/neilturner/aerialviews/ui/helpers/OverlayHelperTest.kt": "199b527106a6a3bcb8821af63d5389530a37dcb7"
+    },
+    "test": "Recheck overlay rendering, settings and lifecycle on API 34 TV."
+  },
+  "03ffae0f356f26bcc8393bca74e89243ffd6aa95": {
+    "action": "Keep the fork URL builder.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#32 keeps aspect ratio for Memories previews separately from the original and video endpoints.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/providers/ncmemories/NCMemoriesUrlBuilder.kt": "4e91c8dbf6d592c42038a0cb8315d8abe8c0bcab",
+      "app/src/test/java/com/neilturner/aerialviews/providers/ncmemories/NCMemoriesUrlBuilderTest.kt": "2fe5732daf088f311ca0be3416f4b54109fedb0b"
+    },
+    "test": "Verify encoded paths, preview dimensions and that original and transcoded video URLs are unchanged."
+  },
+  "0449f0a778d51db564f934565b1f6c6b916f915f": {
+    "action": "Keep XML; assess each missing user-visible overlay behavior independently.",
+    "classification": "intentionally excluded",
+    "evidence": "The fork intentionally keeps XML overlays. Migration itself is not user-facing parity.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/helpers/OverlayHelper.kt": "f77836f1935dec8f08be62118cad28a935ec32d3",
+      "app/src/test/java/com/neilturner/aerialviews/ui/helpers/OverlayHelperTest.kt": "199b527106a6a3bcb8821af63d5389530a37dcb7"
+    },
+    "test": "Recheck overlay rendering, settings and lifecycle on API 34 TV."
+  },
+  "06bf034cacac6dceb8b13314381e3ca8cfe41fd2": {
+    "action": "Review the exact package, signer, version, digest and installer entry points before any optional preflight patch.",
+    "classification": "requires manual adaptation",
+    "evidence": "Fork update metadata identifies the GitHub distribution; behavior cannot be inferred from upstream updater code.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/utils/AppUpdateHelper.kt": "c0b09a1ddb74f62f626b2dbeb3b45d737cd56bdc",
+      "app/src/main/java/com/neilturner/aerialviews/utils/UpdateCheckerHelper.kt": "daf684c856bc98678962310035a507314bcbdf24",
+      "app/src/test/java/com/neilturner/aerialviews/utils/UpdateCheckerHelperTest.kt": "325520acaa68d7a95ab7ae64521b276e7fdf647d"
+    },
+    "test": "Use fixture APKs with matching and wrong application IDs/signers; do not sign or publish a release."
+  },
+  "17cdba721d3114b69e24e9eecc7c46012a3ac3de": {
+    "action": "P3: consider adding a monochrome layer using the fork branding after release.",
+    "classification": "missing and applicable",
+    "evidence": "The fork adaptive icon declares background and foreground but no monochrome layer. This is an optional launcher appearance difference.",
+    "fork_blobs": {
+      "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml": "80b730f3673e959d84c48dbe457b923bcda888a3"
+    },
+    "test": "Verify themed and ordinary launcher icons while preserving identity."
+  },
+  "28a2c2b71db008a4170cdd29f377181877840ea4": {
+    "action": "P2: evaluate launcher and intent resolution without broad package queries or granting new permissions.",
+    "classification": "requires manual adaptation",
+    "evidence": "Fork isGoogleTV() matches Google Chromecast in the device name. Upstream also uses launcher package identity and distinguishes opening settings from failure; generic TV emulator coverage is insufficient.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/MainFragment.kt": "74792cab527d546bf4dc9e90f6c324fc316f09ff",
+      "app/src/main/java/com/neilturner/aerialviews/ui/helpers/DeviceHelper.kt": "86023cf82ae9b7733cdee02adaccba16e12cf97e"
+    },
+    "test": "Google TV launcher variant, generic Android TV, successful primary/fallback intent and neither intent available."
+  },
+  "34ff9142a990b7b360fa2055cefbfa1e2adc9162": {
+    "action": "Keep the separate Apple provider and the existing YouTube DASH provider.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#37 supplies a seekable Apple wallpaper content URI to authorized external callers.",
+    "fork_blobs": {
+      "app/src/androidTest/java/com/neilturner/aerialviews/services/projectivy/AppleWallpaperProviderTest.kt": "4343611ee15867e87c0b1ccb8949fb9afe4db39f",
+      "app/src/main/java/com/neilturner/aerialviews/services/projectivy/AppleWallpaperProvider.kt": "b7ef40b4d89a14ebbb059d505280e0f86cb931a4"
+    },
+    "test": "Run authorized and unauthorized external UID, range and cancellation coverage."
+  },
+  "3cddee593a9df196754c197870151a318e86793d": {
+    "action": "P2: evaluate launcher and intent resolution without broad package queries or granting new permissions.",
+    "classification": "requires manual adaptation",
+    "evidence": "Fork isGoogleTV() matches Google Chromecast in the device name. Upstream also uses launcher package identity and distinguishes opening settings from failure; generic TV emulator coverage is insufficient.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/MainFragment.kt": "74792cab527d546bf4dc9e90f6c324fc316f09ff",
+      "app/src/main/java/com/neilturner/aerialviews/ui/helpers/DeviceHelper.kt": "86023cf82ae9b7733cdee02adaccba16e12cf97e"
+    },
+    "test": "Google TV launcher variant, generic Android TV, successful primary/fallback intent and neither intent available."
+  },
+  "3fcd7ead0d77436bc0c2b4f15fc03dcbaee0f5c8": {
+    "action": "Review the exact package, signer, version, digest and installer entry points before any optional preflight patch.",
+    "classification": "requires manual adaptation",
+    "evidence": "Fork update metadata identifies the GitHub distribution; behavior cannot be inferred from upstream updater code.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/utils/AppUpdateHelper.kt": "c0b09a1ddb74f62f626b2dbeb3b45d737cd56bdc",
+      "app/src/main/java/com/neilturner/aerialviews/utils/UpdateCheckerHelper.kt": "daf684c856bc98678962310035a507314bcbdf24",
+      "app/src/test/java/com/neilturner/aerialviews/utils/UpdateCheckerHelperTest.kt": "325520acaa68d7a95ab7ae64521b276e7fdf647d"
+    },
+    "test": "Use fixture APKs with matching and wrong application IDs/signers; do not sign or publish a release."
+  },
+  "51b08c97ec14001f8f81b6dd8b89c680fe5bc0b7": {
+    "action": "Do not adopt a permissive unknown-network fallback.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#31 handles unavailable network evidence explicitly without broadening Wi-Fi-only settings.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/data/network/NetworkHelper.kt": "10910991deedf876640cb5de57dcfa1732c27e6b",
+      "app/src/test/java/com/neilturner/aerialviews/data/network/NetworkHelperTest.kt": "52c695fcc0e59bcb2890090354c3f04b3aae2a5c"
+    },
+    "test": "Run restricted capabilities, disconnected, and Wi-Fi-only policy tests."
+  },
+  "54d5becfb4b4dee80358d24bd68dc13024fdd625": {
+    "action": "Keep the fork completion guards.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#35 handles unknown duration and short media through player events without dropping curated bounds.",
+    "fork_blobs": {
+      "app/src/androidTest/java/com/neilturner/aerialviews/ui/core/CustomHlsPlaybackTest.kt": "3ab11c4556be6a50493825768c6603256cdfdd5c",
+      "app/src/main/java/com/neilturner/aerialviews/ui/core/VideoPlayerView.kt": "7e2211f1552655f5260a8d00399d20a3ae7c2894"
+    },
+    "test": "Verify short clips during fade, unknown duration and curated segment completion."
+  },
+  "6572c86c260ef3f5d16e47fb4b089cf9dc260e69": {
+    "action": "Retain the dynamic-live frame progress check and finite-video watchdog.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#38 distinguishes moving-window live playback from a real stall and replaces a failed player.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/core/PlaybackWatchdog.kt": "b1153106ef499ceef5b7c309fca84d073d37ef40",
+      "app/src/test/java/com/neilturner/aerialviews/ui/core/DynamicLiveWatchdogTest.kt": "5135a8653d7c61fb8e52156ba241ca8a29aa80b6"
+    },
+    "test": "Run the 60s moving-window control, genuine freeze and replacement rendering cases."
+  },
+  "68e78f6e6e2e611886c1386bb66d233e58b3bed5": {
+    "action": "Keep the fork media-source selection.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#35 selects generic HLS with Media3 while preserving dedicated Nextcloud and YouTube paths.",
+    "fork_blobs": {
+      "app/src/androidTest/java/com/neilturner/aerialviews/ui/core/CustomHlsPlaybackTest.kt": "3ab11c4556be6a50493825768c6603256cdfdd5c",
+      "app/src/main/java/com/neilturner/aerialviews/ui/core/VideoPlayerView.kt": "7e2211f1552655f5260a8d00399d20a3ae7c2894"
+    },
+    "test": "Run offline VOD, sliding live and progressive controls, including bounded/unlimited live playback."
+  },
+  "6f214f19f74bd76af8113a9fc28efa0ab2bde99c": {
+    "action": "Do not import a global guard. Isolate an actual reproducible fault and fix its owner.",
+    "classification": "intentionally excluded",
+    "evidence": "Upstream changes AerialApp and PlatformCrashGuard. Global exception suppression is excluded by fork policy.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/AerialApp.kt": "8b05045769cf9c015c46c15bdfc8ae94e8cba8b2"
+    },
+    "test": "Verify scoped handling and preserve existing fatal diagnostic policy."
+  },
+  "716e23fe062e38c6408a6706be1c8d5ba7db7e5a": {
+    "action": "P2: evaluate launcher and intent resolution without broad package queries or granting new permissions.",
+    "classification": "requires manual adaptation",
+    "evidence": "Fork isGoogleTV() matches Google Chromecast in the device name. Upstream also uses launcher package identity and distinguishes opening settings from failure; generic TV emulator coverage is insufficient.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/MainFragment.kt": "74792cab527d546bf4dc9e90f6c324fc316f09ff",
+      "app/src/main/java/com/neilturner/aerialviews/ui/helpers/DeviceHelper.kt": "86023cf82ae9b7733cdee02adaccba16e12cf97e"
+    },
+    "test": "Google TV launcher variant, generic Android TV, successful primary/fallback intent and neither intent available."
+  },
+  "71aaf6ddd6f4fd613b939f73b98504b074e7b0c7": {
+    "action": "Keep the fork comparator and ordering preference.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#32 captures mutable file date keys before sorting.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/utils/FileSorting.kt": "d5544d9d8a44f44e9cbb555ae28b4f916e4d3a17",
+      "app/src/test/java/com/neilturner/aerialviews/utils/FileSortingTest.kt": "649d6adc3851af408e230ed98c0df797d8866c4d"
+    },
+    "test": "Verify changing and equal timestamps in both orders."
+  },
+  "91a5ea58254533e379644f41cd4415b8929929ae": {
+    "action": "Do not transplant the Compose registry. Test fork attach/detach/reattach and repair only proven defects.",
+    "classification": "incompatible architecture",
+    "evidence": "Upstream changed DreamActivity lifecycle ownership in its Compose path. Fork attaches XML views via setContentView; not proof of reattachment parity.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/screensaver/DreamActivity.kt": "ca032c78829dc71a3f77c2acc475b38b57ddee07"
+    },
+    "test": "Twice attach and detach the same DreamService; verify a single live view/player and clean destruction."
+  },
+  "bb765e53aa62410f2161106b7e4c7499f7d6a52a": {
+    "action": "P1: propose a small fork-specific archive preflight, not the upstream update subsystem. Keep signing/release workflows unchanged.",
+    "classification": "partially implemented",
+    "evidence": "The fork checks its own GitHub releases, downloads and hands the URI to Android. installDownloadedApk does not preflight the archive package/signer/version itself. Platform installation checks still apply.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/utils/AppUpdateHelper.kt": "c0b09a1ddb74f62f626b2dbeb3b45d737cd56bdc",
+      "app/src/main/java/com/neilturner/aerialviews/utils/UpdateCheckerHelper.kt": "daf684c856bc98678962310035a507314bcbdf24",
+      "app/src/test/java/com/neilturner/aerialviews/utils/UpdateCheckerHelperTest.kt": "325520acaa68d7a95ab7ae64521b276e7fdf647d"
+    },
+    "test": "Offline matching/wrong app ID, signer history, downgrade and invalid APK; verify installer does not launch for disallowed archives."
+  },
+  "cd3d2156d087b4a6a7a00e55a07a396062776f0e": {
+    "action": "Keep scoped trust and the independent YouTube transport.",
+    "classification": "equivalent fork implementation",
+    "evidence": "#33 preserves Apple HTTPS and limits additional trust to the Apple path.",
+    "fork_blobs": {
+      "app/src/androidTest/java/com/neilturner/aerialviews/providers/apple/AppleTransportTest.kt": "801c0a0ff5fb047f13804650d9111849d4fa056a",
+      "app/src/main/java/com/neilturner/aerialviews/models/videos/Apple2018Video.kt": "29ccbc05a14bdb0a7d532e5114a9926035444d54"
+    },
+    "test": "Verify pinned host routing, redirects and rejection of invalid TLS."
+  },
+  "d7e1880f8c156f139125f7a3aded1d528bd0d993": {
+    "action": "Preserve scoped cleanup; defer claims about minified runtime until measured.",
+    "classification": "partially implemented",
+    "evidence": "The fork includes #36 stream cleanup and the reflective-handler keep rule; equivalent minified-device shutdown timing is not established.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/core/SambaImageResources.kt": "fe682b4af886f69cfcc350b0b79f894824bd2683",
+      "app/src/main/keepRules/rules.keep": "351a808e7d5d34dcf8e3fa0364fe6cc2b148f383",
+      "app/src/test/java/com/neilturner/aerialviews/ui/core/SambaImageStreamTest.kt": "6c6688f1bf2a1e9b1f52355628b532b53c69bad1"
+    },
+    "test": "Run stream-close and cancellation tests; measure shutdown on an approved minified build if needed."
+  },
+  "e884c80d6c8eb7f524ff97668558ed8e51fe776a": {
+    "action": "P2: reproduce a realistic restore failure before proposing narrow state sanitation. Preserve valid navigation and settings.",
+    "classification": "requires manual adaptation",
+    "evidence": "Upstream changed SavedStateHelper and two activities. Fork MainActivity still passes savedInstanceState directly to super; equivalence for malformed/restored parcelables is unproven.",
+    "fork_blobs": {
+      "app/src/main/java/com/neilturner/aerialviews/ui/MainActivity.kt": "ed0f2d741344520b51f6a8eacce723cf6c4692ea",
+      "app/src/main/java/com/neilturner/aerialviews/ui/screensaver/DreamActivity.kt": "ca032c78829dc71a3f77c2acc475b38b57ddee07"
+    },
+    "test": "Exercise restored, incompatible and ordinary state in both screensaver and settings activities."
+  }
+}
