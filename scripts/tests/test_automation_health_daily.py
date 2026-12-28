@@ -585,12 +585,26 @@ class ScheduledTests(LocalState):
                 env = {"AVP_UPSTREAM_SCHEDULE_ENABLED": "true", "AVP_UPSTREAM_HEALTH_ENROLLMENT": value}
                 report = complete_checker(upstream_env=env).report()
                 self.assertEqual((report["bounded_observation_incomplete"], report["future_checker_heartbeat_candidate"]), (True, False))
-        # Enabling the switch without an enrollment is still intentional; neither empty nor
-        # expressly disabled nor valid-but-manual configuration should make the daily run fail.
-        for switch, value in (("true", ""), ("false", "bad"), ("true", "567@2026-12-21")):
+        # An empty enrollment or expressly disabled scope is intentional even with cron present.
+        for switch, value in (("true", ""), ("false", "bad")):
             cfg = {"AVP_UPSTREAM_SCHEDULE_ENABLED": switch, "AVP_UPSTREAM_HEALTH_ENROLLMENT": value}
             report = complete_checker(upstream_env=cfg).report()
             self.assertEqual((report["bounded_observation_incomplete"], report["future_checker_heartbeat_candidate"]), (False, True))
+
+        from scripts.automation_health import UPSTREAM, scheduled_policy
+        # The original valid-but-manual enrollment fixture must actually use a historical
+        # checkout policy without a cron. Do not change the other workflows' policies.
+        cfg = {"AVP_UPSTREAM_SCHEDULE_ENABLED": "true", "AVP_UPSTREAM_HEALTH_ENROLLMENT": "567@2026-12-21"}
+        with patch("scripts.automation_health.scheduled_policy", side_effect=lambda f: False if f == UPSTREAM.file else scheduled_policy(f)):
+            report = complete_checker(upstream_env=cfg).report()
+            self.assertEqual((report["bounded_observation_incomplete"], report["future_checker_heartbeat_candidate"]), (False, True))
+
+        # On the actual activation checkout, an explicitly enrolled scope without
+        # verifiable workflow evidence is incomplete and cannot authorize a heartbeat.
+        self.assertIs(scheduled_policy(UPSTREAM.file), True)
+        cfg["AVP_UPSTREAM_HEALTH_ENROLLMENT"] = "v2:461608192@2026-12-21"
+        report = complete_checker(upstream_env=cfg).report()
+        self.assertEqual((report["bounded_observation_incomplete"], report["future_checker_heartbeat_candidate"]), (True, False))
 
     def test_invalid_enrollment_prevents_primary_and_fallback_delivery_and_recovery(self):
         api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
