@@ -202,6 +202,22 @@ report_advisory "$2" "$3" "$4"
         ET.ElementTree(root).write(self.xml)
         with self.assertRaises(ValueError): self.runtime()
 
+    def test_pause_control_is_required_in_v2_but_v1_archives_still_parse(self):
+        self.assertEqual(len(a.METHODS), self.runtime()["executed_tests"])
+        self.ctx.update(fixture_protocol="advisory-v2", suite="tv-advisory-v2")
+        with self.assertRaisesRegex(ValueError, "required test"):
+            self.runtime()
+        classname, name = a.NEGATIVE_PAUSE.split("#")
+        case = ET.SubElement(self.suite, "testcase", classname=a.NS+classname, name=name)
+        self.suite.set("tests", str(len(self.suite)))
+        ET.ElementTree(self.suite).write(self.xml)
+        self.assertEqual(len(a.METHODS)+1, self.runtime()["executed_tests"])
+        ET.SubElement(case, "skipped")
+        self.suite.set("skipped", "1")
+        ET.ElementTree(self.suite).write(self.xml)
+        with self.assertRaisesRegex(ValueError, "required test"):
+            self.runtime()
+
     def test_cold_host_capture_cannot_be_shorter_than_activity_duration(self):
         cold=self.d/"cold.txt"
         now=time.time_ns()

@@ -34,6 +34,8 @@ METHODS = [START, DROP, CYCLE, TRANSITION, QUALITY + "failedPlaybackCannotProduc
            "services.projectivy.ExternalWallpaperGrantTest#launcherUidGetsExactReadGrantSeeksAndRecoversWhileOtherUidIsDenied",
            "ui.core.CustomHlsPlaybackTest#finitePlaylistFromCustomFeedRendersAndActuallyEnds",
            "ui.core.SegmentPlaybackAccuracyTest#shortRemainingSegmentWindowEndsCleanlyWithoutOutroLeakage"]
+NEGATIVE_PAUSE = SKIP + "pauseProbeRejectsPlaybackContinuingBehindPausedController"
+PROTOCOL_METHODS = {"advisory-v1": METHODS, "advisory-v2": [*METHODS, NEGATIVE_PAUSE]}
 METRICS = {"cold_activity_ms", "player_ready_ms", "player_first_frame_ms", "skip_to_render_ms",
            "process_warm_screen_to_render_ms", "java_heap_delta_kib", "native_heap_delta_kib", "pss_delta_kib",
            "five_cycle_process_cpu_ms", "dropped_frames", "rendered_frames"}
@@ -140,10 +142,11 @@ def check_time(path, window):
         require(window[0] <= path.stat().st_mtime_ns <= window[1], "measurement outside current capture")
 
 
-def outcomes(results, window=None):
+def junit_results(results, window=None):
     files = list(results.rglob("TEST-*.xml"))
     require(len(files) == 1, "need exactly one fresh device JUnit result")
     check_time(files[0], window)
+    require(files[0].stat().st_size <= 1 << 20, "oversized device JUnit result")
     raw = files[0].read_bytes()
     root = ET.fromstring(raw)
     require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
@@ -170,18 +173,19 @@ def outcomes(results, window=None):
                   "errors": sum(v == "errors" for v in seen.values()), "skipped": sum(v == "skipped" for v in seen.values())}
         require(all(attr not in root.attrib or int(root.attrib[attr]) == n for attr, n in totals.items()),
                 "contradictory aggregate JUnit outcome")
-    require(set(seen) == {NS + k for k in METHODS} and set(seen.values()) == {"passed"},
-            "required test missing/skipped, or suite failed; no performance conclusion")
-    return len(seen), hashlib.sha256(raw).hexdigest()
+    return seen, hashlib.sha256(raw).hexdigest()
 
 
 def runtime_report(results, context, cold, window=None):
-    count, xml_hash = outcomes(results, window)
+    seen, xml_hash = junit_results(results, window)
     require(set(context) == {"api", "abi", "fingerprint", "emulator", "runner_image", "runner_revision", "cpu_model",
                              "cores", "ram_mib", "gpu", "variant", "suite", "warmup", "profile", "fixture_protocol"}
             and all(isinstance(v, str) and v.strip() and len(v) <= 320 for v in context.values()), "incomplete runtime context")
-    require(context["variant"] == "githubDebug" and context["fixture_protocol"] == "advisory-v1"
+    require(context["variant"] == "githubDebug" and context["fixture_protocol"] in PROTOCOL_METHODS
             and context["api"] in {"26", "28", "34"} and context["abi"] == "x86", "unsupported runtime context")
+    require(set(seen) == {NS + k for k in PROTOCOL_METHODS[context["fixture_protocol"]]} and set(seen.values()) == {"passed"},
+            "required test missing/skipped, or suite failed; no performance conclusion")
+    count = len(seen)
     metrics = {}
     loghash = {}
 
@@ -249,7 +253,8 @@ def runtime_sources(report):
     """Only compare measured samples; archived JSON must not bypass the parser's checks."""
     samples, logs = report["samples"], report["method_log_sha256"]
     require(isinstance(samples, dict) and samples and set(samples) <= METRICS and
-            report["executed_tests"] == len(METHODS) and
+            report["context"]["fixture_protocol"] in PROTOCOL_METHODS and
+            report["executed_tests"] == len(PROTOCOL_METHODS[report["context"]["fixture_protocol"]]) and
             report["measurement_status"] == ("complete" if set(samples) == METRICS else "partial") and
             sorted(METRICS - set(samples)) == report["unavailable"], "inconsistent runtime coverage")
     hashes = {}
@@ -327,7 +332,7 @@ def main():
         p.add_argument("--baseline-sha256", help="owner-selected review baseline digest")
     args = cli.parse_args()
     if args.mode == "methods":
-        print(",".join(NS+m for m in METHODS))
+        print(",".join(NS+m for m in PROTOCOL_METHODS["advisory-v2"]))
         return 0
     require(re.fullmatch("[a-f0-9]{40}", args.commit), "exact source commit required")
     # Standalone imports are labels supplied by the operator; do not imply GitHub attestation.
