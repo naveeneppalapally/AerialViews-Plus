@@ -63,9 +63,9 @@ from pathlib import Path
 e=os.environ
 context=dict(api=e["ADVISORY_API"], abi="x86", fingerprint=e["FINGERPRINT"], emulator=e["EMULATOR_REVISION"],
              runner_image=e["ImageOS"], runner_revision=e["ImageVersion"], cpu_model=e["RUNNER_CPU"],
-             cores="4", ram_mib="4096", gpu="swiftshader_indirect", variant="githubDebug", suite="tv-advisory-v1",
+             cores="4", ram_mib="4096", gpu="swiftshader_indirect", variant="githubDebug", suite="tv-advisory-v2",
              warmup="one discarded fresh process activity launch; other fixtures instrumented process",
-             profile="android-tv/x86/tv_1080p", fixture_protocol="advisory-v1")
+             profile="android-tv/x86/tv_1080p", fixture_protocol="advisory-v2")
 Path(sys.argv[1]).write_text(json.dumps(context))
 PY
 export AVP_CAPTURE_START_NS="$(date +%s%N)"

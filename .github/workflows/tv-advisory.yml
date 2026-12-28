@@ -48,6 +48,9 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
           script: bash scripts/run_tv_advisory.sh
+      - name: Retain executed methods and bounded pause samples
+        if: always()
+        run: python3 scripts/retain_pause_evidence.py app/build/outputs/androidTest-results/connected "$RUNNER_TEMP/tv-advisory"
       - name: Preserve small advisory reports only
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
