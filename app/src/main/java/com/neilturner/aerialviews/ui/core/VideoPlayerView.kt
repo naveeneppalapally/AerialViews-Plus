@@ -50,6 +50,7 @@ import com.neilturner.aerialviews.utils.VideoCodec
 import com.neilturner.aerialviews.utils.YouTubeDiagnosticEvidence
 import com.neilturner.aerialviews.utils.YouTubeDiagnosticStage
 import com.neilturner.aerialviews.utils.excessiveDrops
+import com.neilturner.aerialviews.utils.resolveWithinYouTubeDeadline
 import com.neilturner.aerialviews.utils.resolveYouTube
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import me.kosert.flowbus.GlobalBus
 import timber.log.Timber
 import kotlin.time.Duration.Companion.milliseconds
@@ -983,17 +983,17 @@ class VideoPlayerView
                     var refreshFailure: Exception? = null
                     val resolved =
                         withContext(Dispatchers.IO) {
-                            withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
-                                try {
+                            try {
+                                resolveWithinYouTubeDeadline(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
                                     YouTubeFeature.repository(context).resolveVideoPlayback(
                                         "https://www.youtube.com/watch?v=$videoId",
                                     )
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    refreshFailure = failure
-                                    null
                                 }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                refreshFailure = failure
+                                null
                             }
                         }
                     if (state !== failedState || isDestroyed) return@launch
@@ -1176,9 +1176,9 @@ class VideoPlayerView
                     if (media.source == AerialMediaSource.YOUTUBE) {
                         val resolved =
                             resolveYouTube {
-                                withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
+                                resolveWithinYouTubeDeadline(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
                                     curated.resolvePlayback(media)
-                                } ?: throw IllegalStateException("Timed out resolving catalog YouTube stream")
+                                }
                             }
                         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                             selectedState.reservationId = curated.reserve(media)
@@ -1221,9 +1221,9 @@ class VideoPlayerView
                         )
                     } else {
                         resolveYouTube {
-                            withTimeoutOrNull(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
+                            resolveWithinYouTubeDeadline(YOUTUBE_STREAM_RESOLVE_TIMEOUT_MS) {
                                 repository.resolveVideoPlayback(mediaUrl)
-                            } ?: throw IllegalStateException("Timed out resolving YouTube stream URL")
+                            }
                         }
                     }
                 val resolveDurationMs = SystemClock.elapsedRealtime() - resolveStartedAt

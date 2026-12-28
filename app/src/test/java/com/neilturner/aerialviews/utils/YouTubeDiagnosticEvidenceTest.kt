@@ -2,7 +2,13 @@ package com.neilturner.aerialviews.utils
 
 import com.neilturner.aerialviews.providers.youtube.YouTubeBotBlockedException
 import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
@@ -19,6 +25,58 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLHandshakeException
 
 internal class YouTubeDiagnosticEvidenceTest {
+    @Test
+    fun `a timed-out screensaver resolution is classified using its own deadline evidence`() =
+        runTest {
+            val f =
+                runCatching {
+                    resolveYouTube {
+                        resolveWithinYouTubeDeadline(75L) {
+                            delay(76L)
+                            "unreachable"
+                        }
+                    }
+                }.exceptionOrNull()
+            requireNotNull(f)
+            for (stage in listOf(YouTubeDiagnosticStage.STREAM_EXTRACTION, YouTubeDiagnosticStage.RETRY)) {
+                val report = YouTubeDiagnosticEvidence.from(f, stage)
+                assertEquals(YouTubeFailureCategory.TIMEOUT, report.reason)
+                assertEquals(stage, report.stage)
+                assertEquals(ResponseBucket.UNKNOWN, report.response)
+            }
+        }
+
+    @Test
+    fun `a resolver that completes before its own deadline returns unchanged`() =
+        runTest {
+            val value = Any()
+            val resolved =
+                resolveWithinYouTubeDeadline(75L) {
+                    delay(74L)
+                    value
+                }
+            assertSame(value, resolved)
+        }
+
+    @Test
+    fun `parent cancellation is never reclassified as its own resolution timeout`() =
+        runTest {
+            var reports = 0
+            val result =
+                runCatching {
+                    withTimeout(25L) {
+                        resolveYouTube(report = { reports++ }) {
+                            resolveWithinYouTubeDeadline(75L) {
+                                delay(76L)
+                                "unreachable"
+                            }
+                        }
+                    }
+                }
+            assertTrue(result.exceptionOrNull() is CancellationException)
+            assertEquals(0, reports)
+        }
+
     private fun evidence(
         error: Throwable?,
         stage: YouTubeDiagnosticStage = YouTubeDiagnosticStage.STREAM_EXTRACTION,

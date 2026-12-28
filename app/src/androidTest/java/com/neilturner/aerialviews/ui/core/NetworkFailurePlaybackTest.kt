@@ -32,6 +32,7 @@ import com.neilturner.aerialviews.ui.screensaver.TestActivity
 import com.neilturner.aerialviews.utils.DiagnosticField
 import com.neilturner.aerialviews.utils.PlaybackDiagnostic
 import com.neilturner.aerialviews.utils.PlaybackIssue
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -165,6 +166,36 @@ class NetworkFailurePlaybackTest {
         assertEquals("HTTP_429", event.fields[DiagnosticField.HTTP_STATUS])
         assertEquals("HTTP_429", event.fields[DiagnosticField.REASON])
         assertEquals("VIDEO_REQUEST", event.fields[DiagnosticField.STAGE])
+    }
+
+    @Test
+    fun timedOutResolutionReportsTypedDeadlineAndRendersFallback() {
+        val srv = requireNotNull(server)
+        srv.registerFile("/healthy-after-resolve.mp4", healthyFile)
+        val slow = "netslow0001"
+        val healthy = "netwell0002"
+        val attempted = AtomicInteger()
+        val routes = mapOf(slow to srv.urlFor("/never-used.mp4"), healthy to srv.urlFor("/healthy-after-resolve.mp4"))
+        installDeterministicCatalog(routes.keys.toList(), routes) { vid ->
+            if (vid == slow) {
+                attempted.incrementAndGet()
+                awaitCancellation()
+            }
+        }
+        val events = CopyOnWriteArrayList<PlaybackDiagnostic>()
+        PlaybackIssue.recordForTest(events::add).use {
+            ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+                ScreenControllerProbe.waitFor(scenario, timeoutMs = 60_000L, description = "fallback after real resolution deadline") {
+                    it.videoId == healthy && it.isRenderingVideo
+                }
+            }
+        }
+        assertTrue("Expected the deliberately suspended resolver to be called", attempted.get() > 0)
+        val event = events.single { it.issue == PlaybackIssue.YOUTUBE_RESOLUTION }
+        assertEquals("TIMEOUT", event.fields[DiagnosticField.REASON])
+        assertEquals("STREAM_EXTRACTION", event.fields[DiagnosticField.STAGE])
+        assertEquals("UNKNOWN", event.fields[DiagnosticField.HTTP_STATUS])
+        assertEquals("SCREENSAVER", event.fields[DiagnosticField.SURFACE])
     }
 
     @Test
@@ -373,6 +404,7 @@ class NetworkFailurePlaybackTest {
     private fun installDeterministicCatalog(
         videoIds: List<String>,
         routesByVideo: Map<String, String>,
+        beforeResolve: suspend (String) -> Unit = {},
     ) {
         val rows =
             videoIds.map { vid ->
@@ -395,6 +427,7 @@ class NetworkFailurePlaybackTest {
                     preferManifests: Boolean,
                 ): YouTubePlaybackUrls {
                     val vid = videoPageUrl.substringAfter("v=").substringBefore('&')
+                    beforeResolve(vid)
                     val url = routesByVideo[vid] ?: error("Unexpected videoId $vid")
                     return YouTubePlaybackUrls(videoUrl = url)
                 }
