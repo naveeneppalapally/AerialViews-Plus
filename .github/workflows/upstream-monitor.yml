@@ -7,7 +7,9 @@ on:
         description: Full upstream commit SHA already reviewed (read-only preview)
         required: true
         type: string
-  # No cron until a separate owner-approved activation change.
+  # Monday 10:05 IST. Scheduled jobs remain opt-in through the exact lowercase variable.
+  schedule:
+    - cron: '35 4 * * 1'
 
 permissions: {}
 
@@ -125,6 +127,15 @@ jobs:
     name: Verify and retain joint checkpoint outcome
     # needs succeeds only for the exact protected scheduled producer; never for a manual preview.
     needs: weekly
+    # A rerun of only failed jobs must not inherit authorization from the previous attempt.
+    if: >-
+      github.repository == 'naveeneppalapally/AerialViews-Plus' &&
+      github.repository_id == '1177138810' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/upstream-monitor.yml@refs/heads/main' &&
+      github.event_name == 'schedule' && github.event.schedule == '35 4 * * 1' &&
+      github.run_attempt == '1' && vars.AVP_UPSTREAM_SCHEDULE_ENABLED == 'true' &&
+      fromJSON(vars.AVP_UPSTREAM_SCHEDULE_ENABLED) == true
     runs-on: ubuntu-latest
     timeout-minutes: 4
     environment: upstream-monitor

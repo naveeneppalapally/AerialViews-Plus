@@ -1,7 +1,7 @@
 # Weekly upstream review
 
 This is a separate, report-only monitor for [theothernt/AerialViews](https://github.com/theothernt/AerialViews),
-not an update bot. The draft adds **no cron**. It does not depend on or share credentials with the existing 09:00 IST Automation Health Report.
+not an update bot. The reviewed activation change adds the Monday timer; **the writer and daily enrollment remain disabled by default**. It does not depend on or share credentials with the existing 09:00 IST Automation Health Report.
 The checker can later monitor this workflow via public Actions evidence only; both heartbeats, PR #15 and the Vivo stay separate.
 Renovate still tracks dependencies separately. Nothing here merges, cherry-picks, patches code,
 starts YouTube extraction, opens an issue, or sends email or pings.
@@ -81,7 +81,7 @@ the private Git history. A copied-back older file fails the parent-blob and revi
 The Contents API CAS compares file blobs, not the entire branch ref. Never race a restore or manual edit against an active writer. Do not force-push, delete, or re-create that history: an in-repo checksum cannot detect an
 administrator rewriting the whole repository. Keep an independently trusted backup.
 
-No cron, new service, release, or recurring runner minutes now. If activated, the two public
+No new service or release. While the writer is disabled the timer skips both weekly runner jobs. If activated, the two public
 standard-runner jobs are capped at 7 + 4 minutes per week (44–55 job minutes across 4–5
 runs before runner billing rounding; an upper estimate, not a benchmark). Three small
 artifacts are retained for 14 days. The daily read-only checker makes approximately nine
@@ -141,13 +141,7 @@ existing ledger, deduplication and grouped failure/recovery notifications. No up
    `AVP_UPSTREAM_STATE_REPO_ID` (verified numeric ID), `AVP_UPSTREAM_STATE_NAMESPACE` (private
    bootstrap value), and `AVP_UPSTREAM_STATE_TOKEN`. Do not place values in a workflow,
    report, command history or daily environment.
-3. Only after separate activation approval add `schedule: [{cron: '35 4 * * 1'}]` under the
-   existing `on:` in **block YAML form**:
-   ~~~yaml
-     schedule:
-       - cron: '35 4 * * 1'
-   ~~~
-   Set the public repository variable `AVP_UPSTREAM_SCHEDULE_ENABLED=true` (exact lowercase).
+3. Only after separate activation approval merge the timer change and set the public repository variable `AVP_UPSTREAM_SCHEDULE_ENABLED=true` (exact lowercase).
    Keep daily enrollment unset. On the first natural Monday at 10:05 IST, independently
    verify the workflow/run/attempt/branch/SHA, both GitHub artifact hashes and the redacted
    outcome versus the private revision, parent and both prior decision IDs. For no change,
@@ -155,7 +149,7 @@ existing ledger, deduplication and grouped failure/recovery notifications. No up
 4. After that proof and separate daily-enrollment approval, set the repo variable
    `AVP_UPSTREAM_HEALTH_ENROLLMENT=v2:461608192@YYYY-MM-DD` for the agreed first Monday (UTC).
    Confirm the workflow numeric ID via the API and path `.github/workflows/upstream-monitor.yml`.
-   V1-format enrollment is not V2 proof. Keep the existing 24-hour grace/incident storage;
+   Do not use legacy enrollment syntax for the joint workflow: V1-format enrollment is not V2 proof. Keep the existing 24-hour grace/incident storage;
    no extra mailer, heartbeat or daily schedule. Verify the next natural daily observation.
 5. To pause, set the switch to `false`, cancel an in-flight writer if applicable, and remove
    the cron in a reviewed change. Clear enrollment to stop watching only this scope. Existing
@@ -227,5 +221,5 @@ The other rows are leads, not inferred missing behavior, and no row authorizes i
 Keep XML overlays and fork-specific sources, providers, updater and diagnostics. Never
 import a global crash handler or unreleased upstream code.
 
-**Activation boundary:** the joint writer and daily verifier are dormant. Neither the original
+**Activation boundary:** the timer is proposed separately; the joint writer and daily verifier remain opt-in. Neither the original
 manual previews nor an offline rehearsal are natural scheduled production proof.
