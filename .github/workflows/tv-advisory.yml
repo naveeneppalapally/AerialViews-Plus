@@ -49,6 +49,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
           script: bash scripts/run_tv_advisory.sh
       - name: Preserve small advisory reports only
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: tv-advisory-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}

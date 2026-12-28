@@ -62,7 +62,42 @@ jobs:
           cp -- "${xmls[0]}" "$out/executed-junit.xml"
           cp -- "$RUNNER_TEMP/tv-advisory/context.json" "$out/context.json"
           if test -f "$RUNNER_TEMP/tv-advisory/cold.txt"; then cp -- "$RUNNER_TEMP/tv-advisory/cold.txt" "$out/cold.txt"; fi
-          (cd "$out" && sha256sum -- *.xml *.json > compatibility-sha256.txt)
+          # Fixed numeric observation substrings and original log digests only.
+          # Never upload raw logcat, media, credentials or arbitrary diagnostic text.
+          python3 - "$out" <<'PYTHON'
+          import hashlib, json, re, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import performance_advisory as a
+          results = Path("app/build/outputs/androidTest-results/connected")
+          patterns = {
+              a.START: [r"Startup latency: timeToReady=(\d+)ms timeToFirstFrame=(\d+)ms"],
+              a.DROP: [r"Frame drop stats: dropped=(\d+) rendered=(\d+)"],
+              a.TRANSITION: [r"Screensaver next-button timings ms=\[([0-9, ]+)\]"],
+              a.CYCLE: [r"5-cycle teardown: heapDelta=(-?\d+)KB nativeDelta=(-?\d+)KB",
+                        r"AVP five cycles: launches=\[([0-9, ]+)\] pssDelta=(-?\d+)KiB cpu=(\d+)ms"],
+          }
+          observed = {}
+          for method, regexes in patterns.items():
+              files = list(results.rglob("logcat-" + a.NS + method.replace("#", "-") + ".txt"))
+              if len(files) != 1 or files[0].stat().st_size > 16 << 20:
+                  observed[method] = {"status": "missing_or_ambiguous"}
+                  continue
+              raw = files[0].read_bytes()
+              found = [m.group(0) for pattern in regexes for m in re.finditer(pattern, raw.decode(errors="replace"))]
+              observed[method] = {"status": "captured", "original_sha256": hashlib.sha256(raw).hexdigest(), "matches": found}
+          payload = json.dumps({"schema": 1, "source": "numeric excerpts only", "methods": observed}, sort_keys=True)
+          assert len(payload.encode("ascii")) <= 65536
+          (Path(sys.argv[1]) / "measurement-excerpts.json").write_text(payload+"\n")
+          PYTHON
+          (
+            cd "$out"
+            files=()
+            for f in executed-junit.xml context.json cold.txt measurement-excerpts.json size.json size.md runtime.json runtime.md SHA256SUMS; do
+              if [[ -f "$f" ]]; then files+=("$f"); fi
+            done
+            sha256sum -- "${files[@]}" > compatibility-sha256.txt
+          )
       - name: Preserve small advisory reports and JUnit only
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
