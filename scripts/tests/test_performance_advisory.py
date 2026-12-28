@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -52,6 +53,93 @@ class AdvisoryTest(unittest.TestCase):
         self.assertEqual(1, result["groups"]["catalog"]["count"])
         self.assertEqual(result["apk_bytes"], result["payload_compressed_bytes"]+result["packaging_overhead_bytes"])
         self.assertGreater(result["payload_uncompressed_bytes"],result["payload_compressed_bytes"])
+
+    def test_verified_debug_apk_does_not_depend_on_release_certificate_renderer(self):
+        apk=self.d/"fixture.apk"
+        with zipfile.ZipFile(apk,"w") as z:
+            z.writestr("classes.dex",b"fixture")
+            z.writestr("AndroidManifest.xml",b"fixture")
+        app=a.APP+".debug"
+        (self.d/"output-metadata.json").write_text(json.dumps({
+            "artifactType":{"type":"APK"},"elements":[{"filters":[],"outputFile":apk.name,
+            "versionCode":1,"versionName":"1.0.0"}],"applicationId":app,"variantName":"githubDebug"}))
+        def badging(debug=True):
+            name=app if debug else a.APP
+            return (f"package: name='{name}' versionCode='1' versionName='1.0.0'\n"
+                    "sdkVersion:'24'\ntargetSdkVersion:'35'\n"+("application-debuggable\n" if debug else ""))
+        # Actual hosted tool exited successfully, but its exact output was not retained.
+        # This intentionally models that condition, not a guess at the real SDK format.
+        verify=subprocess.CompletedProcess(["apksigner"],0,"Verified with a different certificate display format")
+        with patch.object(a,"_find_sdk_tool",side_effect=lambda name:name), \
+             patch.object(a.subprocess,"check_output",side_effect=[badging(),""]), \
+             patch.object(a.subprocess,"run",return_value=verify):
+            report=a.apk_report(apk)
+        self.assertEqual("debug",report["context"]["signing"])
+        self.assertEqual(apk.stat().st_size,report["apk_bytes"])
+        with patch.object(a,"_find_sdk_tool",side_effect=lambda name:name), \
+             patch.object(a.subprocess,"check_output",side_effect=[badging(),""]), \
+             patch.object(a.subprocess,"run",return_value=subprocess.CompletedProcess(["apksigner"],1,"")):
+            with self.assertRaises(ValueError): a.apk_report(apk)
+        # No change to official release signer verification. Unknown format or wrong
+        # cert remain rejected; only matching pinned SHA from verified output passes.
+        for output,accepted in ((verify.stdout,False),("Signer #1 certificate DN: CN=test\nSigner #1 certificate SHA-256 digest: "+"b"*64,False),
+                                ("Signer #1 certificate DN: CN=test\nSigner #1 certificate SHA-256 digest: "+"a"*64,True)):
+            with self.subTest(release=accepted),patch.object(a,"_find_sdk_tool",side_effect=lambda name:name), \
+                 patch.object(a.subprocess,"check_output",side_effect=[badging(False),""]), \
+                 patch.object(a,"load_version_properties",return_value={"expectedSignerSha256":"a"*64}), \
+                 patch.object(a.subprocess,"run",return_value=subprocess.CompletedProcess(["apksigner"],0,output)):
+                if accepted:
+                    self.assertEqual("published-official",a.apk_report(apk,published=True)["context"]["signing"])
+                else:
+                    with self.assertRaises(ValueError): a.apk_report(apk,published=True)
+
+    def test_report_stages_preserve_independent_evidence_and_fail_closed(self):
+        # Run the actual reporting function and runtime CLI without entering the
+        # device collector. Stub only APK stage status/output (APK parser tested above).
+        script=Path(a.__file__).with_name("run_tv_advisory.sh")
+        command=r'''
+source "$1"
+python3() {
+  if [[ "$2" == apk ]]; then
+    if [[ "$TEST_SIZE_FAIL" == 1 ]]; then return 1; fi
+    printf '{"kind":"fixture-size"}\n' > "${@: -1}"
+    echo 'Fixture size report'
+    return 0
+  fi
+  command python3 "$@"
+}
+report_advisory "$2" "$3" "$4"
+'''
+        env={k:v for k,v in os.environ.items() if not k.startswith("GITHUB_")}
+        for size_fail,runtime_type,ok,size,run in (
+            (True,"complete",False,False,True),
+            (False,"invalid",False,True,False),
+            (False,"partial",False,True,True),
+            (False,"complete",True,True,True),
+        ):
+            with self.subTest(size_fail=size_fail,runtime_type=runtime_type):
+                r=self.d/f"reports-{size_fail}-{runtime_type}"
+                r.mkdir();(r/"reports").mkdir()
+                (r/"context.json").write_text(json.dumps(dict(self.ctx,api="invalid") if runtime_type=="invalid" else self.ctx))
+                if runtime_type!="partial":
+                    (r/"cold.txt").write_text("31\n33\n32\n")
+                result=subprocess.run(["bash","-c",command,"test",str(script),str(r),str(self.d),"fixture.apk"],
+                                      env=dict(env,TEST_SIZE_FAIL=str(int(size_fail)),GITHUB_SHA="a"*40,
+                                               GITHUB_STEP_SUMMARY=str(r/"summary.md")),capture_output=True,text=True)
+                self.assertEqual(ok,result.returncode==0,result.stderr)
+                self.assertEqual(size,(r/"reports/size.json").exists())
+                self.assertEqual(size,(r/"reports/size.md").exists())
+                self.assertEqual(run,(r/"reports/runtime.json").exists())
+                self.assertEqual(run,(r/"reports/runtime.md").exists())
+                files=set()
+                for line in (r/"reports/SHA256SUMS").read_text().splitlines():
+                    digest,name=line.split()
+                    self.assertEqual(a.digest(r/"reports"/name),digest)
+                    files.add(name)
+                self.assertEqual(({ "size.json","size.md" } if size else set()) |
+                                 ({ "runtime.json","runtime.md" } if run else set()),files)
+                if run:
+                    self.assertEqual(runtime_type,json.loads((r/"reports/runtime.json").read_text())["measurement_status"])
 
     def test_duplicate_zip_entries_rejected(self):
         apk=self.d/"test.apk"

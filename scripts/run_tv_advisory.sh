@@ -1,6 +1,41 @@
 #!/usr/bin/env bash
 # Disposable hosted emulator only. Do not invoke this on a phone or private runner.
 set -euo pipefail
+
+# Reporting is independent of device commands; tests may source this function only.
+report_advisory() {
+  local r="$1" results="$2" apk="$3"
+  local tool status=0
+  tool="$(dirname "${BASH_SOURCE[0]}")/performance_advisory.py"
+  local -a files=() cold=()
+  if [[ -n "$apk" ]] && python3 "$tool" apk "$apk" --commit "$GITHUB_SHA" --out "$r/size.json" > "$r/size.md"; then
+    mv "$r/size.json" "$r/size.md" "$r/reports/"
+    files+=(size.json size.md)
+    cat "$r/reports/size.md" >> "$GITHUB_STEP_SUMMARY"
+  else
+    echo "APK size evidence incomplete"
+    status=1
+  fi
+  if [[ -f "$r/cold.txt" ]]; then cold=(--cold "$r/cold.txt"); fi
+  if python3 "$tool" runtime "$results" --context "$r/context.json" "${cold[@]}" --commit "$GITHUB_SHA" --out "$r/runtime.json" > "$r/runtime.md"; then
+    mv "$r/runtime.json" "$r/runtime.md" "$r/reports/"
+    files+=(runtime.json runtime.md)
+    cat "$r/reports/runtime.md" >> "$GITHUB_STEP_SUMMARY"
+    # Preserve partial measurements, but do not turn missing metrics into a green job.
+    if ! python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["measurement_status"] != "complete")' "$r/reports/runtime.json"; then
+      status=1
+    fi
+  else
+    echo "Runtime evidence incomplete"
+    status=1
+  fi
+  if (( ${#files[@]} )); then
+    (cd "$r/reports" && sha256sum "${files[@]}" > SHA256SUMS)
+  fi
+  return "$status"
+}
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test "${GITHUB_REPOSITORY:-}" = naveeneppalapally/AerialViews-Plus
 test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
@@ -40,23 +75,30 @@ if grep -R -Fq --include='logcat-*.txt' 'NewPipeHelper.extractPlaybackStreams(' 
   echo 'Unexpected production extractor in offline instrumentation'; exit 1
 fi
 mapfile -t artifacts < <(find app/build/outputs/apk/github/debug -maxdepth 1 -name '*.apk')
-test "${#artifacts[@]}" = 1
-apk="${artifacts[0]}"
-adb install -t -r "$apk"
-# Force-stop for each launch: measures the settings Activity, not first video frame.
-component=com.naveen.aerialviewsplus.debug/com.neilturner.aerialviews.ui.MainActivity
-for i in 0 1 2 3; do
-  begin="$(date +%s%N)"
-  sample="$(adb shell am start -S -W -n "$component" | tr -d '\r')"
-  end="$(date +%s%N)"
-  grep -Fxq 'Status: ok' <<< "$sample"
-  grep -Fxq "Activity: $component" <<< "$sample"
-  elapsed="$(awk '$1=="TotalTime:" {print $2}' <<< "$sample")"
-  [[ "$elapsed" =~ ^[1-9][0-9]*$ ]]
-  if [[ "$i" != 0 ]]; then echo "$begin $end $elapsed" >> "$r/cold.txt"; fi
-done
-tool=scripts/performance_advisory.py
-python3 "$tool" apk "$apk" --commit "$GITHUB_SHA" --out "$r/reports/size.json" > "$r/reports/size.md"
-python3 "$tool" runtime "$results" --context "$r/context.json" --cold "$r/cold.txt" --commit "$GITHUB_SHA" --out "$r/reports/runtime.json" > "$r/reports/runtime.md"
-(cd "$r/reports" && sha256sum size.json runtime.json size.md runtime.md > SHA256SUMS)
-cat "$r/reports/size.md" "$r/reports/runtime.md" >> "$GITHUB_STEP_SUMMARY"
+apk=""
+# Cold launch is independent of instrumentation and must not suppress other
+# evidence if installation or a probe fails. Incomplete samples are not promoted.
+collect_cold() {
+  local apk="$1" out="$2" component="com.naveen.aerialviewsplus.debug/com.neilturner.aerialviews.ui.MainActivity"
+  local i begin sample end elapsed
+  adb install -t -r "$apk" || return 1
+  for i in 0 1 2 3; do
+    begin="$(date +%s%N)" || return 1
+    sample="$(adb shell am start -S -W -n "$component" | tr -d '\r')" || return 1
+    end="$(date +%s%N)" || return 1
+    grep -Fxq 'Status: ok' <<< "$sample" || return 1
+    grep -Fxq "Activity: $component" <<< "$sample" || return 1
+    elapsed="$(awk '$1=="TotalTime:" {print $2}' <<< "$sample")" || return 1
+    [[ "$elapsed" =~ ^[1-9][0-9]*$ ]] || return 1
+    if [[ "$i" != 0 ]]; then echo "$begin $end $elapsed" >> "$out" || return 1; fi
+  done
+}
+if [[ "${#artifacts[@]}" == 1 ]]; then
+  apk="${artifacts[0]}"
+  if collect_cold "$apk" "$r/cold.pending"; then
+    mv "$r/cold.pending" "$r/cold.txt"
+  else
+    echo "Cold launch evidence incomplete"
+  fi
+fi
+report_advisory "$r" "$results" "$apk"

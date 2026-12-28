@@ -114,9 +114,12 @@ def apk_report(apk, published=False):
     verify = subprocess.run([_find_sdk_tool("apksigner"), "verify", "--print-certs", apk],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if verify.returncode == 0:
-        cert = parse_apksigner_output(verify.stdout)["sha256"]
         if not debug:
+            cert = parse_apksigner_output(verify.stdout)["sha256"]
             require(published and cert == load_version_properties()["expectedSignerSha256"], "unexpected release signer/lane")
+        # Debug packaging only: successful APK verification plus the manifest and AGP
+        # variant checks above suffice. Certificate display formats vary across SDK tools.
+        # This does not establish an official signer; those remain strictly pinned above.
         signing = "published-official" if published else "debug"
     else:
         require(not debug and not published and apk.name.endswith("-unsigned.apk"), "unverified signed APK")
