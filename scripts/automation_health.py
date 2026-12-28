@@ -990,7 +990,8 @@ class Checker:
             self.incomplete = True
             return replace(base, status="UNKNOWN", detail="Invalid upstream schedule flag; use exact lowercase true or false.")
         try:
-            workflow_id, day = setting.split("@")
+            joint = setting.startswith("v2:")
+            workflow_id, day = setting.removeprefix("v2:").split("@")
             if not re.fullmatch(r"[1-9][0-9]{0,15}", workflow_id) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
                 raise ValueError
             first = day + "T04:35:00Z"
@@ -1000,7 +1001,14 @@ class Checker:
             return replace(base, status="UNKNOWN", detail="Review the upstream workflow ID and first Monday UTC enrollment.")
         from scripts.upstream_health_evidence import JOB
         spec = replace(UPSTREAM, workflow_id=int(workflow_id), first_due=first)
-        row = self.row(spec, JOB, evidence=self.upstream_proof)
+        if joint:
+            from scripts.upstream_joint import WF, VERIFY, daily_proof
+            if spec.workflow_id != WF:
+                self.incomplete = True
+                return replace(base, status="UNKNOWN", detail="Unexpected joint workflow identity.")
+            row = self.row(spec, VERIFY, evidence=lambda run, job: daily_proof(self, run, job))
+        else:  # Explicit legacy enrollment cannot silently satisfy a v2 enrollment.
+            row = self.row(spec, JOB, evidence=self.upstream_proof)
         if row.status == "UNKNOWN":
             self.incomplete = True  # Enrolled scope, not a successful complete observation.
             return replace(row, track=False)

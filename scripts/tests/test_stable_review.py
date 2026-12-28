@@ -122,4 +122,5 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn("secrets.",manual)
         self.assertNotIn("schedule:",manual)
         self.assertNotIn("stable_review",weekly)
-        self.assertEqual(weekly.count("uses: actions/upload-artifact"),1)
+        self.assertNotIn("avp-stable-review-${{ github.run_id }}",weekly)
+        self.assertEqual(weekly.count("uses: actions/upload-artifact"),3)  # scheduled dev, stable, and joint outcome

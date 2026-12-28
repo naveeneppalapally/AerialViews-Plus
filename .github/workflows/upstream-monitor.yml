@@ -62,7 +62,7 @@ jobs:
           retention-days: 3
 
   weekly:
-    name: Verify and retain upstream changes (opt-in)
+    name: Produce both weekly reports
     # Actions string comparisons ignore case. The JSON guard rejects noncanonical boolean spellings.
     if: >-
       github.repository == 'naveeneppalapally/AerialViews-Plus' &&
@@ -72,8 +72,12 @@ jobs:
       github.event_name == 'schedule' && github.event.schedule == '35 4 * * 1' &&
       github.run_attempt == '1' && vars.AVP_UPSTREAM_SCHEDULE_ENABLED == 'true' &&
       fromJSON(vars.AVP_UPSTREAM_SCHEDULE_ENABLED) == true
+    outputs:
+      prior: ${{ steps.compare.outputs.prior }}
+      development: ${{ steps.upload.outputs.artifact-id }}
+      stable: ${{ steps.stable.outputs.artifact-id }}
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 7
     environment: upstream-monitor
     permissions:
       contents: read
@@ -89,7 +93,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Verify comparison and render sanitized Markdown
+      - name: Compare development and official stable releases
         id: compare
         env:
           AVP_UPSTREAM_STATE_REPO: ${{ secrets.AVP_UPSTREAM_STATE_REPO }}
@@ -98,27 +102,62 @@ jobs:
           AVP_UPSTREAM_STATE_TOKEN: ${{ secrets.AVP_UPSTREAM_STATE_TOKEN }}
         run: |
           umask 077
-          python3 -B -m scripts.upstream_monitor prepare --directory "$RUNNER_TEMP/avp-upstream"
-          cat "$RUNNER_TEMP/avp-upstream/upstream-report.md" >> "$GITHUB_STEP_SUMMARY"
-          if [ -f "$RUNNER_TEMP/avp-upstream/pending.json" ]; then
-            echo 'changes=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Retain the sanitized scheduled comparison report
+          python3 -B -m scripts.upstream_joint prepare --directory "$RUNNER_TEMP/joint"
+          cat "$RUNNER_TEMP/joint/development/upstream-report.md" "$RUNNER_TEMP/joint/stable/stable-review.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain development report
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: avp-upstream-review
-          path: ${{ runner.temp }}/avp-upstream/upstream-report.md
+          path: ${{ runner.temp }}/joint/development/upstream-report.md
           if-no-files-found: error
           retention-days: 14
-      - name: Advance only the separate private cursor after successful retention
-        if: steps.compare.outputs.changes == 'true' && steps.upload.outcome == 'success'
+      - name: Retain stable report
+        id: stable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avp-upstream-stable
+          path: ${{ runner.temp }}/joint/stable/
+          if-no-files-found: error
+          retention-days: 14
+
+  checkpoint:
+    name: Verify and retain joint checkpoint outcome
+    # needs succeeds only for the exact protected scheduled producer; never for a manual preview.
+    needs: weekly
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: upstream-monitor
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Revalidate retained evidence and finalize joint observation
         env:
-          AVP_UPSTREAM_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          GH_TOKEN: ${{ github.token }}
+          AVP_UPSTREAM_SCHEDULE: ${{ github.event.schedule }}
+          AVP_UPSTREAM_SCHEDULE_ENABLED: ${{ vars.AVP_UPSTREAM_SCHEDULE_ENABLED }}
           AVP_UPSTREAM_STATE_REPO: ${{ secrets.AVP_UPSTREAM_STATE_REPO }}
           AVP_UPSTREAM_STATE_REPO_ID: ${{ secrets.AVP_UPSTREAM_STATE_REPO_ID }}
           AVP_UPSTREAM_STATE_NAMESPACE: ${{ secrets.AVP_UPSTREAM_STATE_NAMESPACE }}
           AVP_UPSTREAM_STATE_TOKEN: ${{ secrets.AVP_UPSTREAM_STATE_TOKEN }}
+          EXPECTED_PRIOR: ${{ needs.weekly.outputs.prior }}
+          DEV_ARTIFACT_ID: ${{ needs.weekly.outputs.development }}
+          STABLE_ARTIFACT_ID: ${{ needs.weekly.outputs.stable }}
         run: |
           umask 077
-          python3 -B -m scripts.upstream_monitor advance --directory "$RUNNER_TEMP/avp-upstream"
+          python3 -B -m scripts.upstream_joint finalize --directory "$RUNNER_TEMP/verified"
+      - name: Retain verified outcome
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avp-upstream-receipt
+          path: ${{ runner.temp }}/verified/outcome.json
+          if-no-files-found: error
+          retention-days: 14

@@ -227,7 +227,12 @@ class PrivateGitHubCheckpoint(Checkpoint):
 
     def read_raw(self):
         self.assert_private()
-        result = self.request(f"/contents/{self.filename}?ref=main")
+        return self.read_at("main")
+
+    def read_at(self, ref):
+        if ref != "main" and not re.fullmatch(r"[0-9a-f]{40}", ref):
+            raise CheckpointError("Unverified checkpoint reference")
+        result = self.request(f"/contents/{self.filename}?ref={ref}")
         try:
             if (result["type"] != "file" or result["path"] != self.filename or result["encoding"] != "base64"
                     or type(result["size"]) is not int or not 1 <= result["size"] <= MAX_CHECKPOINT):

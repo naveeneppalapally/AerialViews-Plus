@@ -83,7 +83,7 @@ def changed_table(lines, count, files, base, head):
     require(matches == int(tally[1]) and base != head and base not in commits and head in commits)
 
 
-def scheduled_report_count(raw, run_id, fork_sha):
+def scheduled_range(raw, run_id, fork_sha):
     """This is the scheduled producer's report, not a PR body, an issue or arbitrary Markdown."""
     try:
         with zipfile.ZipFile(BytesIO(raw)) as z:
@@ -117,4 +117,8 @@ def scheduled_report_count(raw, run_id, fork_sha):
             raise Invalid("No-change upstream evidence is inconsistent.")
     else:
         changed_table(lines, count, int(counts[2]), link[3], link[4])
-    return count
+    return link[3], link[4], count
+
+
+def scheduled_report_count(raw, run_id, fork_sha):
+    return scheduled_range(raw, run_id, fork_sha)[2]
