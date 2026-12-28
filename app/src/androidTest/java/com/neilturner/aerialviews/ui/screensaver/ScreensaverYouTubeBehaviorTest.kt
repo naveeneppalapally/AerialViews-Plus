@@ -3,8 +3,14 @@ package com.neilturner.aerialviews.ui.screensaver
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
+import androidx.annotation.OptIn
 import androidx.lifecycle.Lifecycle
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.PlayerMessage
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,17 +25,23 @@ import com.neilturner.aerialviews.providers.youtube.YouTubePlaybackUrls
 import com.neilturner.aerialviews.testing.LocalRangeMediaServer
 import com.neilturner.aerialviews.testing.ScreenControllerProbe
 import com.neilturner.aerialviews.testing.YouTubeInstrumentationFixtures
+import com.neilturner.aerialviews.ui.core.VideoPlayerView
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
+@OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class ScreensaverYouTubeBehaviorTest {
     private lateinit var context: Context
@@ -242,27 +254,24 @@ class ScreensaverYouTubeBehaviorTest {
                 }
             val firstVideoId = playing.videoId
 
-            // Pause playback and confirm position freezes.
-            scenario.onActivity {
-                ScreenControllerProbe.controller(scenario).togglePause()
-            }
-            val paused =
-                ScreenControllerProbe.waitFor(
-                    scenario = scenario,
-                    timeoutMs = 5_000L,
-                    description = "paused state",
-                ) { it.isPaused && !it.isPlaying }
-            val pausedPos = paused.currentPositionMs
-            SystemClock.sleep(800L)
-            val pausedPosAfter = ScreenControllerProbe.capture(scenario).currentPositionMs
-            assertTrue(
-                "Expected playback position to remain paused (before=$pausedPos, after=$pausedPosAfter)",
-                kotlin.math.abs(pausedPosAfter - pausedPos) < 250L,
-            )
+            val probe = PauseProbe(scenario, firstVideoId)
+            val lastPausedPosition =
+                try {
+                    val ack = probe.pauseAndFence()
+                    val samples = listOf(ack) + probe.observeWindow()
+                    probe.assertPaused(samples)
+                    samples.last().position
+                } finally {
+                    probe.close()
+                }
 
             // Resume playback and confirm natural completion transitions to the next video.
             scenario.onActivity {
                 ScreenControllerProbe.controller(scenario).togglePause()
+            }
+            ScreenControllerProbe.waitFor(scenario, timeoutMs = 5_000L, description = "same paused clip resumes and advances") {
+                it.videoId == firstVideoId && !it.isPaused && it.playWhenReady && it.isRenderingVideo &&
+                    it.currentPositionMs > lastPausedPosition
             }
             val transitioned =
                 ScreenControllerProbe.waitFor(
@@ -281,6 +290,171 @@ class ScreensaverYouTubeBehaviorTest {
             SystemClock.sleep(500L)
             val afterLifecycle = ScreenControllerProbe.capture(scenario)
             assertFalse("Expected controller to remain active while resumed", afterLifecycle.isStopped)
+        }
+    }
+
+    @Test
+    fun pauseProbeRejectsPlaybackContinuingBehindPausedController() {
+        ActivityScenario.launch(TestActivity::class.java).use { scenario ->
+            val playing =
+                ScreenControllerProbe.waitFor(scenario, description = "rendered control fixture") {
+                    it.isRenderingVideo && it.videoId.isNotBlank()
+                }
+            val probe = PauseProbe(scenario, playing.videoId)
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val gateTimedOut = AtomicBoolean(false)
+            try {
+                // Hold only the test player's playback thread. The UI can report paused
+                // even while Media3 cannot yet have handled the command.
+                scenario.onActivity {
+                    probe.player
+                        .createMessage { _, _ ->
+                            entered.countDown()
+                            gateTimedOut.set(!release.await(5, TimeUnit.SECONDS))
+                        }.send()
+                }
+                assertTrue("Playback-thread control did not start", entered.await(5, TimeUnit.SECONDS))
+                probe.pauseAndFence {
+                    val early = probe.sample("before_gate_release")
+                    assertTrue("Expected frontend pause before playback acknowledgment", early.paused && !early.playing && !early.pwr)
+                    release.countDown()
+                }
+                assertFalse("Negative control gate expired before deliberate release", gateTimedOut.get())
+                // Simulate a broken pause: the real renderer plays the SAME item
+                // despite the controller remaining paused. No mocked positions.
+                scenario.onActivity { probe.player.play() }
+                ScreenControllerProbe.waitFor(scenario, description = "negative-control renderer playing") {
+                    it.isPaused && it.isPlaying && it.isRenderingVideo
+                }
+                val samples = probe.observeWindow()
+                assertTrue("Negative control must actually advance", probe.span(samples) >= 250L)
+                val rejection = assertThrows(AssertionError::class.java) { probe.assertPaused(samples) }
+                assertTrue(
+                    "Expected the movement assertion, not an unrelated failure",
+                    rejection.message.orEmpty().contains("paused position span"),
+                )
+            } finally {
+                release.countDown()
+                probe.close()
+            }
+        }
+    }
+
+    private data class Sample(
+        val ms: Long,
+        val position: Long,
+        val paused: Boolean,
+        val pwr: Boolean,
+        val playing: Boolean,
+        val state: Int,
+        val frames: Int,
+        val discontinuities: Int,
+    )
+
+    private class PauseProbe(
+        private val scenario: ActivityScenario<TestActivity>,
+        private val videoId: String,
+    ) {
+        private val controller = ScreenControllerProbe.controller(scenario)
+        private val view = ScreenControllerProbe.getField<VideoPlayerView>(controller, "videoPlayer")
+        lateinit var player: ExoPlayer
+            private set
+        private var discontinuities = 0
+        private val listener =
+            object : Player.Listener {
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    discontinuities++
+                    Log.i("AVP-Pause", "PAUSE_PROBE discontinuity ms=${SystemClock.elapsedRealtime()} reason=$reason")
+                }
+            }
+
+        init {
+            scenario.onActivity {
+                player = view.player as ExoPlayer
+                player.addListener(listener)
+            }
+        }
+
+        fun close() = scenario.onActivity { player.removeListener(listener) }
+
+        fun sample(stage: String): Sample {
+            lateinit var result: Sample
+            scenario.onActivity {
+                assertTrue(
+                    "Controller or player replaced during pause",
+                    ScreenControllerProbe.controller(scenario) === controller && view.player === player,
+                )
+                val s = ScreenControllerProbe.capture(scenario)
+                assertTrue("Expected same active item during pause", s.hasActivePlayer && s.videoId == videoId && !s.isStopped)
+                result =
+                    Sample(
+                        SystemClock.elapsedRealtime(),
+                        s.currentPositionMs,
+                        s.isPaused,
+                        s.playWhenReady,
+                        s.isPlaying,
+                        s.playbackState,
+                        s.renderedFrames,
+                        discontinuities,
+                    )
+                Log.i("AVP-Pause", "PAUSE_PROBE $stage player=${System.identityHashCode(player)} $result")
+            }
+            return result
+        }
+
+        fun pauseAndFence(afterCommand: () -> Unit = {}): Sample {
+            lateinit var marker: PlayerMessage
+            lateinit var before: Sample
+            lateinit var command: Sample
+            scenario.onActivity {
+                before = sample("before")
+                assertTrue("Expected active playback before pause", before.playing && before.pwr && !before.paused)
+                controller.togglePause()
+                command = sample("command")
+                // Media3 masks playWhenReady immediately. This untimed marker
+                // travels through the same playback handler AFTER the pause.
+                marker = player.createMessage { _, _ -> }.send()
+            }
+            afterCommand()
+            assertTrue("Pause playback-thread marker not delivered", marker.blockUntilDelivered(5000L))
+            val settled = sample("ack")
+            Log.i("AVP-Pause", "PAUSE_PROBE fence latencyMs=${settled.ms - command.ms} deltaMs=${settled.position - command.position}")
+            assertTrue("Pause not acknowledged in existing 5s deadline", settled.ms - before.ms < 5000L)
+            assertTrue(
+                "Player did not acknowledge pause on same timeline",
+                settled.paused && !settled.pwr && !settled.playing && settled.state == Player.STATE_READY &&
+                    settled.discontinuities == before.discontinuities,
+            )
+            return settled
+        }
+
+        fun observeWindow(): List<Sample> {
+            val first = sample("start")
+            return listOf(first) +
+                listOf(400L, 800L).map { offset ->
+                    SystemClock.sleep((first.ms + offset - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                    sample("hold$offset")
+                }
+        }
+
+        fun span(samples: List<Sample>) = samples.maxOf { it.position } - samples.minOf { it.position }
+
+        fun assertPaused(samples: List<Sample>) {
+            assertTrue("Incomplete 800ms observation", samples.last().ms - samples.first().ms >= 800L)
+            assertTrue("Expected paused position span <250ms: $samples", span(samples) < 250L)
+            assertTrue(
+                "Pause or timeline changed: $samples",
+                samples.all {
+                    it.paused && !it.pwr && !it.playing &&
+                        it.state == Player.STATE_READY &&
+                        it.discontinuities == samples.first().discontinuities
+                },
+            )
         }
     }
 
