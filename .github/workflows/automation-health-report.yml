@@ -10,7 +10,7 @@ on:
         options: [report, catch-up, test-email]
   schedule:
     - cron: '30 3 * * *' # 09:00 IST
-    - cron: '17 5 * * *' # 10:47 IST fallback for the same daily slot
+    - cron: '37 3 * * *' # 09:07 IST fallback for the same daily slot
 
 permissions: {}
 
@@ -78,7 +78,7 @@ jobs:
       github.ref == 'refs/heads/main' && github.ref_protected &&
       github.workflow_ref == 'naveeneppalapally/AerialViews-Plus/.github/workflows/automation-health-report.yml@refs/heads/main' &&
       ((github.event_name == 'schedule' &&
-        (github.event.schedule == '30 3 * * *' || github.event.schedule == '17 5 * * *')) ||
+        (github.event.schedule == '30 3 * * *' || github.event.schedule == '37 3 * * *')) ||
        (github.event_name == 'workflow_dispatch' && github.actor_id == '42688274' &&
         github.triggering_actor == 'naveeneppalapally' &&
         (inputs.mode == 'catch-up' || inputs.mode == 'test-email'))) &&

@@ -886,6 +886,77 @@ class ScheduledTests(LocalState):
                 mail.assert_called_once()
                 pulse.assert_called_once()
 
+    def test_exact_new_fallback_cron_is_the_only_alternate_scheduled_admission(self):
+        # Do not derive this value from production's constant: that could make
+        # a stale implementation and its test agree on the obsolete schedule.
+        self.assertEqual(FALLBACK_CRON, "37 3 * * *")
+        trusted = self.trusted()
+        self.assertTrue(permitted(trusted | {"AVP_HEALTH_SCHEDULE_CRON": "37 3 * * *"}))
+        self.assertFalse(permitted(trusted | {"AVP_HEALTH_SCHEDULE_CRON": "17 5 * * *"}))
+        self.assertEqual(HeartbeatPolicy().slot(NOW.replace(minute=37)), NOW.replace(minute=30))
+
+    def test_new_cron_arrival_orders_missed_triggers_and_delays_share_original_slot(self):
+        start = NOW.replace(minute=30)
+        early = start + timedelta(minutes=2)
+        alternate = start + timedelta(minutes=7)
+        deadline = start + timedelta(hours=8)
+        scenarios = (
+            ("primary first", [(False, early), (True, alternate)], True),
+            ("fallback first", [(True, alternate), (False, alternate + timedelta(minutes=2))], True),
+            ("primary absent", [(True, alternate)], True),
+            ("fallback absent", [(False, early)], True),
+            ("both delayed", [(True, deadline - timedelta(minutes=5)), (False, deadline - timedelta(minutes=3))], True),
+            ("one after cutoff", [(False, early), (True, deadline)], True),
+            ("both late", [(False, deadline), (True, deadline + timedelta(minutes=10))], False),
+            ("both late reversed", [(True, deadline), (False, deadline + timedelta(minutes=10))], False),
+        )
+        for label, arrivals, eligible in scenarios:
+            with self.subTest(label=label):
+                api, mail, pulse = PrivateAPI(), Mock(return_value=SENT), Mock(return_value=True)
+                for index, (fallback, observed) in enumerate(arrivals):
+                    before = api.raw
+                    self.assertEqual(self.invoke_slot(api, observed, pulse, fallback=fallback,
+                                                     result="failure", mail=mail), (0, index == 0))
+                    if index:
+                        self.assertEqual(api.raw, before)  # no additional writes, scans or receipts
+                state = decode(api.raw, NAMESPACE)[0]
+                self.assertEqual(state["last"], iso_time(arrivals[0][1]))
+                self.assertTrue(state["last_complete"])
+                self.assertEqual(state.get("heartbeat_slot"), iso_time(start) if eligible else None)
+                self.assertEqual(pulse.call_count, int(eligible))
+                self.assertEqual(mail.call_count, 1)
+                self.assertEqual(set(state["open"]), {"ci_main", "catalog"})
+                # A later, genuine scheduled checker recovery still closes the
+                # same incidents once; a duplicate runner cannot deliver again.
+                next_day = deadline - timedelta(minutes=5) + timedelta(days=1)  # past the 18-hour email budget
+                self.assertEqual(self.invoke_slot(api, next_day, pulse, fallback=True, mail=mail), (0, True))
+                recovered = decode(api.raw, NAMESPACE)[0]
+                self.assertFalse({"ci_main", "catalog"} & set(recovered["open"]))
+                self.assertEqual(sorted(event["key"] for event in recovered["events"] if event["kind"] == "recovery"),
+                                 ["catalog", "ci_main"])
+                self.assertEqual(recovered["heartbeat_slot"], iso_time(start + timedelta(days=1)))
+                before = api.raw
+                self.assertEqual(self.invoke_slot(api, next_day + timedelta(minutes=1), pulse, mail=mail), (0, False))
+                self.assertEqual(api.raw, before)
+                self.assertEqual(mail.call_count, 2)
+                self.assertEqual(pulse.call_count, 1 + int(eligible))
+
+    def test_earlier_fallback_does_not_replay_uncertain_or_acknowledged_email(self):
+        start = NOW.replace(minute=37)
+        for outcome in (SENT, UNKNOWN):
+            with self.subTest(outcome=outcome):
+                api = PrivateAPI()
+                mail, pulse = Mock(return_value=outcome), Mock(side_effect=TimeoutError("uncertain receipt"))
+                self.assertEqual(self.invoke_slot(api, start, pulse, fallback=True, result="failure", mail=mail),
+                                 (0, True))
+                saved = api.raw
+                self.assertEqual(self.invoke_slot(api, start + timedelta(minutes=1), pulse, result="failure",
+                                                 mail=mail), (0, False))
+                self.assertEqual(api.raw, saved)
+                self.assertEqual(decode(saved, NAMESPACE)[0]["heartbeat_slot"], iso_time(start.replace(minute=30)))
+                pulse.assert_called_once()
+                mail.assert_called_once()
+
     def test_only_fixed_eight_hour_policy_and_exclusive_local_post_deadline(self):
         for minutes in (15, 360, 361, 479, 481, 720):
             with self.subTest(grace=minutes), self.assertRaises(ValueError):
@@ -901,7 +972,7 @@ class ScheduledTests(LocalState):
         self.assertEqual(self.invoke_slot(api, NOW, pulse, mode="catch-up"), (0, True))
         pulse.assert_not_called()
         self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
-        fallback = NOW.replace(hour=5, minute=17)
+        fallback = NOW.replace(minute=37)
         self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True), (0, True))
         self.assertEqual(decode(api.raw, NAMESPACE)[0]["last"], iso_time(fallback))
         pulse.assert_called_once()
@@ -910,7 +981,7 @@ class ScheduledTests(LocalState):
         api, pulse, mail = PrivateAPI(), Mock(return_value=True), Mock(return_value=SENT)
         with patch("scripts.automation_health_daily.atomic_private", side_effect=OSError("interrupted")):
             self.assertEqual(self.invoke_slot(api, NOW, pulse, result="failure", mail=mail), (1, False))
-        fallback = NOW.replace(hour=5, minute=17)
+        fallback = NOW.replace(minute=37)
         self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True, partial=True, mail=mail), (1, True))
         state, _ = decode(api.raw, NAMESPACE)
         self.assertFalse(state["last_complete"])
@@ -923,7 +994,7 @@ class ScheduledTests(LocalState):
         api, pulse = PrivateAPI(), Mock(return_value=True)
         self.assertEqual(self.invoke_slot(api, NOW, pulse, partial=True), (1, True))
         pulse.assert_not_called()
-        fallback = NOW.replace(hour=5, minute=17)
+        fallback = NOW.replace(minute=37)
         self.assertEqual(self.invoke_slot(api, fallback, pulse, fallback=True), (0, True))
         before = api.raw
         self.assertEqual(self.invoke_slot(api, fallback + timedelta(minutes=1), pulse), (0, False))
@@ -937,11 +1008,11 @@ class ScheduledTests(LocalState):
         self.assertTrue(decode(api.raw, NAMESPACE)[0]["last_complete"])
         self.assertNotIn("heartbeat_slot", decode(api.raw, NAMESPACE)[0])
         pulse.assert_not_called()
-        self.assertEqual(self.invoke_slot(api, NOW.replace(hour=5, minute=17), pulse, fallback=True), (0, True))
+        self.assertEqual(self.invoke_slot(api, NOW.replace(minute=44), pulse, fallback=True), (0, True))
         pulse.assert_called_once()
 
     def test_overlapping_eligible_crons_never_retry_an_inflight_or_ambiguous_post(self):
-        start = NOW.replace(hour=5, minute=17)
+        start = NOW.replace(minute=37)
         for acknowledged in (True, False):
             with self.subTest(acknowledged=acknowledged):
                 api, overlap = PrivateAPI(), []
@@ -1117,6 +1188,8 @@ class ScheduledTests(LocalState):
         self.assertIn(f"github.event.schedule == '{DAILY_CRON}'", daily)
         self.assertIn("vars.AVP_HEALTH_SCHEDULE_ENABLED == 'true'", daily)
         self.assertIn("environment: automation-health", daily)
+        self.assertIn("group: avp-automation-health", before)
+        self.assertIn("cancel-in-progress: false", before)
         self.assertIn("github.ref == 'refs/heads/main'", daily)
         self.assertNotIn("pull_request", workflow)
         self.assertNotIn("secrets.", before)
