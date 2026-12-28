@@ -39,7 +39,7 @@ METRICS = {"cold_activity_ms", "player_ready_ms", "player_first_frame_ms", "skip
            "five_cycle_process_cpu_ms", "dropped_frames", "rendered_frames"}
 
 REPO = "naveeneppalapally/AerialViews-Plus"
-WORKFLOW_PATH = ".github/workflows/tv-advisory.yml"
+WORKFLOW_PATH = ".github/workflows/tv-smoke.yml"
 OWNER = "owner-supplied revision (not independently verified)"
 HOSTED = "current manual workflow job"
 METRIC_SOURCE = {**dict.fromkeys(("player_ready_ms", "player_first_frame_ms"), START),

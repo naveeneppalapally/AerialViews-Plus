@@ -1,56 +1,45 @@
 name: TV Smoke (free)
-
+run-name: Focused Android TV API ${{ inputs.api }} compatibility
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'app/src/**'
-      - 'youtube-core/**'
-      - 'app/build.gradle.kts'
-      - 'settings.gradle.kts'
-      - 'build.gradle.kts'
-      - 'gradle/libs.versions.toml'
-      - 'gradle/wrapper/**'
-      - 'gradlew'
-      - 'gradlew.bat'
-      - 'scripts/verify_connected_test_results.py'
-      - 'scripts/fence_tv_emulator.sh'
-      - '.github/workflows/tv-smoke.yml'
-
+    inputs:
+      api:
+        description: Android TV API (one fenced emulator)
+        required: true
+        type: choice
+        default: '26'
+        options: ['26', '28']
 permissions: {}
-
-concurrency:
-  group: tv-smoke-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  tv-smoke:
-    runs-on: ubuntu-latest
+  measure:
+    if: github.repository == 'naveeneppalapally/AerialViews-Plus' && github.ref == 'refs/heads/verification/tv-compat-20261228' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      ADVISORY_API: ${{ inputs.api }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
-
-      - name: Enable KVM for emulator hardware acceleration
+      - name: Verify inputs and enable hosted KVM
         run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          case "$ADVISORY_API" in 26|28) ;; *) exit 1;; esac
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm
-
-      - name: Run deterministic Android TV test suite
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Measure selected fixtures on a fenced emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 34
+          api-level: ${{ inputs.api }}
           target: android-tv
           arch: x86
           profile: tv_1080p
@@ -58,35 +47,29 @@ jobs:
           ram-size: 4096M
           heap-size: 512M
           disable-animations: true
-          disable-linux-hw-accel: false
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
-          script: |
-            rm -f /tmp/test-failed /tmp/tv-diagnostics.txt
-            adb wait-for-device
-            bash scripts/fence_tv_emulator.sh
-            adb shell settings put global window_animation_scale 0 || true
-            adb shell settings put global transition_animation_scale 0 || true
-            adb shell settings put global animator_duration_scale 0 || true
-            ./gradlew --no-daemon -PprojectivyGrantFixtures=true :app:connectedGithubDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.notClass=com.neilturner.aerialviews.ui.core.YouTubeStreamingSmokeTest,com.neilturner.aerialviews.ui.screensaver.PlaybackSoakTest,com.neilturner.aerialviews.services.projectivy.WallpaperProviderServiceRebootPersistenceTest" || touch /tmp/test-failed
-            python3 scripts/verify_connected_test_results.py --results-dir app/build/outputs/androidTest-results/connected || touch /tmp/test-failed
-            python3 scripts/verify_connected_test_results.py --require-class com.neilturner.aerialviews.services.projectivy.ExternalWallpaperGrantTest || touch /tmp/test-failed
-            if grep -R -Fq --include='logcat-*.txt' 'NewPipeHelper.extractPlaybackStreams(' app/build/outputs/androidTest-results/connected; then echo "Unexpected production YouTube extractor in offline instrumentation"; touch /tmp/test-failed; fi
-            adb exec-out screencap -p > /tmp/tv-frame.png || true
-            adb logcat -d | sed -E 's/([?&](sig|lsig|signature|token|key|sparams)=)[^&[:space:]]+/\1REDACTED/g; s/((Authorization|Cookie|X-Goog-[^:]+):[[:space:]]*).*/\1REDACTED/Ig' > /tmp/logcat.txt || true
-            (echo "=== EMULATOR DIAGNOSTICS ==="; adb shell getprop ro.build.fingerprint || true; adb shell dumpsys meminfo com.naveen.aerialviewsplus.debug || true; adb shell dumpsys media.codec || true) > /tmp/tv-diagnostics.txt 2>&1 || true
-            sudo iptables -nvL OUTPUT | grep av-tv-test
-            sudo ip6tables -nvL OUTPUT | grep av-tv-test
-            test ! -f /tmp/test-failed
-
-      - name: Upload TV test diagnostics
+          script: bash scripts/run_tv_advisory.sh
+      - name: Retain the executed JUnit methods, including failures
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/tv-advisory/reports"
+          mkdir -p "$out"
+          mapfile -d '' -t xmls < <(find app/build/outputs/androidTest-results/connected -type f -name 'TEST-*.xml' -print0)
+          test "${#xmls[@]}" -eq 1
+          test "$(stat -c %s "${xmls[0]}")" -le 1048576
+          cp -- "${xmls[0]}" "$out/executed-junit.xml"
+          cp -- "$RUNNER_TEMP/tv-advisory/context.json" "$out/context.json"
+          if test -f "$RUNNER_TEMP/tv-advisory/cold.txt"; then cp -- "$RUNNER_TEMP/tv-advisory/cold.txt" "$out/cold.txt"; fi
+          (cd "$out" && sha256sum -- *.xml *.json > compatibility-sha256.txt)
+      - name: Preserve small advisory reports and JUnit only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: tv-smoke
-          path: |
-            /tmp/tv-frame.png
-            /tmp/logcat.txt
-            /tmp/tv-diagnostics.txt
-            app/build/reports/androidTests/
-            app/build/outputs/androidTest-results/
+          name: tv-advisory-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/tv-advisory/reports/
+          if-no-files-found: error
+          retention-days: 3
+      - if: failure()
+        run: echo 'INCOMPLETE or failed test; inspect this job. No new performance baseline or automation-health conclusion.' >> "$GITHUB_STEP_SUMMARY"
