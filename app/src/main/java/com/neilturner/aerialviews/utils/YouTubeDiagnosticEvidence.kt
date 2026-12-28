@@ -9,6 +9,7 @@ import com.neilturner.aerialviews.providers.youtube.YouTubeExtractionException
 import com.neilturner.aerialviews.youtube.core.YouTubeFailureCategory
 import com.neilturner.aerialviews.youtube.core.YouTubeFailureClassifier
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class YouTubeDiagnosticStage : DiagnosticValue {
     METADATA_EXTRACTION,
@@ -140,3 +141,14 @@ internal fun reportYouTubeFailure(
         issue.report(DiagnosticField.SURFACE to surface, *evidence)
     }
 }
+
+/** The caller's bounded stream-resolution operation (not proof of a socket or HTTP failure). */
+internal suspend fun <T : Any> resolveWithinYouTubeDeadline(
+    timeoutMs: Long,
+    resolve: suspend () -> T,
+): T =
+    withTimeoutOrNull(timeoutMs) { resolve() }
+        ?: throw YouTubeExtractionException(
+            "YouTube resolution deadline elapsed",
+            diagnosticReason = YouTubeFailureCategory.TIMEOUT,
+        )
