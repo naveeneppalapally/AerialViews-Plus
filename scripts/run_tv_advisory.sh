@@ -33,6 +33,7 @@ context=dict(api=e["ADVISORY_API"], abi="x86", fingerprint=e["FINGERPRINT"], emu
              profile="android-tv/x86/tv_1080p", fixture_protocol="advisory-v1")
 Path(sys.argv[1]).write_text(json.dumps(context))
 PY
+export AVP_CAPTURE_START_NS="$(date +%s%N)"
 methods="$(python3 scripts/performance_advisory.py methods)"
 ./gradlew --no-daemon --no-build-cache -PprojectivyGrantFixtures=true :app:connectedGithubDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$methods"
 if grep -R -Fq --include='logcat-*.txt' 'NewPipeHelper.extractPlaybackStreams(' "$results"; then
@@ -45,12 +46,14 @@ adb install -t -r "$apk"
 # Force-stop for each launch: measures the settings Activity, not first video frame.
 component=com.naveen.aerialviewsplus.debug/com.neilturner.aerialviews.ui.MainActivity
 for i in 0 1 2 3; do
+  begin="$(date +%s%N)"
   sample="$(adb shell am start -S -W -n "$component" | tr -d '\r')"
+  end="$(date +%s%N)"
   grep -Fxq 'Status: ok' <<< "$sample"
   grep -Fxq "Activity: $component" <<< "$sample"
   elapsed="$(awk '$1=="TotalTime:" {print $2}' <<< "$sample")"
   [[ "$elapsed" =~ ^[1-9][0-9]*$ ]]
-  if [[ "$i" != 0 ]]; then echo "$elapsed" >> "$r/cold.txt"; fi
+  if [[ "$i" != 0 ]]; then echo "$begin $end $elapsed" >> "$r/cold.txt"; fi
 done
 tool=scripts/performance_advisory.py
 python3 "$tool" apk "$apk" --commit "$GITHUB_SHA" --out "$r/reports/size.json" > "$r/reports/size.md"

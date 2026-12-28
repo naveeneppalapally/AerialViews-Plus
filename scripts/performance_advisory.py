@@ -9,6 +9,7 @@ import re
 from statistics import median
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -36,6 +37,16 @@ METHODS = [START, DROP, CYCLE, TRANSITION, QUALITY + "failedPlaybackCannotProduc
 METRICS = {"cold_activity_ms", "player_ready_ms", "player_first_frame_ms", "skip_to_render_ms",
            "process_warm_screen_to_render_ms", "java_heap_delta_kib", "native_heap_delta_kib", "pss_delta_kib",
            "five_cycle_process_cpu_ms", "dropped_frames", "rendered_frames"}
+
+REPO = "naveeneppalapally/AerialViews-Plus"
+WORKFLOW_PATH = ".github/workflows/tv-advisory.yml"
+OWNER = "owner-supplied revision (not independently verified)"
+HOSTED = "current manual workflow job"
+METRIC_SOURCE = {**dict.fromkeys(("player_ready_ms", "player_first_frame_ms"), START),
+                 **dict.fromkeys(("dropped_frames", "rendered_frames"), DROP), "skip_to_render_ms": TRANSITION,
+                 **dict.fromkeys(("process_warm_screen_to_render_ms", "java_heap_delta_kib", "native_heap_delta_kib",
+                                  "pss_delta_kib", "five_cycle_process_cpu_ms"), CYCLE), "cold_activity_ms": "cold"}
+SIGNED = {"java_heap_delta_kib", "native_heap_delta_kib", "pss_delta_kib"}
 
 
 def require(ok, reason):
@@ -121,9 +132,15 @@ def apk_report(apk, published=False):
             **inventory(apk)}
 
 
-def outcomes(results):
+def check_time(path, window):
+    if window:
+        require(window[0] <= path.stat().st_mtime_ns <= window[1], "measurement outside current capture")
+
+
+def outcomes(results, window=None):
     files = list(results.rglob("TEST-*.xml"))
     require(len(files) == 1, "need exactly one fresh device JUnit result")
+    check_time(files[0], window)
     root = ET.parse(files[0]).getroot()
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     seen = {}
@@ -146,8 +163,8 @@ def outcomes(results):
     return len(seen), digest(files[0])
 
 
-def runtime_report(results, context, cold):
-    count, xml_hash = outcomes(results)
+def runtime_report(results, context, cold, window=None):
+    count, xml_hash = outcomes(results, window)
     require(set(context) == {"api", "abi", "fingerprint", "emulator", "runner_image", "runner_revision", "cpu_model",
                              "cores", "ram_mib", "gpu", "variant", "suite", "warmup", "profile", "fixture_protocol"}
             and all(isinstance(v, str) and v.strip() and len(v) <= 320 for v in context.values()), "incomplete runtime context")
@@ -160,8 +177,10 @@ def runtime_report(results, context, cold):
         logs = list(results.rglob("logcat-" + NS + method.replace("#", "-") + ".txt"))
         if len(logs) != 1 or logs[0].stat().st_size > 16 << 20:
             return []
-        loghash[method] = digest(logs[0])
-        matches = re.findall(pattern, logs[0].read_text(errors="replace"))
+        check_time(logs[0], window)
+        raw = logs[0].read_bytes()
+        loghash[method] = hashlib.sha256(raw).hexdigest()
+        matches = re.findall(pattern, raw.decode(errors="replace"))
         return matches
 
     data = read(START, r"Startup latency: timeToReady=(\d+)ms timeToFirstFrame=(\d+)ms")
@@ -172,23 +191,82 @@ def runtime_report(results, context, cold):
         metrics["dropped_frames"], metrics["rendered_frames"] = ([int(n)] for n in data[0])
     data = read(TRANSITION, r"Screensaver next-button timings ms=\[([0-9, ]+)\]")
     if len(data) == 1 and re.fullmatch(r"\d+(, \d+){9}", data[0]):
-        metrics["skip_to_render_ms"] = [int(n) for n in data[0].split(", ")]
+        skips = list(map(int, data[0].split(", ")))
+        if min(skips) > 0:
+            metrics["skip_to_render_ms"] = skips
     data = read(CYCLE, r"5-cycle teardown: heapDelta=(-?\d+)KB nativeDelta=(-?\d+)KB")
     if len(data) == 1:
         metrics["java_heap_delta_kib"], metrics["native_heap_delta_kib"] = ([int(n)] for n in data[0])
     data = read(CYCLE, r"AVP five cycles: launches=\[([0-9, ]+)\] pssDelta=(-?\d+)KiB cpu=(\d+)ms")
     if len(data) == 1 and re.fullmatch(r"\d+(, \d+){4}", data[0][0]):
-        metrics["process_warm_screen_to_render_ms"] = list(map(int, data[0][0].split(", ")))
+        launches = list(map(int, data[0][0].split(", ")))
+        if min(launches) > 0:
+            metrics["process_warm_screen_to_render_ms"] = launches
         metrics["pss_delta_kib"], metrics["five_cycle_process_cpu_ms"] = [int(data[0][1])], [int(data[0][2])]
+    cold_hash = None
     if cold is not None:
-        values = [int(line) for line in cold.read_text().splitlines()]
-        require(len(values) == 3 and min(values) > 0, "cold launch measurements missing or invalid")
+        check_time(cold, window)
+        require(cold.stat().st_size < 4096, "invalid cold sample file")
+        raw = cold.read_bytes()
+        cold_hash = hashlib.sha256(raw).hexdigest()
+        rows = raw.decode("ascii").splitlines()
+        require(len(rows) == 3, "need three cold launches")
+        values = []
+        previous = 0
+        for row in rows:
+            # Legacy owner imports can describe a run but supply no run timestamps.
+            if not window and re.fullmatch(r"[1-9][0-9]*", row):
+                values.append(int(row))
+                continue
+            require(re.fullmatch(r"[1-9][0-9]* [1-9][0-9]* [1-9][0-9]*", row), "invalid cold capture")
+            start, finish, elapsed = map(int, row.split())
+            require(previous < start < finish and (not window or window[0] <= start < finish <= window[1]),
+                    "cold launch samples out of order or outside capture")
+            previous = finish
+            values.append(elapsed)
         metrics["cold_activity_ms"] = values
     return {"kind": "runtime", "context": context, "executed_tests": count, "xml_sha256": xml_hash,
             "measurement_status": "complete" if set(metrics) == METRICS else ("partial" if metrics else "unavailable"),
-            "method_log_sha256": loghash, "samples": metrics, "unavailable": sorted(METRICS - set(metrics)),
+            "method_log_sha256": loghash, "cold_sha256": cold_hash, "samples": metrics, "unavailable": sorted(METRICS - set(metrics)),
             "summaries": {k: {"n": len(v), "median": median(v), "mad": median(abs(x-median(v)) for x in v)}
                           for k, v in metrics.items()}}
+
+
+def runtime_sources(report):
+    """Only compare measured samples; archived JSON must not bypass the parser's checks."""
+    samples, logs = report["samples"], report["method_log_sha256"]
+    require(isinstance(samples, dict) and samples and set(samples) <= METRICS and
+            report["executed_tests"] == len(METHODS) and
+            report["measurement_status"] == ("complete" if set(samples) == METRICS else "partial") and
+            sorted(METRICS - set(samples)) == report["unavailable"], "inconsistent runtime coverage")
+    hashes = {}
+    for key, values in samples.items():
+        n = {"cold_activity_ms": 3, "skip_to_render_ms": 10, "process_warm_screen_to_render_ms": 5}.get(key, 1)
+        require(isinstance(values, list) and len(values) == n and all(type(v) is int for v in values),
+                "inconsistent sample count or type")
+        if key not in SIGNED:
+            require(min(values) >= (0 if key in {"dropped_frames", "five_cycle_process_cpu_ms"} else 1),
+                    "invalid measurement")
+        source = METRIC_SOURCE[key]
+        h = report.get("cold_sha256") if source == "cold" else logs.get(source)
+        require(isinstance(h, str) and re.fullmatch(r"[a-f0-9]{64}", h), "missing measurement source hash")
+        hashes[source] = h
+    require(len(set(hashes.values())) == len(hashes), "ambiguous measurement source")
+    return set(hashes.values())
+
+
+def validate_provenance(p, commit):
+    require(re.fullmatch(r"[a-f0-9]{40}", commit), "invalid source commit")
+    if p.get("source") == OWNER:
+        require(set(p) == {"source"}, "contradictory owner-supplied provenance")
+        return None
+    ref = p.get("ref", "")
+    require(p.get("source") == HOSTED and p.get("repository") == REPO and p.get("repository_id") == "1177138810"
+            and p.get("job") == "measure" and ref.startswith("refs/heads/") and ref != "refs/heads/"
+            and p.get("workflow_ref") == f"{REPO}/{WORKFLOW_PATH}@{ref}" and p.get("workflow_sha") == commit
+            and all(re.fullmatch(r"[1-9][0-9]*", p.get(k, "")) for k in ("run_id", "run_attempt")),
+            "incomplete or contradictory hosted execution provenance")
+    return p["run_id"]
 
 
 def compare(prior, current):
@@ -202,8 +280,17 @@ def compare(prior, current):
         rows = [(k, b.get(k, 0)-a.get(k, 0)) for k in a.keys() | b.keys() if a.get(k, 0) != b.get(k, 0)]
         return {"apk_bytes_delta": current["apk_bytes"]-prior["apk_bytes"],
                 "largest_entry_changes": sorted(rows, key=lambda x: (-abs(x[1]), x[0]))[:15]}
+    old, new = runtime_sources(prior), runtime_sources(current)
+    require(old.isdisjoint(new), "reused measurement source; independent observations not established")
+    a = validate_provenance(prior["provenance"], prior["commit"])
+    b = validate_provenance(current["provenance"], current["commit"])
+    require((a is None) == (b is None), "cannot mix hosted and owner-supplied evidence")
+    require(a is None or a != b, "one hosted run cannot measure two revisions")
+    label = ("owner-supplied; execution not independently verified" if a is None else
+             "distinct hosted run records; descriptive only")
+    require(set(prior["samples"]) & set(current["samples"]), "no comparable measurements")
     return {k: {"median_delta": median(v)-median(prior["samples"][k]),
-                "classification": "descriptive only; independent runs required"} for k, v in current["samples"].items()
+                "classification": label} for k, v in current["samples"].items()
             if k in prior["samples"]}
 
 
@@ -228,20 +315,21 @@ def main():
         print(",".join(NS+m for m in METHODS))
         return 0
     require(re.fullmatch("[a-f0-9]{40}", args.commit), "exact source commit required")
-    result = (apk_report(args.apk, args.published) if args.mode == "apk" else
-              runtime_report(args.results, json.loads(args.context.read_text()), args.cold))
     # Standalone imports are labels supplied by the operator; do not imply GitHub attestation.
-    provenance = {"source": "owner-supplied revision (not independently verified)"}
+    provenance = {"source": OWNER}
+    window = None
     if os.getenv("GITHUB_ACTIONS") == "true":
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-        require(os.getenv("GITHUB_REPOSITORY") == "naveeneppalapally/AerialViews-Plus"
-                and os.getenv("GITHUB_SHA") == head == args.commit and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
-                and os.getenv("GITHUB_WORKFLOW_REF", "").startswith("naveeneppalapally/AerialViews-Plus/.github/workflows/tv-advisory.yml@")
-                and all(re.fullmatch(r"[1-9][0-9]*", os.getenv(k, "")) for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")),
-                "wrong checkout, workflow, event, run or attempt")
-        provenance = {"source": "current manual workflow job", "repository": os.environ["GITHUB_REPOSITORY"],
-                      "workflow_ref": os.environ["GITHUB_WORKFLOW_REF"], "run_id": os.environ["GITHUB_RUN_ID"],
-                      "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+        require(os.getenv("GITHUB_SHA") == head == args.commit and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+                and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch", "wrong checkout, runner or event")
+        provenance = {"source": HOSTED, **{key: os.getenv("GITHUB_" + key.upper(), "") for key in
+                     ("repository", "repository_id", "workflow_ref", "workflow_sha", "ref", "job", "run_id", "run_attempt")}}
+        validate_provenance(provenance, args.commit)
+        if args.mode == "runtime":
+            window = (int(os.environ["AVP_CAPTURE_START_NS"]), time.time_ns())
+            require(0 < window[1]-window[0] <= 45*60*10**9, "stale capture window")
+    result = (apk_report(args.apk, args.published) if args.mode == "apk" else
+              runtime_report(args.results, json.loads(args.context.read_text()), args.cold, window))
     result.update(schema=1, commit=args.commit, advisory=True, provenance=provenance)
     if args.baseline or args.baseline_sha256:
         require(args.baseline and digest(args.baseline) == args.baseline_sha256, "baseline digest mismatch")

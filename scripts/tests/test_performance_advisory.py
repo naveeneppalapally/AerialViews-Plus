@@ -1,10 +1,12 @@
 """Measured ZIPs, connected JUnit XML and per-method instrumentation logs; no device or network."""
+import copy
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
@@ -127,6 +129,114 @@ class AdvisoryTest(unittest.TestCase):
         self.assertIn("owner-supplied",json.loads(old)["provenance"]["source"])
         self.assertNotEqual(0,run().returncode)
         self.assertEqual(old,out.read_bytes())
+
+
+    def full_report(self, commit):
+        cold=self.d/"cold.txt"
+        if not cold.exists():
+            cold.write_text("31\n33\n32\n")
+        return dict(a.runtime_report(self.d,self.ctx,cold),schema=1,commit=commit*40,
+                    provenance={"source":"owner-supplied revision (not independently verified)"})
+
+    def test_replayed_measurements_with_changed_xml_and_source_label(self):
+        x=self.full_report("a")
+        self.suite.set("timestamp","2026-12-28T12:00:00")
+        ET.ElementTree(self.suite).write(self.xml)
+        y=self.full_report("b")
+        self.assertNotEqual(x["xml_sha256"],y["xml_sha256"])
+        self.assertEqual(x["method_log_sha256"],y["method_log_sha256"])
+        self.assertEqual(11,len(y["samples"]))
+        with self.assertRaisesRegex(ValueError,"reused|identical archived"):
+            a.compare(x,y)
+
+    def test_zero_skip_and_warm_launch_durations_are_not_measurements(self):
+        self.log(a.TRANSITION,"Screensaver next-button timings ms=["+", ".join(["0"]*10)+"]")
+        self.log(a.CYCLE,"5-cycle teardown: heapDelta=-4KB nativeDelta=0KB\nAVP five cycles: launches=[0, 0, 0, 0, 0] pssDelta=-73KiB cpu=29ms")
+        r=self.full_report("a")
+        self.assertNotEqual("complete",r["measurement_status"])
+        self.assertTrue({"skip_to_render_ms","process_warm_screen_to_render_ms"} <= set(r["unavailable"]))
+        self.assertEqual([0],r["samples"]["dropped_frames"])
+        self.assertEqual([0],r["samples"]["native_heap_delta_kib"])
+        self.assertEqual([-4],r["samples"]["java_heap_delta_kib"])
+
+    def independent_pair(self):
+        cold=self.d/"cold.txt"
+        cold.write_text("100 101 31\n200 201 33\n300 301 32\n")
+        old=self.full_report("a")
+        for log in self.d.glob("logcat-*.txt"):
+            log.write_text("second-emulator-log timestamp: 14:01:31\n"+log.read_text())
+        self.suite.set("timestamp","later")
+        ET.ElementTree(self.suite).write(self.xml)
+        cold.write_text("500 501 31\n600 601 33\n700 701 32\n")
+        return old,self.full_report("b")
+
+    def test_distinct_sources_can_have_identical_numbers_and_missing_or_reused_cold_cannot(self):
+        x,y=self.independent_pair()
+        self.assertEqual(x["samples"],y["samples"])
+        self.assertNotEqual(x["cold_sha256"],y["cold_sha256"])
+        deltas=a.compare(x,y)
+        self.assertEqual(11,len(deltas))
+        self.assertTrue(all(row["median_delta"]==0 and "owner-supplied" in row["classification"]
+                            for row in deltas.values()))
+        for h in (None,"invalid",x["cold_sha256"]):
+            with self.subTest(h=h),self.assertRaises(ValueError):
+                a.compare(x,dict(y,cold_sha256=h))
+
+    def test_different_run_and_checkout_required_and_never_mix_owner_with_hosted(self):
+        x,y=self.independent_pair()
+        ref="refs/heads/staging"
+        def hosted(report,n):
+            return dict(source=a.HOSTED,repository=a.REPO,repository_id="1177138810",job="measure",
+                        ref=ref,workflow_ref=f"{a.REPO}/{a.WORKFLOW_PATH}@{ref}",
+                        workflow_sha=report["commit"],run_id=n,run_attempt="1")
+        old=dict(x,provenance=hosted(x,"1"))
+        with self.assertRaisesRegex(ValueError,"mix hosted"): a.compare(old,y)
+        y["provenance"]=hosted(y,"2")
+        self.assertEqual(11,len(a.compare(old,y)))
+        for change in ({"run_id":"1","run_attempt":"2"},{"run_id":"0"},{"run_attempt":""},
+                       {"workflow_sha":"c"*40},{"workflow_ref":"foreign@"+ref},{"ref":"refs/heads/elsewhere"},
+                       {"repository":"fork/project"},{"repository_id":"0"},{"job":"other"}):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                a.compare(old,dict(y,provenance={**y["provenance"],**change}))
+
+    def test_invalid_archived_samples_and_missing_method_hash_are_not_evidence(self):
+        x,y=self.independent_pair()
+        for key,values in (("skip_to_render_ms",[0]*10),("process_warm_screen_to_render_ms",[12]*4),
+                           ("rendered_frames",[False]),("cold_activity_ms",[-1]*3)):
+            bad=copy.deepcopy(x)
+            bad["samples"][key]=values
+            with self.subTest(key=key),self.assertRaises(ValueError): a.compare(bad,y)
+        del x["method_log_sha256"][a.TRANSITION]
+        with self.assertRaisesRegex(ValueError,"source hash"): a.compare(x,y)
+
+    def test_stale_missing_duplicate_log_and_unsupported_api_or_abi(self):
+        log=next(self.d.glob("*startupLatencyMeasurement.txt"))
+        now=time.time_ns()
+        os.utime(log,ns=(1,1))
+        with self.assertRaisesRegex(ValueError,"outside"): a.runtime_report(self.d,self.ctx,None,(1_000_000,now))
+        d=self.d/"second"
+        d.mkdir()
+        extra=d/log.name
+        extra.write_bytes(log.read_bytes())
+        self.assertNotIn("player_first_frame_ms",self.runtime()["samples"])
+        extra.unlink();log.unlink()
+        self.assertNotIn("player_ready_ms",self.runtime()["samples"])
+        for api,abi in (("24","x86"),("34","arm64-v8a"),("28","x86_64")):
+            with self.subTest(api=api,abi=abi),self.assertRaisesRegex(ValueError,"unsupported"):
+                a.runtime_report(self.d,dict(self.ctx,api=api,abi=abi),None)
+
+    def test_cli_baseline_replay_is_refused_without_replacing_artifact(self):
+        ctx,out,baseline=self.d/"ctx.json",self.d/"report.json",self.d/"baseline.json"
+        ctx.write_text(json.dumps(self.ctx))
+        cmd=[sys.executable,"-B",a.__file__,"runtime",str(self.d),"--context",str(ctx)]
+        env={k:v for k,v in os.environ.items() if not k.startswith("GITHUB_")}
+        subprocess.run(cmd+["--commit","a"*40,"--out",str(baseline)],env=env,capture_output=True,check=True)
+        self.suite.set("timestamp","2030-01-01T00:00:00");ET.ElementTree(self.suite).write(self.xml)
+        r=subprocess.run(cmd+["--commit","b"*40,"--out",str(out),"--baseline",str(baseline),
+                              "--baseline-sha256",a.digest(baseline)],env=env,capture_output=True,text=True)
+        self.assertNotEqual(0,r.returncode)
+        self.assertIn("reused measurement",r.stderr)
+        self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":
