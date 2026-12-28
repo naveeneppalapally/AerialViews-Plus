@@ -120,7 +120,10 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("scripts.stable_review",manual)
         self.assertIn("avp-stable-review-${{ github.run_id }}-${{ github.run_attempt }}",manual)
         self.assertNotIn("secrets.",manual)
-        self.assertNotIn("schedule:",manual)
+        preview = manual.split("\n  preview:\n")[1]
+        self.assertIn("github.event_name == 'workflow_dispatch'", preview)
+        self.assertNotIn("schedule:", preview)
+        self.assertNotIn("environment:", preview)
         self.assertNotIn("stable_review",weekly)
         self.assertNotIn("avp-stable-review-${{ github.run_id }}",weekly)
         self.assertEqual(weekly.count("uses: actions/upload-artifact"),3)  # scheduled dev, stable, and joint outcome

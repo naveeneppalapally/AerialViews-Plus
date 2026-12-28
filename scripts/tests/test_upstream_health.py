@@ -81,9 +81,12 @@ class UpstreamHealthTests(unittest.TestCase):
         api = MockGitHub()
         with patch.object(api, "json", side_effect=AssertionError("unexpected request")):
             for cfg in ({}, ENROLL | {"AVP_UPSTREAM_SCHEDULE_ENABLED": "false"},
-                        ENROLL | {"AVP_UPSTREAM_HEALTH_ENROLLMENT": ""}, ENROLL):
-                # The trusted checkout is still manual-only, even if both repo variables were set.
+                        ENROLL | {"AVP_UPSTREAM_HEALTH_ENROLLMENT": ""}):
+                # The exact cron is present, but there must be no API read before enrollment.
                 self.assertEqual(Checker(api, NOW, upstream_env=cfg).upstream_row().status, "MANUAL")
+            # Historical checkouts without the schedule still cannot establish absence or recovery.
+            with patch("scripts.automation_health.scheduled_policy", return_value=False):
+                self.assertEqual(Checker(api, NOW, upstream_env=ENROLL).upstream_row().status, "MANUAL")
             for bad in ("123", "00012@2026-12-21", "123@2026-12-20", "123@9999-99-99"):
                 row = Checker(api, NOW, upstream_env=ENROLL | {"AVP_UPSTREAM_HEALTH_ENROLLMENT": bad}).upstream_row()
                 self.assertEqual((row.status, row.track), ("UNKNOWN", False))

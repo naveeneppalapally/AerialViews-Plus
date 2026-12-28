@@ -293,3 +293,31 @@ class JointTests(unittest.TestCase):
         raw=archive.getvalue(); self.archives[103]=raw
         self.art[-1].update(digest="sha256:"+dev.digest(raw),size_in_bytes=len(raw))
         self.assertEqual(self.row().status,"UNKNOWN")
+
+
+    def test_actual_activation_schedule_requires_explicit_v2_enrollment(self):
+        # Exercise the actual reviewed trigger map, without patching scheduled_policy.
+        self.assertIs(j.health.scheduled_policy(UPSTREAM.file), True)
+        api=MockGitHub([(SPEC,[])])
+        for cfg in ({}, {"AVP_UPSTREAM_SCHEDULE_ENABLED":"true"},
+                    ENV | {"AVP_UPSTREAM_SCHEDULE_ENABLED":"false"},
+                    ENV | {"AVP_UPSTREAM_SCHEDULE_ENABLED":""}):
+            with self.subTest(cfg=cfg), patch.object(api,"json",side_effect=AssertionError("unexpected request")):
+                self.assertEqual(Checker(api,NOW,upstream_env=cfg).upstream_row().status,"MANUAL")
+        invalid=("v2:461608193@2026-12-21","v2:461608192@2026-12-22","v2:0461608192@2026-12-21",
+                 "v2:461608192@2026-12-21Z")
+        for enrollment in invalid:
+            with self.subTest(enrollment=enrollment), patch.object(api,"json",side_effect=AssertionError("unexpected request")):
+                row=Checker(api,NOW,upstream_env=ENV | {"AVP_UPSTREAM_HEALTH_ENROLLMENT":enrollment}).upstream_row()
+                self.assertEqual((row.status,row.track),("UNKNOWN",False))
+        for value in ("TRUE","True","true ","1","invalid"):
+            with self.subTest(value=value), patch.object(api,"json",side_effect=AssertionError("unexpected request")):
+                row=Checker(api,NOW,upstream_env=ENV | {"AVP_UPSTREAM_SCHEDULE_ENABLED":value}).upstream_row()
+                self.assertEqual((row.status,row.track),("UNKNOWN",False))
+        self.assertEqual(Checker(api,NOW-timedelta(days=1),upstream_env=ENV).upstream_row().status,"PENDING")
+        self.assertEqual(Checker(api,NOW+timedelta(hours=24),upstream_env=ENV).upstream_row().status,"PENDING")
+        self.assertEqual(Checker(api,NOW+timedelta(hours=24,seconds=1),upstream_env=ENV).upstream_row().status,"STALE")
+        self.stage(); self.finalize()
+        self.assertEqual(Checker(self.api,self.now,upstream_env=ENV).upstream_row().status,"HEALTHY")
+        self.art.pop(1)
+        self.assertEqual(Checker(self.api,self.now,upstream_env=ENV).upstream_row().status,"UNKNOWN")

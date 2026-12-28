@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from scripts.automation_health import DEFINITIONS
+from scripts.automation_health import DEFINITIONS, scheduled_policy
 from scripts.automation_health_checkpoint import CheckpointError, create_local_checkpoint, file_sha
 from scripts.upstream_tree_evidence import Finding
 from scripts.upstream_monitor import (
@@ -402,16 +402,23 @@ class EntryPoints(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(scheduled(self.trusted_environment() | {"AVP_UPSTREAM_SCHEDULE_ENABLED": value}), value == "true")
 
-    def test_workflow_has_no_cron_or_pr_trigger_and_writes_only_after_retaining_report(self):
+    def test_workflow_has_exact_cron_no_pr_trigger_and_writes_only_after_retaining_report(self):
         top = Path(__file__).resolve().parents[2]
         workflow = (top / WORKFLOW).read_text()
         manual_job, scheduled_job = workflow.split("\n  weekly:\n")
-        for blocked in ("\n  schedule:", "\n  pull_request:", "pull_request_target", "workflow_run:", "contents: write"):
+        self.assertTrue(scheduled_policy(Path(WORKFLOW).name))
+        self.assertEqual(workflow.count(f"- cron: '{CRON}'"), 1)
+        for blocked in ("\n  pull_request:", "pull_request_target", "workflow_run:", "contents: write"):
             self.assertNotIn(blocked, workflow)
         self.assertNotIn("secrets.", manual_job)
         self.assertIn("workflow_dispatch:", manual_job)
         producer, writer = scheduled_job.split("\n  checkpoint:\n")
         self.assertIn("needs: weekly", writer)
+        # In particular, rerun-failed-jobs must not bypass writer admission merely
+        # because the producer succeeded in the previous attempt.
+        producer_if = producer.split("    if: >-\n")[1].split("    outputs:")[0]
+        writer_if = writer.split("    if: >-\n")[1].split("    runs-on:")[0]
+        self.assertEqual(producer_if, writer_if)
         self.assertEqual(producer.count("uses: actions/upload-artifact"), 2)
         for name in ("avp-upstream-review", "avp-upstream-stable"):
             self.assertIn("name: " + name, producer)
