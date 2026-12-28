@@ -47,6 +47,20 @@ jobs:
             --base "$UPSTREAM_BASE_SHA" --directory "$RUNNER_TEMP/avp-upstream"
           cat "$RUNNER_TEMP/avp-upstream/upstream-report.md" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Assess official stable releases against pinned fork evidence
+        run: |
+          umask 077
+          python3 -B -m scripts.stable_review --directory "$RUNNER_TEMP/avp-stable-review" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --head "$GITHUB_SHA"
+          cat "$RUNNER_TEMP/avp-stable-review/stable-review.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain manual stable review (not a checkpoint)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: avp-stable-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/avp-stable-review/
+          if-no-files-found: error
+          retention-days: 3
+
   weekly:
     name: Verify and retain upstream changes (opt-in)
     # Actions string comparisons ignore case. The JSON guard rejects noncanonical boolean spellings.

@@ -232,3 +232,44 @@ the development SHA did not change. Preserve the separate reviewed/integrated ID
 on incomplete scans and never initialize over missing state. Do not reuse a development-only
 “no change” receipt for a release change. No additional schedule, writer or live integration is
 enabled by this planner.
+
+### Read-only compatibility report
+
+The existing owner-only preview additionally runs:
+
+```sh
+python3 -B -m scripts.stable_review --directory new-output
+```
+
+This compares *peeled release commits*, never the unreleased master tip. Its default
+trust anchor is the code-reviewed `docs/upstream/observed-stable.json`: 37 releases
+through 1.9.1, **observed only**. Neither reviewed nor integrated is set. The manual
+workflow does not have access to private state, even if it exists. To use a later
+owner-controlled inventory locally, pass `--previous TRUSTED-FILE`; public artifacts
+are not authority to set either decision. With no reviewed cursor, the explicit audit
+floor is 1.8.6. Earlier history is not certified. New backports are included even if the
+highest version stays unchanged; divergent or unusually large comparisons, missing
+predecessors, or incomplete metadata require manual reconciliation, not “no changes.”
+
+The new directory contains Markdown, a per-commit JSON matrix with affected files,
+risk, action and tests, the candidate observation, and a SHA-256 checksum manifest
+(written last; a missing manifest means incomplete). The local command refuses to
+overwrite an existing directory. The manual artifact name contains run and attempt;
+JSON binds those to the checkout SHA. An identical set of stable/decision/checkout
+evidence yields the same proposal ID even if the development branch advances.
+Check this ID before opening any proposal; the preview itself opens no PRs.
+Checksums detect file damage, not authenticity or genuine hosted execution.
+
+Exact resulting file blobs/modes prove only matching source changes. Selected adapted
+fixes have reviewed evidence in `docs/upstream/stable-decisions.json`; if a pinned
+source or test changes, the result returns to **insufficient evidence** until reviewed.
+The other rows are leads, not inferred missing behavior, and no row authorizes integration.
+Keep XML overlays and fork-specific sources, providers, updater and diagnostics. Never
+import a global crash handler or unreleased upstream code.
+
+**Activation boundary:** the development-only v1 scheduled proof and its single-file
+artifact are intentionally unchanged. Do not enable the cron, set the flag, or enroll
+until a separate approved migration binds both observed cursors and both retained
+artifacts under a single private CAS, includes changed-release/same-development
+and genuine no-change handling, and teaches the daily checker to require that evidence.
+A manual stable artifact is neither a private cursor receipt nor a recovery signal.

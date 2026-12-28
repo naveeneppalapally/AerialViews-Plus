@@ -1,0 +1,277 @@
+{
+  "development_sha": "bcd9d6e23ec1262845fbedc7a7125c7a895f465f",
+  "last_integrated_id": null,
+  "last_reviewed_id": null,
+  "latest_observed_stable": {
+    "commit": "0baa5ac8a3afcb788c0b5d477063828f3415c432",
+    "id": 476565722,
+    "published_at": "2026-12-10T11:31:06Z",
+    "tag": "1.9.1",
+    "tag_object": "cb965cf8d4c24145344bc0e3bcac70598daf0e55"
+  },
+  "new_release_ids": [],
+  "observation_digest": "7052a5d5a9dae10e4f3594fcecbdea4f683f63f454863da54f9b9b314f5268d5",
+  "observed": [
+    {
+      "commit": "e33f1091e77fcc55babadbc636660142863b29a4",
+      "id": 57139118,
+      "published_at": "2022-01-14T17:22:45Z",
+      "tag": "1.0",
+      "tag_object": "280c4f50e3d44a00cc76a242b6683cd29ada0cbe"
+    },
+    {
+      "commit": "a1759d1b522c59ae45142800c919b72de208ff91",
+      "id": 60223219,
+      "published_at": "2022-02-23T13:09:00Z",
+      "tag": "1.1",
+      "tag_object": "379cd4210f6c2350ac7ddc38da9c27d51b1656b9"
+    },
+    {
+      "commit": "56eda86bf18c707bf1ebf74154421f9263c1448d",
+      "id": 60510066,
+      "published_at": "2022-02-25T19:46:23Z",
+      "tag": "1.1.1",
+      "tag_object": "42dc10a62f647295b356f6864e8f2ae1a1dd0fa1"
+    },
+    {
+      "commit": "bb1a17fdf90a8cea19ab4e9189c0216ea54750ce",
+      "id": 63450874,
+      "published_at": "2022-04-02T21:10:04Z",
+      "tag": "1.2",
+      "tag_object": "bb1a17fdf90a8cea19ab4e9189c0216ea54750ce"
+    },
+    {
+      "commit": "d7febc619319c197634b63f4dd22781fd1dbb8a1",
+      "id": 63547647,
+      "published_at": "2022-04-04T17:43:10Z",
+      "tag": "1.2.1",
+      "tag_object": "c18828832d1d298d4f7c9b7b3553d1470ed031aa"
+    },
+    {
+      "commit": "b87a52a156711c147fe19de21dc8fcf6bef9dc3b",
+      "id": 65146684,
+      "published_at": "2022-04-23T15:01:28Z",
+      "tag": "1.2.2",
+      "tag_object": "1879ca8467398f191d473057ec66ac0e87379880"
+    },
+    {
+      "commit": "ac87f48abc0645ff74c9e13e5f25ee83261131b9",
+      "id": 69225703,
+      "published_at": "2022-06-12T14:10:15Z",
+      "tag": "1.3",
+      "tag_object": "ac87f48abc0645ff74c9e13e5f25ee83261131b9"
+    },
+    {
+      "commit": "f761c100865dda4d8ea37a27fcd1e2d7122921c0",
+      "id": 73877246,
+      "published_at": "2022-08-08T11:54:01Z",
+      "tag": "1.3.1",
+      "tag_object": "56a530f131123ef23c24ab138c219a0e3e33698b"
+    },
+    {
+      "commit": "e0c0c57c1a40ac862c330b2f493428a94d41abc3",
+      "id": 78050066,
+      "published_at": "2022-09-24T15:44:33Z",
+      "tag": "1.3.2",
+      "tag_object": "0f28497128f0eee3ddb7a2b6d4be6af66ae22968"
+    },
+    {
+      "commit": "1d3a3a1d3bdce9491905b567eaba92b95017e89c",
+      "id": 93071992,
+      "published_at": "2023-02-20T19:24:52Z",
+      "tag": "1.4",
+      "tag_object": "1d3a3a1d3bdce9491905b567eaba92b95017e89c"
+    },
+    {
+      "commit": "d5f29de0508ce972adc75d563419453602c14c9b",
+      "id": 98926247,
+      "published_at": "2023-04-11T14:07:10Z",
+      "tag": "1.4.1",
+      "tag_object": "3d7e1d33eb92e4ec6e0ee6c9768d883b8bbcb990"
+    },
+    {
+      "commit": "f0c29aa6010723d9ad497621b111a870429ac866",
+      "id": 102780597,
+      "published_at": "2023-05-12T12:58:23Z",
+      "tag": "1.4.3",
+      "tag_object": "3a04953bfef7d89abb2a0ebef0d1eb62d556841d"
+    },
+    {
+      "commit": "13d80026d8cb2b559242d7a83f4d6ea0cde63ce6",
+      "id": 110503813,
+      "published_at": "2023-06-30T13:49:21Z",
+      "tag": "1.5",
+      "tag_object": "c7fdf39640cb4450e3189769862030564b8260aa"
+    },
+    {
+      "commit": "a8b17528f80347640de1d94811148b33b7803a54",
+      "id": 121154326,
+      "published_at": "2023-09-14T14:42:25Z",
+      "tag": "1.5.1",
+      "tag_object": "88b399bd4983cb5b437a6d66d84fb9ea6993d0de"
+    },
+    {
+      "commit": "6eb46c9235f89c08d8a6e6f1dc89fd8ca40c92d6",
+      "id": 122314890,
+      "published_at": "2023-09-23T13:25:53Z",
+      "tag": "1.5.2",
+      "tag_object": "de5f06a7c783f84a8f2adaa4b370413b08c731ca"
+    },
+    {
+      "commit": "ad684228a02277b12c997910491c9b1e9cc6f3e6",
+      "id": 131022021,
+      "published_at": "2023-11-22T16:21:43Z",
+      "tag": "1.6.0",
+      "tag_object": "f631e26e2018a2dcbbcc93836e1f221599206706"
+    },
+    {
+      "commit": "67a8e3772770e4cf17cd41ecddbdaa2c8c3a6d1a",
+      "id": 131437848,
+      "published_at": "2023-11-25T17:07:23Z",
+      "tag": "1.6.1",
+      "tag_object": "c007acfcafcb0427e117c0432c25c1e4aa3f0d10"
+    },
+    {
+      "commit": "a87a2eca8b95303d48cc2fa3060fe6d75e910741",
+      "id": 138347894,
+      "published_at": "2024-01-24T14:59:51Z",
+      "tag": "1.6.3",
+      "tag_object": "5e1879c1d94512fb50c4fc2d15337665eb6a6564"
+    },
+    {
+      "commit": "1c30ed0f566e7cb14874cfff46a5c609f29ccc29",
+      "id": 144052199,
+      "published_at": "2024-02-28T18:24:03Z",
+      "tag": "1.7",
+      "tag_object": "f386c329df7ae957bb5c296c5134ce601f6fdfe6"
+    },
+    {
+      "commit": "31a4fa6cbd83e10d8a1ee6c26c8d67b1d29acb7e",
+      "id": 159866388,
+      "published_at": "2024-06-11T12:02:09Z",
+      "tag": "1.7.1",
+      "tag_object": "6d621bc358d8127ae6e1e2052a5bbf69a4d5192d"
+    },
+    {
+      "commit": "28ca5d74dcaf7111582a4305ed95b78ec9fc5acc",
+      "id": 173977234,
+      "published_at": "2024-09-07T16:45:11Z",
+      "tag": "1.7.2",
+      "tag_object": "1525cc1f9e801d5353066ce71d7e305232a720d1"
+    },
+    {
+      "commit": "eb7e007452340a43033dae4659eb59854b69d56f",
+      "id": 180523292,
+      "published_at": "2024-10-17T19:13:52Z",
+      "tag": "1.7.3",
+      "tag_object": "cce305b577c92bc2ef31f60757428412f5a248c6"
+    },
+    {
+      "commit": "ebd18a92e5910737131c0d5b624e7e53f1d8fe80",
+      "id": 199647436,
+      "published_at": "2025-02-11T15:57:40Z",
+      "tag": "1.7.4",
+      "tag_object": "19c4aefededebda98e55eaf3356d569a56fdb412"
+    },
+    {
+      "commit": "9b528780ef1cf4f27208b826c6b076bf2fdeb3d5",
+      "id": 207619107,
+      "published_at": "2025-03-22T15:07:28Z",
+      "tag": "1.7.5",
+      "tag_object": "6cf3ddb99980e51a59a4b1979390c6de6f1fb822"
+    },
+    {
+      "commit": "98f74a0242b3b69ff7ca4d03bed73c36b0f97820",
+      "id": 214478328,
+      "published_at": "2025-04-24T10:59:59Z",
+      "tag": "1.7.6",
+      "tag_object": "71cd96dd0ffb108d19062afc1b442ee711aa289c"
+    },
+    {
+      "commit": "cd60827c4c5cc57080f89d8c4a6ddbc0cbe3d519",
+      "id": 215162943,
+      "published_at": "2025-04-28T12:13:43Z",
+      "tag": "1.7.7",
+      "tag_object": "52f92110ddad5eca5422a797b93c1c168c0e4c5c"
+    },
+    {
+      "commit": "19921513c55c0f86b63ccab6a9c8e734a80c3450",
+      "id": 222726128,
+      "published_at": "2025-06-03T11:50:40Z",
+      "tag": "1.7.8",
+      "tag_object": "4448e9980a82870bbfe7d543cf0fe9f92ea4fbe0"
+    },
+    {
+      "commit": "b40d0baa4f076530093a7c03c6b0744bf5fb6687",
+      "id": 242037887,
+      "published_at": "2025-08-23T15:28:27Z",
+      "tag": "1.7.9",
+      "tag_object": "70e10b2d58e0d988c37bc0c43838a14374b7559c"
+    },
+    {
+      "commit": "93c643b028e6a123d5a2acb3f796eb5f8acc8a90",
+      "id": 263405884,
+      "published_at": "2025-11-18T19:25:45Z",
+      "tag": "1.8.0",
+      "tag_object": "694797a155760c17ba37034d65c6432f530f4615"
+    },
+    {
+      "commit": "56932004ff6de0fedc48aa8aa2f197d1ef049ebf",
+      "id": 280336070,
+      "published_at": "2026-01-27T14:59:21Z",
+      "tag": "1.8.1",
+      "tag_object": "1566a8a255c2f465e2feb58f22fcc1402534eb7b"
+    },
+    {
+      "commit": "5d26fb16922de72fe8ab878e810236525d97ac34",
+      "id": 303796411,
+      "published_at": "2026-03-31T16:39:21Z",
+      "tag": "1.8.2",
+      "tag_object": "5f331eb754a2a4600bef5d3219d7bcd753f036cf"
+    },
+    {
+      "commit": "5e5718af90e05710c861b07d1f42e2ad2e25e9d8",
+      "id": 347611384,
+      "published_at": "2026-07-01T17:16:29Z",
+      "tag": "1.8.3",
+      "tag_object": "a4e2eca1f744f5dc3cc988c2c0acb243a2df38f3"
+    },
+    {
+      "commit": "1eec6ddebff20c63c3fd27a72b152578e2adb91b",
+      "id": 363209320,
+      "published_at": "2026-07-31T17:03:27Z",
+      "tag": "1.8.4",
+      "tag_object": "d53951a8e8ffe6f44a8b8519e16b65eacc771f6e"
+    },
+    {
+      "commit": "59a1e6667e40c33eea66725cf0f4836cb1bac9c2",
+      "id": 393873268,
+      "published_at": "2026-10-02T13:19:38Z",
+      "tag": "1.8.5",
+      "tag_object": "33cf5ae3b451a8ab05ef4c59e754d8f40dddb0a5"
+    },
+    {
+      "commit": "c6dc40f62d317edb873409f4423ae47f9ea704e1",
+      "id": 452663002,
+      "published_at": "2026-11-20T12:27:00Z",
+      "tag": "1.8.6",
+      "tag_object": "bc57c2ddc02a419471dfd38afc26000f49213f4b"
+    },
+    {
+      "commit": "63474260c4e874c352aa21d834864db02d6c84b7",
+      "id": 468106913,
+      "published_at": "2026-12-03T17:34:20Z",
+      "tag": "1.9.0",
+      "tag_object": "b51d0c5626ebded4ae5dbe2d7f401ec1bee88e36"
+    },
+    {
+      "commit": "0baa5ac8a3afcb788c0b5d477063828f3415c432",
+      "id": 476565722,
+      "published_at": "2026-12-10T11:31:06Z",
+      "tag": "1.9.1",
+      "tag_object": "cb965cf8d4c24145344bc0e3bcac70598daf0e55"
+    }
+  ],
+  "since_integration": null,
+  "upstream_id": 247770158
+}
