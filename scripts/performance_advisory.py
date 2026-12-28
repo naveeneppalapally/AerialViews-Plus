@@ -141,8 +141,11 @@ def outcomes(results, window=None):
     files = list(results.rglob("TEST-*.xml"))
     require(len(files) == 1, "need exactly one fresh device JUnit result")
     check_time(files[0], window)
-    root = ET.parse(files[0]).getroot()
+    raw = files[0].read_bytes()
+    root = ET.fromstring(raw)
+    require(root.tag in {"testsuite", "testsuites"}, "unsupported JUnit root")
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    require(len(suites) == sum(1 for _ in root.iter("testsuite")), "ambiguous nested JUnit suites")
     seen = {}
     for suite in suites:
         cases = suite.findall("testcase")
@@ -158,9 +161,15 @@ def outcomes(results, window=None):
                 counts[state] += 1
         for counter, attr in (("failed", "failures"), ("errors", "errors"), ("skipped", "skipped")):
             require(counts[counter] == int(suite.attrib.get(attr, 0)), "contradictory XML outcome")
+    require(len(seen) == sum(1 for _ in root.iter("testcase")), "ambiguous nested JUnit methods")
+    if root.tag == "testsuites":
+        totals = {"tests": len(seen), "failures": sum(v == "failed" for v in seen.values()),
+                  "errors": sum(v == "errors" for v in seen.values()), "skipped": sum(v == "skipped" for v in seen.values())}
+        require(all(attr not in root.attrib or int(root.attrib[attr]) == n for attr, n in totals.items()),
+                "contradictory aggregate JUnit outcome")
     require(set(seen) == {NS + k for k in METHODS} and set(seen.values()) == {"passed"},
             "required test missing/skipped, or suite failed; no performance conclusion")
-    return len(seen), digest(files[0])
+    return len(seen), hashlib.sha256(raw).hexdigest()
 
 
 def runtime_report(results, context, cold, window=None):
@@ -222,6 +231,7 @@ def runtime_report(results, context, cold, window=None):
             start, finish, elapsed = map(int, row.split())
             require(previous < start < finish and (not window or window[0] <= start < finish <= window[1]),
                     "cold launch samples out of order or outside capture")
+            require(finish - start >= elapsed * 10**6, "cold launch duration exceeds capture span")
             previous = finish
             values.append(elapsed)
         metrics["cold_activity_ms"] = values
@@ -274,6 +284,8 @@ def compare(prior, current):
             prior["context"] == current["context"], "incomparable variant, packaging, runner, image or measurement protocol")
     require(prior["commit"] != current["commit"], "same revision is replication, not a change comparison")
     identity = "apk_sha256" if current["kind"] == "apk" else "xml_sha256"
+    require(all(isinstance(h, str) and re.fullmatch(r"[a-f0-9]{64}", h) for h in
+                (prior.get(identity), current.get(identity))), "invalid archived evidence digest")
     require(current[identity] != prior[identity], "identical archived evidence is not a new observation")
     if current["kind"] == "apk":
         a, b = prior["entries_compressed"], current["entries_compressed"]

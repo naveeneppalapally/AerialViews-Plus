@@ -88,6 +88,46 @@ class AdvisoryTest(unittest.TestCase):
                 ET.ElementTree(s).write(self.xml)
                 with self.assertRaises(ValueError): self.runtime()
 
+    def test_aggregate_and_suite_counts_agree(self):
+        suite=ET.fromstring(ET.tostring(self.suite))
+        root=ET.Element("testsuites",tests=str(len(a.METHODS)),failures="0",errors="0",skipped="0")
+        # Both normal single-suite and aggregate formats can represent the same exact methods.
+        root.append(suite)
+        ET.ElementTree(root).write(self.xml)
+        self.assertEqual(len(a.METHODS),self.runtime()["executed_tests"])
+        # Some Gradle/xUnit consumers omit aggregate attributes entirely.
+        ET.ElementTree(ET.Element("testsuites")).write(self.xml)
+        with self.assertRaises(ValueError): self.runtime()
+        bare=ET.Element("testsuites"); bare.append(suite)
+        ET.ElementTree(bare).write(self.xml)
+        self.assertEqual(len(a.METHODS),self.runtime()["executed_tests"])
+        for attr,value in (("tests",str(len(a.METHODS)+1)),("failures","1"),("errors","1"),("skipped","1")):
+            with self.subTest(attr=attr):
+                bad=ET.fromstring(ET.tostring(root)); bad.set(attr,value)
+                ET.ElementTree(bad).write(self.xml)
+                with self.assertRaises(ValueError): self.runtime()
+        root.tag="unknown"
+        ET.ElementTree(root).write(self.xml)
+        with self.assertRaises(ValueError): self.runtime()
+        root.tag="testsuites"
+        ET.SubElement(root, "testcase", name="extra", classname=a.NS+"hidden")
+        ET.ElementTree(root).write(self.xml)
+        with self.assertRaises(ValueError): self.runtime()
+
+    def test_cold_host_capture_cannot_be_shorter_than_activity_duration(self):
+        cold=self.d/"cold.txt"
+        now=time.time_ns()
+        # The command's host wall span necessarily includes the Activity TotalTime.
+        rows=[(now-6*10**8,now-6*10**8+1,31),
+              (now-4*10**8,now-4*10**8+1,33),
+              (now-2*10**8,now-2*10**8+1,32)]
+        cold.write_text("".join(f"{start} {finish} {elapsed}\n" for start,finish,elapsed in rows))
+        with self.assertRaisesRegex(ValueError,"exceeds capture span"):
+            a.runtime_report(self.d,self.ctx,cold,(now-10**9,now+10**9))
+        cold.write_text("".join(f"{start} {start+10**8} {elapsed}\n" for start,_,elapsed in rows))
+        result=a.runtime_report(self.d,self.ctx,cold,(now-10**9,now+10**9))
+        self.assertEqual([31,33,32],result["samples"]["cold_activity_ms"])
+
     def test_missing_ambiguous_and_nonpositive_callbacks_are_not_zero_performance(self):
         for message in ("", "Startup latency: timeToReady=0ms timeToFirstFrame=-1651ms",
                         "Startup latency: timeToReady=13ms timeToFirstFrame=2ms\n"*2):
@@ -161,13 +201,13 @@ class AdvisoryTest(unittest.TestCase):
 
     def independent_pair(self):
         cold=self.d/"cold.txt"
-        cold.write_text("100 101 31\n200 201 33\n300 301 32\n")
+        cold.write_text("100000000 150000000 31\n200000000 250000000 33\n300000000 350000000 32\n")
         old=self.full_report("a")
         for log in self.d.glob("logcat-*.txt"):
             log.write_text("second-emulator-log timestamp: 14:01:31\n"+log.read_text())
         self.suite.set("timestamp","later")
         ET.ElementTree(self.suite).write(self.xml)
-        cold.write_text("500 501 31\n600 601 33\n700 701 32\n")
+        cold.write_text("500000000 550000000 31\n600000000 650000000 33\n700000000 750000000 32\n")
         return old,self.full_report("b")
 
     def test_distinct_sources_can_have_identical_numbers_and_missing_or_reused_cold_cannot(self):
@@ -193,6 +233,9 @@ class AdvisoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"mix hosted"): a.compare(old,y)
         y["provenance"]=hosted(y,"2")
         self.assertEqual(11,len(a.compare(old,y)))
+        for bad_hash in ("invalid","0"*63,"G"*64,None):
+            with self.subTest(xml_hash=bad_hash),self.assertRaises(ValueError):
+                a.compare(old,dict(y,xml_sha256=bad_hash))
         for change in ({"run_id":"1","run_attempt":"2"},{"run_id":"0"},{"run_attempt":""},
                        {"workflow_sha":"c"*40},{"workflow_ref":"foreign@"+ref},{"ref":"refs/heads/elsewhere"},
                        {"repository":"fork/project"},{"repository_id":"0"},{"job":"other"}):
