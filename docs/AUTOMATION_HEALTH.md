@@ -1,6 +1,6 @@
 # AerialViews+ automation health
 
-GitHub targets 09:00 IST (03:30 UTC) with a fallback at 10:47 IST (05:17 UTC). The scheduled job requires
+GitHub targets 09:00 IST (03:30 UTC) with a fallback at 09:07 IST (03:37 UTC). The scheduled job requires
 `AVP_HEALTH_SCHEDULE_ENABLED=true` and writes incident history to private storage.
 Email, delivery retries, the external heartbeat and Monday summaries have separate switches
 that default to off. The schedule does not start phone monitoring or release operations.
@@ -123,7 +123,7 @@ Both JSON and Markdown use live numeric evidence links and IST rather than illus
 
 ## If the 09:00 IST run is missing
 
-The primary (09:00 IST) and fallback (10:47 IST) share a concurrency group and one daily
+The primary (09:00 IST) and fallback (09:07 IST) share a concurrency group and one daily
 slot beginning at 03:30 UTC. GitHub can delay or drop either trigger. If the first run never
 started or did not complete, the next cron runs the normal check, including the usual email
 rules. A complete observation can contain real incidents. Neither cron backfills yesterday.
@@ -165,9 +165,21 @@ heartbeat on the primary target time if separately activated.
 
 ### Choosing the heartbeat deadline
 
-**Recommendation for owner review: keep both existing GitHub crons and the 09:00 IST target;
-use a fixed eight-hour grace period. No production setting changes as part of this PR.**
-These are actual times for the monitoring **step** in IST, not run-creation timestamps:
+**Keep the 09:00 IST logical slot and the fixed eight-hour grace. Advance the fallback to
+09:07 IST (03:37 UTC), subject to owner approval before merging.** No new scheduled job
+or provider setting is required. The previous fallback (10:47 IST) did not protect the cutoff
+on Dec 21–28, 2026: eight primary dispatch delays had a median of 7h11m32s and a maximum
+of 8h32m28s; eight fallback delays had a median of 7h08m27.5s and a maximum of 9h04m08s.
+Seven primaries were created before cutoff; no old fallback was. Both Dec 28 executions
+were late ([primary](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/52290769419)
+and [fallback](https://github.com/naveeneppalapally/AerialViews-Plus/actions/runs/52314055249)).
+Applying those same historical dispatch delays to 09:07 projects seven of eight fallbacks
+before the cutoff, not eight. This improves the opportunity to complete a timely observation,
+not a guarantee of timing or independent protection against GitHub scheduler outages. The
+closer triggers share one concurrency group; both can be delayed or dropped together.
+
+Earlier historical evidence (actual times for the monitoring **step**, with the former fallback,
+not run-creation timestamps):
 
 | Date (2026) | Primary start → finish | Fallback |
 |---|---|---|
@@ -181,7 +193,7 @@ These are actual times for the monitoring **step** in IST, not run-creation time
 | **09:00 + eight hours (17:00 IST)** | All three primaries finished before cutoff and both fallback steps started inside it. Costs two hours of detection time, not an extra job. Fits one daily UTC Cron check at Healthchecks.io. |
 | Earlier primary, fixed afternoon deadline (e.g. 07:00 IST + eight hours → 15:00) | Could regain some detection time, but there is no timing evidence for a different cron. It would require new scheduler and provider settings and validation that both crons still refer to the same slot. |
 
-Three days are not a scheduling guarantee. The skipped fallbacks prove neither a fresh scan nor
+Neither historical sample is a scheduling guarantee. The skipped fallbacks prove neither a fresh scan nor
 a ping, and none of these run links proves provider receipt. The checker requires the time
 **immediately before starting its POST** to be earlier than **17:00 IST / 11:30 UTC**. At or
 after the cutoff it does not start the request. Healthchecks.io independently judges when it

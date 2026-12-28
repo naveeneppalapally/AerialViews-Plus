@@ -14,7 +14,7 @@ from scripts.automation_health_evidence import GitHub, REPO, REPO_ID, utc_time
 from scripts.automation_health_state import Ledger
 from scripts.monitor.alerts import AlertMessage
 
-FALLBACK_CRON = "17 5 * * *"
+FALLBACK_CRON = "37 3 * * *"
 
 
 def daily_slot(now):
