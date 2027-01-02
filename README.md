@@ -665,6 +665,17 @@ Install the Android SDK, set `JAVA_HOME` to a JDK 21 installation, and run the u
 
 The debug APK is written to `app/build/outputs/apk/github/debug/app-github-debug.apk`. For the non-minified release APK, use `./gradlew :app:assembleGithubNonMinifiedRelease`. Its output is under `app/build/outputs/apk/github/nonMinifiedRelease/`.
 
+## Offline maintenance and review (developer tools)
+
+These read-only local tools complement the existing [monitoring and operations guide](docs/YOUTUBE_MONITORING_AND_OPS.md):
+
+- [Catalog coverage, quality and proposal previews](docs/CATALOG_MAINTENANCE.md)
+- [Dependency, extractor, upstream and repair proposals](docs/OFFLINE_MAINTENANCE_PROPOSALS.md)
+- [CI failure and resource reporting](docs/OFFLINE_CI_RESOURCE_REPORTING.md)
+
+Offline and simulated evidence is not live playback, provider receipt or physical TV
+verification. Catalog publication and releases remain owner-controlled.
+
 ## Contributing
 
 Pull requests are welcome. For NewPipe breakage, open an issue with your device model and Android version.
