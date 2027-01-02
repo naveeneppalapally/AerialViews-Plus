@@ -76,7 +76,7 @@ jobs:
           # Trusted producer output: pin the inner ZIP before crossing into the activation check.
           digest="$(sha256sum "$archive" | cut -d" " -f1)"
           mkdir "$unpacked/scripts/tests"
-          cp scripts/tests/{test_daily_curator,test_intro_detector,test_local_cpu_audit,test_poi_formatter}.py "$unpacked/scripts/tests/"
+          cp scripts/tests/{test_curation_handoff,test_daily_curator,test_intro_detector,test_local_cpu_audit,test_poi_formatter}.py "$unpacked/scripts/tests/"
           cp scripts/tests/ExtractorRuntimeCheck.java "$unpacked/"
           cd "$unpacked"
           sudo --non-interactive unshare --net -- setpriv \
@@ -95,7 +95,7 @@ jobs:
                 --state-dir "$state" --daily-sample-size 4 --rolling-batch-size 4
               "$python" -c "import json, pathlib, sys; report = json.loads((pathlib.Path(sys.argv[1]) / \"simulation/latest_health_report.json\").read_text()); assert report[\"offline_simulated\"] and report[\"harness_integrity_ok\"] and report[\"summary\"][\"ok_count\"] > 0" "$state"
               "$python" -m unittest discover -s scripts/tests -v
-              for cmd in daily_curator discover_candidates local_cpu_audit refine_clean_catalog method3_hybrid_curate; do
+              for cmd in curation_handoff daily_curator discover_candidates local_cpu_audit refine_clean_catalog method3_hybrid_curate; do
                 "$python" "scripts/$cmd.py" --help >/dev/null
               done
               "$python" -c "import sys; sys.path.insert(0, \"scripts\"); import daily_curator as c, local_cpu_audit as a; assert c.match_ai_keywords is a.match_ai_keywords and c.is_channel_blocked is a.is_channel_blocked"

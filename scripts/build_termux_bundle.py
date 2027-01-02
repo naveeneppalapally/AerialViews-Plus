@@ -30,6 +30,7 @@ SOURCES = {
     "gradle/libs.versions.toml",
     "scripts/requirements-curation-ci.lock",
     "scripts/curation_policy.py",
+    "scripts/curation_handoff.py",
     "scripts/daily_curator.py",
     "scripts/discover_candidates.py",
     "scripts/local_cpu_audit.py",

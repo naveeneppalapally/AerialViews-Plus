@@ -889,6 +889,7 @@ def _evaluate_extracted_bundle(
     use_clip: bool = True,
     detect_intros: bool = True,
     t0: float | None = None,
+    metadata_only: bool = False,
 ) -> dict[str, Any]:
     vid = item["videoId"]
     start_clock = time.time() if t0 is None else t0
@@ -942,6 +943,32 @@ def _evaluate_extracted_bundle(
     catalog_dur_s = (item.get("endMs", 0) - item.get("startMs", 0)) / 1000.0
     if catalog_dur_s < MIN_DURATION_S:
         flags.append("CATALOG_WINDOW_UNDER_180S")
+
+    if metadata_only:
+        from daily_curator import MAX_SEARCH_DURATION_S
+
+        # Deliberately stop before choosing stream URLs or running any media tools.
+        # Unknown disclosure, absent dimensions or a mismatched channel are retries.
+        if duration_s > MAX_SEARCH_DURATION_S:
+            flags.append("TOO_LONG")
+        if info.get("live_status") in ("is_live", "is_upcoming"):
+            flags.append("LIVE_VIDEO")
+        known = (disclosure_state != "unknown" and math.isfinite(duration_s) and duration_s > 0
+                 and max_w > 0 and max_h > 0 and channel.strip() and info.get("title")
+                 and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel_id)
+                 and channel_id == item.get("channel_id") and info.get("id") == vid)
+        if not known:
+            checks["metadata"] = check_state("failed", "incomplete_screening", attempted=True)
+        return {
+            "videoId": vid, "title": title, "theme": item.get("theme", ""),
+            "channel": channel, "channel_id": channel_id,
+            "duration_s": int(duration_s) if math.isfinite(duration_s) else 0,
+            "max_resolution": f"{max_w}x{max_h}", "has_4k": has_4k,
+            "status": "FAIL_80" if known and flags else PENDING_FULL_AUDIT, "flags": flags,
+            "audit_version": AUDIT_VERSION, "audit_stage": "metadata", "audit_checks": checks,
+            "disclosure_state": disclosure_state, "elapsed_s": round(time.time() - start_clock, 1),
+            **({"audit_next": "retry"} if not known else {} if flags else {"audit_next": "full_audit"}),
+        }
 
     stream_url = _pick_stream_url(formats)
     frames_with_ts, pair_diffs = _grab_frames_and_motion(stream_url, duration_s) if stream_url else ([], [])
@@ -1324,7 +1351,11 @@ def main() -> int:
         action="store_true",
         help="Skip automatic per-video intro/outro detection on PASS_80 winners",
     )
+    parser.add_argument("--metadata-only", action="store_true",
+                        help="Screen this daily phone batch only; never declare a pass")
     args = parser.parse_args()
+    if args.metadata_only and (not args.batch_run or args.ai_scan or args.fresh):
+        parser.error("--metadata-only requires a new daily batch")
 
     try:
         catalog = audit_catalog_rows(args.catalog, args.out, args.batch_run)
@@ -1351,7 +1382,7 @@ def main() -> int:
             shutil.rmtree(previews_dir, ignore_errors=True)
 
     existing: dict[str, dict[str, Any]] = {}
-    if results_path.exists():
+    if results_path.exists() and not args.metadata_only:
         for row in json.loads(results_path.read_text(encoding="utf-8")):
             if not retryable(row):
                 existing[row["videoId"]] = row
@@ -1390,14 +1421,20 @@ def main() -> int:
             use_clip=not args.no_clip,
             detect_intros=not args.no_intro_detect,
             t0=t0,
+            **({"metadata_only": True} if args.metadata_only else {}),
         )
         _record_result(idx, item["videoId"], res)
 
     missing = _audit_environment_missing() if pending else []
+    if args.metadata_only:
+        missing = [name for name in missing if name == "yt-dlp"]
     if missing:
-        print("Full audit requires: " + ", ".join(missing), file=sys.stderr)
+        print("Audit requires: " + ", ".join(missing), file=sys.stderr)
         for idx, item in pending:
-            _record_result(idx, item["videoId"], _metadata_only_result(item, missing))
+            result = _metadata_only_result(item, missing)
+            if args.metadata_only:
+                result["audit_next"] = "retry"
+            _record_result(idx, item["videoId"], result)
         return 3
 
     futures: list[concurrent.futures.Future[None]] = []
