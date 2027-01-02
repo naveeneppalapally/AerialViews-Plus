@@ -93,6 +93,8 @@ GitHub Actions datacenter IPs frequently trigger YouTube anti-bot gates (`SignIn
    ```
    Or a **systemd user service/timer** (`~/.config/systemd/user/aerialviews-monitor.service` + `.timer` with `OnCalendar=daily`, `RandomizedDelaySec=20m`, and `SuccessExitStatus=0 1` so `ExecStartPost` runs `heartbeat.py` on both healthy `0` and YouTube-outage `1` runs while skipping heartbeat if the harness crashes with `2`).
 
+Local heartbeat freshness is bound to the completed report's timestamp, not the recorder's invocation time. A duplicate, same-time contradiction, older observation or malformed prior heartbeat is withheld without an external attempt. Keep the state directory durable, backed up, and single-writer. Do not delete a damaged watermark to retry. A local-only recording, interrupted send or ambiguous provider response consumes that observation: verify the independent receiver out of band; only a **new** eligible observation can attempt another ping. Local storage or HTTP transport success does not establish independent delivery. Provider pings require explicit enrollment and `--live-ping`; do not conflate a completed run during a YouTube outage with YouTube availability.
+
 ### Option B: Spare Android TV / Box via Termux (Lightweight CLI, No Emulator)
 
 Because `:yt-health-harness` is a pure Kotlin/JVM program, it runs cleanly inside Termux without an Android UI or emulator:
