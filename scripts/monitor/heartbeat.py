@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta
+import http.client
 import json
 import os
 from pathlib import Path
@@ -96,12 +97,14 @@ def record_heartbeat(
             "ping": {"pinged": False, "dry_run": dry_run, "skipped": invalid_reason},
         }
 
-    ts = format_iso(current_time)
+    # Local freshness is the observation's clock, never the time of a replay.
+    observation = parse_iso(report["timestamp_utc"])
+    assert observation is not None  # validated above
     summary = report.get("summary") or {}
     has_youtube_incident = bool(report.get("active_incident"))
     payload = {
         "schema_version": 2,
-        "last_heartbeat_utc": ts,
+        "last_heartbeat_utc": report["timestamp_utc"],
         "report_timestamp_utc": report.get("timestamp_utc"),
         "mode": report.get("mode"),
         "offline_simulated": bool(report.get("offline_simulated", False)),
@@ -115,7 +118,28 @@ def record_heartbeat(
         "unknown_count": summary.get("unknown_count", 0),
     }
     heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
+    ping_result: dict[str, Any] = {"pinged": False, "dry_run": dry_run}
+
+    def withheld(reason: str) -> dict[str, Any]:
+        return {"recorded": False, "reason": reason, "heartbeat": None,
+                "ping": {**ping_result, "skipped": reason}}
+
+    # Lock from comparing the durable observation watermark until the optional
+    # attempt finishes: concurrent producers must not reorder external attempts.
     with monitor_state_lock(heartbeat_path.with_name(f".{heartbeat_path.name}.lock")):
+        try:
+            previous = json.loads(heartbeat_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            previous = None  # Initial enrollment; a missing ledger is not a safe restore.
+        except (ValueError, UnicodeError, OSError):
+            return withheld("Prior heartbeat is unreadable; reconcile state before recording")
+        else:
+            prior = _local_observation(previous)
+            if prior is None:
+                return withheld("Prior heartbeat is invalid; reconcile state before recording")
+            if observation <= prior:
+                return withheld("Duplicate or older observation; no freshness update or ping")
+
         fd, tmp_name = tempfile.mkstemp(prefix=".heartbeat_", suffix=".tmp", dir=str(heartbeat_path.parent))
         tmp = Path(tmp_name)
         try:
@@ -125,17 +149,41 @@ def record_heartbeat(
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, heartbeat_path)
+            # Persist the reservation before we can make an ambiguous network
+            # submission. Do not restore old state or retry a claimed observation.
+            dir_fd = os.open(heartbeat_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         finally:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)
 
-    ping_result: dict[str, Any] = {"pinged": False, "dry_run": dry_run}
-    if ping_url and not dry_run:
-        req = urllib.request.Request(ping_url, method="GET", headers={"User-Agent": "aerialviews-plus-heartbeat"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            ping_result = {"pinged": 200 <= resp.status < 400, "dry_run": False, "status": resp.status}
+        if ping_url and not dry_run:
+            try:
+                req = urllib.request.Request(ping_url, method="GET", headers={"User-Agent": "aerialviews-plus-heartbeat"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    # Transport acknowledgement only; never proof of provider
+                    # receipt, independent liveness or actual inbox delivery.
+                    ping_result = {"pinged": 200 <= resp.status < 300, "dry_run": False, "status": resp.status}
+            except (OSError, ValueError, http.client.HTTPException):
+                # Do not expose an endpoint or infer non-delivery after timeout.
+                ping_result = {"pinged": False, "dry_run": False, "reason": "Provider outcome unconfirmed"}
 
     return {"recorded": True, "heartbeat": payload, "ping": ping_result}
+
+
+def _local_observation(payload: Any) -> datetime | None:
+    """Return the trustworthy ordering field in a v2 local execution ledger."""
+    if (not isinstance(payload, dict) or type(payload.get("schema_version")) is not int
+            or payload["schema_version"] != 2 or payload.get("offline_simulated") is not False
+            or payload.get("monitor_healthy") is not True
+            or not isinstance(payload.get("report_timestamp_utc"), str)
+            or not isinstance(payload.get("last_heartbeat_utc"), str)
+            or parse_iso(payload["last_heartbeat_utc"]) is None):
+        return None
+    return parse_iso(payload["report_timestamp_utc"])
 
 
 def evaluate_heartbeat_payload(
@@ -159,7 +207,11 @@ def evaluate_heartbeat_payload(
         return {"healthy": False, "reason": f"Heartbeat endpoint reported status={remote_status}", "age_hours": None}
 
     raw_ts = data.get("last_heartbeat_utc") or data.get("last_ping")
-    last_dt = parse_iso(raw_ts if isinstance(raw_ts, str) else None)
+    # A legacy v2 writer could timestamp a replay with the invocation time.
+    # Do not let it extend execution freshness. Generic provider status JSON
+    # has its own last_ping clock and is not a local v2 report.
+    last_dt = (_local_observation(data) if "report_timestamp_utc" in data or data.get("schema_version") == 2
+               else parse_iso(raw_ts if isinstance(raw_ts, str) else None))
     if last_dt is None:
         return {
             "healthy": False,
@@ -209,6 +261,8 @@ def check_heartbeat_freshness(
             "reason": f"Malformed heartbeat JSON at {heartbeat_path}: {exc}",
             "age_hours": None,
         }
+    if _local_observation(data) is None:
+        return {"healthy": False, "reason": "Invalid local execution heartbeat", "age_hours": None}
     return evaluate_heartbeat_payload(data, max_age_hours=max_age_hours, now=now)
 
 
@@ -277,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
         max_report_age_hours=args.max_report_age_hours,
     )
     print(json.dumps(res, indent=2))
-    return 0 if res.get("recorded") else 1
+    return 0 if res.get("recorded") and (not args.live_ping or res["ping"]["pinged"]) else 1
 
 
 if __name__ == "__main__":
